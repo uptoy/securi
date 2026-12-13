@@ -1,7 +1,8 @@
+import { getOwnHost, getOwnTarget } from '../src/own-host.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, generateKeyPairSync, scryptSync, sign } from 'node:crypto';
-import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -211,6 +212,159 @@ test('Basic is sufficient for every report route and cannot be bypassed with inv
   await assert.rejects(createPortfolioServer({ ...config, auth: 'basic' }), /requires a JSON object/);
 });
 
+const basicAuthorization = (credential) => 'Basic ' + Buffer.from(credential).toString('base64');
+const basicSha256Hash = (credential) => createHash('sha256').update(credential).digest('hex');
+
+test('Basic per-user list entries accept each invitee own credential and deny cross-user, wrong and unknown users', async (t) => {
+  const config = await localFiles(t);
+  const alicePassword = 'a'.repeat(43);
+  const bobSalt = Buffer.alloc(16, 7);
+  const carolPassword = 'c'.repeat(43);
+  const basicCredentials = [
+    'alice:' + basicSha256Hash('alice:' + alicePassword),
+    'bob:scrypt:' + bobSalt.toString('hex') + ':' + scryptSync('bob:sample-pass', bobSalt, 32).toString('hex'),
+    'carol:' + basicSha256Hash('carol:' + carolPassword),
+  ].join(',');
+  const port = await localServer(t, { ...config, auth: 'basic', basicCredentials });
+  for (const credential of ['alice:' + alicePassword, 'bob:sample-pass', 'carol:' + carolPassword]) {
+    for (const route of ['/', '/report.html', '/report.pdf']) {
+      assert.equal((await get(port, route, { headers: { authorization: basicAuthorization(credential) } })).status, 200);
+    }
+  }
+  const denied = [
+    'alice:' + carolPassword,
+    'bob:' + alicePassword,
+    'carol:' + 'bob:sample-pass',
+    'alice:' + 'x'.repeat(43),
+    'bob:wrong-pass',
+    'mallory:' + alicePassword,
+    'mallory:' + 'x'.repeat(43),
+  ];
+  for (const credential of denied) {
+    const response = await get(port, '/report.pdf', { headers: { authorization: basicAuthorization(credential) } });
+    assert.equal(response.status, 401, credential.slice(0, 24));
+    assert.equal(response.body, 'Authentication required.\n');
+  }
+  assert.equal((await get(port, '/report.pdf', { headers: { authorization: 'Basic !!!not-base64!!!' } })).status, 401);
+  assert.equal((await get(port, '/report.pdf')).status, 401);
+});
+
+test('Basic denials are indistinguishable: unknown user, wrong password, cross-user and missing credentials share one generic 401', async (t) => {
+  const config = await localFiles(t);
+  const alicePassword = 'a'.repeat(43);
+  const bobSalt = Buffer.alloc(16, 9);
+  const basicCredentials = [
+    'alice:' + basicSha256Hash('alice:' + alicePassword),
+    'bob:scrypt:' + bobSalt.toString('hex') + ':' + scryptSync('bob:sample-pass', bobSalt, 32).toString('hex'),
+  ].join(',');
+  const port = await localServer(t, { ...config, auth: 'basic', basicCredentials });
+  const pick = (response) => ({
+    status: response.status,
+    body: response.body,
+    challenge: response.headers['www-authenticate'],
+    contentType: response.headers['content-type'],
+    cacheControl: response.headers['cache-control'],
+    csp: response.headers['content-security-policy'],
+    referrerPolicy: response.headers['referrer-policy'],
+    nosniff: response.headers['x-content-type-options'],
+    robots: response.headers['x-robots-tag'],
+  });
+  const responses = [];
+  for (const headers of [
+    {},
+    { authorization: 'Basic !!!not-base64!!!' },
+    { authorization: basicAuthorization('mallory:' + 'x'.repeat(43)) },
+    { authorization: basicAuthorization('mallory:' + alicePassword) },
+    { authorization: basicAuthorization('alice:' + 'x'.repeat(43)) },
+    { authorization: basicAuthorization('alice:sample-pass') },
+    { authorization: basicAuthorization('bob:' + alicePassword) },
+    { authorization: basicAuthorization('bob:wrong-pass') },
+  ]) {
+    responses.push(pick(await get(port, '/report.pdf', { headers })));
+  }
+  for (const response of responses) assert.deepEqual(response, responses[0]);
+  assert.equal(responses[0].status, 401);
+  assert.equal(responses[0].body, 'Authentication required.\n');
+  assert.equal(responses[0].challenge, 'Basic realm="Portfolio", charset="UTF-8"');
+});
+
+test('Basic back-compat: legacy single-entry JSON shared credential keeps working and admits no second user', async (t) => {
+  const config = await localFiles(t);
+  const guestPassword = 'a'.repeat(43);
+  const basicCredentials = JSON.stringify({ guest: basicSha256Hash('guest:' + guestPassword) });
+  const port = await localServer(t, { ...config, auth: 'basic', basicCredentials });
+  for (const route of ['/', '/report.html', '/report.pdf']) {
+    assert.equal((await get(port, route, { headers: { authorization: basicAuthorization('guest:' + guestPassword) } })).status, 200);
+  }
+  for (const credential of ['other:' + guestPassword, 'guest:' + 'b'.repeat(43), 'guest:sample-pass']) {
+    assert.equal((await get(port, '/report.pdf', { headers: { authorization: basicAuthorization(credential) } })).status, 401);
+  }
+  // Multi-entry JSON (the pre-AK284 invite form) also keeps working.
+  const multiPort = await localServer(t, {
+    ...config, auth: 'basic',
+    basicCredentials: JSON.stringify({
+      guest: basicSha256Hash('guest:' + guestPassword),
+      second: basicSha256Hash('second:' + 'b'.repeat(43)),
+    }),
+  });
+  assert.equal((await get(multiPort, '/report.pdf', { headers: { authorization: basicAuthorization('guest:' + guestPassword) } })).status, 200);
+  assert.equal((await get(multiPort, '/report.pdf', { headers: { authorization: basicAuthorization('second:' + 'b'.repeat(43)) } })).status, 200);
+  assert.equal((await get(multiPort, '/report.pdf', { headers: { authorization: basicAuthorization('second:' + guestPassword) } })).status, 401);
+});
+
+test('Basic credential list rejects duplicates, malformed hashes and oversized lists at startup', async (t) => {
+  const config = await localFiles(t);
+  const aliceHash = basicSha256Hash('alice:' + 'a'.repeat(43));
+  const invalid = [
+    'alice:' + aliceHash + ',alice:' + aliceHash,
+    'alice:not-a-hash',
+    'alice:' + aliceHash.slice(0, 63),
+    aliceHash,
+    'alice:' + aliceHash + ',',
+    'alice:' + aliceHash + ',,bob:' + aliceHash,
+    'al ice:' + aliceHash,
+    ':scrypt:' + '0'.repeat(32) + ':' + '0'.repeat(64),
+    'alice:scrypt:xyz:' + '0'.repeat(64),
+  ];
+  for (const basicCredentials of invalid) {
+    await assert.rejects(
+      createPortfolioServer({ ...config, auth: 'basic', basicCredentials }),
+      /Invalid Basic authentication credential hashes\./,
+      basicCredentials.slice(0, 40),
+    );
+  }
+  const oversized = Array.from({ length: 51 }, (_, i) => 'user' + i + ':' + basicSha256Hash('user' + i + ':' + 'a'.repeat(43))).join(',');
+  await assert.rejects(
+    createPortfolioServer({ ...config, auth: 'basic', basicCredentials: oversized }),
+    /Invalid Basic authentication credential hashes\./,
+  );
+  await assert.rejects(
+    createPortfolioServer({ ...config, auth: 'basic', basicCredentials: '   ' }),
+    /requires a JSON object/,
+  );
+  const spacedPort = await localServer(t, {
+    ...config, auth: 'basic', basicCredentials: ' alice : ' + aliceHash + ' ',
+  });
+  assert.equal((await get(spacedPort, '/', { headers: { authorization: basicAuthorization('alice:' + 'a'.repeat(43)) } })).status, 200);
+});
+
+test('Basic invitees gain no audit role: roles come only from PORTFOLIO_AUDIT_ROLES', async () => {
+  const hostsEnv = { PORTFOLIO_AUDIT_HOSTS: 'site.example' };
+  const basicOnly = await loadPortfolioAuditSettings({
+    ...hostsEnv,
+    PORTFOLIO_BASIC_CREDENTIALS: 'alice:' + basicSha256Hash('alice:' + 'a'.repeat(43))
+      + ',boss:' + basicSha256Hash('boss:' + 'b'.repeat(43)),
+  });
+  assert.equal('roleByOwner' in basicOnly, false);
+  const withRoles = await loadPortfolioAuditSettings({
+    ...hostsEnv,
+    PORTFOLIO_BASIC_CREDENTIALS: 'alice:' + basicSha256Hash('alice:' + 'a'.repeat(43)),
+    PORTFOLIO_AUDIT_ROLES: 'boss=admin',
+  });
+  assert.deepEqual(withRoles.roleByOwner, { boss: 'admin' });
+  assert.equal(Object.hasOwn(withRoles.roleByOwner, 'alice'), false);
+});
+
 test('GET /healthz is unauthenticated liveness returning plain ok, while every other route stays gated', async (t) => {
   const config = await localFiles(t);
   const credential = 'guest:' + 'a'.repeat(43);
@@ -338,12 +492,12 @@ test('audit routes protect consent, one running job and per-user reports', async
   const resultMarkup = await result.text();
   assert.match(resultMarkup, /HSTS/);
   assert.match(resultMarkup, /総合評価：判定不能/);
-  assert.match(resultMarkup, /項目別スコア/);
-  assert.match(resultMarkup, /0 点（設定なし）/);
+  assert.match(resultMarkup, /項目別判定/);
+  assert.doesNotMatch(resultMarkup, /\d+ 点（設定なし）/, 'numeric item points are not shown');
   const htmlReport = await read(route + '/report.html', ownerToken);
   const reportMarkup = await htmlReport.text();
   assert.match(reportMarkup, /HSTS/);
-  for (const shared of ['総合評価：判定不能', '採点対象 8 項目（採点 1・未確認 0・所見なし 7）', '改善優先度 P1 0件 ／ P2 1件 ／ P3 0件']) {
+  for (const shared of ['総合評価：判定不能', '採点対象 9 項目（採点 1・未確認 0・所見なし 8）', '改善優先度 P1 0件 ／ P2 1件 ／ P3 0件']) {
     assert.ok(resultMarkup.includes(shared) && reportMarkup.includes(shared), shared);
   }
   const pdf = await read(route + '/report.pdf', ownerToken);
@@ -351,20 +505,21 @@ test('audit routes protect consent, one running job and per-user reports', async
   assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString(), '%PDF-');
 });
 
-test('result page shows the shared category radar and item bars, and omits the radar when fewer than three categories are scored', async () => {
+test('result page shows category grades without numeric points instead of the category radar and item bars', async () => {
   const { renderAuditPage } = await import('../src/web-ui.mjs');
   const { renderAuditHtml } = await import('../src/web-report.mjs');
   const job = { id: 'demo', target: 'https://site.example/', state: 'completed' };
   const checks = [
-    ...['hsts', 'csp', 'nosniff', 'referrer'].map((id, i) => ({ id, title: id, status: ['review', 'observed', 'observed', 'missing'][i] })),
+    ...['hsts', 'csp', 'nosniff', 'referrer', 'frame'].map((id, i) => ({ id, title: ['HTTPS の強制（HSTS）', 'コンテンツ読み込みの制限（CSP）', 'コンテンツ種別の推測を抑止', '参照元情報の送信制限', 'フレーム埋め込みの制限'][i], status: ['review', 'observed', 'observed', 'missing', 'observed'][i] })),
     { id: 'tls-certificate', title: 'TLS', category: 'tls', status: 'observed' },
     { id: 'https-redirect', title: '転送', category: 'https', status: 'observed' },
   ];
   const report = { target: job.target, checks, httpStatus: 200 };
   const results = renderAuditPage({ job: { ...job, report } });
-  assert.match(results, /分野別スコアのレーダーチャート。1 SSL・TLS 100点、2 HTTPS・リダイレクト 100点、3 HTTPヘッダー 63点/);
-  assert.match(results, /<meter min="0" max="100" value="50" aria-label="hsts 50点">/);
-  assert.match(results, /<meter min="0" max="100" value="0" aria-label="referrer 0点">/);
+  assert.doesNotMatch(results, /レーダーチャート/, 'numeric radar is not shown (letter radar rendering is follow-up work)');
+  assert.doesNotMatch(results, /<meter/, 'numeric meters are not shown');
+  assert.match(results, /SSL・TLS<\/strong> S｜ 1 \/ 1 項目/);
+  assert.match(results, /HTTPヘッダー<\/strong> B｜ 5 \/ 5 項目/);
   assert.match(results, /メール認証<\/strong> 未評価/);
   assert.match(results, /href="\/results\/demo\/report\.pdf" download/);
   assert.match(results, /この URL を再診断/);
@@ -420,6 +575,72 @@ test('result page shows the internal-inspection counts only in simple mode', asy
     },
   });
   assert.doesNotMatch(invalid, /内部検査 \d+ 項目中/);
+});
+
+test('landing page states conditional subpage scope, duration estimate and detailed consent requirement', async () => {
+  const { renderAuditPage } = await import('../src/web-ui.mjs');
+  const landing = renderAuditPage({ allowedHosts: ['site.example'] });
+  assert.match(landing, /簡易診断はトップページのみを確認します/);
+  assert.match(landing, /詳細診断では、許可範囲と上限の範囲内で同一オリジンの下層ページを確認する場合があります/);
+  assert.match(landing, /最大6〜10ページ・robots遵守/);
+  assert.match(landing, /初期設定ではトップページ中心で、確認しない場合もあります/);
+  assert.doesNotMatch(landing, /ログイン後の画面や下層ページ/);
+  assert.match(landing, /所要時間の目安は数秒〜1分程度です/);
+  assert.doesNotMatch(landing, /数秒〜十数秒/);
+  // Default (no consent flag) is the disabled-ledger copy: it must not claim
+  // ownership confirmation is performed in this environment.
+  assert.match(landing, /同意台帳はこの環境では有効ではありません/);
+  assert.match(landing, /ドメイン所有権の確認は実行されず/);
+  assert.match(landing, /同意台帳が有効な環境では、詳細診断にDNS TXTなどによる所有権確認が必要になります/);
+  assert.doesNotMatch(landing, /詳細診断にはDNS TXTなどによるドメイン所有権の確認が必要です/);
+  assert.doesNotMatch(landing, /同意台帳が有効な環境ではDNS TXT等のドメイン所有権の確認が必要です/);
+  assert.doesNotMatch(landing, /lp-consent-reason">チェックボックスの確認だけでは/);
+  assert.doesNotMatch(landing, /許可を確かめるため、チェックが必要です/);
+  // With the ledger enabled the strict wording is kept verbatim.
+  const consentEnabledLanding = renderAuditPage({ allowedHosts: ['site.example'], consentEnabled: true });
+  assert.match(consentEnabledLanding, /同意台帳が有効な環境では、チェックボックスの確認だけでは簡易診断のみ実行できます/);
+  assert.match(consentEnabledLanding, /詳細診断にはDNS TXTなどによるドメイン所有権の確認が必要です/);
+  assert.doesNotMatch(consentEnabledLanding, /同意台帳はこの環境では有効ではありません/);
+
+  const publicLanding = renderAuditPage({ allowedHosts: ['site.example'], allowPublicLookup: true });
+  assert.match(publicLanding, /同一サイト内のファイルは詳細診断で上限の範囲で取得します|同一サイト内のスクリプト等は上限の範囲で取得します（詳細診断のみ）/);
+  assert.doesNotMatch(publicLanding, /参照先のファイルは追加取得しません/);
+  assert.doesNotMatch(publicLanding, /画像や外部ファイルの本体は取得しません/);
+  assert.ok(publicLanding.includes('HTMLの参照・同一サイト内資産の本体取得'));
+});
+
+test('result header labels the executed tier, never the submitted form mode', async () => {
+  const { renderAuditPage } = await import('../src/web-ui.mjs');
+  const checks = [{ id: 'hsts', title: 'HSTS', category: 'headers', status: 'observed' }];
+  const base = { id: 'demo', target: 'https://site.example/', state: 'completed' };
+  const headerLabel = (html) => html.match(/<p class="diagnosis-mode">([^<]+)<\/p>/)?.[1] ?? null;
+  const render = (job) => renderAuditPage({ job });
+
+  // 実行済みレポートのティアが、ジョブ（フォーム由来）の値より優先される。
+  assert.equal(headerLabel(render({
+    ...base, mode: 'detailed', report: { target: base.target, checks, auditMode: 'simple' },
+  })), '簡易診断');
+  assert.equal(headerLabel(render({
+    ...base, mode: 'simple', report: { target: base.target, checks, auditMode: 'detailed' },
+  })), '詳細診断');
+  // verified 等の旧形式（auditMode なし）は詳細ティアとして表示され、フォーム値には寄らない。
+  assert.equal(headerLabel(render({
+    ...base, mode: 'verified', report: { target: base.target, checks },
+  })), '詳細診断');
+  assert.equal(headerLabel(render({
+    ...base, mode: 'simple', report: { target: base.target, checks },
+  })), '詳細診断');
+  assert.equal(headerLabel(render({
+    ...base, mode: 'public-simple', report: { target: base.target, checks, auditMode: 'simple', publicLookup: true },
+  })), '簡易診断');
+  assert.equal(headerLabel(render({
+    ...base, mode: 'public-detailed', report: { target: base.target, checks, auditMode: 'detailed', publicLookup: true },
+  })), '詳細診断');
+  for (const html of [
+    render({ ...base, mode: 'verified', report: { target: base.target, checks } }),
+  ]) assert.doesNotMatch(html, /本格診断/, '未実装ティアの名称は出さない');
+  // 実行前（結果なし）にはフォーム値をラベルとして出さない。
+  assert.equal(headerLabel(render({ ...base, state: 'running', mode: 'simple' })), null);
 });
 
 test('full result storage rejects a new request without evicting existing jobs', async (t) => {
@@ -514,7 +735,7 @@ test('public checks and DNS ownership use separate audit scopes', async (t) => {
 // ---- Web-Check bridge production composition (default off) ----
 
 const webCheckHostsEnv = {
-  PORTFOLIO_AUDIT_HOSTS: 'aigent-ace.com',
+  PORTFOLIO_AUDIT_HOSTS: getOwnHost(),
   PORTFOLIO_AUDIT_ORIGIN: 'https://portfolio.example',
 };
 
@@ -551,13 +772,13 @@ const webCheckStubPayloads = {
   hsts: { message: 'Site does not serve any HSTS headers.', compatible: false, hstsHeader: null },
   headers: { server: 'nginx' },
   'http-security': { contentSecurityPolicy: "default-src 'self'", strictTransportPolicy: false },
-  redirects: { redirects: ['https://aigent-ace.com/'] },
+  redirects: { redirects: [getOwnTarget()] },
   'mixed-content': { active: [], passive: [], forms: [], thirdPartyScripts: 0 },
-  ssl: { subject: { CN: 'aigent-ace.com' }, isValid: true, valid_to: 'Jan  1 00:00:00 2027 GMT' },
+  ssl: { subject: { CN: getOwnHost() }, isValid: true, valid_to: 'Jan  1 00:00:00 2027 GMT' },
   'robots-txt': { robots: [{ lbl: 'User-agent', val: '*' }] },
   'security-txt': { isPresent: false },
   sitemap: { urlset: { url: [] } },
-  breaches: { domain: 'aigent-ace.com', breaches: [] },
+  breaches: { domain: getOwnHost(), breaches: [] },
 };
 
 function auditFromPortfolioSettings(settings, fetchJson) {
@@ -588,7 +809,7 @@ test('portfolio Web-Check composition makes zero bridge calls while off', async 
   const settings = await loadPortfolioAuditSettings(webCheckHostsEnv);
   const spy = webCheckSpy();
   const report = await auditFromPortfolioSettings(settings, spy.fetchJson)(
-    'https://aigent-ace.com/', { auditMode: 'detailed' });
+    getOwnTarget(), { auditMode: 'detailed' });
   assert.equal(spy.calls.length, 0);
   assert.equal(report.checks.some(check => check.id.startsWith('web-check-')), false);
   assert.equal(report.httpStatus, 200);
@@ -598,14 +819,14 @@ test('PORTFOLIO_WEB_CHECK=1 reaches the bridge in the detailed tier only, at the
   const onSettings = await loadPortfolioAuditSettings({ ...webCheckHostsEnv, PORTFOLIO_WEB_CHECK: '1' });
   const detailedSpy = webCheckSpy();
   const detailed = await auditFromPortfolioSettings(onSettings, detailedSpy.fetchJson)(
-    'https://aigent-ace.com/', { auditMode: 'detailed' });
+    getOwnTarget(), { auditMode: 'detailed' });
   assert.equal(detailedSpy.calls.length, 13);
   assert.ok(detailedSpy.calls.every(url => url.startsWith('http://127.0.0.1:3000/api/')));
   assert.ok(detailed.checks.some(check => check.id === 'web-check-hsts'));
 
   const simpleSpy = webCheckSpy();
   await auditFromPortfolioSettings(onSettings, simpleSpy.fetchJson)(
-    'https://aigent-ace.com/', { auditMode: 'simple' });
+    getOwnTarget(), { auditMode: 'simple' });
   assert.equal(simpleSpy.calls.length, 0);
 
   const customSettings = await loadPortfolioAuditSettings({
@@ -613,7 +834,7 @@ test('PORTFOLIO_WEB_CHECK=1 reaches the bridge in the detailed tier only, at the
   });
   const customSpy = webCheckSpy();
   await auditFromPortfolioSettings(customSettings, customSpy.fetchJson)(
-    'https://aigent-ace.com/', { auditMode: 'detailed' });
+    getOwnTarget(), { auditMode: 'detailed' });
   assert.equal(customSpy.calls.length, 13);
   assert.ok(customSpy.calls.every(url => url.startsWith('http://127.0.0.1:3101/api/')));
 });
@@ -625,6 +846,9 @@ test('production webCheckFetchJson parses JSON, sends no credentials and throws 
     if (req.url.startsWith('/api/dns')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ A: ['192.0.2.1'] }));
+    } else if (req.url.startsWith('/redir')) {
+      res.writeHead(302, { Location: '/api/dns?url=https%3A%2F%2Fexample.com%2F' });
+      res.end('redirect');
     } else {
       res.writeHead(500);
       res.end('failed');
@@ -639,6 +863,7 @@ test('production webCheckFetchJson parses JSON, sends no credentials and throws 
   assert.deepEqual(
     await webCheckFetchJson(base + '/api/dns?url=https%3A%2F%2Fexample.com%2F'), { A: ['192.0.2.1'] });
   await assert.rejects(webCheckFetchJson(base + '/api/hsts'), /status 500/);
+  await assert.rejects(webCheckFetchJson(base + '/redir'), (error) => error.name === 'TypeError' && /redirect/.test(error.cause?.message ?? ''));
   assert.equal(seen[0].cookie, undefined);
   assert.equal(seen[0].authorization, undefined);
   const controller = new AbortController();
@@ -725,4 +950,181 @@ test('portfolio starts when invoked through a symlinked path', async (t) => {
 
   const response = await get(port, '/');
   assert.equal(response.status, 401);
+});
+
+// ---- Consent ledger composition (default off) ----
+
+const consentHostsEnv = {
+  PORTFOLIO_AUDIT_HOSTS: getOwnHost(),
+  PORTFOLIO_AUDIT_ORIGIN: 'https://portfolio.example',
+};
+
+test('consent settings keys stay absent unless PORTFOLIO_CONSENT=1', async () => {
+  for (const value of [undefined, '0', 'true', '']) {
+    const settings = await loadPortfolioAuditSettings({
+      ...consentHostsEnv, ...(value === undefined ? {} : { PORTFOLIO_CONSENT: value }),
+    });
+    assert.equal('consentStore' in settings, false, String(value));
+    assert.equal('consentIntervalMs' in settings, false, String(value));
+    assert.equal('consentTtlMs' in settings, false, String(value));
+  }
+});
+
+test('PORTFOLIO_CONSENT=1 requires the ledger file and validates interval and TTL env', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'portfolio-consent-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'consent.json');
+  await assert.rejects(
+    loadPortfolioAuditSettings({ ...consentHostsEnv, PORTFOLIO_CONSENT: '1' }),
+    /PORTFOLIO_CONSENT_FILE is required/,
+  );
+  // The gate fails loud even without audit hosts (explicit opt-in misconfig).
+  await assert.rejects(
+    loadPortfolioAuditSettings({ PORTFOLIO_CONSENT: '1' }),
+    /PORTFOLIO_CONSENT_FILE is required/,
+  );
+  await assert.rejects(
+    loadPortfolioAuditSettings({ ...consentHostsEnv, PORTFOLIO_CONSENT: '1', PORTFOLIO_CONSENT_FILE: file, PORTFOLIO_CONSENT_INTERVAL_MS: '5' }),
+    /PORTFOLIO_CONSENT_INTERVAL_MS/,
+  );
+  await assert.rejects(
+    loadPortfolioAuditSettings({ ...consentHostsEnv, PORTFOLIO_CONSENT: '1', PORTFOLIO_CONSENT_FILE: file, PORTFOLIO_CONSENT_TTL_HOURS: '0' }),
+    /PORTFOLIO_CONSENT_TTL_HOURS/,
+  );
+  // Missing file is an empty ledger; optional env keys stay absent when unset.
+  const settings = await loadPortfolioAuditSettings({
+    ...consentHostsEnv, PORTFOLIO_CONSENT: '1', PORTFOLIO_CONSENT_FILE: file,
+  });
+  assert.equal(typeof settings.consentStore.listAll, 'function');
+  assert.equal('consentIntervalMs' in settings, false);
+  assert.equal('consentTtlMs' in settings, false);
+  assert.deepEqual(await settings.consentStore.listAll(), []);
+  const tuned = await loadPortfolioAuditSettings({
+    ...consentHostsEnv, PORTFOLIO_CONSENT: '1', PORTFOLIO_CONSENT_FILE: file,
+    PORTFOLIO_CONSENT_INTERVAL_MS: '5000', PORTFOLIO_CONSENT_TTL_HOURS: '48',
+  });
+  assert.equal(tuned.consentIntervalMs, 5000);
+  assert.equal(tuned.consentTtlMs, 48 * 3600_000);
+});
+
+test('consent ledger persists 0600 via rename, re-reads external revocations, and rejects corrupt ledgers at startup', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'portfolio-consent-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'consent.json');
+  const settings = await loadPortfolioAuditSettings({
+    ...consentHostsEnv, PORTFOLIO_CONSENT: '1', PORTFOLIO_CONSENT_FILE: file,
+  });
+  const now = Date.now();
+  const record = await settings.consentStore.addInput({
+    id: 'operator-own-host',
+    targetHosts: [{ host: getOwnHost(), includeSubdomains: false }],
+    consentedAt: new Date(now - 1000).toISOString(),
+    expiresAt: new Date(now + 3600_000).toISOString(),
+    consenterKind: 'site-owner',
+    consenterId: 'operator',
+    ownershipVerificationMethod: 'dns-txt',
+    allowedDiagnosisKinds: ['passive-check'],
+  });
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  assert.equal((await settings.consentStore.getById(record.id))?.id, record.id);
+  // External revocation written straight to the file is seen on the next read.
+  const ledger = JSON.parse(await readFile(file, 'utf8'));
+  ledger.records[0].status = 'revoked';
+  ledger.records[0].revokedAt = new Date().toISOString();
+  await writeFile(file, JSON.stringify(ledger));
+  assert.equal((await settings.consentStore.getById(record.id))?.status, 'revoked');
+  // Corrupt ledger fails startup loudly instead of denying every job.
+  await writeFile(file, '{not json');
+  await assert.rejects(
+    loadPortfolioAuditSettings({ ...consentHostsEnv, PORTFOLIO_CONSENT: '1', PORTFOLIO_CONSENT_FILE: file }),
+    (error) => error.code === 'invalid-ledger',
+  );
+});
+
+test('consent ledger rejects loose permissions on the portfolio path (AL11-F1 / AL31)', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'portfolio-consent-test-'));
+  await chmod(directory, 0o700);
+  t.after(async () => {
+    await chmod(directory, 0o700).catch(() => {});
+    await rm(directory, { recursive: true, force: true });
+  });
+  const file = join(directory, 'consent.json');
+  await writeFile(file, '{"schemaVersion":1,"records":[]}', { mode: 0o600 });
+  const env = { ...consentHostsEnv, PORTFOLIO_CONSENT: '1', PORTFOLIO_CONSENT_FILE: file };
+  const invalidPermissions = (error) => error.code === 'invalid-permissions';
+  // AL05 robust IO wired into buildConsentStore: a loose ledger file and a
+  // loose ledger directory both fail startup (fail-closed), never proceed.
+  await chmod(file, 0o644);
+  await assert.rejects(loadPortfolioAuditSettings(env), invalidPermissions);
+  await chmod(file, 0o600);
+  await chmod(directory, 0o755);
+  try {
+    await assert.rejects(loadPortfolioAuditSettings(env), invalidPermissions);
+  } finally {
+    await chmod(directory, 0o700);
+  }
+  const settings = await loadPortfolioAuditSettings(env);
+  assert.deepEqual(await settings.consentStore.listAll(), []);
+  // Denial sink on the same path: a loose existing denial file is refused
+  // and left unchanged; at 0600 the append succeeds and stays 0600.
+  const denialFile = join(directory, 'denials.jsonl');
+  await writeFile(denialFile, 'sentinel\n', { mode: 0o600 });
+  await chmod(denialFile, 0o644);
+  const denialSettings = await loadPortfolioAuditSettings({
+    ...env, PORTFOLIO_CONSENT_DENIAL_FILE: denialFile,
+  });
+  const denial = {
+    schemaVersion: 1, id: 'denial-1', deniedAt: new Date().toISOString(),
+    targetHost: getOwnHost(), reason: 'expired', operator: 'operator',
+  };
+  await assert.rejects(denialSettings.consentStore.appendDenial(denial), invalidPermissions);
+  assert.equal(await readFile(denialFile, 'utf8'), 'sentinel\n');
+  await chmod(denialFile, 0o600);
+  await denialSettings.consentStore.appendDenial(denial);
+  assert.equal((await stat(denialFile)).mode & 0o777, 0o600);
+  assert.match(await readFile(denialFile, 'utf8'), /^sentinel\n\{.*denial-1.*\}\n$/s);
+});
+
+// ---- Actor role env plumbing (default off) ----
+
+const roleHostsEnv = {
+  PORTFOLIO_AUDIT_HOSTS: getOwnHost(),
+  PORTFOLIO_AUDIT_ORIGIN: 'https://portfolio.example',
+};
+
+test('PORTFOLIO_AUDIT_ROLES parses owner=role entries; absent env omits roleByOwner', async () => {
+  const absent = await loadPortfolioAuditSettings(roleHostsEnv);
+  assert.equal('roleByOwner' in absent, false);
+  assert.equal(absent.roleByOwner, undefined);
+  const settings = await loadPortfolioAuditSettings({
+    ...roleHostsEnv, PORTFOLIO_AUDIT_ROLES: 'boss=admin,diag=operator,plain=user',
+  });
+  assert.deepEqual(settings.roleByOwner, { boss: 'admin', diag: 'operator', plain: 'user' });
+  const spaced = await loadPortfolioAuditSettings({
+    ...roleHostsEnv, PORTFOLIO_AUDIT_ROLES: ' boss = admin , diag = operator ',
+  });
+  assert.deepEqual(spaced.roleByOwner, { boss: 'admin', diag: 'operator' });
+  const proto = await loadPortfolioAuditSettings({
+    ...roleHostsEnv, PORTFOLIO_AUDIT_ROLES: '__proto__=admin',
+  });
+  assert.equal(Object.hasOwn(proto.roleByOwner, '__proto__'), true);
+  assert.equal(proto.roleByOwner['__proto__'], 'admin');
+  assert.equal(Object.getPrototypeOf(proto.roleByOwner), Object.prototype);
+});
+
+test('malformed PORTFOLIO_AUDIT_ROLES entries fail loud at startup', async () => {
+  for (const value of [
+    '', ' ', 'boss', 'boss=', '=admin', 'boss=superuser', 'boss=Admin',
+    'boss=admin,boss=user', 'boss=admin,,diag=user', 'boss=admin,', ',boss=admin',
+    'boss smith=admin', 'boss=admin=extra', 'boss==admin',
+  ]) {
+    await assert.rejects(
+      loadPortfolioAuditSettings({ ...roleHostsEnv, PORTFOLIO_AUDIT_ROLES: value }),
+      (error) => error instanceof TypeError && /PORTFOLIO_AUDIT_ROLES/.test(error.message),
+      JSON.stringify(value),
+    );
+  }
+  // Invalid roles fail even without audit hosts; valid roles alone add no settings.
+  await assert.rejects(loadPortfolioAuditSettings({ PORTFOLIO_AUDIT_ROLES: 'boss=nope' }), TypeError);
+  assert.equal(await loadPortfolioAuditSettings({ PORTFOLIO_AUDIT_ROLES: 'boss=admin' }), undefined);
 });

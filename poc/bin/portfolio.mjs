@@ -113,13 +113,44 @@ function sendText(response, status, text, headers = {}) {
 const AUTH_BUSY = Symbol('authentication busy');
 const BASIC_CHALLENGE = { 'WWW-Authenticate': 'Basic realm="Portfolio", charset="UTF-8"' };
 
-function createBasicAuthenticator(credentials) {
-  const users = JSON.parse(credentials ?? 'null');
-  if (!users || typeof users !== 'object' || Array.isArray(users)) {
+// Invite-per-user Basic credentials (AK284): PORTFOLIO_BASIC_CREDENTIALS
+// holds one password hash per invitee, never a plaintext password. Two
+// shapes parse to the same entries: the legacy JSON object
+// {"alice":"<sha256hex>",...} (a single-entry shared credential included,
+// unchanged) and a comma list of user:passwordHash entries
+// (alice:<sha256hex>,bob:scrypt:<salt>:<digest>) that is easier to edit
+// by hand in a VPS env file. The passwordHash is either the lowercase hex
+// SHA-256 of "user:password" (password exactly 43 chars, the generated
+// invite form) or scrypt:<32 hex salt>:<64 hex digest> for arbitrary
+// passwords. Whitespace around list entries and around ':' is ignored;
+// duplicate users, malformed hashes and >50 entries fail startup. Roles
+// are never read from these credentials: PORTFOLIO_AUDIT_ROLES (AK262)
+// stays the only role source.
+function parseBasicCredentialEntries(credentials) {
+  if (typeof credentials !== 'string' || !credentials.trim()) {
     throw new Error('Basic authentication requires a JSON object of invitees and credential hashes.');
   }
-  const entries = Object.entries(users);
+  const text = credentials.trim();
+  if (text.startsWith('{')) {
+    const users = JSON.parse(text);
+    if (!users || typeof users !== 'object' || Array.isArray(users)) {
+      throw new Error('Basic authentication requires a JSON object of invitees and credential hashes.');
+    }
+    return Object.entries(users);
+  }
+  return text.split(',').map((rawEntry) => {
+    const entry = rawEntry.trim();
+    const separator = entry.indexOf(':');
+    return separator < 0
+      ? [entry, '']
+      : [entry.slice(0, separator).trim(), entry.slice(separator + 1).trim()];
+  });
+}
+
+function createBasicAuthenticator(credentials) {
+  const entries = parseBasicCredentialEntries(credentials);
   if (!entries.length || entries.length > 50
+      || new Set(entries.map(([user]) => user)).size !== entries.length
       || entries.some(([user, hash]) => !/^[a-zA-Z0-9_.@-]{1,128}$/.test(user)
         || typeof hash !== 'string' || !/^(?:[a-f0-9]{64}|scrypt:[a-f0-9]{32}:[a-f0-9]{64})$/.test(hash))) {
     throw new Error('Invalid Basic authentication credential hashes.');
@@ -252,7 +283,9 @@ export async function createPortfolioServer({ directory, issuer, audience, jwksP
 // signal through, so no second timer belongs here. Non-2xx throws and the
 // bridge reports the check as unconfirmed instead of failing the audit.
 export async function webCheckFetchJson(url, { signal } = {}) {
-  const response = await fetch(url, { signal, credentials: 'omit', headers: { Accept: 'application/json' } });
+  // redirect:'error' — a compromised/compromising loopback Web-Check must not
+  // bounce this fetch to metadata or other internal targets (R10-01).
+  const response = await fetch(url, { signal, credentials: 'omit', redirect: 'error', headers: { Accept: 'application/json' } });
   if (!response.ok) throw new Error(`Web-Check request failed with status ${response.status}`);
   return response.json();
 }
@@ -329,7 +362,107 @@ async function buildOfflineRevocationLoader(env) {
   });
 }
 
+// Consent ledger, opt-in only: the exact gate PORTFOLIO_CONSENT=1 requires
+// PORTFOLIO_CONSENT_FILE and hands routes a consent store over that file.
+// Unset means the setting keys are absent entirely and no store module is
+// imported, so default-off settings are unchanged. The file adapters are
+// the store module's robust IO (AL05/AL31): createFileConsentLedgerIO
+// re-reads the ledger on every store call (size-capped, symlink-refusing)
+// so external revocations are seen mid-run, rejects an existing ledger or
+// its directory whose group/other bits are set (0600/0700 premise) with
+// invalid-permissions instead of proceeding on loose permissions, and
+// writes atomically via a same-directory 0600 temp file + fsync + rename
+// + directory fsync (the store validates the full text and calls write
+// exactly once; writes also require the hardened directory). The operator
+// must pre-create the ledger directory at 0700; the adapters never mkdir.
+// A missing or empty file is an empty ledger; a corrupt or loosely
+// permissioned ledger fails startup through the validation read below.
+// Denial rows append through createFileConsentAppendSinkIO (0600 on
+// creation, fsync per row, loose existing files and symlinks refused) to
+// PORTFOLIO_CONSENT_DENIAL_FILE, or <consent file>.denials.jsonl when that
+// env is unset. Record lifetime defaults to 24h (PORTFOLIO_CONSENT_TTL_HOURS,
+// 1..8760) at admission time in routes; retention beyond the 30-minute job
+// life is the operator's ledger file to prune. The store module stages
+// into images (Dockerfile.basic COPY plus the literal import keep it in
+// the staged closure, unlike the offline loader above); enabling it
+// requires PORTFOLIO_CONSENT=1 plus PORTFOLIO_CONSENT_FILE, so enablement
+// stays approval-gated.
+
+function parseConsentIntervalMs(value) {
+  if (value === undefined) return undefined;
+  const ms = Number(value);
+  if (!Number.isInteger(ms) || ms < 10 || ms > 600_000) {
+    throw new Error('PORTFOLIO_CONSENT_INTERVAL_MS must be an integer in 10..600000.');
+  }
+  return ms;
+}
+
+function parseConsentTtlMs(value) {
+  if (value === undefined) return undefined;
+  const hours = Number(value);
+  if (!Number.isInteger(hours) || hours < 1 || hours > 8760) {
+    throw new Error('PORTFOLIO_CONSENT_TTL_HOURS must be an integer in 1..8760.');
+  }
+  return hours * 3600_000;
+}
+
+async function buildConsentStore(env) {
+  const consentFile = env.PORTFOLIO_CONSENT_FILE;
+  if (!consentFile) {
+    throw new Error('PORTFOLIO_CONSENT_FILE is required when PORTFOLIO_CONSENT=1.');
+  }
+  const consentIntervalMs = parseConsentIntervalMs(env.PORTFOLIO_CONSENT_INTERVAL_MS);
+  const consentTtlMs = parseConsentTtlMs(env.PORTFOLIO_CONSENT_TTL_HOURS);
+  const { createConsentStore, createFileConsentAppendSinkIO, createFileConsentLedgerIO } =
+    await import('../src/web-consent-store.mjs');
+  const denialFile = env.PORTFOLIO_CONSENT_DENIAL_FILE || consentFile + '.denials.jsonl';
+  const consentStore = createConsentStore({
+    ledger: createFileConsentLedgerIO(consentFile),
+    denialLog: createFileConsentAppendSinkIO(denialFile),
+  });
+  // Fail loudly at startup on a corrupt or loosely permissioned ledger
+  // rather than denying every job (invalid-ledger / invalid-permissions).
+  await consentStore.listAll();
+  return {
+    consentStore,
+    ...(consentIntervalMs !== undefined ? { consentIntervalMs } : {}),
+    ...(consentTtlMs !== undefined ? { consentTtlMs } : {}),
+  };
+}
+
+// Actor roles, opt-in only: PORTFOLIO_AUDIT_ROLES is a comma list of
+// owner=role entries (roles user|operator|admin only, mirroring
+// ACTOR_ROLES in web-audit-routes.mjs) kept separate from
+// PORTFOLIO_BASIC_CREDENTIALS. Absent env leaves the settings key out
+// entirely (every owner resolves to 'user'); any malformed entry fails
+// startup here, before request handling, like the routes factory
+// validation. No gate consumes the resolved role yet.
+const PORTFOLIO_ACTOR_ROLES = new Set(['user', 'operator', 'admin']);
+
+function parsePortfolioAuditRoles(value) {
+  if (value === undefined) return undefined;
+  const invalid = () => new TypeError('Invalid actor role configuration in PORTFOLIO_AUDIT_ROLES.');
+  if (typeof value !== 'string' || !value.trim()) throw invalid();
+  const roleByOwner = {};
+  for (const rawEntry of value.split(',')) {
+    const entry = rawEntry.trim();
+    const separator = entry.indexOf('=');
+    const owner = separator >= 0 ? entry.slice(0, separator).trim() : '';
+    const role = separator >= 0 ? entry.slice(separator + 1).trim() : '';
+    if (!/^[a-zA-Z0-9_.@-]{1,128}$/.test(owner) || !PORTFOLIO_ACTOR_ROLES.has(role)
+        || Object.hasOwn(roleByOwner, owner)) {
+      throw invalid();
+    }
+    // defineProperty keeps '__proto__' an own entry instead of a prototype set.
+    Object.defineProperty(roleByOwner, owner, { value: role, enumerable: true, writable: true, configurable: true });
+  }
+  return roleByOwner;
+}
+
 export async function loadPortfolioAuditSettings(env = process.env) {
+  // Parsed first so a malformed roles env fails startup even when no
+  // audit hosts are configured (explicit opt-in misconfig, like consent).
+  const roleByOwner = parsePortfolioAuditRoles(env.PORTFOLIO_AUDIT_ROLES);
   const cloudRun = env.PORTFOLIO_RUNTIME === 'cloud-run';
   const feodoCacheDir = env.PORTFOLIO_LOCAL_FEODO_DIR;
   if (feodoCacheDir && (cloudRun || env.PORTFOLIO_AUDIT_FEODO_FILE)) {
@@ -348,6 +481,7 @@ export async function loadPortfolioAuditSettings(env = process.env) {
   }
   const offlineRevocation = env.PORTFOLIO_OFFLINE_REVOCATION === '1' && env.PORTFOLIO_AUDIT_HOSTS
     ? await buildOfflineRevocationLoader(env) : undefined;
+  const consent = env.PORTFOLIO_CONSENT === '1' ? await buildConsentStore(env) : undefined;
   return env.PORTFOLIO_AUDIT_HOSTS ? {
     reportAudience: env.PORTFOLIO_AUDIT_AUDIENCE,
     allowedHosts: env.PORTFOLIO_AUDIT_HOSTS.split(',').map(host => host.trim()),
@@ -375,6 +509,16 @@ export async function loadPortfolioAuditSettings(env = process.env) {
     // Offline CRL loader, opt-in only (see buildOfflineRevocationLoader).
     // Absent key when unset, so default-off settings are unchanged.
     ...(offlineRevocation ? { offlineRevocation } : {}),
+    // Consent ledger, opt-in only (see buildConsentStore). Absent keys when
+    // unset; routes forward only the interval to the audit factory and keep
+    // the store for per-call getters.
+    ...(consent ? {
+      consentStore: consent.consentStore,
+      ...(consent.consentIntervalMs !== undefined ? { consentIntervalMs: consent.consentIntervalMs } : {}),
+      ...(consent.consentTtlMs !== undefined ? { consentTtlMs: consent.consentTtlMs } : {}),
+    } : {}),
+    // Actor roles (see parsePortfolioAuditRoles). Absent env omits the key.
+    ...(roleByOwner ? { roleByOwner } : {}),
     validateDnssec: env.PORTFOLIO_AUDIT_DNSSEC === 'unbound'
       ? (await import('../src/web-dnssec-unbound.mjs')).validateUnboundDnssec : undefined,
     allowPublicChecks: env.PORTFOLIO_AUDIT_PUBLIC_CHECKS === '1',
@@ -383,6 +527,13 @@ export async function loadPortfolioAuditSettings(env = process.env) {
     dkimByHost: env.PORTFOLIO_AUDIT_DKIM ? JSON.parse(env.PORTFOLIO_AUDIT_DKIM) : undefined,
     advisories: env.PORTFOLIO_AUDIT_ADVISORIES
       ? JSON.parse(await readLocalFile(env.PORTFOLIO_AUDIT_ADVISORIES, 512 * 1024)) : undefined,
+    // Product advisories, opt-in only: PORTFOLIO_AUDIT_PRODUCT_ADVISORIES
+    // names the curated file (staged at /app/data/product-advisories.json)
+    // and PORTFOLIO_AUDIT_PRODUCT_ADVISORIES_SHA256 must pin its SHA-256 —
+    // prepareProductAdvisories throws at startup when the pin is missing or
+    // mismatched. No Dockerfile sets either variable (staging only, no
+    // production enablement): an unset pair leaves the key absent and the
+    // audit shows the explicit unconfigured row, never a zero-match pass.
     productAdvisories: env.PORTFOLIO_AUDIT_PRODUCT_ADVISORIES
       ? (await import('../src/web-product-advisories.mjs')).prepareProductAdvisories(
         await readLocalFile(env.PORTFOLIO_AUDIT_PRODUCT_ADVISORIES, 512 * 1024), env.PORTFOLIO_AUDIT_PRODUCT_ADVISORIES_SHA256,

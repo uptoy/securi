@@ -1,3 +1,4 @@
+import { getOwnHost, getOwnTarget } from '../src/own-host.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -21,6 +22,8 @@ import {
   WITHHELD,
   EVALUATION_METHOD,
 } from '../src/evaluate.mjs';
+import { EventEmitter } from 'node:events';
+import { cspScriptWeaknesses, runPassiveAudit } from '../src/web-passive.mjs';
 
 const NOW = new Date('2026-12-12T00:00:00Z');
 const daysFromNow = (n) => new Date(NOW.getTime() + n * 86400000);
@@ -37,9 +40,55 @@ test('CSP：過剰な許可がなければ S、style-src だけの unsafe-inline
   assert.equal(evaluateCsp("default-src 'self'; script-src 'self'").grade, 'S');
   assert.equal(evaluateCsp("default-src 'self'; script-src 'self' 'nonce-abc'; style-src 'self' 'unsafe-inline'").grade, 'A');
   assert.equal(evaluateCsp("script-src 'self' 'unsafe-inline'").grade, 'B');
-  assert.equal(evaluateCsp("script-src 'self' https://*.example.com").grade, 'B');
-  assert.equal(evaluateCsp("default-src 'self'; connect-src https://*.example.com; script-src 'self'").grade, 'A');
+  // https://*.example.com は web-passive のワイルドカード語彙では弱さに数えない（* の直後の . が境界）。
+  assert.equal(evaluateCsp("script-src 'self' https://*.example.com").grade, 'S');
+  assert.equal(evaluateCsp("default-src 'self'; connect-src https://*.example.com; script-src 'self'").grade, 'S');
   assert.equal(evaluateCsp(undefined).grade, 'C');
+});
+
+// web-passive cspScriptWeaknesses との一致行列（AK77）：弱さの有無が evaluateCsp の B と一致する。
+test('CSP：script 系の弱さは web-passive cspScriptWeaknesses と一致する（フォールバック・nonce・語彙・境界）', () => {
+  const cases = [
+    // script-src-elem / script-src-attr のフォールバック解決
+    ["script-src 'self'; script-src-elem 'unsafe-inline'", 'B'],
+    ["script-src 'self'; script-src-attr 'unsafe-inline'", 'B'],
+    ["script-src 'unsafe-inline'; script-src-elem 'self'", 'B'],
+    ["script-src-elem 'unsafe-eval'", 'B'],
+    ['script-src-attr *', 'B'],
+    ["default-src 'unsafe-inline'", 'B'],
+    ["script-src-elem 'self'; script-src-attr 'self'; script-src 'self'; default-src *", 'A'],
+    // 有効な nonce・ハッシュによる 'unsafe-inline' 抑制
+    ["script-src 'unsafe-inline' 'nonce-abc123'", 'S'],
+    ["script-src 'unsafe-inline' 'sha256-AbC123+/=='", 'S'],
+    ["script-src 'unsafe-inline' 'nonce-'", 'B'],
+    ["script-src 'unsafe-inline'; script-src-elem 'unsafe-inline' 'nonce-abc123'", 'B'],
+    ["script-src 'unsafe-inline' 'nonce-abc'; script-src-elem 'self'", 'S'],
+    ["script-src 'unsafe-eval' 'nonce-abc'", 'B'],
+    // data: / blob: もワイルドカード系の弱さ
+    ['script-src data:', 'B'],
+    ['script-src blob:', 'B'],
+    ['script-src-elem data:', 'B'],
+    // ワイルドカード境界：https://*.example.com は弱さでない
+    ['script-src https://*.example.com', 'S'],
+    ['script-src *.example.com', 'S'],
+    ['script-src https://*', 'B'],
+    ['script-src https://*:8080', 'B'],
+    ['script-src http://*', 'B'],
+    // 対照：http: は弱さ、https: 単体は語彙に入らない。style のみは弱さでない（従来どおり A）。
+    ['script-src http:', 'B'],
+    ['script-src https:', 'S'],
+    ["SCRIPT-SRC 'UNSAFE-INLINE'", 'B'],
+    ["style-src 'unsafe-inline'", 'A'],
+    ["script-src 'self'; script-src 'unsafe-inline' *", 'S'],
+  ];
+  for (const [value, grade] of cases) {
+    const weakness = cspScriptWeaknesses(value);
+    const passiveWeak = weakness.unsafeInline || weakness.unsafeEval || weakness.wildcard;
+    const result = evaluateCsp(value);
+    assert.equal(result.grade, grade, value);
+    assert.equal(result.grade === 'B', passiveWeak, value);
+  }
+  assert.deepEqual(evaluateCsp("script-src 'unsafe-inline' 'nonce-abc123'").unsafeScript, []);
 });
 
 test('埋め込み制限：frame-ancestors は S、X-Frame-Options は DENY か SAMEORIGIN なら A、無しは C', () => {
@@ -48,12 +97,133 @@ test('埋め込み制限：frame-ancestors は S、X-Frame-Options は DENY か 
   assert.equal(evaluateFrame({ xfo: undefined, csp: { hasFrameAncestors: false } }).grade, 'C');
 });
 
+// web-passive frameCheck と同じ意味：重複は先頭、* を含めば review 相当（保護なし）、含まなければ observed 相当（保護あり）。
+test('埋め込み制限：重複した frame-ancestors は先頭が有効で、* を含めば制限なし', () => {
+  const dupStarFirst = evaluateCsp("frame-ancestors *; frame-ancestors 'none'");
+  assert.equal(dupStarFirst.hasFrameAncestors, false);
+  assert.equal(evaluateFrame({ xfo: undefined, csp: dupStarFirst }).grade, 'C');
+
+  const dupNoneFirst = evaluateCsp("frame-ancestors 'none'; frame-ancestors *");
+  assert.equal(dupNoneFirst.hasFrameAncestors, true);
+  assert.equal(evaluateFrame({ xfo: undefined, csp: dupNoneFirst }).grade, 'S');
+
+  const starSelf = evaluateCsp("frame-ancestors * 'self'");
+  assert.equal(starSelf.hasFrameAncestors, false);
+  assert.equal(evaluateFrame({ xfo: undefined, csp: starSelf }).grade, 'C');
+
+  // AK317: https: のようなスキーム指定は許可として数える（AK316 R1）。
+  // 具体ホストの指定は従来どおり制限として数える。
+  assert.equal(evaluateCsp('frame-ancestors https:').hasFrameAncestors, false);
+  assert.equal(evaluateCsp('frame-ancestors https:').frameAncestorsAllows, true);
+  assert.equal(evaluateCsp('frame-ancestors https://example.com').hasFrameAncestors, true);
+});
+
+// Node は重複した CSP ヘッダーをカンマで結合する。カンマ区切りでも先頭が有効（web-passive と同じ）。
+test('埋め込み制限：カンマで結合した frame-ancestors は先頭が有効で、CSP が無ければ false', () => {
+  const commaNoneFirst = evaluateCsp("frame-ancestors 'none', frame-ancestors *");
+  assert.equal(commaNoneFirst.hasFrameAncestors, true);
+  assert.equal(evaluateFrame({ xfo: undefined, csp: commaNoneFirst }).grade, 'S');
+
+  const commaStarFirst = evaluateCsp("frame-ancestors *, frame-ancestors 'none'");
+  assert.equal(commaStarFirst.hasFrameAncestors, false);
+  assert.equal(evaluateFrame({ xfo: undefined, csp: commaStarFirst }).grade, 'C');
+
+  assert.equal(evaluateCsp("default-src 'self', frame-ancestors 'none'").hasFrameAncestors, true);
+  assert.equal(evaluateCsp("frame-ancestors 'none', default-src 'self'").hasFrameAncestors, true);
+
+  assert.equal(evaluateCsp(undefined).hasFrameAncestors, false);
+});
+
+test('埋め込み制限：規則外の X-Frame-Options 値を状態文に埋め込まない', () => {
+  const marker = 'ALLOW-FROM https://example.com/private-marker';
+  const result = evaluateFrame({ xfo: marker, csp: evaluateCsp("default-src 'self'") });
+  assert.equal(result.grade, 'B');
+  assert.ok(!JSON.stringify(result).includes('private-marker'), '生の XFO 値を出力しない');
+  assert.ok(!result.status.includes(marker));
+});
+
 test('nosniff と Referrer-Policy の規則', () => {
   assert.equal(evaluateNosniff('nosniff').grade, 'S');
   assert.equal(evaluateNosniff(undefined).grade, 'C');
   assert.equal(evaluateReferrer('strict-origin-when-cross-origin').grade, 'S');
   assert.equal(evaluateReferrer('origin').grade, 'A');
   assert.equal(evaluateReferrer(undefined).grade, 'C');
+});
+
+test('CSP：制限ディレクティブが無ければ S にしない（foo-src・report-uri のみ・空白は C）', () => {
+  assert.equal(evaluateCsp("foo-src 'self'").grade, 'C');
+  assert.equal(evaluateCsp('report-uri https://example.com/r').grade, 'C');
+  assert.equal(evaluateCsp('   ').grade, 'C');
+  assert.equal(evaluateCsp('').grade, 'C');
+  // 対照: 既知の制限ディレクティブがあれば従来どおり。
+  assert.equal(evaluateCsp('default-src').grade, 'S');
+  assert.equal(evaluateCsp("default-src 'self'").grade, 'S');
+});
+
+// AL41 (AL13 F3): upgrade-insecure-requests・sandbox は単独では資源を制限しないため、
+// それのみでは S にせず C（要確認相当）にする。資源制限ディレクティブと併記すれば従来どおり。
+test('CSP：upgrade-insecure-requests・sandbox のみでは S にしない（AL41）', () => {
+  assert.equal(evaluateCsp('upgrade-insecure-requests').grade, 'C');
+  assert.equal(evaluateCsp('upgrade-insecure-requests').status, '資源を制限するディレクティブなし');
+  assert.equal(evaluateCsp('sandbox').grade, 'C');
+  assert.equal(evaluateCsp('sandbox allow-scripts allow-same-origin').grade, 'C');
+  assert.equal(evaluateCsp('upgrade-insecure-requests; sandbox').grade, 'C');
+  // 対照: 資源制限ディレクティブがあれば、upgrade / sandbox の併記でも従来どおり。
+  assert.equal(evaluateCsp("upgrade-insecure-requests; default-src 'self'").grade, 'S');
+  assert.equal(evaluateCsp("sandbox; default-src 'self'").grade, 'S');
+  assert.equal(evaluateCsp("upgrade-insecure-requests; sandbox; script-src 'self'").grade, 'S');
+  assert.equal(evaluateCsp("frame-ancestors 'none'").grade, 'S');
+  assert.equal(evaluateCsp("object-src 'none'").grade, 'S');
+});
+
+// AK317 (AK316 R3): CSP の区切りは ASCII 空白だけ。NBSP 等の Unicode 空白を
+// 区切りにした指定はブラウザーでは有効なディレクティブにならないため S にしない。
+test('CSP：Unicode 空白を区切りにした指定は S にしない（ASCII 空白だけが区切り）', () => {
+  for (const separator of ['\u00A0', '\x0B', '\u2028', '\u3000', '\uFEFF']) {
+    assert.equal(evaluateCsp(`default-src${separator}'self'`).grade, 'C', JSON.stringify(separator));
+  }
+  // 対照: FF（\x0C）は CSP の ASCII 空白として有効。
+  assert.equal(evaluateCsp("default-src\x0C'self'").grade, 'S');
+});
+
+test('ヘッダー配列値：CSP・nosniff・frame は結合して読み、投げない', () => {
+  assert.equal(evaluateCsp(["default-src 'self'", "script-src 'self'"]).grade, 'S');
+  assert.equal(evaluateCsp(["script-src 'unsafe-inline'"]).grade, 'B');
+  assert.equal(evaluateNosniff(['nosniff']).grade, 'S');
+  assert.equal(evaluateNosniff(['nosniff', 'nosniff']).grade, 'C');
+  assert.equal(evaluateFrame({ xfo: ['DENY'], csp: evaluateCsp("default-src 'self'") }).grade, 'A');
+  assert.equal(evaluateFrame({ xfo: ['DENY', 'DENY'], csp: evaluateCsp("default-src 'self'") }).grade, 'B');
+  assert.equal(evaluateReferrer(['strict-origin-when-cross-origin']).grade, 'S');
+  // 文字列でも配列でもない値は欠落として C にし、例外にしない。
+  assert.equal(evaluateCsp(123).grade, 'C');
+  assert.equal(evaluateNosniff(123).grade, 'C');
+  assert.equal(evaluateFrame({ xfo: 123, csp: evaluateCsp("default-src 'self'") }).grade, 'C');
+  // AK317 (AK316 R2a): String() が投げる配列要素も例外にせず欠落として読む。
+  assert.equal(evaluateCsp([Object.create(null)]).grade, 'C');
+  assert.equal(evaluateCsp([{ toString() { throw new Error('boom'); } }]).grade, 'C');
+  assert.equal(evaluateNosniff([Object.create(null)]).grade, 'C');
+  assert.equal(evaluateFrame({ xfo: [Object.create(null)], csp: evaluateCsp("default-src 'self'") }).grade, 'C');
+});
+
+test('埋め込み制限：frame-ancestors * は X-Frame-Options を上書きする', () => {
+  assert.equal(evaluateFrame({ xfo: 'DENY', csp: evaluateCsp('frame-ancestors *') }).grade, 'C');
+  assert.equal(evaluateFrame({ xfo: 'SAMEORIGIN', csp: evaluateCsp("frame-ancestors * 'self'") }).grade, 'C');
+  assert.equal(evaluateFrame({ xfo: 'DENY', csp: evaluateCsp("frame-ancestors 'none'") }).grade, 'S');
+  assert.equal(evaluateFrame({ xfo: 'DENY', csp: evaluateCsp("frame-ancestors 'self'") }).grade, 'S');
+  assert.equal(evaluateFrame({ xfo: 'DENY', csp: evaluateCsp("default-src 'self'") }).grade, 'A');
+  assert.equal(evaluateFrame({ xfo: 'ALLOWALL', csp: evaluateCsp("frame-ancestors 'none'") }).grade, 'S');
+  // AK317 (AK316 R1): スキーム指定・ホストワイルドカードも * と同じく XFO を上書きする。
+  for (const fa of ['https:', 'http:', 'https://*', 'http://*', 'HTTPS:', "https: 'self'", 'https://*:443']) {
+    assert.equal(evaluateFrame({ xfo: 'DENY', csp: evaluateCsp(`frame-ancestors ${fa}`) }).grade, 'C', fa);
+  }
+  // 制限的な指定は DENY が無くても S のまま（具体ホスト・サブドメイン指定を含む）。
+  for (const fa of ["'none'", "'self'", 'https://example.com', '*.example.com', 'https://*.example.com']) {
+    assert.equal(evaluateFrame({ xfo: undefined, csp: evaluateCsp(`frame-ancestors ${fa}`) }).grade, 'S', fa);
+  }
+  // 空の frame-ancestors は従来どおり XFO 側で判定する（救済は維持）。
+  assert.equal(evaluateFrame({ xfo: 'DENY', csp: evaluateCsp('frame-ancestors') }).grade, 'A');
+  // 従来の直接呼び出し互換: hasFrameAncestors だけのオブジェクトは XFO で判定する。
+  assert.equal(evaluateFrame({ xfo: 'DENY', csp: { hasFrameAncestors: false } }).grade, 'A');
 });
 
 test('Cookie：対象外、三つ揃えば S、SameSite なしは B、https で Secure なしは C', () => {
@@ -87,11 +257,297 @@ test('DKIM：セレクタ未指定は未確認（推測で探さない）、鍵�
   assert.equal(evaluateDkim({ selector: 'sel1', records: [] }).grade, 'C');
 });
 
+// web-mail interpretDmarc と同じ：t=y・pct<100 は実効方針を1段階下げ、重複タグ・不正な t と pct は構文エラー。
+test('DMARC：試験モードと pct は実効方針を一段階下げ、重複タグと不正な t・pct は D', () => {
+  assert.equal(evaluateDmarc(['v=DMARC1; p=reject; t=y']).grade, 'A');
+  assert.equal(evaluateDmarc(['v=DMARC1; p=reject; t=y']).policy, 'quarantine');
+  assert.equal(evaluateDmarc(['v=DMARC1; p=quarantine; t=y']).grade, 'B');
+  assert.equal(evaluateDmarc(['v=DMARC1; p=quarantine; t=y']).policy, 'none');
+  assert.equal(evaluateDmarc(['v=DMARC1; p=none; t=y']).grade, 'B');
+  assert.equal(evaluateDmarc(['v=DMARC1; p=reject; pct=50']).grade, 'A');
+  assert.equal(evaluateDmarc(['v=DMARC1; p=reject; pct=100']).grade, 'S');
+  assert.equal(evaluateDmarc(['v=DMARC1; p=reject; p=none']).grade, 'D');
+  assert.equal(evaluateDmarc(['v=DMARC1; p=none; p=reject']).grade, 'D');
+  assert.equal(evaluateDmarc(['v=DMARC1; p=reject; pct=abc']).grade, 'D');
+  assert.equal(evaluateDmarc(['v=DMARC1; p=reject; t=x']).grade, 'D');
+});
+
+// web-mail analyzeSpf・reportSpf と同じ：未知の機構は構文エラー、redirect のみは未確認として判定しない。
+test('SPF：未知の機構は D、redirect のみは未確認', () => {
+  assert.equal(evaluateSpf(['v=spf1 inclde:a.example -all'], { dmarcPolicy: 'reject' }).grade, 'D');
+  assert.equal(evaluateSpf(['v=spf1 bogus -all'], { dmarcPolicy: 'reject' }).grade, 'D');
+  assert.equal(evaluateSpf(['v=spf1 redirect=_spf.example'], { dmarcPolicy: 'reject' }).grade, UNCONFIRMED);
+  assert.equal(evaluateSpf(['v=spf1 include:a.example redirect=_spf.example -all'], { dmarcPolicy: 'reject' }).grade, 'S');
+});
+
+// web-mail inspectDkimKey と同じ最小限の確認：base64 の形は通っても鍵として解釈できない値は D。
+test('DKIM：形は鍵らしくても解釈できない鍵は D', () => {
+  assert.equal(evaluateDkim({ selector: 'sel1', records: ['v=DKIM1; k=rsa; p=AAAA'] }).grade, 'D');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: ['v=DKIM1; k=rsa; p=QUJDRA=='] }).grade, 'D');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: ['v=DKIM1; k=ed25519; p=' + Buffer.alloc(32, 1).toString('base64')] }).grade, 'S');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: ['v=DKIM1; k=ed25519; p=AAAA'] }).grade, 'D');
+});
+
+// AK238 fix-now（web-mail との乖離解消）：DMARC の sp・np・psd・adkim・aspf の値が不正なら D。
+test('DMARC：sp・np・psd・adkim・aspf の不正な値は D、正しい値は等級を変えない', () => {
+  assert.equal(evaluateDmarc(['v=DMARC1; p=reject; sp=bogus']).grade, 'D');
+  assert.equal(evaluateDmarc(['v=DMARC1; p=reject; np=bogus']).grade, 'D');
+  assert.equal(evaluateDmarc(['v=DMARC1; p=reject; psd=bad']).grade, 'D');
+  assert.equal(evaluateDmarc(['v=DMARC1; p=reject; adkim=x']).grade, 'D');
+  assert.equal(evaluateDmarc(['v=DMARC1; p=reject; aspf=broken']).grade, 'D');
+  assert.equal(evaluateDmarc(['v=DMARC1; p=reject; sp=quarantine; np=none; psd=n; adkim=s; aspf=r']).grade, 'S');
+  assert.equal(evaluateDmarc(['v=DMARC1; p=reject; psd=u']).grade, 'S');
+});
+
+// AK238 fix-now：v の値は DMARC1 完全一致（大文字小文字を区別）、= の周りの空白は許す。
+test('DMARC：v=dmarc1 は対象外で C、= の周りに空白を挟んだ v は読む', () => {
+  assert.equal(evaluateDmarc(['v=dmarc1; p=reject']).grade, 'C');
+  assert.equal(evaluateDmarc(['v =DMARC1; p=reject']).grade, 'S');
+  assert.equal(evaluateDmarc(['v= DMARC1; p=reject']).grade, 'S');
+  assert.equal(evaluateDmarc(['V=DMARC1; p=reject']).grade, 'S');
+});
+
+// AK238 fix-now：p の欠落は省略時の none として扱い B とする（空の p は不正で D のまま）。
+test('DMARC：p が無ければ省略時の none として B', () => {
+  assert.equal(evaluateDmarc(['v=DMARC1; t=n']).grade, 'B');
+  assert.equal(evaluateDmarc(['v=DMARC1; t=n']).policy, 'none');
+  assert.equal(evaluateDmarc(['v=DMARC1']).grade, 'B');
+  assert.equal(evaluateDmarc(['v=DMARC1; t=y']).grade, 'B');
+  assert.equal(evaluateDmarc(['v=DMARC1; p=']).grade, 'D');
+});
+
+// AK238 fix-now：先頭の空白がある SPF は対象外とし、タブ区切りの項は区切りとして認めない。
+test('SPF：先頭の空白はレコードなし、タブ区切りは -all として読まない', () => {
+  assert.equal(evaluateSpf([' v=spf1 -all'], { dmarcPolicy: 'reject' }).grade, 'C');
+  assert.equal(evaluateSpf(['v=spf1 include:a.example\t-all'], { dmarcPolicy: 'reject' }).grade, 'C');
+  assert.equal(evaluateSpf(['v=spf1\t-all'], { dmarcPolicy: 'reject' }).grade, 'C');
+  assert.equal(evaluateSpf(['v=spf1 include:a.example -all'], { dmarcPolicy: 'reject' }).grade, 'S');
+});
+
+// AK238 fix-now：DKIM の t・h・s タグの値を見る（web-mail interpretDkimRecord と同じ）。
+test('DKIM：t=y・h に sha256 が無い・s がメール用途でないものは D', () => {
+  const key = 'p=MIIBIjANBg';
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; t=y; ${key}`] }).grade, 'D');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; h=sha1; ${key}`] }).grade, 'D');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; s=other; ${key}`] }).grade, 'D');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; t=n; h=sha256; s=email; ${key}`] }).grade, 'S');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; h=sha1:sha256; s=*; ${key}`] }).grade, 'S');
+});
+
+// AK238 fix-now：重複 p・複数レコード・v が先頭でないものは D、空の p（失効）は D。
+test('DKIM：重複 p、複数レコード、v 先頭でない、失効した鍵は D', () => {
+  const key = 'p=MIIBIjANBg';
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; ${key}; ${key}`] }).grade, 'D');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; ${key}`, `v=DKIM1; ${key}`] }).grade, 'D');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`${key}; v=DKIM1`] }).grade, 'D');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: ['v=DKIM1; p='] }).grade, 'D');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`k=rsa; ${key}`] }).grade, 'S');
+});
+
+// AK238 fix-now：パディングなし Ed25519 も正規形を要求する（web-mail inspectDkimKey と同じ）。
+test('DKIM：パディングなし Ed25519 の末尾ビットが非正規なものは D、正規なものは S', () => {
+  const canonical = Buffer.alloc(32).toString('base64').replace(/=+$/, '');
+  const badBits = canonical.slice(0, -1) + 'B';
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; k=ed25519; p=${badBits}`] }).grade, 'D');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; k=ed25519; p=${canonical}`] }).grade, 'S');
+});
+
 test('HTTPS 転送：301・308 は S、302・307 は A、転送なしは C、確認できなければ未確認', () => {
-  assert.equal(evaluateHttpsRedirect({ status: 301, location: 'https://aigent-ace.com/' }).grade, 'S');
-  assert.equal(evaluateHttpsRedirect({ status: 307, location: 'https://aigent-ace.com/' }).grade, 'A');
+  assert.equal(evaluateHttpsRedirect({ status: 301, location: getOwnTarget() }).grade, 'S');
+  assert.equal(evaluateHttpsRedirect({ status: 307, location: getOwnTarget() }).grade, 'A');
   assert.equal(evaluateHttpsRedirect({ status: 200, location: undefined }).grade, 'C');
   assert.equal(evaluateHttpsRedirect(null).grade, UNCONFIRMED);
+});
+
+// web-passive との一致行列（AK107）：passive の状態と CLI 等級の対応を確認する。
+// 対応は項目ごと：HSTS と転送は observed <=> S/A、Referrer と Cookie は observed <=> S。
+function mockPassiveRequest(httpStatus, headers) {
+  return (_options, callback) => {
+    const req = new EventEmitter();
+    req.end = () => callback({ statusCode: httpStatus, headers, destroy() {} });
+    return req;
+  };
+}
+
+const PASSIVE_TARGET = 'https://owner.example/';
+const passiveResolver = () => ({ async resolve4() { return ['8.8.8.8']; }, cancel() {} });
+
+async function passiveHeadersReport(headers) {
+  return runPassiveAudit(PASSIVE_TARGET, {
+    allowedHosts: ['owner.example'],
+    observeHttpRedirect: false,
+    makeResolver: passiveResolver,
+    httpsRequest: mockPassiveRequest(200, headers),
+  });
+}
+
+async function passiveRedirectStatus(location) {
+  const report = await runPassiveAudit(PASSIVE_TARGET, {
+    allowedHosts: ['owner.example'],
+    makeResolver: passiveResolver,
+    httpsRequest: mockPassiveRequest(200, {}),
+    httpRequest: mockPassiveRequest(301, { location }),
+  });
+  return report.checks.find((check) => check.id === 'https-redirect').status;
+}
+
+test('AK107：HSTS の重複や値付き includeSubDomains は D、引用符付き max-age は認める', async () => {
+  for (const [value, passiveStatus, grade] of [
+    ['max-age=31536000; Max-Age=0', 'review', 'D'],
+    ['max-age="31536000"', 'observed', 'A'],
+    ['max-age="31536000"; includeSubDomains', 'observed', 'S'],
+    ['max-age=31536000; includeSubDomains=yes', 'review', 'D'],
+  ]) {
+    const report = await passiveHeadersReport({ 'strict-transport-security': value });
+    assert.equal(report.checks.find((check) => check.id === 'hsts').status, passiveStatus, value);
+    assert.equal(evaluateHsts(value).grade, grade, value);
+  }
+});
+
+test('AK107：Referrer-Policy は最後の既知ポリシーで決まる。unsafe-url は B、未知だけなら C', async () => {
+  for (const [value, passiveStatus, grade] of [
+    ['unsafe-url', 'review', 'B'],
+    ['unrecognized-value', 'review', 'C'],
+    ['strict-origin, garbage', 'observed', 'S'],
+    ['strict-origin, unsafe-url', 'review', 'B'],
+  ]) {
+    const report = await passiveHeadersReport({ 'referrer-policy': value });
+    assert.equal(report.checks.find((check) => check.id === 'referrer').status, passiveStatus, value);
+    assert.equal(evaluateReferrer(value).grade, grade, value);
+  }
+  assert.ok(!evaluateReferrer('unrecognized-value').status.includes('unrecognized-value'));
+});
+
+test('AK107：Cookie は SameSite の有効値で決まり、HttpOnly の有無は等級に影響しない', async () => {
+  for (const [cookie, passiveStatus, grade] of [
+    ['a=1; Secure; HttpOnly; SameSite=Bogus', 'review', 'B'],
+    ['a=1; Secure; SameSite=Lax', 'observed', 'S'],
+    ['a=1; Secure; HttpOnly; SameSite=Lax; SameSite=unrecognized-value', 'review', 'B'],
+    ['a=1; Secure; SameSite=Strict; Max-Age=987654321', 'observed', 'S'],
+  ]) {
+    const report = await passiveHeadersReport({ 'set-cookie': [cookie] });
+    assert.equal(report.checks.find((check) => check.id === 'cookie-flags').status, passiveStatus, cookie);
+    assert.equal(evaluateCookies([cookie], { isHttps: true }).grade, grade, cookie);
+  }
+  assert.equal(evaluateCookies(['a=1; Secure; SameSite=Bogus'], { isHttps: true }).grade, 'B');
+});
+
+// AK214（AK205 F4）：Cookie 名のトークンが不正なら web-passive parseCookieFlags では判読不能（null）になり、
+// 単独では unverified、正常な Cookie と混在しても unverified になる。evaluate では AK107 の対応付けどおり
+// unverified <=> 未確認とし、判読できる Cookie の review 相当（B/C）の問題があればそちらを優先する。
+test('AK214：Cookie 名のトークンが不正なら passive の unverified に対応して未確認（正常と混在しても未確認）', async () => {
+  const badShapes = [
+    'bad name=1; Secure; SameSite=Lax',
+    '=empty; Secure; SameSite=Lax',
+    'a b=1; Secure; SameSite=Lax',
+    `a${String.fromCharCode(9)}b=1; Secure; SameSite=Lax`,
+    `a${String.fromCharCode(1)}b=1; Secure; SameSite=Lax`,
+    'a(b)=1; Secure; SameSite=Lax',
+  ];
+  for (const cookie of badShapes) {
+    const report = await passiveHeadersReport({ 'set-cookie': [cookie] });
+    assert.equal(report.checks.find((check) => check.id === 'cookie-flags').status, 'unverified', cookie);
+    const result = evaluateCookies([cookie], { isHttps: true });
+    assert.equal(result.grade, UNCONFIRMED, cookie);
+    assert.ok(!result.status.includes(cookie), cookie);
+    const rawName = cookie.split('=')[0].trim();
+    if (rawName) assert.ok(!result.status.includes(rawName), cookie);
+  }
+  assert.ok(!evaluateCookies(['=empty; Secure; SameSite=Lax'], { isHttps: true }).status.includes('empty'));
+
+  // 正常な Cookie と混在しても未確認（passive も unverified）。
+  for (const cookies of [
+    ['a=1; Secure; SameSite=Lax', 'bad name=1; Secure; SameSite=Lax'],
+    ['bad name=1; Secure; SameSite=Lax', 'a=1; Secure; SameSite=Lax'],
+  ]) {
+    const report = await passiveHeadersReport({ 'set-cookie': cookies });
+    assert.equal(report.checks.find((check) => check.id === 'cookie-flags').status, 'unverified', cookies.join(' / '));
+    assert.equal(evaluateCookies(cookies, { isHttps: true }).grade, UNCONFIRMED, cookies.join(' / '));
+  }
+
+  // 判読できる Cookie に要確認の問題があれば、そちらを優先する（passive の review が unverified より優先）。
+  const reviewMixed = ['a=1; HttpOnly; SameSite=Lax', 'bad name=1; Secure; SameSite=Lax'];
+  const reviewReport = await passiveHeadersReport({ 'set-cookie': reviewMixed });
+  assert.equal(reviewReport.checks.find((check) => check.id === 'cookie-flags').status, 'review');
+  assert.equal(evaluateCookies(reviewMixed, { isHttps: true }).grade, 'C');
+
+  // 正常な __Host- / __Secure- の制御は従来どおり（S が observed、B/C が review に対応）。
+  for (const [cookie, passiveStatus, grade] of [
+    ['__Host-a=1; Secure; SameSite=Lax; Path=/', 'observed', 'S'],
+    ['__Secure-a=1; Secure; SameSite=Lax', 'observed', 'S'],
+    ['__Host-a=1; Secure; SameSite=Lax; Path=/app', 'review', 'B'],
+    ['__Secure-a=1; SameSite=Lax', 'review', 'C'],
+  ]) {
+    const report = await passiveHeadersReport({ 'set-cookie': [cookie] });
+    assert.equal(report.checks.find((check) => check.id === 'cookie-flags').status, passiveStatus, cookie);
+    assert.equal(evaluateCookies([cookie], { isHttps: true }).grade, grade, cookie);
+  }
+});
+
+// AK253（AK234 F1）：https→http の downgrade で isHttps=false になっても、Secure が無い Cookie を
+// S（Secure あり）にしてはならない。web-passive parseCookieFlags の review に対応させ、
+// Secure なしは C、その他の review は B、observed のときだけ S にする（輸送形式によらず同じ等級）。
+test('AK253：http でも Secure なしは S にならず passive の review に対応する（Secure なしは C、その他は B）', async () => {
+  for (const [cookie, passiveStatus, grade] of [
+    ['a=1; SameSite=Lax', 'review', 'C'],
+    ['a=1; SameSite=Strict', 'review', 'C'],
+    ['a=1; SameSite=None', 'review', 'C'],
+    ['a=1; HttpOnly', 'review', 'C'],
+    ['a=1; Secure; SameSite=Lax', 'observed', 'S'],
+    ['a=1; Secure; SameSite=None', 'observed', 'S'],
+    ['a=1; Secure', 'review', 'B'],
+    ['a=1; Secure; SameSite=Bogus', 'review', 'B'],
+    ['__Host-a=1; SameSite=Lax; Path=/', 'review', 'C'],
+    ['__Host-a=1; Secure; SameSite=Lax; Path=/', 'observed', 'S'],
+    ['__Host-a=1; Secure; SameSite=Lax; Path=/app', 'review', 'B'],
+    ['__Host-a=1; Secure; SameSite=Lax; Path=/; Domain=example.com', 'review', 'B'],
+    ['__Secure-a=1; SameSite=Lax', 'review', 'C'],
+    ['__Secure-a=1; SameSite=None', 'review', 'C'],
+    ['__Secure-a=1; Secure; SameSite=Lax', 'observed', 'S'],
+  ]) {
+    const report = await passiveHeadersReport({ 'set-cookie': [cookie] });
+    assert.equal(report.checks.find((check) => check.id === 'cookie-flags').status, passiveStatus, cookie);
+    const httpResult = evaluateCookies([cookie], { isHttps: false });
+    assert.equal(httpResult.grade, grade, cookie);
+    assert.equal(httpResult.grade === 'S', passiveStatus === 'observed', cookie);
+    assert.equal(httpResult.grade, evaluateCookies([cookie], { isHttps: true }).grade, cookie);
+    if (!cookie.includes('; Secure')) assert.ok(!httpResult.status.includes('Secure・SameSite あり'), cookie);
+  }
+
+  // 判読できる Cookie に Secure なしの問題があれば、判読不能が混在しても passive の review どおり C。
+  const reviewMixed = ['a=1; SameSite=Lax', 'bad name=1; Secure; SameSite=Lax'];
+  const reviewReport = await passiveHeadersReport({ 'set-cookie': reviewMixed });
+  assert.equal(reviewReport.checks.find((check) => check.id === 'cookie-flags').status, 'review');
+  assert.equal(evaluateCookies(reviewMixed, { isHttps: false }).grade, 'C');
+
+  // 判読不能だけ／問題のない Cookie との混在は passive の unverified どおり未確認（http でも同じ）。
+  for (const cookies of [
+    ['bad name=1; Secure; SameSite=Lax'],
+    ['a=1; Secure; SameSite=Lax', 'bad name=1; Secure; SameSite=Lax'],
+  ]) {
+    const report = await passiveHeadersReport({ 'set-cookie': cookies });
+    assert.equal(report.checks.find((check) => check.id === 'cookie-flags').status, 'unverified', cookies.join(' / '));
+    assert.equal(evaluateCookies(cookies, { isHttps: false }).grade, UNCONFIRMED, cookies.join(' / '));
+  }
+});
+
+// AK253（AK234 F2）：配列でない入力は呼び出し側からは到達しない想定だが、例外にせず未確認にする。
+test('AK253：Cookie が配列でなければ例外にせず未確認', () => {
+  for (const input of ['a=1; Secure; SameSite=Lax', {}, 42, true]) {
+    assert.equal(evaluateCookies(input, { isHttps: false }).grade, UNCONFIRMED, String(input));
+    assert.equal(evaluateCookies(input, { isHttps: true }).grade, UNCONFIRMED, String(input));
+  }
+});
+
+test('AK107：HTTPS 転送はポートまで含むオリジン一致が条件。ポート違いは C', async () => {
+  for (const [location, passiveStatus, grade] of [
+    ['https://owner.example:8443/x', 'review', 'C'],
+    ['https://owner.example/x', 'observed', 'S'],
+    ['https://user:password@owner.example/', 'review', 'C'],
+  ]) {
+    assert.equal(await passiveRedirectStatus(location), passiveStatus, location);
+    assert.equal(evaluateHttpsRedirect({ status: 301, location }, 'owner.example').grade, grade, location);
+  }
 });
 
 test('証明書：残り 60 日以上は S、30〜59 日は B、30 日未満は C、期限切れ・検証失敗は D', () => {
@@ -132,7 +588,21 @@ test('集約：分野は最も低い等級、未確認が一つでもあれば A
   assert.equal(result.unconfirmedCount, 1);
 });
 
-test('観測値（aigent-ace.com の 2026-12-12 の値）を入れると、総合は B になる', () => {
+test('集約：未知の等級表記は未確認として扱う（R12-06）', () => {
+  const only = aggregate([{ area: 'X', grade: 'Q' }]);
+  assert.equal(only.overall, UNCONFIRMED);
+  assert.equal(only.unconfirmedCount, 1);
+  assert.equal(only.coverage.unconfirmed, 1);
+  assert.equal(only.coverage.total, 1);
+  const mixed = aggregate([{ area: 'X', grade: 'S' }, { area: 'X', grade: 'Q' }, { area: 'Y', grade: 'S' }]);
+  const x = mixed.areas.find((a) => a.name === 'X');
+  assert.equal(x.grade, 'A');
+  assert.equal(x.unconfirmed, true);
+  assert.equal(mixed.overall, 'A');
+  assert.equal(mixed.overallStatus, 'capped');
+});
+
+test('観測値（example.test の 2026-12-12 の値）を入れると、総合は B になる', () => {
   const result = evaluateSite({
     now: NOW,
     isHttps: true,
@@ -145,7 +615,7 @@ test('観測値（aigent-ace.com の 2026-12-12 の値）を入れると、総�
       server: 'nginx',
     },
     setCookies: [],
-    httpRedirect: { status: 301, location: 'https://aigent-ace.com/' },
+    httpRedirect: { status: 301, location: getOwnTarget() },
     cert: { validTo: daysFromNow(200), authorized: true },
     html: { externalScripts: [], mixedContent: [] },
     dns: { spf: ['v=spf1 ~all'], dmarc: ['v=DMARC1; p=none'], dkim: [], caa: [] },
@@ -168,7 +638,7 @@ test('観測値（aigent-ace.com の 2026-12-12 の値）を入れると、総�
 
 const BASE_SITE = {
   now: NOW,
-  host: 'aigent-ace.com',
+  host: getOwnHost(),
   isHttps: true,
   headers: {
     'strict-transport-security': 'max-age=31536000; includeSubDomains',
@@ -177,7 +647,7 @@ const BASE_SITE = {
     'referrer-policy': 'no-referrer',
   },
   setCookies: [],
-  httpRedirect: { status: 301, location: 'https://aigent-ace.com/' },
+  httpRedirect: { status: 301, location: getOwnTarget() },
   cert: { validTo: daysFromNow(200), authorized: true },
   html: { externalScripts: [], mixedContent: [], sameOriginScripts: [] },
   dns: { spf: ['v=spf1 -all'], dmarc: ['v=DMARC1; p=reject'], dkim: ['v=DKIM1; k=rsa; p=MIIBIjANBg'], caa: [] },
