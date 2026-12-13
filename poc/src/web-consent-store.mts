@@ -55,7 +55,9 @@ import {
   revokeConsent,
   serializeDiagnosisAuditEntry,
   ConsentValidationError,
+  checkConsentForDiagnosis,
   type ConsentCheckReason,
+  type DiagnosisKind,
   type ConsentIntegrityKeyInput,
   type ConsentRecord,
   type ConsentTimeInput,
@@ -1874,4 +1876,29 @@ export function createConsentStore(deps: ConsentStoreDeps): ConsentStore {
     appendDenial: (log: unknown) => appendDenialLine(log),
   };
   return Object.freeze(store);
+}
+
+/**
+ * 台帳ストアから、ホストと診断種別に有効な最初の同意レコードを返す。
+ * 該当が無ければ null (呼び出し側は fail-closed で拒否する)。
+ * 台帳自体が壊れている場合はストアの例外 (invalid-ledger 等) が伝播する。
+ * 種別判定は checkConsentForDiagnosis に委ね、完全性鍵は web-consent の
+ * 既定解決 (環境変数 SECURI_CONSENT_INTEGRITY_KEY) に従う。実ストアの
+ * loadByHost は完全性と有効期間を検証済みのレコードだけを返すため、
+ * ここでの再検証は種別の確認が中心になる。
+ */
+export async function findConsentRecordForDiagnosis(
+  store: { loadByHost(host: string, now: ConsentTimeInput): Promise<readonly ConsentRecord[]> },
+  host: string,
+  diagnosisKind: DiagnosisKind,
+  now: ConsentTimeInput,
+): Promise<ConsentRecord | null> {
+  if (!store || typeof store.loadByHost !== 'function') {
+    throw new TypeError('consent store must provide loadByHost(host, now)');
+  }
+  const records = await store.loadByHost(host, now);
+  for (const record of records) {
+    if (checkConsentForDiagnosis(record, host, diagnosisKind, now).ok) return record;
+  }
+  return null;
 }

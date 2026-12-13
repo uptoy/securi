@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 診断ツールの入口。モードを選んで、結果を out/<実行名>/ に出す。
-//   node bin/diagnose.mjs --mode simple   --target https://aigent-ace.com/
-//   node bin/diagnose.mjs --mode tls      --target https://aigent-ace.com/
+//   node bin/diagnose.mjs --mode simple   --target ${SECURI_OWN_HOST}
+//   node bin/diagnose.mjs --mode tls      --target ${SECURI_OWN_HOST}
 //   node bin/diagnose.mjs --mode detail   --target http://127.0.0.1:3000/ [--tools nuclei,wapiti,zap,nikto]
 //   node bin/diagnose.mjs --mode internal --repo /path/to/repo
 // 方針は README.md を参照。1 回の実行で対象は 1 つ。
@@ -13,7 +13,8 @@ import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { classifyTarget, assertModeAllowed, redactUrl, BANNED_PHRASES } from '../src/policy.mjs';
-import { runSimple, runTls, runDetailLab, runInternal, POC_ROOT, SECURI_ROOT } from '../src/modes.mjs';
+import { runSimple, runTls, runDetailLab, runInternal, resolveCliConsentRecord, POC_ROOT, SECURI_ROOT } from '../src/modes.mjs';
+import { buildConsentStore, isConsentGateEnabled } from './portfolio.mjs';
 import { renderSimpleReport, renderFindingsReport, renderProspectText } from '../src/render.mjs';
 import { runTool, killAllGroups } from '../src/exec.mjs';
 import { summarize } from '../src/normalize.mjs';
@@ -173,7 +174,7 @@ async function main() {
       if (target.protocol !== 'http:' || target.host !== '127.0.0.1' || target.port !== '3000') {
         throw new Error('検証環境は http://127.0.0.1:3000/ だけです（Juice Shop の既定の待ち受け）');
       }
-      await assertLabEnvironment(target);
+      // Juice Shop の確認は同意ゲートの後で行う（下の同意確認を参照）。
     }
   } else if (mode === 'internal') {
     if (!args.repo) throw new Error('--repo が必要です');
@@ -181,6 +182,18 @@ async function main() {
   } else {
     throw new Error('--mode は simple、tls、detail、internal のいずれか');
   }
+
+  // 同意ゲート（R09-02、Web 経路と同一ストア）: PORTFOLIO_CONSENT_FILE が
+  // 設定され PORTFOLIO_CONSENT=0 でない限り、台帳を読み対象ホストの同意を
+  // 確認する。台帳設定が無ければ従来どおりで、設定が壊れていれば実行前に
+  // 声を上げる。判定は modes 側でも行う（直接呼び出しの迂回防止）ため、
+  // ここでは出力先を作る前に拒否できるよう先行確認する。
+  let consentStore;
+  if ((mode === 'simple' || mode === 'tls' || mode === 'detail') && isConsentGateEnabled(process.env)) {
+    consentStore = (await buildConsentStore(process.env)).consentStore;
+    await resolveCliConsentRecord({ consentStore, mode, host: classifyTarget(args.target).host });
+  }
+  if (mode === 'detail') await assertLabEnvironment(classifyTarget(args.target));
 
   // 実行 ID は一意にする（同じ秒の実行で、出力が混ざらないように。R1-16）。
   const displayTarget = args.target ? redactUrl(args.target) : undefined;
@@ -195,7 +208,7 @@ async function main() {
   let failedRuns = [];
   let report = '';
   if (mode === 'simple') {
-    const result = await runSimple({ target: args.target, runDir, dkimSelector: args['dkim-selector'] });
+    const result = await runSimple({ target: args.target, runDir, dkimSelector: args['dkim-selector'], consentStore });
     findings = result.findings;
     timings.push({ label: 'retire', version: '6.1.2', durationMs: result.retireSummary?.durationMs ?? 0, exitCode: result.retireSummary?.exitCode ?? null, timedOut: result.retireSummary?.timedOut ?? false });
     // Retire.js の失敗（終了コード、または DB の取得の失敗）は、工程の失敗として残す（R1-14）。
@@ -218,7 +231,7 @@ async function main() {
       hoReference: result.hoReference, log: result.log, timings, egress,
     });
   } else if (mode === 'tls') {
-    const result = await runTls({ target: args.target, runDir });
+    const result = await runTls({ target: args.target, runDir, consentStore });
     findings = result.findings;
     timings.push({ label: 'testssl', version: result.version, durationMs: result.run.durationMs, exitCode: result.run.exitCode, timedOut: result.run.timedOut });
     if (result.run.failed) failedRuns.push({ label: 'testssl', failure: result.run.failure });
@@ -239,7 +252,7 @@ async function main() {
     const tools = (args.tools ?? 'nuclei,wapiti,zap').split(',').map((t) => t.trim()).filter(Boolean);
     if (tools.length === 0) throw new Error('--tools に工程がありません');
     if (new Set(tools).size !== tools.length) throw new Error('--tools に同じ工程が重複しています');
-    const result = await runDetailLab({ target: args.target, runDir, tools });
+    const result = await runDetailLab({ target: args.target, runDir, tools, consentStore });
     findings = result.findings;
     for (const r of result.runs) {
       timings.push({ label: r.label, version: TOOL_VERSIONS[r.label] ?? '', durationMs: r.durationMs, exitCode: r.exitCode, timedOut: r.timedOut, egress: r.egress });

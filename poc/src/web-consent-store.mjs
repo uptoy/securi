@@ -41,7 +41,7 @@
  * 診断実行履歴と拒否ログは追記専用シンクへの注入とし、
  * 1 行 = 1 JSON (JSONL) として追記する。
  */
-import { checkConsent, createConsentRecord, createDiagnosisAuditEntry, ensureConsentRecordIntegrity, isHostInConsentScope, normalizeHostName, parseConsentRecord, parseDiagnosisAuditEntry, resolveConsentIntegrityKey, revokeConsent, serializeDiagnosisAuditEntry, ConsentValidationError, } from "./web-consent.mjs";
+import { checkConsent, createConsentRecord, createDiagnosisAuditEntry, ensureConsentRecordIntegrity, isHostInConsentScope, normalizeHostName, parseConsentRecord, parseDiagnosisAuditEntry, resolveConsentIntegrityKey, revokeConsent, serializeDiagnosisAuditEntry, ConsentValidationError, checkConsentForDiagnosis, } from "./web-consent.mjs";
 export class ConsentStoreError extends Error {
     code;
     constructor(code, message) {
@@ -1240,4 +1240,24 @@ export function createConsentStore(deps) {
         appendDenial: (log) => appendDenialLine(log),
     };
     return Object.freeze(store);
+}
+/**
+ * 台帳ストアから、ホストと診断種別に有効な最初の同意レコードを返す。
+ * 該当が無ければ null (呼び出し側は fail-closed で拒否する)。
+ * 台帳自体が壊れている場合はストアの例外 (invalid-ledger 等) が伝播する。
+ * 種別判定は checkConsentForDiagnosis に委ね、完全性鍵は web-consent の
+ * 既定解決 (環境変数 SECURI_CONSENT_INTEGRITY_KEY) に従う。実ストアの
+ * loadByHost は完全性と有効期間を検証済みのレコードだけを返すため、
+ * ここでの再検証は種別の確認が中心になる。
+ */
+export async function findConsentRecordForDiagnosis(store, host, diagnosisKind, now) {
+    if (!store || typeof store.loadByHost !== 'function') {
+        throw new TypeError('consent store must provide loadByHost(host, now)');
+    }
+    const records = await store.loadByHost(host, now);
+    for (const record of records) {
+        if (checkConsentForDiagnosis(record, host, diagnosisKind, now).ok)
+            return record;
+    }
+    return null;
 }

@@ -362,10 +362,17 @@ async function buildOfflineRevocationLoader(env) {
   });
 }
 
-// Consent ledger, opt-in only: the exact gate PORTFOLIO_CONSENT=1 requires
-// PORTFOLIO_CONSENT_FILE and hands routes a consent store over that file.
-// Unset means the setting keys are absent entirely and no store module is
-// imported, so default-off settings are unchanged. The file adapters are
+// Consent ledger. The gate is ON by default whenever a ledger file is
+// configured: PORTFOLIO_CONSENT=1 requires PORTFOLIO_CONSENT_FILE (unchanged
+// contract), a set PORTFOLIO_CONSENT_FILE alone also enables the gate, and
+// only the explicit PORTFOLIO_CONSENT=0 opts out. With no gate env at all
+// the setting keys stay absent and no store module is imported, so
+// deployments that never configured a ledger are unchanged. Configuring
+// the file without PORTFOLIO_CONSENT=1 therefore starts enforcing consent
+// (R09-01): operators must add valid records, or unset the file / set
+// PORTFOLIO_CONSENT=0 during migration. The same file/store backs the CLI
+// diagnose path (bin/diagnose.mjs reuses isConsentGateEnabled +
+// buildConsentStore). The file adapters are
 // the store module's robust IO (AL05/AL31): createFileConsentLedgerIO
 // re-reads the ledger on every store call (size-capped, symlink-refusing)
 // so external revocations are seen mid-run, rejects an existing ledger or
@@ -384,9 +391,7 @@ async function buildOfflineRevocationLoader(env) {
 // 1..8760) at admission time in routes; retention beyond the 30-minute job
 // life is the operator's ledger file to prune. The store module stages
 // into images (Dockerfile.basic COPY plus the literal import keep it in
-// the staged closure, unlike the offline loader above); enabling it
-// requires PORTFOLIO_CONSENT=1 plus PORTFOLIO_CONSENT_FILE, so enablement
-// stays approval-gated.
+// the staged closure, unlike the offline loader above).
 // The separate head file (Tier B) uses the same robust ledger IO at
 // PORTFOLIO_CONSENT_HEAD_FILE, or <consent file>.head.json when that env
 // is unset. The store cross-checks ledgerId/generation/head (MAC'd)
@@ -415,7 +420,17 @@ function parseConsentTtlMs(value) {
   return hours * 3600_000;
 }
 
-async function buildConsentStore(env) {
+// Whether the consent gate applies for this env (shared by the web server
+// settings below and the CLI diagnose entry point). PORTFOLIO_CONSENT=0 is
+// the only explicit opt-out; any other value (including unset) enables the
+// gate when a ledger file is configured, and =1 requires the file.
+export function isConsentGateEnabled(env) {
+  if (env.PORTFOLIO_CONSENT === '0') return false;
+  if (env.PORTFOLIO_CONSENT === '1') return true;
+  return Boolean(env.PORTFOLIO_CONSENT_FILE);
+}
+
+export async function buildConsentStore(env) {
   const consentFile = env.PORTFOLIO_CONSENT_FILE;
   if (!consentFile) {
     throw new Error('PORTFOLIO_CONSENT_FILE is required when PORTFOLIO_CONSENT=1.');
@@ -492,7 +507,7 @@ export async function loadPortfolioAuditSettings(env = process.env) {
   }
   const offlineRevocation = env.PORTFOLIO_OFFLINE_REVOCATION === '1' && env.PORTFOLIO_AUDIT_HOSTS
     ? await buildOfflineRevocationLoader(env) : undefined;
-  const consent = env.PORTFOLIO_CONSENT === '1' ? await buildConsentStore(env) : undefined;
+  const consent = isConsentGateEnabled(env) ? await buildConsentStore(env) : undefined;
   return env.PORTFOLIO_AUDIT_HOSTS ? {
     reportAudience: env.PORTFOLIO_AUDIT_AUDIENCE,
     allowedHosts: env.PORTFOLIO_AUDIT_HOSTS.split(',').map(host => host.trim()),
@@ -520,9 +535,9 @@ export async function loadPortfolioAuditSettings(env = process.env) {
     // Offline CRL loader, opt-in only (see buildOfflineRevocationLoader).
     // Absent key when unset, so default-off settings are unchanged.
     ...(offlineRevocation ? { offlineRevocation } : {}),
-    // Consent ledger, opt-in only (see buildConsentStore). Absent keys when
-    // unset; routes forward only the interval to the audit factory and keep
-    // the store for per-call getters.
+    // Consent ledger (see buildConsentStore). Absent keys when the gate is
+    // off; routes keep the store for admission/run checks and forward the
+    // interval plus a per-call record getter to the audit.
     ...(consent ? {
       consentStore: consent.consentStore,
       ...(consent.consentIntervalMs !== undefined ? { consentIntervalMs: consent.consentIntervalMs } : {}),

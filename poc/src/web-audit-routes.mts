@@ -1,0 +1,771 @@
+// 診断ルート（入力画面・診断の受付・結果の表示）。実行時動作は従来の web-audit-routes.mjs と同一に保つ。
+// @types/node が無いため、node:crypto / node:dns/promises / node:buffer は文字列指定子の
+// 動的読込で最小型に絞る（同期APIのため top-level await で初期化時に読む。web-signals.mts と同じ作法）。
+// 未移行の web-audit.mjs / web-passive.mjs も文字列指定子の動的読込で最小型に絞る
+// （web-dynamic.mts と同じ作法）。移行済みの own-host.mjs / web-ui.mjs / web-report.mjs /
+// web-consent.mjs / web-consent-watch.mjs / web-consent-store.mjs（型のみ）/ web-types.mjs は
+// 実行時 import のまま使う。
+import { getOwnHost, getOwnTarget } from './own-host.mjs';
+import { renderAuditPage } from './web-ui.mjs';
+import { renderAuditHtml, renderAuditPdf } from './web-report.mjs';
+import { createConsentRecord } from './web-consent.mjs';
+import type { ConsentCheckReason, ConsentRecord } from './web-consent.mjs';
+import { ConsentWatchError } from './web-consent-watch.mjs';
+import type { ConsentWatchReason } from './web-consent-watch.mjs';
+import type { ConsentDenialLog } from './web-consent-store.mjs';
+import { findConsentRecordForDiagnosis } from './web-consent-store.mjs';
+import { isRecord } from './web-types.mjs';
+
+/** バイト列（実行時は node:buffer の Buffer。toString('utf8') が utf8 として働く）。 */
+type BufferBytes = Uint8Array & { toString(encoding: string): string };
+
+interface HmacLike {
+  update(data: string): HmacLike;
+  digest(encoding: string): string;
+}
+type CreateHmacFn = (algorithm: string, key: string | BufferBytes) => HmacLike;
+type RandomBytesFn = (size: number) => BufferBytes;
+type RandomUuidFn = () => string;
+
+const cryptoSpecifier: string = 'node:crypto';
+const cryptoModule: unknown = await import(cryptoSpecifier);
+const createHmacValue: unknown = isRecord(cryptoModule) ? cryptoModule['createHmac'] : undefined;
+if (typeof createHmacValue !== 'function') {
+  throw new TypeError('node:crypto の createHmac を取得できませんでした');
+}
+const createHmac: CreateHmacFn = createHmacValue as CreateHmacFn;
+const randomBytesValue: unknown = isRecord(cryptoModule) ? cryptoModule['randomBytes'] : undefined;
+if (typeof randomBytesValue !== 'function') {
+  throw new TypeError('node:crypto の randomBytes を取得できませんでした');
+}
+const randomBytes: RandomBytesFn = randomBytesValue as RandomBytesFn;
+const randomUuidValue: unknown = isRecord(cryptoModule) ? cryptoModule['randomUUID'] : undefined;
+if (typeof randomUuidValue !== 'function') {
+  throw new TypeError('node:crypto の randomUUID を取得できませんでした');
+}
+const randomUUID: RandomUuidFn = randomUuidValue as RandomUuidFn;
+
+/** DNS TXT 解決器（未検証のまま保持する。cancel は期限超過時にだけ呼ばれる）。 */
+interface ProofResolverLike {
+  resolveTxt(name: string): Promise<readonly (readonly string[])[]>;
+  cancel(): void;
+}
+type ResolverCtor = new () => ProofResolverLike;
+
+const dnsSpecifier: string = 'node:dns/promises';
+const dnsModule: unknown = await import(dnsSpecifier);
+const resolverValue: unknown = isRecord(dnsModule) ? dnsModule['Resolver'] : undefined;
+if (typeof resolverValue !== 'function') {
+  throw new TypeError('node:dns/promises の Resolver を取得できませんでした');
+}
+const Resolver: ResolverCtor = resolverValue as ResolverCtor;
+
+/** node:buffer の Buffer（使う concat だけの最小型）。 */
+interface BufferLike {
+  concat(chunks: readonly Uint8Array[]): BufferBytes;
+}
+
+const bufferSpecifier: string = 'node:buffer';
+const bufferModule: unknown = await import(bufferSpecifier);
+const bufferValue: unknown = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
+if (typeof bufferValue !== 'function') {
+  throw new TypeError('node:buffer の Buffer を取得できませんでした');
+}
+const nodeBuffer: BufferLike = bufferValue as unknown as BufferLike;
+
+/** web-audit.mjs の createWebAudit が実際に読む受け口（読まない欄は未知のまま保持する）。 */
+interface CreateWebAuditOptionsLike {
+  readonly allowedHosts: readonly string[];
+  readonly dkimByHost?: unknown;
+  readonly advisories?: unknown;
+  readonly productAdvisories?: unknown;
+  readonly kevCatalog?: unknown;
+  readonly lifecycle?: unknown;
+  readonly localPsbl?: unknown;
+  readonly feodo?: unknown;
+  readonly carpathian?: unknown;
+  readonly refreshCarpathian?: unknown;
+  readonly inspectOwnScripts?: unknown;
+  readonly validateDnssec?: unknown;
+  readonly inspectModernTls?: unknown;
+  readonly inspectCrawl?: unknown;
+  readonly replayOwnPage?: unknown;
+  readonly tlsReference?: unknown;
+  readonly offlineRevocation?: unknown;
+  readonly inspectWebCheck?: unknown;
+  readonly webCheck?: unknown;
+  readonly webCheckFetchJson?: unknown;
+  readonly webCheckBaseUrl?: unknown;
+  readonly webCheckTimeoutMs?: unknown;
+  readonly webCheckDeadlineMs?: unknown;
+  readonly consentIntervalMs?: unknown;
+}
+
+/** 診断実行関数への呼び出しオプション（web-audit.mjs の呼び出し形）。 */
+interface RunAuditOptionsLike {
+  onProgress(phase: string): void;
+  readonly allowedHosts: readonly string[];
+  readonly targetHosts: readonly string[];
+  readonly publicOnly: boolean;
+  readonly auditMode?: string;
+  readonly leaseId?: string;
+  readonly consentRecord?: () => Promise<ConsentRecord | null>;
+}
+type RunAuditFn = (target: string, options: RunAuditOptionsLike) => Promise<unknown>;
+type CreateWebAuditFn = (options: CreateWebAuditOptionsLike) => RunAuditFn;
+
+const webAuditSpecifier: string = './web-audit.mjs';
+const webAuditModule: unknown = await import(webAuditSpecifier);
+const diagnosticPhasesValue: unknown = isRecord(webAuditModule) ? webAuditModule['WEB_DIAGNOSTIC_PHASES'] : undefined;
+if (!isRecord(diagnosticPhasesValue) || !Object.values(diagnosticPhasesValue).every((label: unknown): label is string => typeof label === 'string')) {
+  throw new TypeError('./web-audit.mjs の WEB_DIAGNOSTIC_PHASES を取得できませんでした');
+}
+const phases: Readonly<Record<string, string>> = diagnosticPhasesValue as Readonly<Record<string, string>>;
+const createWebAuditValue: unknown = isRecord(webAuditModule) ? webAuditModule['createWebAudit'] : undefined;
+if (typeof createWebAuditValue !== 'function') {
+  throw new TypeError('./web-audit.mjs の createWebAudit を取得できませんでした');
+}
+const createWebAudit: CreateWebAuditFn = createWebAuditValue as CreateWebAuditFn;
+
+type ParsePublicAuditTargetFn = (raw: string) => string;
+type ValidatePassiveTargetFn = (raw: string, allowedHosts: readonly string[]) => string;
+
+const webPassiveSpecifier: string = './web-passive.mjs';
+const webPassiveModule: unknown = await import(webPassiveSpecifier);
+const parsePublicAuditTargetValue: unknown = isRecord(webPassiveModule) ? webPassiveModule['parsePublicAuditTarget'] : undefined;
+if (typeof parsePublicAuditTargetValue !== 'function') {
+  throw new TypeError('./web-passive.mjs の parsePublicAuditTarget を取得できませんでした');
+}
+const parsePublicAuditTarget: ParsePublicAuditTargetFn = parsePublicAuditTargetValue as ParsePublicAuditTargetFn;
+const validatePassiveTargetValue: unknown = isRecord(webPassiveModule) ? webPassiveModule['validatePassiveTarget'] : undefined;
+if (typeof validatePassiveTargetValue !== 'function') {
+  throw new TypeError('./web-passive.mjs の validatePassiveTarget を取得できませんでした');
+}
+const validatePassiveTarget: ValidatePassiveTargetFn = validatePassiveTargetValue as ValidatePassiveTargetFn;
+
+/** HTTP リクエスト（node:http の IncomingMessage のうち本モジュールが読む形）。 */
+export interface AuditRequestLike extends AsyncIterable<Uint8Array> {
+  readonly url: string;
+  readonly method: string | undefined;
+  readonly headers: Readonly<Record<string, string | undefined>>;
+  readonly headersDistinct: Readonly<Record<string, readonly string[] | undefined>>;
+}
+
+/** HTTP レスポンス（node:http の ServerResponse のうち本モジュールが使う形）。 */
+export interface AuditResponseLike {
+  writeHead(status: number, headers?: Readonly<Record<string, string>>): void;
+  end(body?: string | Uint8Array): void;
+  setHeader(name: string, value: string): void;
+  readonly destroyed?: boolean;
+}
+
+export type JobState = 'queued' | 'running' | 'completed' | 'failed';
+
+/** 診断ジョブ（結果画面へ渡す形。レポート本体は未検証のまま保持する）。 */
+interface AuditJobRecord {
+  id: string;
+  owner: string;
+  target: string;
+  mode: string | undefined;
+  state: JobState;
+  expires: number;
+  consentId?: string;
+  phase?: string;
+  error?: string;
+  pdf?: BufferBytes;
+  report?: unknown;
+}
+
+/**
+ * 診断要求者の役割（一般利用者 / 診断担当者 / 管理者）。
+ * 割り当ては Basic 認証の資格情報ファイルではなく、別のサーバー設定で行う。
+ */
+export const ACTOR_ROLES = ['user', 'operator', 'admin'] as const;
+export type ActorRole = (typeof ACTOR_ROLES)[number];
+
+const actorRoleSet: ReadonlySet<string> = new Set(ACTOR_ROLES);
+
+/** 設定された役割があればそれを、無ければ最小権限の 'user' を返す。型に合わない設定値は例外にする。 */
+export function resolveActorRole(owner: string, roleByOwner?: Readonly<Record<string, ActorRole>>): ActorRole {
+  if (roleByOwner === undefined) return 'user';
+  if (roleByOwner === null || typeof roleByOwner !== 'object' || Array.isArray(roleByOwner)) {
+    throw new TypeError('Invalid actor role configuration.');
+  }
+  if (typeof owner !== 'string' || !Object.hasOwn(roleByOwner, owner)) return 'user';
+  const role: unknown = roleByOwner[owner];
+  if (typeof role !== 'string' || !actorRoleSet.has(role)) {
+    throw new TypeError('Invalid actor role configuration.');
+  }
+  return role as ActorRole;
+}
+
+function assertValidRoleByOwner(roleByOwner: Readonly<Record<string, ActorRole>> | undefined): void {
+  if (roleByOwner === undefined) return;
+  if (roleByOwner === null || typeof roleByOwner !== 'object' || Array.isArray(roleByOwner)) {
+    throw new TypeError('Invalid actor role configuration.');
+  }
+  for (const role of Object.values(roleByOwner)) {
+    if (typeof role !== 'string' || !actorRoleSet.has(role)) {
+      throw new TypeError('Invalid actor role configuration.');
+    }
+  }
+}
+
+/** 診断リース（実行枠の確保。release は終了時に必ず呼ばれる）。 */
+export interface DiagnosticLease {
+  readonly id: string;
+  readonly release: () => void | Promise<void>;
+}
+
+/** 同意ストア（本モジュールが実際に呼ぶ形。appendDenial は任意）。 */
+export interface ConsentStoreLike {
+  loadByHost(host: string, now: number): Promise<readonly ConsentRecord[]>;
+  getById(id: string): Promise<ConsentRecord | null>;
+  add(record: ConsentRecord): Promise<ConsentRecord>;
+  appendDenial?(log: ConsentDenialLog): Promise<unknown>;
+}
+
+export interface CreateAuditRoutesOptions {
+  readonly allowPublicChecks?: boolean;
+  readonly allowPublicLookup?: boolean;
+  readonly proofSecret?: string;
+  readonly reportAudience?: string;
+  readonly verificationOrigin?: string;
+  readonly inspectOwnScripts?: boolean;
+  readonly validateDnssec?: unknown;
+  readonly inspectModernTls?: boolean;
+  readonly inspectCrawl?: boolean;
+  readonly replayOwnPage?: unknown;
+  readonly tlsReference?: unknown;
+  readonly offlineRevocation?: unknown;
+  readonly inspectWebCheck?: boolean;
+  readonly webCheck?: unknown;
+  readonly webCheckFetchJson?: unknown;
+  readonly webCheckBaseUrl?: string;
+  readonly webCheckTimeoutMs?: number;
+  readonly webCheckDeadlineMs?: number;
+  readonly beginDiagnosticLease?: () => Promise<DiagnosticLease>;
+  readonly makeProofResolver?: () => ProofResolverLike;
+  readonly allowedHosts: readonly string[];
+  readonly origin: string;
+  readonly audit?: RunAuditFn;
+  readonly dkimByHost?: unknown;
+  readonly advisories?: unknown;
+  readonly productAdvisories?: unknown;
+  readonly kevCatalog?: unknown;
+  readonly lifecycle?: unknown;
+  readonly localPsbl?: unknown;
+  readonly feodo?: unknown;
+  readonly carpathian?: unknown;
+  readonly refreshCarpathian?: boolean;
+  readonly consentStore?: ConsentStoreLike;
+  readonly consentIntervalMs?: number;
+  readonly consentTtlMs?: number;
+  readonly roleByOwner?: Readonly<Record<string, ActorRole>>;
+}
+
+export type AuditRouteHandler = (
+  request: AuditRequestLike,
+  response: AuditResponseLike,
+  owner: string,
+) => Promise<boolean>;
+
+const idRoute = /^\/results\/([0-9a-f-]{36})(?:\/(report\.html|report\.pdf|run|status))?$/;
+const dashboardCsp = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'";
+const auditIntervalMs = 10_000;
+const maxJobs = 20;
+const retentionMs = 30 * 60 * 1000;
+const REGISTERED_MODES: ReadonlySet<string> = new Set(['simple', 'detailed']);
+const FORM_MODES: ReadonlySet<string> = new Set([...REGISTERED_MODES, 'public', 'verified', 'challenge']);
+// Mirrors CONSENT_DENIAL_REASONS in web-consent-store.mjs; only these
+// reasons earn a denial-log row, stale/check failures do not.
+const consentDenialReasons: ReadonlySet<string> = new Set([
+  'invalid-record', 'invalid-now', 'revoked', 'not-yet-valid', 'expired',
+  'host-excluded', 'host-not-in-scope', 'diagnosis-kind-not-allowed',
+]);
+const defaultConsentTtlMs = 24 * 60 * 60 * 1000;
+
+function isConsentDenialReason(reason: ConsentWatchReason | null): reason is ConsentCheckReason {
+  return reason !== null && consentDenialReasons.has(reason);
+}
+
+const progressScript = `'use strict';
+const panel = document.querySelector('[data-audit-progress]');
+if (panel) {
+  const progress = panel.querySelector('progress');
+  const label = panel.querySelector('[role=status]');
+  const steps = Array.from(panel.querySelectorAll('[data-audit-step]'));
+  const started = performance.now();
+  const maxPollingMs = 30 * 60_000;
+  let timer;
+  let stopped = false;
+  const stop = () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+  const refresh = async () => {
+    if (stopped) return;
+    if (performance.now() - started >= maxPollingMs) {
+      label.textContent = '進捗の取得を終了しました。結果を確認するにはページを再読み込みしてください。';
+      stop();
+      return;
+    }
+    try {
+      const response = await fetch(location.pathname + '/status', { signal: AbortSignal.timeout(4000) });
+      if (response.status === 401 || response.status === 404) {
+        label.textContent = '診断情報を取得できませんでした。トップページから再試行してください。';
+        stop();
+        return;
+      }
+      if (response.ok) {
+        const status = await response.json();
+        if (status.state === 'completed' || status.state === 'failed') {
+          stop();
+          location.reload();
+          return;
+        }
+        if (status.message && label.textContent !== status.message) label.textContent = status.message;
+        progress.value = steps.filter(step => Number(step.dataset.auditStep) < status.step).length;
+        for (const step of steps) {
+          if (Number(step.dataset.auditStep) === status.step) step.setAttribute('aria-current', 'step');
+          else step.removeAttribute('aria-current');
+        }
+      }
+    } catch {}
+    if (!stopped) timer = setTimeout(refresh, performance.now() - started < 30_000 ? 1_000 : 5_000);
+  };
+  timer = setTimeout(refresh, 500);
+  if (panel.dataset.auditProgress === 'queued') {
+    fetch(location.pathname + '/run', { method: 'POST', redirect: 'manual' }).then(response => {
+      if (response.type === 'opaqueredirect') {
+        stop();
+        location.reload();
+      } else {
+        label.textContent = '診断を開始できませんでした。ページを再読み込みしてください。';
+      }
+    }).catch(() => {
+      label.textContent = '開始時の応答を受信できませんでした。診断の状態を確認しています。';
+    });
+  }
+}
+`;
+
+function redirect(response: AuditResponseLike, id: string): void {
+  response.writeHead(303, { Location: '/results/' + id });
+  response.end();
+}
+
+function html(response: AuditResponseLike, status: number, body: string, headOnly = false): void {
+  response.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': dashboardCsp, 'Referrer-Policy': 'same-origin' });
+  response.end(headOnly ? undefined : body);
+}
+
+interface DiagnosisFormLike {
+  readonly url: string;
+  readonly mode: string | undefined;
+  readonly consent: readonly string[];
+}
+
+async function readTarget(request: AuditRequestLike): Promise<DiagnosisFormLike> {
+  if (request.headersDistinct['content-type']?.length !== 1
+      || request.headers['content-type']?.split(';')[0].trim() !== 'application/x-www-form-urlencoded') {
+    throw new Error('Invalid form.');
+  }
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  for await (const chunk of request) {
+    length += chunk.length;
+    if (length > 2048) {
+      // Returning out of the iterator destroys the request. Never continue reading an oversized body.
+      throw new Error('Oversized form.');
+    }
+    chunks.push(chunk);
+  }
+  const form = new URLSearchParams(nodeBuffer.concat(chunks).toString('utf8'));
+  const values = form.getAll('url');
+  if (values.length !== 1) throw new Error('Invalid form.');
+  const modes = form.getAll('mode');
+  if (modes.length > 1) throw new Error('Invalid form.');
+  return { url: values[0], mode: modes[0], consent: form.getAll('consent') };
+}
+
+type AuditPageProps = NonNullable<Parameters<typeof renderAuditPage>[0]>;
+
+export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup = false, proofSecret, reportAudience = 'internal', verificationOrigin, inspectOwnScripts = false, validateDnssec, inspectModernTls = false, inspectCrawl = false, replayOwnPage, tlsReference, offlineRevocation,
+  inspectWebCheck = false, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs,
+  beginDiagnosticLease, makeProofResolver = () => new Resolver(), allowedHosts, origin, audit, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian,
+  consentStore, consentIntervalMs, consentTtlMs, roleByOwner }: CreateAuditRoutesOptions): AuditRouteHandler {
+  assertValidRoleByOwner(roleByOwner);
+  if (reportAudience !== 'internal' && reportAudience !== 'external') throw new Error('Unknown report audience.');
+  if (beginDiagnosticLease !== undefined && typeof beginDiagnosticLease !== 'function') {
+    throw new Error('A diagnostic lease callback must be a function.');
+  }
+  // R09-01: the admission/run checks below need only loadByHost (the
+  // diagnosis-kind finder). getById/add stay optional call-site guards:
+  // the run-time getter and the checkbox attestation fail closed through
+  // their existing error paths when a store does not provide them.
+  const consentStoreCandidate: unknown = consentStore;
+  if (consentStoreCandidate !== undefined && (consentStoreCandidate === null || typeof consentStoreCandidate !== 'object'
+      || typeof (consentStoreCandidate as ConsentStoreLike).loadByHost !== 'function')) {
+    throw new TypeError('Invalid consent store configuration.');
+  }
+  if (consentTtlMs !== undefined && (!Number.isInteger(consentTtlMs) || consentTtlMs < 1)) {
+    throw new TypeError('Invalid consent TTL configuration.');
+  }
+  const parsedOrigin = new URL(origin);
+  if (parsedOrigin.origin !== origin || (parsedOrigin.protocol !== 'https:'
+    && !(parsedOrigin.protocol === 'http:' && parsedOrigin.hostname === '127.0.0.1'))) {
+    throw new Error('An exact audit origin is required.');
+  }
+  const verification = verificationOrigin === undefined ? null : new URL(verificationOrigin);
+  if (verification && (verification.protocol !== 'https:' || verification.origin !== verificationOrigin
+    || !verification.hostname.endsWith('.run.app') || !verification.hostname.includes('---'))) {
+    throw new Error('An exact tagged Cloud Run verification origin is required.');
+  }
+  const acceptsFormOrigin = (request: AuditRequestLike): boolean => {
+    if (request.headersDistinct.origin?.length !== 1) return false;
+    const supplied: string | undefined = request.headers.origin;
+    return supplied === origin || Boolean(verification && supplied === verification.origin
+      && request.headers.host === verification.host);
+  };
+  if (!Array.isArray(allowedHosts) || !allowedHosts.length || allowedHosts.length > 20
+    || allowedHosts.some(host => validatePassiveTarget('https://' + host + '/', [host]) !== 'https://' + host + '/')) {
+    throw new Error('An exact diagnosis allowlist is required.');
+  }
+  // An injected audit bypasses every forwarded flag below, Web-Check included.
+  const runAudit: RunAuditFn = audit ?? createWebAudit({ allowedHosts, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian, inspectOwnScripts, validateDnssec, inspectModernTls, inspectCrawl, replayOwnPage, tlsReference, offlineRevocation, inspectWebCheck, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, consentIntervalMs });
+  const jobs = new Map<string, AuditJobRecord>();
+  const proofKey: string | BufferBytes | null = allowPublicChecks ? (proofSecret ?? randomBytes(32)) : null;
+
+  function proofFor(host: string, owner: string): { readonly name: string; readonly value: string } {
+    return {
+      name: '_securi-verify.' + host,
+      value: 'securi=' + createHmac('sha256', proofKey as string | BufferBytes).update(JSON.stringify([host, owner])).digest('hex'),
+    };
+  }
+
+  async function hasProof({ name, value }: { readonly name: string; readonly value: string }): Promise<boolean> {
+    const resolver: ProofResolverLike = makeProofResolver();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const deadline = new Promise<readonly (readonly string[])[]>((resolve) => {
+        timer = setTimeout(() => {
+          resolve([]);
+          try { resolver.cancel(); } catch { /* The deadline still applies. */ }
+        }, 2500);
+      });
+      const records: readonly (readonly string[])[] = await Promise.race([resolver.resolveTxt(name + '.'), deadline]);
+      return records.some(record => record.join('') === value);
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  let running = false;
+  let nextStart = 0;
+
+  const auditPage = (props: AuditPageProps = {}): string => renderAuditPage({ allowPublicChecks, allowPublicLookup, consentEnabled: consentStore !== undefined, allowedHosts, audience: reportAudience, ...props });
+  const dashboard = (response: AuditResponseLike, error: string, status = 400): void => { html(response, status, auditPage({ error })); };
+
+  return async (request: AuditRequestLike, response: AuditResponseLike, owner: string): Promise<boolean> => {
+    // 役割はリクエストごとに解決するが、当面ゲートでは消費しない（所有者一致のみで判定する）。
+    const role = resolveActorRole(owner, roleByOwner);
+    const path: string = request.url;
+    const match: RegExpExecArray | null = idRoute.exec(path);
+    const readMethod: boolean = request.method === 'GET' || request.method === 'HEAD';
+    if (readMethod && path === '/') {
+      html(response, 200, auditPage(), request.method === 'HEAD');
+      return true;
+    }
+    if (readMethod && path === '/assets/audit-progress.js') {
+      response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+      response.end(request.method === 'HEAD' ? undefined : progressScript);
+      return true;
+    }
+    if (match) {
+      const [, id, artifact] = match;
+      const record: AuditJobRecord | undefined = jobs.get(id);
+      if (!record || record.owner !== owner || (record.state !== 'running' && record.expires < Date.now())) {
+        html(response, 404, auditPage({ error: '診断結果が見つかりません。' }), request.method === 'HEAD');
+        return true;
+      }
+      if (request.method === 'POST' && artifact === 'run') {
+        if (!acceptsFormOrigin(request)) {
+          dashboard(response, 'この画面の診断フォームから実行してください。', 403);
+          return true;
+        }
+        if (record.state !== 'queued') {
+          redirect(response, id);
+          return true;
+        }
+        if (running || Date.now() < nextStart) {
+          record.state = 'failed';
+          record.error = '別の診断を処理しています。少し時間をおいて最初からお試しください。';
+          redirect(response, id);
+          return true;
+        }
+        running = true;
+        nextStart = Date.now() + auditIntervalMs;
+        record.state = 'running';
+        let lease: DiagnosticLease | undefined;
+        let failureMessage = '診断の実行枠を確保できませんでした。少し時間をおいて再試行してください。';
+        try {
+          if (beginDiagnosticLease) {
+            lease = await beginDiagnosticLease();
+            if (typeof lease?.id !== 'string' || !lease.id.length || typeof lease.release !== 'function') {
+              throw new Error('Diagnostic lease unavailable.');
+            }
+          }
+          failureMessage = 'HTTPS 応答を確認できませんでした。時間をおいて再試行してください。';
+          const host = new URL(record.target).hostname;
+          const recordMode: string = record.mode ?? '';
+          if (recordMode === 'verified' && !await hasProof(proofFor(host, owner))) {
+            record.state = 'failed';
+            record.error = 'DNS TXT の確認コードが見つかりません。DNS 設定と反映状況を確認してください。';
+            if (!response.destroyed) redirect(response, id);
+            return true;
+          }
+          const jobConsentId: string | undefined = record.consentId;
+          const report: unknown = await runAudit(record.target, {
+            allowedHosts,
+            targetHosts: ['public', 'public-simple', 'public-detailed', 'verified'].includes(recordMode) ? [host] : allowedHosts,
+            publicOnly: ['public', 'public-simple', 'public-detailed'].includes(recordMode),
+            ...(recordMode === 'public-detailed' ? { auditMode: 'detailed' }
+              : recordMode === 'public-simple' ? { auditMode: 'simple' }
+              : REGISTERED_MODES.has(recordMode) ? { auditMode: recordMode } : {}),
+            ...(lease ? { leaseId: lease.id } : {}),
+            ...(jobConsentId !== undefined && consentStore ? {
+              consentRecord: () => consentStore.getById(jobConsentId),
+            } : {}),
+            onProgress(phase: string) {
+              if (Object.hasOwn(phases, phase)) record.phase = phase;
+            },
+          });
+          record.phase = 'reporting';
+          record.pdf = renderAuditPdf(report, { audience: reportAudience });
+          record.report = report;
+          record.state = 'completed';
+        } catch (error) {
+          if (error instanceof ConsentWatchError) {
+            record.state = 'failed';
+            record.error = '同意の確認が取れなくなったため中止しました。管理者に許可を取り直してからお試しください。';
+            const denialReason: ConsentWatchReason | null = error.reason;
+            if (consentStore && typeof consentStore.appendDenial === 'function'
+                && isConsentDenialReason(denialReason)) {
+              try {
+                await consentStore.appendDenial({
+                  schemaVersion: 1, id: randomUUID(), deniedAt: new Date().toISOString(),
+                  targetHost: new URL(record.target).hostname, reason: denialReason, operator: owner,
+                });
+              } catch { /* Denial logging must never mask the job failure. */ }
+            }
+          } else {
+            record.state = 'failed';
+            record.error = failureMessage;
+          }
+        } finally {
+          if (typeof lease?.release === 'function') {
+            try { await lease.release(); } catch { /* The prepared report remains readable. */ }
+          }
+          record.expires = Date.now() + retentionMs;
+          running = false;
+        }
+        if (!response.destroyed) redirect(response, id);
+        return true;
+      }
+      if (!readMethod || artifact === 'run') return false;
+      if (artifact === 'status') {
+        const step: number = Object.keys(phases).indexOf(record.phase ?? '') + 1;
+        response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        response.end(request.method === 'HEAD' ? undefined : JSON.stringify({
+          state: record.state, step, message: phases[record.phase ?? ''],
+        }));
+      } else if (!artifact) {
+        html(response, 200, auditPage({ job: record }), request.method === 'HEAD');
+      } else if (!record.report) {
+        dashboard(response, 'レポートはまだ生成されていません。', 404);
+      } else if (artifact === 'report.pdf') {
+        response.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="diagnosis.pdf"' });
+        response.end(request.method === 'HEAD' ? undefined : record.pdf);
+      } else {
+        html(response, 200, renderAuditHtml(record.report, { audience: reportAudience }), request.method === 'HEAD');
+      }
+      return true;
+    }
+    if (path !== '/diagnosis' || request.method !== 'POST') return false;
+    if (!acceptsFormOrigin(request)) {
+      dashboard(response, 'この画面の診断フォームから実行してください。', 403);
+      return true;
+    }
+    let target: string;
+    let mode: string | undefined;
+    let consentValues: readonly string[] = [];
+    try {
+      const form: DiagnosisFormLike = await readTarget(request);
+      consentValues = form.consent;
+      if (response.destroyed) return true;
+      if (form.mode !== undefined && !FORM_MODES.has(form.mode)) throw new Error('Invalid diagnosis mode.');
+      if (allowPublicChecks || allowPublicLookup) {
+        if (!allowPublicChecks && (form.mode === 'challenge' || form.mode === 'verified')) throw new Error('Domain verification unavailable.');
+        const value: string = form.url.trim();
+        const input = new URL(allowPublicLookup && !value.includes('://') ? 'https://' + value : value);
+        if (!['https:', 'http:'].includes(input.protocol) || input.username || input.password || input.port) {
+          throw new Error('Invalid URL.');
+        }
+        target = parsePublicAuditTarget('https://' + input.hostname + '/');
+        const host = new URL(target).hostname;
+        if (form.mode === 'challenge') {
+          html(response, 200, auditPage({ challenge: { target, ...proofFor(host, owner) } }));
+          return true;
+        }
+        if (form.mode === 'verified') mode = 'verified';
+        else if (form.mode === 'detailed' && allowPublicLookup && target !== getOwnTarget()) mode = 'public-detailed';
+        else if (form.mode === 'public' || !allowedHosts.includes(host)) {
+          mode = allowPublicLookup && form.mode === 'simple' ? 'public-simple' : 'public';
+        }
+      } else {
+        target = validatePassiveTarget(form.url, allowedHosts);
+      }
+      if (form.mode === 'detailed' && mode !== 'public-detailed'
+          && (target !== getOwnTarget() || !allowedHosts.includes(getOwnHost()))) {
+        dashboard(response, '詳細診断は登録済みの自社ドメインに限ります。');
+        return true;
+      }
+      if (mode === undefined && form.mode !== undefined && REGISTERED_MODES.has(form.mode)) mode = form.mode;
+    } catch {
+      if (!response.destroyed) dashboard(response, allowPublicLookup ? '公開サイトのドメイン名またはURLを入力してください。'
+        : allowPublicChecks ? '公開サイトの HTTP または HTTPS URL を入力してください。'
+        : '一覧にある登録済みドメインの HTTPS URL を入力してください。');
+      return true;
+    }
+    if (response.destroyed) return true;
+    const now: number = Date.now();
+    // Consent gate (only when a store is configured; otherwise admission is
+    // exactly as before). Coverage is keyed off stored records for this
+    // owner+host, so the challenge/retry forms (no checkbox) keep working
+    // for covered hosts. A self-ticked box is recorded honestly as
+    // authorized-agent + manual-review, never dns-txt: the TXT proof is only
+    // checked later at /run for verified mode.
+    let consentId: string | undefined;
+    if (consentStore) {
+      const consentHost: string = new URL(target).hostname;
+      let covered: readonly ConsentRecord[] = [];
+      try {
+        covered = (await consentStore.loadByHost(consentHost, now))
+          .filter(record => record.consenterId === owner);
+      } catch {
+        dashboard(response, '同意台帳を確認できませんでした。少し時間をおいてお試しください。', 503);
+        return true;
+      }
+      // Diagnosis-kind gate (W4-67): a checkbox attestation records
+      // passive-check only, so it admits simple/passive jobs but never
+      // detailed ones (crawl, content and deep-TLS stages). Detailed
+      // admission needs prior owner coverage whose scope reaches beyond
+      // passive: a proof-verified record (dns-txt and peers) or a record
+      // allowing a non-passive kind. The check runs before any record or
+      // job is created, so a rejected detailed request leaves neither.
+      // Passive alignment (W6-14 G2): the runtime watch requires
+      // 'passive-check' (web-audit.mjs), so admission must likewise only
+      // select records allowing it. A header-only record otherwise admits
+      // here and fails at /run with a denial row; now it is rejected at
+      // admission, and in a mixed ledger the passive record governs.
+      // Unspecified mode (mode undefined at this point) is admitted as
+      // detailed, the strictest reading: /run forwards no auditMode for
+      // it and web-audit.mjs treats an absent mode on the own host as
+      // detailed (replay/scripts/deep-TLS stages), so a passive-only
+      // record must not admit it. Explicit simple/public modes keep
+      // their passive admission; without a store this gate never runs.
+      const detailedMode: boolean = mode === undefined || mode === 'detailed' || mode === 'public-detailed';
+      const proofVerified: ReadonlySet<string> = new Set(['dns-txt', 'well-known-file', 'html-meta-tag', 'email-confirmation']);
+      const hasPassiveCheck = (record: ConsentRecord): boolean => Array.isArray(record.allowedDiagnosisKinds)
+        && record.allowedDiagnosisKinds.includes('passive-check');
+      const allowsDetailed = (record: ConsentRecord): boolean => proofVerified.has(record.ownershipVerificationMethod)
+        || (Array.isArray(record.allowedDiagnosisKinds)
+          && record.allowedDiagnosisKinds.some(kind => kind !== 'passive-check'));
+      const detailedConsentMessage = '詳細診断はチェックボックスの確認だけでは実行できません。DNS TXT によるドメイン所有権の確認（ドメイン認証）を行ってから、詳細診断をお試しください。簡易診断は確認チェックで実行できます。';
+      const consentRequiredMessage = '診断するには、対象サイトを自分で管理しているか、点検の許可を得ていることを確認してください。';
+      // Consent gate (R09-01/R09-02): the same store also admits through
+      // the diagnosis-kind finder over every valid host record (detailed
+      // modes and the unspecified mode need content-check; other modes
+      // need passive-check), regardless of consenter. Admission passes
+      // when either the owner-scoped governing record above or the finder
+      // record exists; the chosen id binds the job and /run re-reads it
+      // through getById so revocation between admission and execution (and
+      // mid-run, via the audit watch) still stops the diagnosis. Store
+      // failures deny fail-closed as the 503 retry response.
+      const consentKind = detailedMode ? 'content-check' : 'passive-check';
+      let finderRecord: ConsentRecord | null = null;
+      try {
+        finderRecord = await findConsentRecordForDiagnosis(consentStore, consentHost, consentKind, now);
+      } catch {
+        dashboard(response, '同意台帳を確認できませんでした。少し時間をおいてお試しください。', 503);
+        return true;
+      }
+      let governing: ConsentRecord | undefined = detailedMode
+        ? covered.find(record => hasPassiveCheck(record) && allowsDetailed(record))
+        : covered.find(hasPassiveCheck);
+      if (governing === undefined && finderRecord !== null) governing = finderRecord;
+      if (governing !== undefined) {
+        consentId = governing.id;
+      } else if (!covered.length && consentValues.length === 1 && consentValues[0] === '1' && !detailedMode) {
+        try {
+          const created: ConsentRecord = await consentStore.add(createConsentRecord({
+            id: randomUUID(),
+            targetHosts: [{ host: consentHost, includeSubdomains: false }],
+            consentedAt: new Date(now).toISOString(),
+            expiresAt: new Date(now + (consentTtlMs ?? defaultConsentTtlMs)).toISOString(),
+            consenterKind: 'authorized-agent',
+            consenterId: owner,
+            ownershipVerificationMethod: 'manual-review',
+            allowedDiagnosisKinds: ['passive-check'],
+          }));
+          consentId = created.id;
+        } catch {
+          dashboard(response, '同意台帳を確認できませんでした。少し時間をおいてお試しください。', 503);
+          return true;
+        }
+      } else {
+        // Denial logging (R09-01): row only when the ledger holds no valid
+        // record for the host at all. Kind-mismatch refusals with existing
+        // coverage keep the current row-free admission copy.
+        let hostRecordCount = covered.length;
+        if (hostRecordCount === 0) {
+          try {
+            hostRecordCount = (await consentStore.loadByHost(consentHost, now)).length;
+          } catch { hostRecordCount = 0; }
+        }
+        if (hostRecordCount === 0 && typeof consentStore.appendDenial === 'function') {
+          try {
+            await consentStore.appendDenial({
+              schemaVersion: 1, id: randomUUID(), deniedAt: new Date().toISOString(),
+              targetHost: consentHost, reason: 'host-not-in-scope', operator: owner,
+            });
+          } catch { /* The denial itself is already enforced; the log is best-effort. */ }
+        }
+        const detailedDenial = detailedMode
+          && (covered.length > 0 || (consentValues.length === 1 && consentValues[0] === '1'));
+        dashboard(response, `${detailedDenial ? detailedConsentMessage : consentRequiredMessage} 同意記録が確認できませんでした。対象ホストの有効な同意記録を同意台帳に登録してください。`);
+        return true;
+      }
+    }
+    if (running || now < nextStart) {
+      response.setHeader('Retry-After', '10');
+      dashboard(response, '診断を受け付けられるまで少し待ってから、もう一度お試しください。', 429);
+      return true;
+    }
+    for (const [id, record] of jobs) {
+      if (record.expires < now) jobs.delete(id);
+    }
+    if (jobs.size >= maxJobs) {
+      const nextExpiry: number = Math.min(...[...jobs.values()].map(record => record.expires));
+      response.setHeader('Retry-After', String(Math.max(1, Math.ceil((nextExpiry - now) / 1000))));
+      dashboard(response, '保存枠が埋まっています。既存の診断結果の保存期限を過ぎてからお試しください。', 429);
+      return true;
+    }
+    const id: string = randomUUID();
+    jobs.set(id, { id, owner, target, mode, state: 'queued', expires: now + retentionMs, ...(consentId !== undefined ? { consentId } : {}) });
+    redirect(response, id);
+    return true;
+  };
+}
