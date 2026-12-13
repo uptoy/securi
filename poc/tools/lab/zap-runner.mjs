@@ -1,0 +1,769 @@
+#!/usr/bin/env node
+// OWASP ZAP JSON 取込ランナー（管理機で実行したレポートの取込検証に限定）
+//
+// 設計上の制約:
+// - ZAP 本体は 2GB VPS への常駐が不適なため、既定では ZAP を起動しない。
+//   起動は明示フラグ (--launch-zap / allowLaunch:true) かつ許可リスト通過時のみ。
+// - 取込時は JSON の形と対象ホストの許可リスト適合を検証し、不正入力は拒否する。
+//   許可リストが空の場合は fail-closed（全拒否）。
+// - 純粋部（検証・引数構築・引数解析）は副作用なしで exported し、
+//   ファイル I/O と実行は注入可能な関数経由にするためフェイクでテストできる。
+// - 現在このワークツリーには poc/src/normalize/zap.mjs が存在しないため、
+//   取込結果は標準的な ZAP JSON 形をそのまま保持して返却・保存する。
+//   normalize を渡せるよう normalizeFn の注入点だけ用意する（README-zap.md 参照）。
+
+import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import { isAbortError } from '../../src/web-abort.mjs';
+
+export class ZapRunnerError extends Error {
+  constructor(code, message, { exitCode = 2, cause } = {}) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.name = 'ZapRunnerError';
+    this.code = code;
+    this.exitCode = exitCode;
+  }
+}
+
+// normalize モジュールの想定配置（現時点で不在。import しない）。
+export const NORMALIZE_MODULE_PATH = '../../src/normalize/zap.mjs';
+export const DEFAULT_ZAP_SCRIPT = 'zap-baseline.py';
+export const DEFAULT_ZAP_SH_PATH = '/Applications/ZAP.app/Contents/Java/zap.sh';
+export const WRAPPER_SCRIPT_PATH = fileURLToPath(new URL('./zap-baseline-wrapper.py', import.meta.url));
+
+const defaultExistsFn = (path) => existsSync(path);
+
+const execFileAsync = promisify(execFile);
+const HOSTNAME_RE =
+  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+const VALID_RISKCODES = new Set(['0', '1', '2', '3']);
+
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function normalizeHostname(value) {
+  return String(value).trim().toLowerCase().replace(/\.$/, '');
+}
+
+function validateHostname(value, label) {
+  const host = normalizeHostname(value);
+  if (!HOSTNAME_RE.test(host)) {
+    throw new ZapRunnerError('invalid_allowlist', `${label}: 不正なホスト名です: ${value}`);
+  }
+  return host;
+}
+
+/**
+ * 許可リストを正規化する。文字列（カンマ区切り）または配列を受け付ける。
+ * 各要素はホスト名のみ（スキーム・ポート・パス禁止）。`*.example.com` の
+ * ワイルドカードサブドメインを許すが、単独 `*` や `*.com` のような
+ * 広すぎる指定は拒否する。返り値は小文字化・末尾ドット除去・重複除去済み。
+ */
+export function parseAllowlist(input) {
+  if (input === undefined || input === null) return [];
+  const rawItems = Array.isArray(input) ? input : [input];
+  const out = [];
+  const seen = new Set();
+  for (const raw of rawItems) {
+    if (typeof raw !== 'string') {
+      throw new ZapRunnerError('invalid_allowlist', '許可リスト要素は文字列でなければなりません');
+    }
+    for (const piece of raw.split(',')) {
+      const entry = piece.trim().toLowerCase().replace(/\.$/, '');
+      if (entry === '') continue;
+      if (/[\s/:@\\_*]/.test(entry.replace(/^\*\./, ''))) {
+        throw new ZapRunnerError('invalid_allowlist', `許可リスト要素が不正です: ${piece}`);
+      }
+      let normalized;
+      if (entry.startsWith('*.')) {
+        const suffix = validateHostname(entry.slice(2), '許可リスト');
+        if (!suffix.includes('.')) {
+          throw new ZapRunnerError('invalid_allowlist', `ワイルドカードが広すぎます: ${piece}`);
+        }
+        normalized = `*.${suffix}`;
+      } else {
+        if (entry === '*') {
+          throw new ZapRunnerError('invalid_allowlist', '許可リストに単独 * は指定できません');
+        }
+        normalized = validateHostname(entry, '許可リスト');
+      }
+      if (!seen.has(normalized)) {
+        seen.add(normalized);
+        out.push(normalized);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * ホストが許可リストに含まれるかを判定する（純粋）。
+ * 完全一致に加え `*.example.com` はサブドメイン（任意の深さ）に一致するが、
+ * apex の example.com 自体には一致しない。allowlist は未正規化でもよい。
+ */
+export function isHostAllowed(hostname, allowlist) {
+  if (typeof hostname !== 'string') return false;
+  const host = normalizeHostname(hostname);
+  if (!HOSTNAME_RE.test(host)) return false;
+  for (const entry of parseAllowlist(allowlist)) {
+    if (entry.startsWith('*.')) {
+      const suffix = entry.slice(2);
+      if (host !== suffix && host.endsWith(`.${suffix}`)) return true;
+    } else if (host === entry) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function assertHostAllowed(hostname, allowlist) {
+  const entries = parseAllowlist(allowlist);
+  if (entries.length === 0) {
+    throw new ZapRunnerError(
+      'allowlist_empty',
+      '許可リストが空です（fail-closed: 全対象を拒否します）。--allow-host で対象ホストを指定してください',
+    );
+  }
+  if (!isHostAllowed(hostname, entries)) {
+    throw new ZapRunnerError('host_not_allowed', `対象ホストが許可リスト外です: ${hostname}`);
+  }
+}
+
+/** http/https の URL のみを受け付け、URL オブジェクトを返す（純粋）。 */
+export function parseTargetUrl(value, label = '対象 URL') {
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new ZapRunnerError('invalid_url', `${label}が不正です（空、または文字列ではありません）`);
+  }
+  let url;
+  try {
+    url = new URL(value.trim());
+  } catch (cause) {
+    throw new ZapRunnerError('invalid_url', `${label}を解釈できません: ${value}`, { cause });
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new ZapRunnerError('invalid_url_protocol', `${label}は http/https のみ許可します: ${value}`);
+  }
+  if (url.hostname === '') {
+    throw new ZapRunnerError('invalid_url', `${label}にホスト名がありません: ${value}`);
+  }
+  return url;
+}
+
+function extractSiteHost(site, index) {
+  const label = `site[${index}]`;
+  let nameHost = null;
+  let hostField = null;
+  if (site['@name'] !== undefined) {
+    nameHost = parseTargetUrl(site['@name'], `${label}.@name`).hostname.toLowerCase();
+  }
+  if (site['@host'] !== undefined) {
+    if (typeof site['@host'] !== 'string' || site['@host'].trim() === '') {
+      throw new ZapRunnerError('invalid_site_host', `${label}.@host が不正です`);
+    }
+    try {
+      hostField = validateHostname(site['@host'], `${label}.@host`);
+    } catch (cause) {
+      throw new ZapRunnerError('invalid_site_host', cause.message, { cause });
+    }
+  }
+  if (nameHost !== null && hostField !== null && nameHost !== hostField) {
+    throw new ZapRunnerError(
+      'site_host_mismatch',
+      `${label} の @name のホスト (${nameHost}) と @host (${hostField}) が一致しません`,
+    );
+  }
+  const host = nameHost ?? hostField;
+  if (host === null) {
+    throw new ZapRunnerError('missing_site_host', `${label} に @name / @host がありません`);
+  }
+  return host;
+}
+
+function validateAlert(alert, allowlist, label) {
+  if (!isPlainObject(alert)) {
+    throw new ZapRunnerError('invalid_alert', `${label} がオブジェクトではありません`);
+  }
+  if (
+    alert.alert !== undefined &&
+    (typeof alert.alert !== 'string' || alert.alert.trim() === '')
+  ) {
+    throw new ZapRunnerError('invalid_alert', `${label}.alert が不正です`);
+  }
+  if (
+    alert.pluginId !== undefined &&
+    !(
+      (typeof alert.pluginId === 'string' && alert.pluginId.trim() !== '') ||
+      (typeof alert.pluginId === 'number' && Number.isFinite(alert.pluginId))
+    )
+  ) {
+    throw new ZapRunnerError('invalid_alert', `${label}.pluginId が不正です`);
+  }
+  if (alert.alert === undefined && alert.pluginId === undefined) {
+    throw new ZapRunnerError('missing_alert_identity', `${label} に alert / pluginId がありません`);
+  }
+  if (alert.riskcode !== undefined && !VALID_RISKCODES.has(String(alert.riskcode))) {
+    throw new ZapRunnerError('invalid_alert_riskcode', `${label}.riskcode が不正です: ${alert.riskcode}`);
+  }
+  if (alert.uri !== undefined) {
+    const uriHost = parseTargetUrl(alert.uri, `${label}.uri`).hostname;
+    assertHostAllowed(uriHost, allowlist);
+  }
+  if (alert.instances !== undefined) {
+    if (!Array.isArray(alert.instances)) {
+      throw new ZapRunnerError('invalid_alert_instances', `${label}.instances が配列ではありません`);
+    }
+    alert.instances.forEach((instance, i) => {
+      if (!isPlainObject(instance)) {
+        throw new ZapRunnerError('invalid_alert_instances', `${label}.instances[${i}] がオブジェクトではありません`);
+      }
+      if (instance.uri !== undefined) {
+        const uriHost = parseTargetUrl(instance.uri, `${label}.instances[${i}].uri`).hostname;
+        assertHostAllowed(uriHost, allowlist);
+      }
+    });
+  }
+}
+
+/**
+ * 標準的な ZAP JSON レポート（site[].alerts[]）を検証する（純粋）。
+ * 期待形: トップレベルに配列 site、各要素が @name（URL）または @host と
+ * 配列 alerts を持ち、各 alert が alert 名/pluginId と任意で uri/instances を持つ。
+ * 全 site・全 alert の対象ホストが許可リスト内であることを検証する。
+ * 返り値は集計サマリのみで、入力レポート自体は変更しない。
+ */
+export function validateZapReport(report, { allowlist } = {}) {
+  const entries = parseAllowlist(allowlist ?? []);
+  if (!isPlainObject(report)) {
+    throw new ZapRunnerError('invalid_report', 'ZAP レポートがオブジェクトではありません');
+  }
+  if (report.site === undefined) {
+    throw new ZapRunnerError('missing_site', 'ZAP レポートに site キーがありません');
+  }
+  if (!Array.isArray(report.site)) {
+    throw new ZapRunnerError('invalid_site', 'ZAP レポートの site が配列ではありません');
+  }
+  if (report.site.length === 0) {
+    throw new ZapRunnerError('empty_site', 'ZAP レポートの site が空です');
+  }
+  const sites = [];
+  const hosts = [];
+  let alertCount = 0;
+  report.site.forEach((site, index) => {
+    const label = `site[${index}]`;
+    if (!isPlainObject(site)) {
+      throw new ZapRunnerError('invalid_site', `${label} がオブジェクトではありません`);
+    }
+    if (site.alerts === undefined) {
+      throw new ZapRunnerError('missing_alerts', `${label}.alerts がありません`);
+    }
+    if (!Array.isArray(site.alerts)) {
+      throw new ZapRunnerError('invalid_alerts', `${label}.alerts が配列ではありません`);
+    }
+    const host = extractSiteHost(site, index);
+    assertHostAllowed(host, entries);
+    site.alerts.forEach((alert, i) => validateAlert(alert, entries, `${label}.alerts[${i}]`));
+    alertCount += site.alerts.length;
+    if (!hosts.includes(host)) hosts.push(host);
+    sites.push({
+      name: site['@name'] !== undefined ? String(site['@name']) : null,
+      host,
+      alertCount: site.alerts.length,
+    });
+  });
+  return { hosts, siteCount: report.site.length, alertCount, sites };
+}
+
+/**
+ * JSON テキストを検証して取込結果を返す（純粋。I/O をしない）。
+ * report は標準形を保持したまま返す。normalizeFn を渡した場合はその結果を
+ * normalized に含め、渡さなければ normalized は null になる。
+ */
+export function ingestZapJsonText(text, { allowlist, normalizeFn } = {}) {
+  if (typeof text !== 'string') {
+    throw new ZapRunnerError('invalid_json_input', '取込入力は JSON 文字列でなければなりません');
+  }
+  let report;
+  try {
+    report = JSON.parse(text);
+  } catch (cause) {
+    throw new ZapRunnerError('invalid_json', 'JSON の解釈に失敗しました', { cause });
+  }
+  const summary = validateZapReport(report, { allowlist });
+  let normalized = null;
+  if (normalizeFn !== undefined) {
+    if (typeof normalizeFn !== 'function') {
+      throw new ZapRunnerError('invalid_normalize_fn', 'normalizeFn は関数でなければなりません');
+    }
+    try {
+      normalized = normalizeFn(report);
+    } catch (cause) {
+      throw new ZapRunnerError('normalize_failed', 'normalize 処理に失敗しました', { cause });
+    }
+  }
+  return { report, summary, normalized };
+}
+
+/**
+ * 起動する ZAP スクリプトを解決する（同期的。実行はしない）。
+ * 解決順序: 明示指定 (zapScript / explicitPath) > zap.sh のあるディレクトリに
+ * ある本物の zap-baseline.py > 同梱ラッパー zap-baseline-wrapper.py。
+ * どれも見つからない場合は fail-closed で zap_script_not_found を投げ、
+ * 何も起動しない。existsFn を注入すればフェイクで検証できる。
+ */
+export function resolveZapScript({
+  zapScript,
+  explicitPath,
+  zapShPath = DEFAULT_ZAP_SH_PATH,
+  wrapperPath = WRAPPER_SCRIPT_PATH,
+  existsFn,
+} = {}) {
+  const explicit = explicitPath ?? zapScript;
+  if (explicit !== undefined) {
+    if (typeof explicit !== 'string' || explicit.trim() === '') {
+      throw new ZapRunnerError('invalid_zap_script', 'ZAP スクリプト名が不正です');
+    }
+    return explicit.trim();
+  }
+  const exists = existsFn ?? defaultExistsFn;
+  if (typeof exists !== 'function') {
+    throw new ZapRunnerError('invalid_exists_fn', 'existsFn は関数でなければなりません');
+  }
+  if (typeof zapShPath !== 'string' || zapShPath.trim() === '') {
+    throw new ZapRunnerError('invalid_zap_sh_path', 'zap.sh のパスが不正です');
+  }
+  const realScript = join(dirname(zapShPath.trim()), 'zap-baseline.py');
+  if (exists(realScript)) return realScript;
+  if (typeof wrapperPath === 'string' && wrapperPath.trim() !== '' && exists(wrapperPath)) {
+    return wrapperPath;
+  }
+  throw new ZapRunnerError(
+    'zap_script_not_found',
+    `ZAP スクリプトが見つかりません（zap.sh 隣接の zap-baseline.py もラッパーもありません）: ${realScript}`,
+    { exitCode: 1 },
+  );
+}
+
+/**
+ * zap-baseline.py 用の引数を構築する（純粋。実行はしない）。
+ * 起動ゲート: allowLaunch が true（CLI では --launch-zap）で、
+ * かつ対象ホストが許可リスト内である場合にのみ構築する。既定は拒否。
+ * zapScript 未指定の場合は resolveZapScript の解決順序に従う。
+ * zapHomeDir を渡した場合は ZAP ホーム指定の `-dir <path>` を引数の先頭に付ける
+ * （並行起動が既定ホームのロックで衝突しないようにする）。
+ */
+export function buildZapBaselineArgs({
+  targetUrl,
+  outputPath,
+  allowlist,
+  allowLaunch = false,
+  zapScript,
+  zapShPath,
+  wrapperPath,
+  existsFn,
+  zapHomeDir,
+} = {}) {
+  if (allowLaunch !== true) {
+    throw new ZapRunnerError(
+      'launch_disabled',
+      'ZAP の起動は既定で無効です。起動する場合は --launch-zap を明示してください',
+    );
+  }
+  if (zapScript !== undefined && (typeof zapScript !== 'string' || zapScript.trim() === '')) {
+    throw new ZapRunnerError('invalid_zap_script', 'ZAP スクリプト名が不正です');
+  }
+  if (typeof outputPath !== 'string' || outputPath.trim() === '' || outputPath.trim().startsWith('-')) {
+    throw new ZapRunnerError('invalid_output_path', '出力パスが不正です（空、または - 始まり）');
+  }
+  if (zapHomeDir !== undefined
+    && (typeof zapHomeDir !== 'string' || zapHomeDir.trim() === '' || zapHomeDir.trim().startsWith('-'))) {
+    throw new ZapRunnerError('invalid_zap_home_dir', 'ZAP ホームのパスが不正です（空、または - 始まり）');
+  }
+  const target = typeof targetUrl === 'string' ? targetUrl.trim() : targetUrl;
+  const url = parseTargetUrl(target);
+  assertHostAllowed(url.hostname, allowlist);
+  const command = zapScript !== undefined
+    ? zapScript.trim()
+    : resolveZapScript({ zapShPath, wrapperPath, existsFn });
+  const homeArgs = zapHomeDir === undefined ? [] : ['-dir', zapHomeDir.trim()];
+  return { command, args: [...homeArgs, '-t', target, '-J', outputPath.trim()] };
+}
+
+function assertSignalLike(signal) {
+  if (signal == null) return;
+  if (typeof signal !== 'object' || typeof signal.aborted !== 'boolean'
+    || typeof signal.addEventListener !== 'function' || typeof signal.removeEventListener !== 'function') {
+    throw new ZapRunnerError('invalid_signal', 'signal は AbortSignal を指定してください');
+  }
+}
+
+function abortedError(signal) {
+  return new ZapRunnerError('aborted', 'ZAP の実行が中断されました（aborted）', {
+    exitCode: 1,
+    cause: signal?.reason,
+  });
+}
+
+function isAbortedRun(signal, err) {
+  return signal?.aborted === true || isAbortError(err) || err?.code === 'aborted';
+}
+
+const defaultExecFileFn = (command, args, opts) => execFileAsync(command, args, opts);
+
+/**
+ * ゲート付きで ZAP を起動する。execFileFn を注入すればフェイクで検証できる
+ * （既定は node:child_process の execFile で、shell は使わない）。
+ * `-dir` を付けないと ZAP は既定ホームを使い、並行起動がホームのロックで衝突する。
+ * そのため起動ごとに os.tmpdir() 配下へ一時ホームを作り、終了後に消す。
+ * zapHomeDir を明示した場合はそのパスを使い、呼び出し側の所有物として残す。
+ */
+export async function launchZapBaseline({
+  targetUrl,
+  outputPath,
+  allowlist,
+  allowLaunch = false,
+  zapScript,
+  zapShPath,
+  wrapperPath,
+  existsFn,
+  zapHomeDir,
+  execFileFn,
+  signal = null,
+} = {}) {
+  assertSignalLike(signal);
+  if (signal?.aborted) throw abortedError(signal);
+  // ゲートを先に検証する。通過する前に一時ディレクトリは作らない。
+  buildZapBaselineArgs({
+    targetUrl, outputPath, allowlist, allowLaunch, zapScript, zapShPath, wrapperPath, existsFn,
+  });
+  if (signal?.aborted) throw abortedError(signal);
+  const ownsHomeDir = zapHomeDir === undefined;
+  let homeDir = ownsHomeDir ? null : (typeof zapHomeDir === 'string' ? zapHomeDir.trim() : zapHomeDir);
+  if (ownsHomeDir) {
+    try {
+      homeDir = await mkdtemp(join(tmpdir(), 'securi-zap-home-'));
+    } catch (cause) {
+      throw new ZapRunnerError(
+        'zap_home_create_failed',
+        `ZAP ホーム用の一時ディレクトリを作れません: ${cause?.message ?? cause}`,
+        { exitCode: 1, cause },
+      );
+    }
+  }
+  try {
+    if (signal?.aborted) throw abortedError(signal);
+    const { command, args } = buildZapBaselineArgs({
+      targetUrl,
+      outputPath,
+      allowlist,
+      allowLaunch,
+      zapScript,
+      zapShPath,
+      wrapperPath,
+      existsFn,
+      zapHomeDir: homeDir,
+    });
+    const run = execFileFn ?? defaultExecFileFn;
+    try {
+      await (signal != null ? run(command, args, { signal }) : run(command, args));
+    } catch (cause) {
+      if (isAbortedRun(signal, cause)) throw abortedError(signal);
+      if (cause?.code === 'ENOENT') {
+        throw new ZapRunnerError('zap_not_found', `ZAP スクリプトが見つかりません: ${command}`, {
+          exitCode: 1,
+          cause,
+        });
+      }
+      throw new ZapRunnerError('zap_launch_failed', `ZAP の起動に失敗しました: ${cause?.message ?? cause}`, {
+        exitCode: 1,
+        cause,
+      });
+    }
+    return { command, args, launched: true, zapHomeDir: homeDir };
+  } finally {
+    if (ownsHomeDir) {
+      try {
+        await rm(homeDir, { recursive: true, force: true });
+      } catch {
+        // 片付けの失敗で起動の結果やエラーを上書きしない（一時ディレクトリは OS が掃除する）。
+      }
+    }
+  }
+}
+
+/**
+ * ZAP スクリプトの有無を確認する（起動スキャンはしない）。
+ * 未導入（ENOENT 等）の場合は例外にせず { available: false } を返す。
+ * execFileFn を注入すればフェイクで検証できる。
+ */
+export async function checkZapAvailability({
+  zapScript,
+  zapShPath,
+  wrapperPath,
+  existsFn,
+  execFileFn,
+  signal = null,
+} = {}) {
+  assertSignalLike(signal);
+  if (signal?.aborted) return { available: false, command: zapScript ?? null, reason: 'aborted' };
+  let command;
+  try {
+    command = resolveZapScript({ zapScript, zapShPath, wrapperPath, existsFn });
+  } catch (cause) {
+    if (cause?.code === 'zap_script_not_found') {
+      return { available: false, command: null, reason: 'not_found' };
+    }
+    throw cause;
+  }
+  const run = execFileFn ?? defaultExecFileFn;
+  try {
+    await (signal != null ? run(command, ['-h'], { signal }) : run(command, ['-h']));
+    return { available: true, command };
+  } catch (cause) {
+    if (isAbortedRun(signal, cause)) return { available: false, command, reason: 'aborted' };
+    const code = cause?.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      return { available: false, command, reason: 'not_found' };
+    }
+    if (code === 'EACCES') {
+      return { available: false, command, reason: 'not_executable' };
+    }
+    // プロセス自体は起動した（-h の終了コード違いなど）とみなす。
+    return { available: true, command, reason: 'help_exit_nonzero' };
+  }
+}
+
+export const USAGE = [
+  'Usage:',
+  '  node zap-runner.mjs --input <zap-report.json> --allow-host <host> [--output <path>]',
+  '  node zap-runner.mjs --launch-zap --target <url> --allow-host <host> --output <zap-report.json>',
+  '',
+  'Options:',
+  '  --input <path>       取込元の ZAP JSON レポート（取込モードで必須）',
+  '  --output <path>      取込先パス（取込モードでは検証済み JSON の保存先。起動モードでは生成先で必須）',
+  '  --allow-host <host>  許可ホスト（[,区切り可]、繰り返し可、*.example.com 可。未指定なら全拒否）',
+  '  --launch-zap         ZAP 起動を明示許可する（既定は無効。許可リスト通過時のみ起動する）',
+  '  --target <url>       起動モードの対象 URL（http/https、許可ホスト内のみ）',
+  '  --zap-script <path>  起動する ZAP スクリプト（既定: zap.sh 隣接の zap-baseline.py、なければ同梱ラッパー）',
+  '  --help, -h           この使い方を表示する',
+].join('\n');
+
+const VALUE_OPTIONS = new Map([
+  ['--input', 'input'],
+  ['--output', 'output'],
+  ['--target', 'target'],
+  ['--zap-script', 'zapScript'],
+  ['--allow-host', 'allowHost'],
+]);
+
+/** CLI 引数を解析する（純粋。I/O をしない）。検証に失敗したら ZapRunnerError を投げる。 */
+export function parseArgs(argv) {
+  if (!Array.isArray(argv)) {
+    throw new ZapRunnerError('usage', 'argv は配列でなければなりません');
+  }
+  const opts = {
+    input: undefined,
+    output: undefined,
+    target: undefined,
+    zapScript: undefined,
+    allowHosts: [],
+    launchZap: false,
+    help: false,
+  };
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === '--help' || token === '-h') {
+      opts.help = true;
+      continue;
+    }
+    if (token === '--launch-zap') {
+      opts.launchZap = true;
+      continue;
+    }
+    const eq = token.indexOf('=');
+    const name = eq > 0 ? token.slice(0, eq) : token;
+    const inlineValue = eq > 0 ? token.slice(eq + 1) : undefined;
+    const key = VALUE_OPTIONS.get(name);
+    if (key === undefined) {
+      if (typeof token === 'string' && token.startsWith('-')) {
+        throw new ZapRunnerError('usage_unknown_option', `不明なオプションです: ${token}`);
+      }
+      throw new ZapRunnerError('usage_unexpected_argument', `位置引数は受け付けません: ${token}`);
+    }
+    let value = inlineValue;
+    if (value === undefined) {
+      value = argv[i + 1];
+      if (value === undefined || (typeof value === 'string' && value.startsWith('--'))) {
+        throw new ZapRunnerError('usage_missing_value', `${name} の値がありません`);
+      }
+      i += 1;
+    }
+    if (value === '') {
+      throw new ZapRunnerError('usage_missing_value', `${name} の値がありません`);
+    }
+    if (key === 'allowHost') {
+      opts.allowHosts = parseAllowlist([...opts.allowHosts, value]);
+    } else {
+      opts[key] = value;
+    }
+  }
+  if (!opts.help) {
+    if (opts.launchZap) {
+      if (opts.target === undefined) {
+        throw new ZapRunnerError('usage', '--launch-zap には --target が必須です');
+      }
+      if (opts.output === undefined) {
+        throw new ZapRunnerError('usage', '--launch-zap には --output（レポート生成先）が必須です');
+      }
+    } else if (opts.input === undefined) {
+      throw new ZapRunnerError('usage', '--input が必須です（--help で使い方を表示）');
+    }
+  }
+  return opts;
+}
+
+const defaultReadFileFn = (path) => readFile(path, 'utf8');
+const defaultWriteFileFn = (path, data) => writeFile(path, data, 'utf8');
+
+/**
+ * ファイルから ZAP レポートを取り込む。readFileFn / writeFileFn を注入すれば
+ * フェイクで検証できる。--output 相当の outputPath を渡した場合のみ保存する。
+ */
+export async function ingestZapReportFile({
+  inputPath,
+  outputPath,
+  allowlist,
+  normalizeFn,
+  readFileFn,
+  writeFileFn,
+  signal = null,
+} = {}) {
+  assertSignalLike(signal);
+  if (signal?.aborted) throw abortedError(signal);
+  if (typeof inputPath !== 'string' || inputPath.trim() === '') {
+    throw new ZapRunnerError('usage', '取込元パス (--input) が必須です');
+  }
+  const read = readFileFn ?? defaultReadFileFn;
+  let text;
+  try {
+    text = await read(inputPath);
+  } catch (cause) {
+    if (cause?.code === 'ENOENT') {
+      throw new ZapRunnerError('input_not_found', `取込元ファイルが見つかりません: ${inputPath}`, {
+        exitCode: 1,
+        cause,
+      });
+    }
+    throw new ZapRunnerError('io_error', `取込元ファイルを読めません: ${cause?.message ?? cause}`, {
+      exitCode: 1,
+      cause,
+    });
+  }
+  if (signal?.aborted) throw abortedError(signal);
+  const result = ingestZapJsonText(text, { allowlist, normalizeFn });
+  let writtenPath = null;
+  if (outputPath !== undefined) {
+    const write = writeFileFn ?? defaultWriteFileFn;
+    try {
+      await write(outputPath, `${JSON.stringify(result.report, null, 2)}\n`);
+    } catch (cause) {
+      throw new ZapRunnerError('output_write_failed', `出力先へ保存できません: ${cause?.message ?? cause}`, {
+        exitCode: 1,
+        cause,
+      });
+    }
+    writtenPath = outputPath;
+  }
+  return { ...result, writtenPath };
+}
+
+/**
+ * CLI 本体。終了コードを返す（直接 process.exit しない）。
+ * 0=成功 / 2=検証・ゲート・使い方違反 / 1=I/O・未導入などの実行エラー。
+ * deps に readFileFn / writeFileFn / execFileFn / stdoutFn / stderrFn / normalizeFn /
+ * existsFn / zapShPath / wrapperPath を注入すれば、実ファイル・実バイナリなしで検証できる。
+ */
+export async function main(argv = process.argv.slice(2), deps = {}) {
+  const stdout = deps.stdoutFn ?? ((text) => process.stdout.write(text));
+  const stderr = deps.stderrFn ?? ((text) => process.stderr.write(text));
+  try {
+    const opts = parseArgs(argv);
+    if (opts.help) {
+      stdout(`${USAGE}\n`);
+      return 0;
+    }
+    if (opts.launchZap) {
+      const launched = await launchZapBaseline({
+        targetUrl: opts.target,
+        outputPath: opts.output,
+        allowlist: opts.allowHosts,
+        allowLaunch: true,
+        zapScript: opts.zapScript,
+        zapShPath: deps.zapShPath,
+        wrapperPath: deps.wrapperPath,
+        existsFn: deps.existsFn,
+        execFileFn: deps.execFileFn,
+        signal: deps.signal ?? null,
+      });
+      const ingested = await ingestZapReportFile({
+        inputPath: opts.output,
+        allowlist: opts.allowHosts,
+        normalizeFn: deps.normalizeFn,
+        readFileFn: deps.readFileFn,
+        writeFileFn: deps.writeFileFn,
+        signal: deps.signal ?? null,
+      });
+      stdout(
+        `${JSON.stringify({
+          ok: true,
+          mode: 'launch',
+          command: launched.command,
+          hosts: ingested.summary.hosts,
+          siteCount: ingested.summary.siteCount,
+          alertCount: ingested.summary.alertCount,
+        })}\n`,
+      );
+      return 0;
+    }
+    const ingested = await ingestZapReportFile({
+      inputPath: opts.input,
+      outputPath: opts.output,
+      allowlist: opts.allowHosts,
+      normalizeFn: deps.normalizeFn,
+      readFileFn: deps.readFileFn,
+      writeFileFn: deps.writeFileFn,
+      signal: deps.signal ?? null,
+    });
+    stdout(
+      `${JSON.stringify({
+        ok: true,
+        mode: 'ingest',
+        hosts: ingested.summary.hosts,
+        siteCount: ingested.summary.siteCount,
+        alertCount: ingested.summary.alertCount,
+        writtenPath: ingested.writtenPath,
+      })}\n`,
+    );
+    return 0;
+  } catch (cause) {
+    if (cause instanceof ZapRunnerError) {
+      stderr(`error: ${cause.code}: ${cause.message}\n`);
+      return cause.exitCode;
+    }
+    stderr(`error: ${cause?.message ?? String(cause)}\n`);
+    return 1;
+  }
+}
+
+const isMain =
+  process.argv[1] !== undefined &&
+  import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) {
+  process.exitCode = await main(process.argv.slice(2));
+}

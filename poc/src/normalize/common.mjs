@@ -1,0 +1,373 @@
+// 共通の正規化部品：指摘の作成、分類、重複の統合、並び順、要約。
+// 確度：決定的に読めた値（ヘッダの値、TLS の設定値、版の文字列）は「確認済み」。
+// スキャナの警告や DB の照合は「推定」。確認していない項目は「未確認」（この関数では作らない）。
+// 所有：A5（診断精度）。ツール別の変換は src/normalize/<tool>.mjs。
+// 型（Finding / FindingInput など）は ../web-types.mts の共通型を使う。実行時動作は従来の common.mjs と同一に保つ。
+import { isRecord } from '../web-types.mjs';
+const cryptoSpecifier = 'node:crypto';
+const cryptoModule = await import(cryptoSpecifier);
+const createHashValue = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
+if (typeof createHashValue !== 'function') {
+    throw new TypeError('node:crypto の createHash を取得できませんでした');
+}
+const createHash = createHashValue;
+export const SEVERITIES = Object.freeze(['info', 'low', 'medium', 'high', 'critical']);
+export const CONFIDENCE = Object.freeze({
+    confirmed: '確認済み',
+    estimated: '推定',
+    unverified: '未確認',
+});
+// 'warn' は別名にしない。testssl の WARN は走査の問題（CRL の取得失敗など）を表すので、深刻度として扱わない。
+const SEVERITY_ALIASES = Object.freeze({
+    informational: 'info',
+    information: 'info',
+    info: 'info',
+    low: 'low',
+    medium: 'medium',
+    moderate: 'medium',
+    high: 'high',
+    important: 'high',
+    critical: 'critical',
+});
+// 既知の深刻度か。未知の値は normalizeSeverity が info に寄せるので、寄せたことを呼び出し側が検出できるように分けておく。
+export function isKnownSeverity(value) {
+    return Object.hasOwn(SEVERITY_ALIASES, String(value ?? '').trim().toLowerCase());
+}
+export function normalizeSeverity(value) {
+    const key = String(value ?? '').trim().toLowerCase();
+    return Object.hasOwn(SEVERITY_ALIASES, key) ? SEVERITY_ALIASES[key] : 'info';
+}
+export function maxSeverity(a, b) {
+    return SEVERITIES.indexOf(a) >= SEVERITIES.indexOf(b) ? a : b;
+}
+export function pathOf(url) {
+    try {
+        return new URL(url).pathname || '/';
+    }
+    catch {
+        return String(url || '/');
+    }
+}
+export function joinTarget(base, path) {
+    try {
+        return new URL(path || '/', base).href;
+    }
+    catch {
+        return String(path || base || '');
+    }
+}
+// 証拠に秘密らしい値が入っても、報告書に残さない。
+// Authorization はスキーム語（Bearer など）の後の値を伏せる。
+// Cookie は「名前=値」の組の値だけを伏せ、名前と後ろの注記（「（件数 …）」など）は残す。名前だけの証拠（Set-Cookie: token）は変えない。
+export function redact(text) {
+    return String(text ?? '')
+        .replace(/(authorization\s*[:=]\s*(?:(?:bearer|basic|token|digest)\s+)?)\S+/gi, '$1[redacted]')
+        .replace(/(cookie\s*[:=]\s*)((?:[^\s;=（]+=[^\s;（]+(?:;\s*)?)+)/gi, (_match, head, pairs) => `${head}${pairs.replace(/=[^\s;（]+/g, '=[redacted]')}`)
+        .replace(/(password|passwd|token|secret|api[_-]?key)(\s*[:=]\s*)\S+/gi, '$1$2[redacted]');
+}
+export function short(text, limit = 200) {
+    const s = redact(text).replace(/\s+/g, ' ').trim();
+    return s.length > limit ? `${s.slice(0, limit)}…` : s;
+}
+// ---- 分類 ----
+// 文面から分類を決める。上から順に最初に当たったものを採る。
+// ヘッダ名は個別に分ける（統合の誤りを防ぐ）。ヘッダ名は、文中の別語（例：X-XSS-Protection の XSS）より先に見る。
+// 版の範囲による既知の脆弱性の主張（例：Versions 2.7 and earlier contain XSS）は、注入の指摘ではなく、古い部品の指摘として扱う。
+const VERSION_RANGE = /\bversions?\s+[\d.]+\s+(?:and|or)\s+(?:earlier|below|prior|older)\b|\b(?:earlier|older|prior) versions?\b/i;
+// version という語だけでは情報漏えいにしない。開示・ヘッダ・バナーなどの語と並んだときだけ情報漏えいにする。
+const VERSION_DISCLOSURE = /disclos|leak|reveal|banner|\bheaders?\b|fingerprint|detect/i;
+const INFO_LEAK = /fingerprint|technolog|wappalyzer|banner|disclos|leak|uncommon header|x-powered-by|\bdetect(?:ion|ed|s)?\b|\bsql error|database error/i;
+const GENERIC_HEADER = /security headers?\b|cross[ -]origin[ -]\w+[ -]policy|\bheaders?\b[^.]*?\b(?:missing|not set|not present|absent)\b|\b(?:missing|absent)\b[^.]*?\bheaders?\b/i;
+const HEADER_RULES = Object.freeze([
+    ['header:xss-protection', /x-xss-protection|xss protection/i],
+    ['header:csp', /content[ -]security[ -]policy|\bcsp\b/i],
+    ['header:hsts', /strict[ -]transport|\bhsts\b/i],
+    ['header:frame', /x[ -]frame|clickjack|frame[ -]ancestors/i],
+    ['header:nosniff', /x[ -]content[ -]type|nosniff/i],
+    ['header:referrer', /referr?er[ -]policy/i],
+    ['header:permissions', /permissions?[ -]policy|feature[ -]policy/i],
+    // 略語（COEP、COOP、CORP）は単語として使われる（Microsoft Corp など）ため、クロスオリジンの語句を必須にする。
+    ['header:coep', /cross[ -]origin[ -]embedder/i],
+    ['header:coop', /cross[ -]origin[ -]opener/i],
+    ['header:corp', /cross[ -]origin[ -]resource[ -]policy/i],
+    ['header:xpcdp', /x[ -]permitted[ -]cross[ -]domain/i],
+    ['header:cors', /access[ -]control[ -]allow[ -]origin|\bcors\b|cross[ -]domain misconfiguration|cross[ -]origin[ -]resource[ -]sharing/i],
+]);
+// Cookie の属性（HttpOnly・Secure・SameSite）。分類名は cookie のまま、統合の鍵の分け方に使う（別の問題を統合しないため）。
+function cookieFlagOf(text) {
+    const t = String(text ?? '');
+    if (/httponly/i.test(t))
+        return 'httponly';
+    if (/samesite/i.test(t))
+        return 'samesite';
+    if (/\bsecure\b/i.test(t))
+        return 'secure';
+    return 'other';
+}
+// 当たったものの分類を返す。当たらなければ null。
+function classifyKnown(text) {
+    const t = String(text ?? '');
+    if (VERSION_RANGE.test(t))
+        return 'outdated-component';
+    if (/vulnerable (?:js|javascript) (?:library|libraries)/i.test(t))
+        return 'js-lib';
+    for (const [category, pattern] of HEADER_RULES) {
+        if (pattern.test(t))
+            return category;
+    }
+    // NoSQL は SQL の注入とは別の問題。先に分けて、sqli として統合しない。
+    if (/\bnosql/i.test(t))
+        return 'nosqli';
+    if (/cross[ -]?site[ -]?scripting|\bxss\b/i.test(t))
+        return 'xss';
+    if (/sql[ -]?injection|\bsqli\b/i.test(t))
+        return 'sqli';
+    if (/crlf|response splitting/i.test(t))
+        return 'crlf';
+    if (/csrf|xsrf|anti-?forgery|request forgery/i.test(t))
+        return 'csrf';
+    if (/cookie/i.test(t))
+        return 'cookie';
+    if (GENERIC_HEADER.test(t))
+        return 'header:other';
+    if (INFO_LEAK.test(t) || (/\bversions?\b/i.test(t) && VERSION_DISCLOSURE.test(t)))
+        return 'info-leak';
+    return null;
+}
+// 指摘の文面（1 つの文字列）から分類を決める。当たらなければ web-other。
+export function classifyText(text) {
+    return classifyKnown(text) ?? 'web-other';
+}
+// ツールの出力が「名前」「一致箇所（matcher）」「タグ」に分かれている場合の分類。
+// 名前と一致箇所を先に見て、タグは最後に使う。タグだけに xss が付く検出テンプレートがあるため（例：addeventlistener-detect）。
+export function classifyParts({ title = '', extra = '', tags = [] } = {}) {
+    const primary = classifyKnown(`${title} ${extra}`);
+    if (primary)
+        return primary;
+    const tagList = Array.isArray(tags) ? tags : [];
+    const fromTags = classifyKnown(tagList.join(' '));
+    if (fromTags)
+        return fromTags;
+    return tagList.some((tag) => tag === 'tech' || tag === 'discovery') ? 'info-leak' : 'web-other';
+}
+// ZAP などが持つ CWE 番号からの分類（名前の文字より確か）。
+// 番号と意味の対応は、この環境では CWE の公式定義と照合していない（未確認）。人が照合してから使う。
+const CWE_CATEGORY = Object.freeze({
+    79: 'xss',
+    89: 'sqli',
+    352: 'csrf',
+    93: 'crlf',
+    113: 'crlf',
+    1004: 'cookie',
+    614: 'cookie',
+    1275: 'cookie',
+    1021: 'header:frame',
+});
+export function classifyFromCwe(cweid) {
+    const key = String(cweid ?? '').trim();
+    return Object.hasOwn(CWE_CATEGORY, key) ? CWE_CATEGORY[key] : null;
+}
+// ---- 指摘の作成と統合 ----
+// 依存関係の分類は、CVE があれば「CVE と部品名」で統合する。CVE が無ければ「対象とタイトル」で分ける。
+const DEPENDENCY_CATEGORIES = Object.freeze(['dependency', 'js-lib', 'outdated-component']);
+// 名前だけで比べると別の問題を統合してしまう分類。パスに加えて、タイトルも鍵に入れる。
+const CATCH_ALL_CATEGORIES = Object.freeze(['web-other', 'info-leak', 'header:other']);
+// 注入の分類。欄（パラメータ名）が違えば別の指摘にする。
+const INJECTION_CATEGORIES = Object.freeze(['xss', 'sqli', 'nosqli', 'crlf']);
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+function normalizeTitle(title) {
+    return String(title ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+}
+// 比較の範囲：パスと、ハッシュの経路（#/ で始まる SPA の経路）。問い合わせ（?）は入れない。
+// pathOf は #/ 以降を落とすため、Juice Shop の経路（/#/login と /#/search）が同じ鍵になってしまう。それを避ける。
+// 問い合わせを鍵に入れない理由：ツールごとに入れ方が違う（ZAP は URL に含め、Wapiti はパスとパラメータ名に分ける）。
+function parsedTarget(target) {
+    try {
+        return new URL(String(target || '/'), 'http://localhost/');
+    }
+    catch {
+        return null;
+    }
+}
+function scopeOf(target) {
+    const url = parsedTarget(target);
+    if (!url)
+        return String(target);
+    const route = url.hash.startsWith('#/') ? url.hash.slice(1).split('?')[0] : '';
+    return `${url.pathname}${route ? `#${route}` : ''}`;
+}
+// 注入の欄（パラメータ名）。ツールが出す [param: X] の印を優先する。無ければ対象 URL の問い合わせのキー（値は使わない）。
+function paramOf(evidence, target) {
+    const marker = /\[param: ([^\]]+)\]/.exec(String(evidence ?? ''));
+    if (marker)
+        return marker[1].trim();
+    const url = parsedTarget(target);
+    if (!url)
+        return '';
+    const route = url.hash.startsWith('#/') ? url.hash.slice(1) : '';
+    const routeQuery = route.includes('?') ? route.slice(route.indexOf('?') + 1) : '';
+    return [...new Set([...url.searchParams.keys(), ...new URLSearchParams(routeQuery).keys()])].sort().join('&');
+}
+// 注入の指摘は欄も鍵に入れる（同じパスでも別の欄なら別の問題）。ほかの分類（ヘッダ、Cookie、その他）は問い合わせに依らない。
+function scopeWithParam(category, target, evidence) {
+    const scope = scopeOf(target);
+    if (!INJECTION_CATEGORIES.includes(category))
+        return scope;
+    const param = paramOf(evidence, target);
+    return param ? `${scope}|${param}` : scope;
+}
+// 部品名（タイトルの先頭の語。例：「jquery 1.6.1」→ jquery）。依存関係の CVE を部品ごとに分けるために使う。
+function componentOf(title, explicit) {
+    if (explicit)
+        return String(explicit).toLowerCase();
+    const match = /^(\S+)\s+\S+/.exec(String(title ?? '').trim());
+    return (match ? match[1] : normalizeTitle(title)).toLowerCase();
+}
+function dedupeKeyFor({ category, target, cves, title, component, evidence }) {
+    if (cves.length > 0) {
+        return DEPENDENCY_CATEGORIES.includes(category)
+            ? `cve|${cves[0]}|${component}`
+            : `cve|${cves[0]}|${scopeWithParam(category, target, evidence)}`;
+    }
+    if (DEPENDENCY_CATEGORIES.includes(category)) {
+        // CVE が無い依存関係（GHSA だけ）は、対象ファイルとタイトル（部品・版・ID）で分ける。
+        return `${category}|${target}|${normalizeTitle(title)}`;
+    }
+    if (category === 'cookie') {
+        // 属性が違う Cookie 指摘は別の問題。タイトルに属性が無ければ証拠の文面から決める。
+        const flag = cookieFlagOf(title) !== 'other' ? cookieFlagOf(title) : cookieFlagOf(evidence);
+        return flag === 'other'
+            ? `cookie|other|${scopeOf(target)}|${normalizeTitle(title)}`
+            : `cookie|${flag}|${scopeOf(target)}`;
+    }
+    if (CATCH_ALL_CATEGORIES.includes(category)) {
+        return `${category}|${scopeOf(target)}|${normalizeTitle(title)}`;
+    }
+    return `${category}|${scopeWithParam(category, target, evidence)}`;
+}
+// 1 件の指摘を作る。evidence と remediation は短くし、秘密らしい値を伏せる。
+export function makeFinding(input) {
+    const cve = [...new Set((input.cve ?? []).filter(Boolean))].sort();
+    const category = input.category ?? 'web-other';
+    const target = input.target ?? '';
+    const title = input.title ?? '';
+    const dedupe_key = input.dedupe_key ?? dedupeKeyFor({
+        category,
+        target,
+        cves: cve,
+        title,
+        component: componentOf(title, input.component),
+        evidence: input.evidence ?? '',
+    });
+    const base = {
+        tool: input.tool ?? '',
+        source: input.source ?? '',
+        mode: input.mode ?? '',
+        category,
+        title: short(title, 160),
+        severity: normalizeSeverity(input.severity),
+        target,
+        evidence: short(input.evidence ?? '', 240),
+        confidence: (input.confidence ?? CONFIDENCE.estimated),
+        cve,
+        cvss: input.cvss ?? null,
+        kev: false,
+        remediation: short(input.remediation ?? '', 300),
+        dedupe_key,
+    };
+    const id = createHash('sha256')
+        .update(`${base.tool}|${dedupe_key}|${base.title}|${base.target}`)
+        .digest('hex')
+        .slice(0, 12);
+    return Object.freeze({ id, ...base, sources: Object.freeze([base.tool]) });
+}
+// 並び順は入力の順に依らない。深刻度が高い順、次に鍵・ツール・対象・タイトルなど。全項目を比べるので、同順位は生じない。
+export function compareFindings(a, b) {
+    return (SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity))
+        || cmp(a.dedupe_key, b.dedupe_key)
+        || cmp(a.tool, b.tool)
+        || cmp(a.target, b.target)
+        || cmp(a.title, b.title)
+        || cmp(a.evidence, b.evidence)
+        || cmp(a.remediation, b.remediation)
+        || cmp(a.confidence, b.confidence)
+        || cmp(a.category, b.category)
+        || cmp(String(a.cvss ?? ''), String(b.cvss ?? ''))
+        || cmp(a.cve.join(','), b.cve.join(','))
+        || cmp(a.source, b.source)
+        || cmp(a.mode, b.mode);
+}
+export function sortFindings(findings) {
+    return [...findings].sort(compareFindings);
+}
+// 同じ dedupe_key の指摘を一つにまとめる。深刻度は最大、統合元と CVE は和集合。
+// 代表は並べ替え後の先頭（深刻度が最も高いもの）。入力の順に依らず、同じ内容なら同じ結果になる。
+function absoluteOrigin(target) {
+    try {
+        const { protocol, origin } = new URL(target);
+        return protocol === 'http:' || protocol === 'https:' ? origin : '';
+    }
+    catch {
+        return '';
+    }
+}
+export function dedupe(findings) {
+    const sorted = sortFindings(findings);
+    const originsByKey = new Map();
+    for (const finding of sorted) {
+        const origin = absoluteOrigin(finding.target);
+        if (!origin)
+            continue;
+        const origins = originsByKey.get(finding.dedupe_key) ?? new Set();
+        origins.add(origin);
+        originsByKey.set(finding.dedupe_key, origins);
+    }
+    const groups = new Map();
+    for (const finding of sorted) {
+        const candidates = originsByKey.get(finding.dedupe_key);
+        const origin = absoluteOrigin(finding.target) || (candidates?.size === 1 ? candidates.values().next().value : '');
+        const key = JSON.stringify([finding.dedupe_key, origin]);
+        const previous = groups.get(key);
+        groups.set(key, previous ? mergeFindings(previous, finding) : finding);
+    }
+    return [...groups.values()];
+}
+function mergeFindings(a, b) {
+    const cvss = Math.max(a.cvss ?? -1, b.cvss ?? -1);
+    const merged = makeFinding({
+        tool: a.tool,
+        source: a.source,
+        mode: a.mode,
+        category: a.category,
+        title: a.title,
+        severity: maxSeverity(a.severity, b.severity),
+        target: a.target,
+        evidence: a.evidence || b.evidence,
+        confidence: a.confidence === b.confidence ? a.confidence : CONFIDENCE.estimated,
+        cve: [...a.cve, ...b.cve],
+        cvss: cvss >= 0 ? cvss : null,
+        remediation: a.remediation || b.remediation,
+        dedupe_key: a.dedupe_key,
+    });
+    // KEV は統合の前に付いていても失わない。
+    return Object.freeze({
+        ...merged,
+        kev: a.kev || b.kev,
+        sources: Object.freeze([...new Set([...a.sources, ...b.sources])].sort()),
+    });
+}
+// CISA KEV の CVE 一覧と照合する（内部用。外部へは出さない）。
+export function markKev(findings, kevCveIds) {
+    const known = new Set(kevCveIds);
+    return findings.map((f) => Object.freeze({ ...f, kev: f.cve.some((c) => known.has(c)) }));
+}
+export function summarize(findings) {
+    const bySeverity = Object.fromEntries(SEVERITIES.map((s) => [s, 0]));
+    // 確度ごとの件数は、入力の順に依らず CONFIDENCE の定義順で並べる。
+    const byConfidence = Object.fromEntries(Object.values(CONFIDENCE).map((c) => [c, 0]));
+    for (const f of findings) {
+        bySeverity[f.severity] += 1;
+        byConfidence[f.confidence] = (byConfidence[f.confidence] ?? 0) + 1;
+    }
+    return { total: findings.length, bySeverity, byConfidence };
+}

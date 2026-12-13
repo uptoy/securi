@@ -1,0 +1,969 @@
+// モードごとの組み立て。通信と実行はここ、判定と変換は pure な関数（evaluate・normalize）に任せる。
+import { readFile, writeFile, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { createHash, X509Certificate } from 'node:crypto';
+import { constants as fsConstants, closeSync, fstatSync, openSync, readSync } from 'node:fs';
+import { readNucleiFindings } from './normalize/nuclei.mjs';
+import os from 'node:os';
+import { join, dirname, resolve, isAbsolute } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { classifyTarget, assertModeAllowed, redactUrl } from './policy.mjs';
+import { fetchPage, probeHttpRedirect, probeCert, probeDns, fetchScripts, USER_AGENT } from './probe.mjs';
+
+// 送信する User-Agent に、会社名や案件名を入れない（ドメインは対象の URL に既に含まれる）。
+const USER_AGENT_LAB = 'site-check-poc/0.1 (lab)';
+import { scanHtml } from './html.mjs';
+import { evaluateSite } from './evaluate.mjs';
+import { classifyRetireResults } from './web-advisories.mjs';
+import { runTool } from './exec.mjs';
+import { evaluateTestsslTls, tlsDetailChecks } from './web-tls.mjs';
+import { verifyCrlRevocation } from './web-revocation.mjs';
+import { parseRevocationResult, revocationCommand, REVOCATION_RESULT_MAX_BYTES } from '../bin/revocation-process.mjs';
+import {
+  normalizeWapiti,
+  normalizeNikto,
+  niktoErrors,
+  normalizeZap,
+  normalizeTrivy,
+  normalizeRetire,
+  normalizeTestssl,
+  testsslScanStatus,
+  dedupe,
+} from './normalize.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const POC_ROOT = join(HERE, '..');
+export const SECURI_ROOT = join(POC_ROOT, '..');
+export const TOOLS = Object.freeze({
+  retire: join(SECURI_ROOT, 'tools/retire/node_modules/.bin/retire'),
+  retireRepository: join(SECURI_ROOT, 'retire.js/repository/jsrepository-v5.json'),
+  nuclei: 'nuclei',
+  nucleiTemplates: join(SECURI_ROOT, 'tools/nuclei-templates/http'),
+  wapiti: join(SECURI_ROOT, 'tools/wapiti-venv/bin/wapiti'),
+  nikto: join(SECURI_ROOT, 'tools/nikto/program/nikto.pl'),
+  testssl: join(SECURI_ROOT, 'tools/testssl.sh/testssl.sh'),
+  bash5: '/opt/homebrew/bin/bash',
+  openssl3: '/opt/homebrew/opt/openssl@3/bin/openssl',
+  trivy: 'trivy',
+  zap: '/Applications/ZAP.app/Contents/Java/zap.sh',
+  javaHome: '/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home',
+  zapPlanTemplate: join(POC_ROOT, 'zap/plan-lab.template.yaml'),
+  hoResult: join(SECURI_ROOT, 'results/2026-12-12/http-observatory-aigent-ace.json'),
+});
+
+// ---- 自社サイトの簡易診断 ----
+
+export async function runSimple({ target, runDir, dkimSelector, now = new Date() }) {
+  const start = performance.now();
+  const log = [];
+  const targetInfo = classifyTarget(target);
+  assertModeAllowed('simple', targetInfo);
+  const page = await fetchPage(target, { log });
+  // 応答が正常な HTML でなければ評価しない（404 や JSON を自社の評価として扱わない。R3-8）。
+  if (page.status >= 400) throw new Error(`トップページの応答が ${page.status} です。評価を中止します`);
+  if (!/text\/html|application\/xhtml/i.test(page.headers?.['content-type'] ?? '')) {
+    throw new Error('トップページが HTML ではありません。評価を中止します');
+  }
+  // 本文が上限を超えたときは、一部だけで評価しない（R3-9）。
+  if (page.truncated) throw new Error('トップページの本文が上限（2 MB）を超えました。一部だけの評価はしません');
+  const httpUrl = `http://${targetInfo.host}/`;
+  const redirect = await probeHttpRedirect(httpUrl, { log });
+  const cert = await probeCert(targetInfo.host, { log });
+  const dns = await probeDns(targetInfo.host, { log, dkimSelector });
+  const html = scanHtml(page.body, page.finalUrl);
+  const jsDir = join(runDir, 'js');
+  const scripts = await fetchScripts(html.sameOriginScripts, { outDir: jsDir, log });
+  const retire = await runRetireOn(jsDir, runDir);
+  const evaluation = evaluateSite({
+    now,
+    host: targetInfo.host,
+    isHttps: page.finalUrl.startsWith('https:'),
+    headers: page.headers,
+    setCookies: page.setCookies,
+    httpRedirect: redirect,
+    cert,
+    html,
+    dns,
+    dkimSelector,
+    retire: retire.report,
+    retireError: retire.summary?.error,
+    jsFetched: scripts.length,
+  });
+  const hoReference = await readHoReference();
+  // 保存名（01.js …）から元の URL を引けるようにし、版の抽出に URL を使えるようにする（A3 の指摘）。
+  const urlByFile = Object.fromEntries(scripts.map((s) => [s.file, s.url]));
+  const findings = retire.report ? normalizeRetire(retire.report, { mode: 'simple', version: '6.1.2', urlByFile }) : [];
+  const itemFindings = evaluation.items
+    .filter((it) => it.grade === 'C' || it.grade === 'D')
+    .map((it) => ({
+      tool: 'evaluate',
+      id: it.id,
+      mode: 'simple',
+      category: it.id,
+      title: `${it.label}：${it.status}`,
+      severity: it.grade === 'D' ? 'medium' : 'low',
+      target: redactUrl(page.finalUrl),
+      evidence: it.basis,
+      confidence: '確認済み',
+      remediation: '',
+    }));
+  return {
+    evaluation,
+    findings: [...findings, ...itemFindings],
+    log,
+    scripts,
+    hoReference,
+    retireSummary: retire.summary,
+    retireEvidence: retire.report && !retire.summary?.error ? classifyRetireResults(retire.report) : null,
+    durationMs: Math.round(performance.now() - start),
+    page: { finalUrl: redactUrl(page.finalUrl), status: page.status },
+  };
+}
+
+async function runRetireOn(jsDir, runDir) {
+  const outputFile = join(runDir, 'tool-outputs/retire.json');
+  const cacheDir = join(SECURI_ROOT, 'poc/cache/retire');
+  await mkdir(dirname(outputFile), { recursive: true });
+  await mkdir(cacheDir, { recursive: true });
+  const run = await runTool({
+    label: 'retire',
+    command: TOOLS.retire,
+    args: ['--path', jsDir, '--jsrepo', TOOLS.retireRepository, '-v', '--outputformat', 'json', '--outputpath', outputFile, '--cachedir', cacheDir, '--exitwith', '0'],
+    cwd: POC_ROOT,
+    timeoutMs: 300000,
+    stdoutFile: join(runDir, 'tool-logs/retire.stdout'),
+    stderrFile: join(runDir, 'tool-logs/retire.stderr'),
+  }).catch((error) => ({ label: 'retire', error: error.message, exitCode: null, timedOut: false, egress: [], durationMs: 0 }));
+  let report = null;
+  try {
+    report = JSON.parse(await readFile(outputFile, 'utf8'));
+  } catch {
+    report = null;
+  }
+  // Retire.js は失敗を errors に書いて終了することがある。その場合は判定を未確認にし、理由を残す。
+  // 報告は捨てない（A3 の指摘）。失敗の理由は summary.error に残し、評価が「未確認」の理由に使う。
+  const errors = report?.errors ?? [];
+  const decoded = filterReportRecords(report?.data, ['results', 'vulnerabilities']);
+  const failure = processFailure(run) ?? run.error
+    ?? (!Array.isArray(report?.data) ? 'Retire.js の出力が欠落しているか解析できません。' : null)
+    ?? incompleteRecords(decoded.rejected)
+    ?? (errors.length ? 'Retire.js が診断エラーを報告しました。' : null);
+  const partial = Array.isArray(report?.data) && (decoded.rows.length || !failure) ? { ...report, data: decoded.rows } : null;
+  return { report: partial, summary: failure ? { ...run, error: failure } : run };
+}
+
+// Keep complete records from an otherwise readable report; never label discarded rows as a clean scan.
+function filterReportRecords(value, nestedKeys = []) {
+  if (!Array.isArray(value)) return { rows: [], rejected: 1 };
+  const rows = [];
+  let rejected = 0;
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      rejected += 1;
+      continue;
+    }
+    if (!nestedKeys.length || item[nestedKeys[0]] == null) {
+      rows.push(item);
+      continue;
+    }
+    const [key, ...remaining] = nestedKeys;
+    const nested = filterReportRecords(item[key], remaining);
+    rows.push({ ...item, [key]: nested.rows });
+    rejected += nested.rejected;
+  }
+  return { rows, rejected };
+}
+
+function incompleteRecords(count) {
+  return count ? `出力の ${count} 件を破損レコードとして除外しました。` : null;
+}
+
+function processFailure(run) {
+  if (run.outputTruncated || run.streamError) return 'ツールログの保存が不完全です。';
+  if (run.timedOut) return 'ツールが時間内に終了しませんでした。';
+  if (run.exitCode !== 0) return `ツール終了コード ${run.exitCode ?? '不明'}`;
+  return null;
+}
+
+async function readHoReference() {
+  try {
+    const raw = JSON.parse(await readFile(TOOLS.hoResult, 'utf8'));
+    const tests = Object.entries(raw.tests ?? {}).map(([name, t]) => ({ name, pass: Boolean(t.pass), result: t.result ?? '' }));
+    return {
+      file: 'securi/results/2026-12-12/http-observatory-aigent-ace.json',
+      responseDate: raw.scan?.response_headers?.Date ?? null,
+      testsPassed: raw.scan?.tests_passed ?? null,
+      testsFailed: raw.scan?.tests_failed ?? null,
+      tests,
+    };
+  } catch (error) {
+    return { file: TOOLS.hoResult, error: error.code ?? error.message };
+  }
+}
+
+// ---- 保存 CRL（オフライン）の読み込みと検証。通信はしない。----
+// manifest（offlineRevocation）は operator が用意したローカルファイルの対応表。
+// 形: { host, rootsPath, rootsSha256, certificates: [{ leafPath, issuerPath, crlPath, leafSha256, issuerSha256, crlSha256, chainPath?, chainSha256? }], runVerifier?, verifierLabel? }
+// 単一証明書なら certificates の代わりに leafPath 等を直に書いてもよい（1 件として扱う）。
+// ハッシュの意味: leaf/issuer は DER の SHA-256、roots/chain は正規化した PEM 連結の SHA-256、CRL は DER ファイルの SHA-256。
+// 構造が壊れた manifest（必須項目の欠落・ハッシュ形式違い）は TypeError。ファイルの欠落・不一致・検証失敗は
+// unknown の判定結果として返し、TLS 診断全体は失敗させない。CA への照会は一切しない。
+const OFFLINE_MAX_CERT_BYTES = 64 * 1024;
+const OFFLINE_MAX_ROOTS_BYTES = 512 * 1024;
+const OFFLINE_MAX_CHAIN_BYTES = 128 * 1024;
+const OFFLINE_MAX_CHAIN_CERTS = 8;
+const OFFLINE_MAX_ROOTS = 256;
+const OFFLINE_MAX_CRL_BYTES = 8 * 1024 * 1024;
+const OFFLINE_SHA256 = /^[0-9a-f]{64}$/;
+const OFFLINE_CRL_TEXT_MAX_BYTES = 64 * 1024 * 1024;
+
+function offlineSha256(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+// tls-archive.mjs の readBounded と同じ規律（nofollow・サイズ上限・読み途中変更の検出）。
+function readBoundedSync(path, limit) {
+  const fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > limit) throw new Error('Invalid offline evidence file.');
+    const buffer = Buffer.allocUnsafe(stat.size + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const count = readSync(fd, buffer, length, buffer.length - length);
+      if (!count) break;
+      length += count;
+    }
+    if (length !== stat.size) throw new Error('Offline evidence changed while reading.');
+    return buffer.subarray(0, length);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function parsePemCertificates(bytes, maxCertificates, label) {
+  const bundle = bytes.toString('latin1');
+  const pattern = /-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----/g;
+  const matches = bundle.match(pattern);
+  if (!matches?.length || matches.length > maxCertificates || /[^ \t\r\n]/.test(bundle.replace(pattern, ''))) {
+    throw new Error(`A local PEM ${label} containing only certificates is required.`);
+  }
+  return matches.map((pem) => new X509Certificate(pem));
+}
+
+function offlineDerLengthOk(der) {
+  if (der.length < 2 || der[0] !== 0x30) return false;
+  const encodedLength = der[1];
+  const lengthBytes = encodedLength & 0x80 ? encodedLength & 0x7f : 0;
+  if (encodedLength === 0x80 || lengthBytes > 4 || der.length < 2 + lengthBytes) return false;
+  if (lengthBytes && der[2] === 0) return false;
+  const length = lengthBytes ? der.readUIntBE(2, lengthBytes) : encodedLength;
+  if (lengthBytes && length < 128) return false;
+  return der.length === 2 + lengthBytes + length;
+}
+
+// Node の issuer（改行区切り）と openssl crl -text の Issuer（カンマ区切り）を1つの形に寄せる。
+// 値のカンマはエスケープ前提で、比較を緩めない（部分一致にはしない）。
+function canonicalIssuerName(rendered) {
+  if (typeof rendered !== 'string' || !rendered.trim()) return null;
+  const parts = [];
+  let current = '';
+  for (let i = 0; i < rendered.length; i += 1) {
+    const ch = rendered[i];
+    if (ch === '\\' && i + 1 < rendered.length) { current += rendered[i + 1]; i += 1; continue; }
+    if (ch === '\n' || ch === ',' || ch === '+') { parts.push(current); current = ''; continue; }
+    current += ch;
+  }
+  parts.push(current);
+  const pairs = parts.map((p) => p.trim()).filter(Boolean).map((part) => {
+    const eq = part.indexOf('=');
+    if (eq <= 0) return null;
+    const type = part.slice(0, eq).trim().toUpperCase();
+    const value = part.slice(eq + 1).trim();
+    return type && value ? `${type}=${value}` : null;
+  });
+  return pairs.length && pairs.every(Boolean) ? pairs.join(',') : null;
+}
+
+const OPENSSL_MONTHS = Object.freeze({ Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 });
+
+function parseOpensslDate(value) {
+  const match = /^([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})\s+GMT$/.exec(String(value ?? '').trim());
+  if (!match || !(match[1] in OPENSSL_MONTHS)) return null;
+  const [, mon, day, hour, minute, second, year] = match;
+  const date = new Date(Date.UTC(Number(year), OPENSSL_MONTHS[mon], Number(day), Number(hour), Number(minute), Number(second)));
+  const exact = date.getUTCFullYear() === Number(year) && date.getUTCMonth() === OPENSSL_MONTHS[mon]
+    && date.getUTCDate() === Number(day) && date.getUTCHours() === Number(hour)
+    && date.getUTCMinutes() === Number(minute) && date.getUTCSeconds() === Number(second);
+  return exact ? date.toISOString() : null;
+}
+
+// openssl crl -text の厳格な読み取り。Issuer・Last Update・掲載一覧の形がそろわないものは malformed とする。
+// Next Update がないものは malformed にせず、verifyCrlRevocation の next-update-missing に任せる。
+function parseCrlText(text) {
+  const lines = String(text).split('\n');
+  const find = (pattern) => lines.map((line) => pattern.exec(line)).find(Boolean)?.[1] ?? null;
+  const issuerRaw = find(/^\s*Issuer:\s*(.+?)\s*$/);
+  const thisUpdate = parseOpensslDate(find(/^\s*Last Update:\s*(.+?)\s*$/));
+  const nextRaw = find(/^\s*Next Update:\s*(.+?)\s*$/);
+  const issuerName = issuerRaw ? canonicalIssuerName(issuerRaw) : null;
+  const revokedEntries = [];
+  let malformed = issuerName === null || thisUpdate === null;
+  if (/No Revoked Certificates\./.test(text)) {
+    // 掲載なし。Serial Number の行があれば形が壊れている。
+    if (/^\s*Serial Number:/m.test(text)) malformed = true;
+  } else {
+    const start = lines.findIndex((line) => /Revoked Certificates:/.test(line));
+    if (start === -1) {
+      malformed = true;
+    } else {
+      let entry = null;
+      const flush = () => { if (entry) revokedEntries.push(entry); entry = null; };
+      for (const line of lines.slice(start + 1)) {
+        if (/^\s*Signature Algorithm:/.test(line)) break;
+        const serial = /^\s*Serial Number:\s*(\S+)\s*$/.exec(line);
+        if (serial) {
+          flush();
+          if (!/^[0-9A-Fa-f:]+$/.test(serial[1])) malformed = true;
+          entry = { serialNumber: serial[1] };
+          continue;
+        }
+        const revoked = /^\s*Revocation Date:\s*(.+?)\s*$/.exec(line);
+        if (revoked && entry) {
+          const at = parseOpensslDate(revoked[1]);
+          if (at === null) malformed = true;
+          else entry.revocationDate = at;
+        }
+      }
+      flush();
+    }
+  }
+  return {
+    issuerName, thisUpdate, nextUpdate: nextRaw ? parseOpensslDate(nextRaw) : null, revokedEntries, malformed,
+  };
+}
+
+function opensslCrlText(der, command) {
+  const run = spawnSync(command, ['crl', '-inform', 'DER', '-noout', '-text'], {
+    input: der, encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', maxBuffer: OFFLINE_CRL_TEXT_MAX_BYTES,
+    stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  return !run.error && !run.signal && run.status === 0 && typeof run.stdout === 'string' ? run.stdout : null;
+}
+
+// 既定の検証器は固定バイナリ（revocation-process.mjs）。実行できない場合は parseRevocationResult が例外にし、
+// 呼び出し側は signatureVerified: false として unknown へ倒す。
+function defaultOfflineRunVerifier({ kind, directory, untrustedChain }) {
+  const { file, args } = revocationCommand(kind, directory, { untrustedChain });
+  return spawnSync(file, args, {
+    encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', maxBuffer: REVOCATION_RESULT_MAX_BYTES,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+}
+
+function offlineManifestError(message) {
+  return new TypeError(`offlineRevocation: ${message}`);
+}
+
+function offlinePathField(value, label) {
+  if (typeof value !== 'string' || !value.trim()) throw offlineManifestError(`${label} を指定してください。`);
+  return value;
+}
+
+function offlineHashField(value, label) {
+  if (typeof value !== 'string' || !OFFLINE_SHA256.test(value)) throw offlineManifestError(`${label} は小文字16進の SHA-256 で指定してください。`);
+  return value;
+}
+
+function normalizeOfflineCertificate(raw, index) {
+  const label = `certificates[${index}]`;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw offlineManifestError(`${label} はオブジェクトで指定してください。`);
+  const certificate = {
+    leafPath: offlinePathField(raw.leafPath, `${label}.leafPath`),
+    issuerPath: offlinePathField(raw.issuerPath, `${label}.issuerPath`),
+    crlPath: offlinePathField(raw.crlPath, `${label}.crlPath`),
+    leafSha256: offlineHashField(raw.leafSha256, `${label}.leafSha256`),
+    issuerSha256: offlineHashField(raw.issuerSha256, `${label}.issuerSha256`),
+    crlSha256: offlineHashField(raw.crlSha256, `${label}.crlSha256`),
+  };
+  if (raw.chainPath !== undefined || raw.chainSha256 !== undefined) {
+    certificate.chainPath = offlinePathField(raw.chainPath, `${label}.chainPath`);
+    certificate.chainSha256 = offlineHashField(raw.chainSha256, `${label}.chainSha256`);
+  }
+  return Object.freeze(certificate);
+}
+
+// 構造だけをここで検証する（必須項目・ハッシュ形式）。ファイルの中身の検証はロード時に unknown として返す。
+export function normalizeOfflineRevocationManifest(manifest) {
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) {
+    throw offlineManifestError('manifest オブジェクトを指定してください。');
+  }
+  const host = offlinePathField(manifest.host, 'host');
+  const rootsPath = offlinePathField(manifest.rootsPath, 'rootsPath');
+  const rootsSha256 = offlineHashField(manifest.rootsSha256, 'rootsSha256');
+  if (manifest.runVerifier !== undefined && typeof manifest.runVerifier !== 'function') {
+    throw offlineManifestError('runVerifier は関数で指定してください。');
+  }
+  if (manifest.verifierLabel !== undefined && (typeof manifest.verifierLabel !== 'string' || !manifest.verifierLabel.trim())) {
+    throw offlineManifestError('verifierLabel は文字列で指定してください。');
+  }
+  let certificates;
+  if (manifest.certificates !== undefined) {
+    if (!Array.isArray(manifest.certificates) || !manifest.certificates.length) {
+      throw offlineManifestError('certificates は1件以上の配列で指定してください。');
+    }
+    certificates = manifest.certificates.map((raw, i) => normalizeOfflineCertificate(raw, i));
+  } else {
+    certificates = [normalizeOfflineCertificate(manifest, 0)];
+  }
+  return Object.freeze({
+    host: host.trim(),
+    rootsPath,
+    rootsSha256,
+    certificates: Object.freeze(certificates),
+    ...(manifest.runVerifier ? { runVerifier: manifest.runVerifier } : {}),
+    ...(manifest.verifierLabel ? { verifierLabel: manifest.verifierLabel } : {}),
+  });
+}
+
+function offlineUnknownResult({ now, reasons, evidence, serialNumber = null, thisUpdate = null, nextUpdate = null, ...provenance }) {
+  return Object.freeze({
+    kind: 'crl',
+    status: 'unknown',
+    checkStatus: 'unverified',
+    reasons: Object.freeze([...reasons]),
+    evidence: Object.freeze([...evidence, '証跡が不十分なため「失効なし」とは判定しません。']),
+    serialNumber,
+    thisUpdate,
+    nextUpdate,
+    checkedAt: now.toISOString(),
+    ...provenance,
+  });
+}
+
+function readOfflineCertificate(path, label) {
+  let bytes;
+  try {
+    bytes = readBoundedSync(path, OFFLINE_MAX_CERT_BYTES);
+  } catch {
+    return { error: ['evidence-missing', `${label}ファイルを読むことができませんでした。`] };
+  }
+  try {
+    return { certificate: new X509Certificate(bytes) };
+  } catch {
+    return { error: ['invalid-certificate', `${label}を判読できませんでした。`] };
+  }
+}
+
+async function loadOfflineCrlForCertificate(certificate, shared, { now, host, opensslCommand, runVerifier, verifierLabel }) {
+  const provenance = { rootsSha256: shared.rootsSha256, verifier: verifierLabel, verifiedAt: new Date().toISOString() };
+  const fail = (reasons, evidence, extra = {}) => offlineUnknownResult({ now, reasons, evidence, ...provenance, ...extra });
+
+  const leafRead = readOfflineCertificate(certificate.leafPath, 'リーフ証明書');
+  if (!leafRead.certificate) return fail([leafRead.error[0]], [leafRead.error[1]]);
+  const leaf = leafRead.certificate;
+  const leafSha256 = offlineSha256(leaf.raw);
+  if (leafSha256 !== certificate.leafSha256) {
+    return fail(['leaf-hash-mismatch'], [`リーフ証明書の SHA-256 が manifest と一致しません（${leafSha256}）。`], { leafSha256 });
+  }
+  if (leaf.ca) {
+    return fail(['invalid-certificate'], ['CA 証明書はリーフとして扱いません。'], { leafSha256, serialNumber: leaf.serialNumber });
+  }
+  let matchedHost = null;
+  try { matchedHost = leaf.checkHost(host, { subject: 'never', partialWildcards: false }); } catch { matchedHost = null; }
+  if (!matchedHost) {
+    return fail(['host-mismatch'], [`リーフ証明書の名前が対象ホスト（${host}）と一致しません。`], { leafSha256, serialNumber: leaf.serialNumber });
+  }
+
+  const issuerRead = readOfflineCertificate(certificate.issuerPath, '発行者証明書');
+  if (!issuerRead.certificate) return fail([issuerRead.error[0]], [issuerRead.error[1]], { leafSha256, serialNumber: leaf.serialNumber });
+  const issuer = issuerRead.certificate;
+  const issuerSha256 = offlineSha256(issuer.raw);
+  if (issuerSha256 !== certificate.issuerSha256) {
+    return fail(['issuer-hash-mismatch'], [`発行者証明書の SHA-256 が manifest と一致しません（${issuerSha256}）。`],
+      { leafSha256, issuerSha256, serialNumber: leaf.serialNumber });
+  }
+  let issued = false;
+  try { issued = Boolean(issuer.ca) && leaf.checkIssued(issuer) && leaf.verify(issuer.publicKey); } catch { issued = false; }
+  if (!issued) {
+    return fail(['issuer-mismatch'], ['発行者証明書がリーフ証明書の発行者として確認できませんでした。'],
+      { leafSha256, issuerSha256, serialNumber: leaf.serialNumber });
+  }
+
+  let roots;
+  try {
+    roots = parsePemCertificates(readBoundedSync(shared.rootsPath, OFFLINE_MAX_ROOTS_BYTES), OFFLINE_MAX_ROOTS, 'trust bundle');
+  } catch {
+    return fail(['invalid-roots'], ['ルート証明書の束を読み取るか判読できませんでした。'], { leafSha256, issuerSha256, serialNumber: leaf.serialNumber });
+  }
+  const rootsPem = roots.map(String).join('');
+  const rootsHash = offlineSha256(Buffer.from(rootsPem, 'utf8'));
+  if (rootsHash !== shared.rootsSha256) {
+    return fail(['roots-hash-mismatch'], [`ルート証明書の束の SHA-256 が manifest と一致しません（${rootsHash}）。`],
+      { leafSha256, issuerSha256, rootsSha256: rootsHash, serialNumber: leaf.serialNumber });
+  }
+
+  let chainPem = null;
+  let chainHash = null;
+  if (certificate.chainPath) {
+    try {
+      const chainCerts = parsePemCertificates(readBoundedSync(certificate.chainPath, OFFLINE_MAX_CHAIN_BYTES), OFFLINE_MAX_CHAIN_CERTS, 'untrusted chain');
+      const seen = new Set([leafSha256, issuerSha256]);
+      for (const cert of chainCerts) {
+        const fingerprint = offlineSha256(cert.raw);
+        let selfSigned = false;
+        try { selfSigned = cert.checkIssued(cert) && cert.verify(cert.publicKey); } catch { selfSigned = false; }
+        if (!cert.ca || seen.has(fingerprint) || selfSigned) throw new Error('invalid chain');
+        seen.add(fingerprint);
+      }
+      chainPem = chainCerts.map(String).join('');
+    } catch {
+      return fail(['invalid-chain'], ['中間証明書の束を読み取るか判読できませんでした。'],
+        { leafSha256, issuerSha256, serialNumber: leaf.serialNumber });
+    }
+    chainHash = offlineSha256(Buffer.from(chainPem, 'utf8'));
+    if (chainHash !== certificate.chainSha256) {
+      return fail(['chain-hash-mismatch'], [`中間証明書の束の SHA-256 が manifest と一致しません（${chainHash}）。`],
+        { leafSha256, issuerSha256, chainSha256: chainHash, serialNumber: leaf.serialNumber });
+    }
+  }
+
+  let crlBytes;
+  try {
+    crlBytes = readBoundedSync(certificate.crlPath, OFFLINE_MAX_CRL_BYTES);
+  } catch {
+    return fail(['evidence-missing'], ['CRL ファイルを読むことができませんでした。'], { leafSha256, issuerSha256, serialNumber: leaf.serialNumber });
+  }
+  const crlSha256 = offlineSha256(crlBytes);
+  if (!offlineDerLengthOk(crlBytes)) {
+    return fail(['invalid-crl'], ['CRL が DER として判読できませんでした。'], { leafSha256, issuerSha256, crlSha256, serialNumber: leaf.serialNumber });
+  }
+  if (crlSha256 !== certificate.crlSha256) {
+    return fail(['crl-hash-mismatch'], [`CRL の SHA-256 が manifest と一致しません（${crlSha256}）。`],
+      { leafSha256, issuerSha256, crlSha256, serialNumber: leaf.serialNumber });
+  }
+
+  const certIssuerName = canonicalIssuerName(leaf.issuer);
+  if (certIssuerName === null) {
+    return fail(['invalid-certificate'], ['リーフ証明書の発行者名を判読できませんでした。'], { leafSha256, issuerSha256, crlSha256, serialNumber: leaf.serialNumber });
+  }
+
+  // 署名・適用範囲・チェーンは固定検証器の終了結果からだけ得る（exit 0/1 のときだけ verified）。
+  let signatureVerified = false;
+  let temporary = null;
+  try {
+    temporary = await mkdtemp(join(os.tmpdir(), 'securi-offline-crl-'));
+    const directory = await realpath(temporary);
+    const options = { mode: 0o400, flag: 'wx' };
+    await Promise.all([
+      writeFile(join(directory, 'leaf.pem'), leaf.toString(), options),
+      writeFile(join(directory, 'issuer.pem'), issuer.toString(), options),
+      writeFile(join(directory, 'roots.pem'), rootsPem, options),
+      writeFile(join(directory, 'response.der'), crlBytes, options),
+      ...(chainPem ? [writeFile(join(directory, 'chain.pem'), chainPem, options)] : []),
+    ]);
+    try {
+      const word = parseRevocationResult('crl', await runVerifier({ kind: 'crl', directory, ...(chainPem ? { untrustedChain: true } : {}) }));
+      signatureVerified = word === 'verified-not-listed' || word === 'verified-revoked';
+    } catch {
+      signatureVerified = false;
+    }
+  } catch {
+    signatureVerified = false;
+  } finally {
+    if (temporary) await rm(temporary, { recursive: true, force: true });
+  }
+
+  const extra = {
+    leafSha256, issuerSha256, crlSha256, rootsSha256: rootsHash, serialNumber: leaf.serialNumber,
+    ...(chainHash ? { chainSha256: chainHash } : {}),
+  };
+  const text = opensslCrlText(crlBytes, opensslCommand);
+  const parsed = text === null ? null : parseCrlText(text);
+  if (!parsed || parsed.malformed) {
+    return fail(
+      ['crl-parse-failed', ...(signatureVerified ? [] : ['signature-not-verified'])],
+      ['CRL を判読できませんでした。'],
+      extra,
+    );
+  }
+  const result = verifyCrlRevocation(
+    { serialNumber: leaf.serialNumber, issuerName: certIssuerName },
+    {
+      issuerName: parsed.issuerName,
+      thisUpdate: parsed.thisUpdate,
+      nextUpdate: parsed.nextUpdate,
+      revokedEntries: parsed.revokedEntries,
+      signatureVerified,
+      completeScope: signatureVerified,
+    },
+    now,
+  );
+  return Object.freeze({ ...result, ...extra, verifier: verifierLabel, verifiedAt: provenance.verifiedAt });
+}
+
+// manifest のローカルファイルだけから保存 CRL の判定結果を作る。通信はしない。
+// 証明書が1件なら単一結果、複数なら証明書番号順の配列を返す（web-tls.mjs の offlineCrl の形）。
+export async function loadOfflineCrlRevocation(manifest, { now = new Date(), host, opensslCommand = TOOLS.openssl3, runVerifier } = {}) {
+  if (!(now instanceof Date) || Number.isNaN(now.getTime())) throw new TypeError('now は有効な Date を指定してください。');
+  if (host !== undefined && (typeof host !== 'string' || !host.trim())) throw new TypeError('host は文字列で指定してください。');
+  const normalized = normalizeOfflineRevocationManifest(manifest);
+  const effectiveHost = host ?? normalized.host;
+  const effectiveRunner = runVerifier ?? normalized.runVerifier ?? defaultOfflineRunVerifier;
+  const verifierLabel = normalized.verifierLabel
+    ?? (runVerifier || normalized.runVerifier ? 'injected revocation verifier' : '/usr/local/bin/verify-crl-offline');
+  const mismatch = host !== undefined && normalized.host.toLowerCase() !== effectiveHost.toLowerCase();
+  const results = [];
+  for (const certificate of normalized.certificates) {
+    results.push(mismatch
+      ? offlineUnknownResult({
+        now,
+        reasons: ['host-mismatch'],
+        evidence: [`manifest の対象ホスト（${normalized.host}）が診断対象（${effectiveHost}）と一致しません。`],
+        rootsSha256: normalized.rootsSha256,
+        verifier: verifierLabel,
+        verifiedAt: new Date().toISOString(),
+      })
+      : await loadOfflineCrlForCertificate(certificate, normalized, {
+        now, host: effectiveHost, opensslCommand, runVerifier: effectiveRunner, verifierLabel,
+      }));
+  }
+  return results.length === 1 ? results[0] : results;
+}
+
+// ---- 自社の TLS 詳細（testssl.sh、1 回）----
+
+export async function runTls({ target, runDir, offlineRevocation }) {
+  const targetInfo = classifyTarget(target);
+  assertModeAllowed('tls', targetInfo);
+  // 保存 CRL（オフライン）は既定で無効。指定されたときだけ manifest の構造を先に確かめ、
+  // testssl の実行後にローカルファイルだけから証跡を作る。ファイルの不備で診断自体は失敗させない。
+  const offlineManifest = offlineRevocation === undefined ? null : normalizeOfflineRevocationManifest(offlineRevocation);
+  const outputFile = join(runDir, 'tool-outputs/testssl.json');
+  await mkdir(dirname(outputFile), { recursive: true });
+  const version = 'testssl.sh 3.3dev';
+  const scannedAt = new Date();
+  const run = await runTool({
+    label: 'testssl',
+    command: TOOLS.bash5,
+    args: [TOOLS.testssl, '--quiet', '--color', '0', '--warnings', 'batch', '--openssl', TOOLS.openssl3, '--jsonfile', outputFile, `${targetInfo.host}:443`],
+    cwd: join(SECURI_ROOT, 'tools/testssl.sh'),
+    timeoutMs: 1800000,
+    stdoutFile: join(runDir, 'tool-logs/testssl.stdout'),
+    stderrFile: join(runDir, 'tool-logs/testssl.stderr'),
+    sampleEveryMs: 1000,
+  });
+  const { value: entries, error: outputError } = await readJsonDetailed(outputFile);
+  const status = Array.isArray(entries) ? testsslScanStatus(entries) : { state: 'empty', reasons: [outputError] };
+  const findings = normalizeTestssl(Array.isArray(entries) ? entries : [], { mode: 'tls', version, target: redactUrl(target) });
+  // 終了コード、時間超過、完了の記録（scanTime）の欠落のどれかで、工程を失敗として残す（R1-13、R4-3）。
+  const executionFailure = processFailure(run);
+  const failed = Boolean(executionFailure) || status.state !== 'completed';
+  const failure = executionFailure ?? (failed
+    ? `testssl ${run.timedOut ? '時間超過' : `終了コード ${run.exitCode}`}、状態 ${status.state}${status.reasons?.length ? `（${status.reasons.join('; ')}）` : ''}`
+    : null);
+  let offlineCrl;
+  let checks;
+  if (executionFailure) {
+    checks = tlsDetailChecks({ blocker: executionFailure }, { version });
+  } else if (offlineManifest && !outputError) {
+    const now = new Date();
+    offlineCrl = await loadOfflineCrlRevocation(offlineManifest, { now, host: targetInfo.host });
+    checks = evaluateTestsslTls(entries, { host: targetInfo.host, scannedAt, now, inputError: outputError, version, offlineCrl });
+  } else {
+    checks = evaluateTestsslTls(entries, { host: targetInfo.host, scannedAt, inputError: outputError, version });
+  }
+  return {
+    findings, checks, scannedAt, version, run: { ...run, failed, failure }, entries: Array.isArray(entries) ? entries.length : 0,
+    ...(offlineCrl !== undefined ? { offlineCrl } : {}),
+  };
+}
+
+async function readJsonOrNull(file) {
+  try {
+    return JSON.parse(await readFile(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+// 出力の読み込みの結果を、欠落と解析失敗の違いとともに返す（R7-1：解析失敗を「0 件」にしない）。
+async function readJsonDetailed(file) {
+  try {
+    return { value: JSON.parse(await readFile(file, 'utf8')), error: null };
+  } catch (error) {
+    return { value: null, error: error.code === 'ENOENT' ? '出力ファイルなし' : `出力の解析に失敗（${error.name}）` };
+  }
+}
+
+// ---- 検証環境（Juice Shop）の詳細診断。順番に実行して、処理時間を比べやすくする。----
+
+// 既定は Nuclei、Wapiti、ZAP。Nikto は --tools nikto で明示したときだけ（README.md §8）。
+export const LAB_TOOLS = Object.freeze(['nuclei', 'wapiti', 'zap', 'nikto']);
+// Nikto は DB の商用利用条件を確認するまで既定に入れない（オプトインのみ。営業用途には使わない）。
+export const DEFAULT_LAB_TOOLS = Object.freeze(['nuclei', 'wapiti', 'zap']);
+// Nuclei：能動的なテンプレートは XSS・SQLi に限る。探索・総当たり・帯域外・侵入系は除く（README.md §8）。
+export const NUCLEI_TAGS = Object.freeze(['misconfig', 'tech', 'cve', 'xss', 'sqli']);
+export const NUCLEI_EXCLUDED_TAGS = Object.freeze([
+  'dos', 'fuzz', 'intrusive', 'brute-force', 'default-login', 'token-spray', 'oast',
+  'exposure', 'panel', 'ssrf', 'lfi', 'rce', 'file-upload',
+]);
+// Wapiti：nikto（Nikto の DB を使う）と backup・buster・file（非公開ファイルの探索）は含めない。
+export const WAPITI_MODULES = Object.freeze([
+  'xss', 'sql', 'crlf', 'csrf', 'cookieflags', 'csp', 'http_headers', 'permanentxss', 'redirect',
+]);
+// Nikto（オプトイン）：2349b は管理画面らしい URI を探すため使わない。
+export const NIKTO_TUNING = '49b';
+
+// ZAP の待ち受けを loopback に限る設定（oast のコールバックと core のコールバック）。
+const ZAP_LOOPBACK_CONFIG = Object.freeze([
+  '-config', 'oast.callback.localaddr=127.0.0.1',
+  '-config', 'callback.localaddr=127.0.0.1',
+]);
+
+// 能動的なツールに渡す対象を、検証環境（http://127.0.0.1:3000）に限る。引数を作る直前にも確かめる。
+function assertLabTarget(target) {
+  assertModeAllowed('detail', classifyTarget(target));
+  // 検証環境の URL に、正規表現や YAML の計画に影響する文字を入れない（R4-1）。
+  if (!/^https?:\/\/[A-Za-z0-9.:/-]+\/?$/.test(target)) throw new Error('検証環境の URL に使えない文字が含まれています');
+}
+
+// ZAP のコンテキストに含める URL の正規表現。ポートの直後を「/」か終端に限る。
+// 「3000.*」では http://127.0.0.1:30001/ や http://127.0.0.1:3000@別ホスト/ も一致してしまうため。
+export function zapIncludePattern(target) {
+  assertLabTarget(target);
+  return target.replace(/\/$/, '').replace(/\./g, '\\.') + '(?:/.*)?';
+}
+
+// 各ツールの引数（シェルを通さない配列）。範囲の設定（タグ・モジュール・上限）はここだけで決める。
+export function labToolArgs(tool, { target, file, sessionDir, homeDir, planFile }) {
+  assertLabTarget(target);
+  const base = target.replace(/\/$/, '');
+  switch (tool) {
+    case 'nuclei':
+      return [
+        '-u', target, '-t', TOOLS.nucleiTemplates,
+        '-tags', NUCLEI_TAGS.join(','),
+        '-etags', NUCLEI_EXCLUDED_TAGS.join(','),
+        '-ni', '-duc', '-rl', '20', '-timeout', '10', '-jsonl', '-o', file, '-silent', '-no-color',
+        '-H', `User-Agent: ${USER_AGENT_LAB}`,
+      ];
+    case 'wapiti':
+      return [
+        '-u', target, '--scope', 'folder',
+        '-s', `${base}/rest/products/search?q=apple`,
+        '-s', `${base}/api/Products`,
+        '-m', WAPITI_MODULES.join(','),
+        '--max-scan-time', '300', '--max-attack-time', '240', '--max-links-per-page', '40',
+        '--max-files-per-dir', '10', '--max-parameters', '10', '--tasks', '3', '--timeout', '10',
+        '--no-bugreport', '--flush-session', '--store-session', sessionDir, '--store-config', sessionDir,
+        '-A', USER_AGENT_LAB, '-f', 'json', '-o', file,
+      ];
+    case 'zap':
+      // OAST（帯域外）のコールバック受付は既定で 0.0.0.0 で待ち受ける。検証環境の実行では loopback に限る。
+      // 確認：2026-12-12 に最小計画で、既定では *:port の待ち受けが出ること、この設定で 127.0.0.1 だけになることを観察した。
+      return ['-silent', '-dir', homeDir, ...ZAP_LOOPBACK_CONFIG, '-cmd', '-autorun', planFile];
+    case 'nikto':
+      // -nocheck は、更新確認で外部へ通信しないため。
+      return [TOOLS.nikto, '-host', target, '-Tuning', NIKTO_TUNING, '-Format', 'json', '-output', file,
+        '-nointeractive', '-nocheck', '-maxtime', '300s', '-timeout', '10'];
+    default:
+      throw new Error(`未知のツールです: ${tool}`);
+  }
+}
+
+export async function runDetailLab({ target, runDir, tools = DEFAULT_LAB_TOOLS }) {
+  assertLabTarget(target);
+  // 未知のツール名は、先のツールを実行する前に拒否する（A7：L-02）。
+  const unknown = tools.filter((t) => !LAB_TOOLS.includes(t));
+  if (unknown.length > 0) throw new Error(`未知のツールです: ${unknown.join(', ')}`);
+  const results = [];
+  const findings = [];
+  for (const tool of tools) {
+    try {
+      const step = await runLabTool(tool, { target, runDir });
+      // 終了コード、時間超過、出力の欠落のどれかで失敗（ZAP は runLabTool が判定済み）。R1-12、R4-2。
+      const failed = step.run.failed ?? (Boolean(processFailure(step.run)) || step.outputOk === false);
+      const failure = step.run.failure ?? processFailure(step.run) ?? (failed
+        ? `終了コード ${step.run.exitCode}${step.run.timedOut ? '（時間超過）' : ''}、出力 ${step.outputOk === false ? 'なし' : 'あり'}`
+        : null);
+      results.push({ ...step.run, failed, failure });
+      findings.push(...step.findings);
+    } catch (error) {
+      // 1 つの工程の起動失敗で、先行工程の結果を捨てない（R4-4）。
+      results.push({ label: tool, exitCode: null, timedOut: false, egress: [], durationMs: 0, failed: true, failure: `起動に失敗（${error.message}）` });
+    }
+  }
+  const deduped = dedupe(findings);
+  return { findings: deduped, rawCount: findings.length, runs: results };
+}
+
+async function runLabTool(tool, { target, runDir }) {
+  const outDir = join(runDir, 'tool-outputs');
+  await mkdir(outDir, { recursive: true });
+  const logs = (name) => ({
+    stdoutFile: join(runDir, `tool-logs/${name}.stdout`),
+    stderrFile: join(runDir, `tool-logs/${name}.stderr`),
+  });
+  await mkdir(join(runDir, 'tool-logs'), { recursive: true });
+  if (tool === 'nuclei') {
+    const file = join(outDir, 'nuclei.jsonl');
+    const run = await runTool({
+      label: 'nuclei',
+      command: TOOLS.nuclei,
+      args: labToolArgs('nuclei', { target, file }),
+      cwd: POC_ROOT,
+      timeoutMs: 1800000,
+      ...logs('nuclei'),
+    });
+    const text = await readText(file);
+    if (text === null) return { run, findings: [], outputOk: false };
+    const { findings, rejected } = readNucleiFindings(text, { mode: 'detail', version: 'nuclei 3.11.1', target });
+    return { run: rejected ? { ...run, failed: true, failure: `出力の ${rejected} 行は解析できませんでした。` } : run,
+      findings, outputOk: rejected === 0 };
+  }
+  if (tool === 'wapiti') {
+    const file = join(outDir, 'wapiti.json');
+    const sessionDir = join(runDir, 'tool-outputs/wapiti-session');
+    const run = await runTool({
+      label: 'wapiti',
+      command: TOOLS.wapiti,
+      args: labToolArgs('wapiti', { target, file, sessionDir }),
+      cwd: POC_ROOT,
+      timeoutMs: 1200000,
+      ...logs('wapiti'),
+    });
+    const report = await readJsonOrNull(file);
+    const groups = report?.vulnerabilities;
+    if (!groups || typeof groups !== 'object' || Array.isArray(groups)) return { run, findings: [], outputOk: false };
+    let rejected = 0;
+    const vulnerabilities = Object.fromEntries(Object.entries(groups).map(([name, items]) => {
+      if (!Array.isArray(items)) {
+        rejected += 1;
+        return [name, []];
+      }
+      const valid = items.filter(item => item && typeof item === 'object' && !Array.isArray(item));
+      rejected += items.length - valid.length;
+      return [name, valid];
+    }));
+    return {
+      run: rejected ? { ...run, failed: true, failure: `出力の ${rejected} 件は解析できませんでした。` } : run,
+      findings: normalizeWapiti({ ...report, vulnerabilities }, { mode: 'detail', version: 'wapiti 3.2.3', target }),
+      outputOk: rejected === 0,
+    };
+  }
+  if (tool === 'zap') {
+    const reportDir = join(outDir, 'zap-report');
+    if (/["\\\x00-\x1f\x7f]/.test(reportDir)) throw new Error('報告書の出力先に未対応の文字があります。');
+    const homeDir = join(runDir, 'tool-outputs/zap-home');
+    await mkdir(reportDir, { recursive: true });
+    await mkdir(homeDir, { recursive: true });
+    const planFile = join(outDir, 'zap-plan.yaml');
+    const template = await readFile(TOOLS.zapPlanTemplate, 'utf8');
+    const targetRe = zapIncludePattern(target);
+    const base = target.replace(/\/$/, '');
+    await writeFile(
+      planFile,
+      template
+        .replaceAll('__TARGET_RE__', targetRe)
+        .replaceAll('__TARGET__', `${base}/`)
+        .replaceAll('__SEED_1__', `${base}/rest/products/search?q=apple`)
+        .replaceAll('__SEED_2__', `${base}/api/Products`)
+        .replaceAll('__REPORT_DIR__', reportDir),
+    );
+    const run = await runTool({
+      label: 'zap',
+      command: TOOLS.zap,
+      args: labToolArgs('zap', { target, homeDir, planFile }),
+      cwd: POC_ROOT,
+      env: { JAVA_HOME: TOOLS.javaHome },
+      timeoutMs: 1800000,
+      ...logs('zap'),
+    });
+    const report = await readJsonOrNull(join(reportDir, 'zap-report.json'));
+    // 終了コードと報告書の両方がそろったときだけ成功とする（A7：D-01。失敗を 0 件の成功にしない）。
+    const decoded = filterReportRecords(report?.site, ['alerts', 'instances']);
+    const failure = processFailure(run) ?? incompleteRecords(decoded.rejected);
+    return {
+      run: { ...run, failed: Boolean(failure), failure },
+      findings: normalizeZap({ ...report, site: decoded.rows }, { mode: 'detail', version: 'zap 2.17.1', target }),
+    };
+  }
+  if (tool === 'nikto') {
+    const file = join(outDir, 'nikto.json');
+    const run = await runTool({
+      label: 'nikto',
+      command: 'perl',
+      // 既定の構成には含めない（README.md §8）。オプトインの時だけ NIKTO_TUNING で実行する。
+      args: labToolArgs('nikto', { target, file }),
+      cwd: join(SECURI_ROOT, 'tools/nikto/program'),
+      timeoutMs: 1200000,
+      ...logs('nikto'),
+    });
+    const reports = await readJsonOrNull(file);
+    const decoded = filterReportRecords(reports, ['vulnerabilities']);
+    const errors = niktoErrors(decoded.rows);
+    const failure = processFailure(run) ?? incompleteRecords(decoded.rejected)
+      ?? (errors.length ? 'Nikto の出力に検査失敗が含まれます。' : null);
+    return {
+      run: { ...run, errors, failed: Boolean(failure), failure },
+      findings: normalizeNikto(decoded.rows, { mode: 'detail', version: 'nikto 2.6.1', target }),
+      outputOk: !failure,
+    };
+  }
+  throw new Error(`未知のツールです: ${tool}`);
+}
+
+async function readText(file) {
+  try {
+    return await readFile(file, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+// ---- 内部診断（このリポジトリの依存関係。脆弱性のみ）----
+
+// Trivy キャッシュの単一解決。TRIVY_CACHE_DIR が絶対パスなら最優先、
+// 無ければ全 OS で ~/.cache/trivy（populated DB の置き場所）。
+// 相対オーバーライドは cwd 依存になるため無視して既定に落とす（lab ランナーと同一の厳格さ）。
+export function resolveTrivyCacheDir({ env = process.env, homedir = os.homedir() } = {}) {
+  const override = env?.TRIVY_CACHE_DIR;
+  if (typeof override === 'string' && override.trim() !== '') {
+    const trimmed = override.trim();
+    if (isAbsolute(trimmed)) return resolve(trimmed);
+  }
+  return join(homedir, '.cache', 'trivy');
+}
+
+export async function runInternal({ repoPath, runDir }) {
+  const outputFile = join(runDir, 'tool-outputs/trivy.json');
+  await mkdir(dirname(outputFile), { recursive: true });
+  // runTool は起動前に tool-logs/ の stdout/stderr ファイルを開くため、呼び出し側が作成済みでなくてもよいよう先に作る。
+  await mkdir(join(runDir, 'tool-logs'), { recursive: true });
+  // 内部診断では DB を取得しない（オフライン固定）。
+  const trivyCacheDir = resolveTrivyCacheDir();
+  const run = await runTool({
+    label: 'trivy',
+    command: TOOLS.trivy,
+    args: [
+      'fs', '--scanners', 'vuln', '--format', 'json', '--output', outputFile,
+      '--disable-telemetry', '--skip-version-check',
+      '--cache-dir', trivyCacheDir, '--skip-db-update', '--skip-policy-update',
+      '--skip-dirs', 'securi,node_modules,.git,out',
+      repoPath,
+    ],
+    cwd: repoPath,
+    timeoutMs: 1800000,
+    stdoutFile: join(runDir, 'tool-logs/trivy.stdout'),
+    stderrFile: join(runDir, 'tool-logs/trivy.stderr'),
+  });
+  const report = await readJsonOrNull(outputFile);
+  const decoded = filterReportRecords(report?.Results, ['Vulnerabilities']);
+  const failure = processFailure(run) ?? (!decoded.rows.length
+    ? 'Trivy の出力に評価できる対象がありません。指摘なしとして扱いません。'
+    : incompleteRecords(decoded.rejected));
+  const findings = normalizeTrivy({ ...report, Results: decoded.rows }, { mode: 'internal', version: 'trivy 0.77.0' });
+  return { findings: dedupe(findings), run: { ...run, failed: Boolean(failure), failure } };
+}
+

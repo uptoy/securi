@@ -1,0 +1,121 @@
+// Public product markers used by web-signals.mjs. Data only; every pattern is anchored.
+// Written for this tool from the products' own public output. No third-party fingerprint data is copied here.
+// [label, strength, group]. Evidence of the same group is not independent and never raises confidence.
+export const EVIDENCE = Object.freeze({
+    generator: ['generator メタタグの宣言', 'declared', 'declaration'],
+    xGenerator: ['X-Generator ヘッダーの宣言', 'declared', 'declaration'],
+    poweredBy: ['X-Powered-By ヘッダーの製品表記', 'declared', 'header'],
+    serverToken: ['Server ヘッダーの製品表記', 'declared', 'header'],
+    productHeader: ['製品固有の応答ヘッダー', 'declared', 'header'],
+    versionAttribute: ['ng-version 属性の宣言', 'declared', 'markup'],
+    metaMarker: ['製品固有の meta 要素', 'structural', 'markup'],
+    marker: ['製品固有の要素属性', 'structural', 'markup'],
+    path: ['同一オリジンの製品固有パス', 'structural', 'path'],
+    host: ['製品の配信元ホストからの資産参照', 'hint', 'host'],
+    wpContent: ['同一オリジンの wp-content 参照', 'structural', 'path'],
+    wpIncludes: ['同一オリジンの wp-includes 参照', 'structural', 'path'],
+    restLink: ['REST API の link 要素（api.w.org）', 'structural', 'markup'],
+    rsdLink: ['EditURI の link 要素（xmlrpc.php?rsd）', 'structural', 'markup'],
+    pingbackLink: ['pingback の link 要素', 'hint', 'markup'],
+    restHeader: ['Link ヘッダーの REST API（api.w.org）', 'structural', 'header'],
+    pingbackHeader: ['X-Pingback ヘッダー', 'hint', 'header'],
+    schemaClass: ['プラグイン固有の構造化データ class', 'structural', 'markup'],
+    componentAsset: ['同一オリジンのスクリプト・スタイルシート参照', 'structural', 'path'],
+    componentImage: ['同一オリジンの画像などの参照', 'hint', 'path'],
+});
+export const KIND_LABEL = Object.freeze({
+    cms: 'CMS', 'site-builder': 'サイト作成サービス', ec: 'EC プラットフォーム', framework: 'フレームワーク',
+    ssg: '静的サイト生成ツール', 'wordpress-theme': 'WordPress テーマ', 'wordpress-plugin': 'WordPress プラグイン',
+    server: 'Web サーバー', cdn: '配信経路の CDN・プロキシ', hosting: 'ホスティング', runtime: '実行環境', panel: 'サーバー管理ツール',
+});
+// Start-tag markers. Comment and script text are never interpreted.
+export const LINK_RELS = new Set(['https://api.w.org/', 'edituri', 'pingback']);
+export const META_MARKERS = new Map([['shopify-checkout-api-token', 'shopify-meta'], ['shopify-digital-wallet', 'shopify-meta']]);
+export const ROOT_IDS = new Map([['__next', 'next-root'], ['__nuxt', 'nuxt-root'], ['___gatsby', 'gatsby-root'], ['__docusaurus', 'docusaurus-root']]);
+// Group 1 of a generator or X-Powered-By pattern, when present, is a version attempt validated separately.
+// paths apply to same-origin assets only; hosts apply to cross-origin assets only and are weak hints.
+export const PLATFORMS = Object.freeze([
+    { id: 'drupal', name: 'Drupal', kind: 'cms', generator: /^Drupal(?=\s|$)(?:\s+(\d\S*))?/i,
+        headers: ['x-drupal-cache', 'x-drupal-dynamic-cache'], markers: ['drupal-settings'],
+        paths: [/\/sites\/(?:default|all)\/(?:files|themes|modules)\//, /\/(?:core\/)?misc\/drupal(?:\.init)?(?:\.min)?\.js$/] },
+    { id: 'joomla', name: 'Joomla!', kind: 'cms', generator: /^Joomla!(?=\s|$)(?:\s+(\d\S*))?/i,
+        paths: [/\/media\/(?:jui|system\/js|templates\/site)\//, /\/components\/com_[a-z0-9_]+\//] },
+    { id: 'movable-type', name: 'Movable Type', kind: 'cms',
+        generator: /^Movable Type(?: Pro| Advanced)?(?=\s|$)(?:\s+(\d\S*))?/i, paths: [/\/mt-static\//] },
+    { id: 'a-blog-cms', name: 'a-blog cms', kind: 'cms', generator: /^a-blog cms(?=\s|$)/i },
+    { id: 'concrete', name: 'Concrete CMS（concrete5）', kind: 'cms', generator: /^concrete5(?=\s|$)(?:\s+-\s+(\d\S*))?/i,
+        paths: [/\/concrete\/(?:js|css|images)\//] },
+    { id: 'typo3', name: 'TYPO3', kind: 'cms', generator: /^TYPO3(?=\s|$)(?:\s+(\d\S*))?/i, paths: [/\/typo3(?:conf|temp)\//] },
+    { id: 'ghost', name: 'Ghost', kind: 'cms', generator: /^Ghost(?=\s|$)(?:\s+(\d\S*))?/i, headers: ['x-ghost-cache-status'] },
+    { id: 'hubspot-cms', name: 'HubSpot CMS', kind: 'site-builder', generator: /^HubSpot$/i, poweredBy: /^HubSpot$/i },
+    { id: 'wix', name: 'Wix', kind: 'site-builder', generator: /^Wix\.com Website Builder$/i, headers: ['x-wix-request-id'],
+        hosts: ['static.parastorage.com', 'static.wixstatic.com'] },
+    { id: 'squarespace', name: 'Squarespace', kind: 'site-builder', server: /^Squarespace$/i,
+        hosts: ['static1.squarespace.com', 'assets.squarespace.com'] },
+    { id: 'jimdo', name: 'Jimdo', kind: 'site-builder', headers: ['x-jimdo-instance', 'x-jimdo-wid'], hosts: ['assets.jimstatic.com'] },
+    { id: 'studio', name: 'STUDIO', kind: 'site-builder', generator: /^STUDIO$/i },
+    { id: 'webflow', name: 'Webflow', kind: 'site-builder', generator: /^Webflow$/i, markers: ['webflow-site'],
+        hosts: ['assets.website-files.com', 'cdn.prod.website-files.com', 'uploads-ssl.webflow.com'] },
+    { id: 'shopify', name: 'Shopify', kind: 'ec', headers: ['x-shopify-stage', 'x-shopid'], meta: ['shopify-meta'],
+        paths: [/^\/cdn\/shop\//], hosts: ['cdn.shopify.com'] },
+    { id: 'nextjs', name: 'Next.js', kind: 'framework', headers: ['x-nextjs-cache'], poweredBy: /^Next\.js(?:\s+(\d\S*))?$/i,
+        paths: [/\/_next\/static\//], markers: ['next-data', 'next-root'] },
+    { id: 'nuxt', name: 'Nuxt', kind: 'framework', paths: [/\/_nuxt\//], markers: ['nuxt-root'] },
+    { id: 'angular', name: 'Angular', kind: 'framework', versionAttribute: true },
+    { id: 'sveltekit', name: 'SvelteKit', kind: 'framework', paths: [/\/_app\/immutable\//], markers: ['sveltekit-body'] },
+    { id: 'aspnet-webforms', name: 'ASP.NET Web Forms', kind: 'framework', markers: ['aspnet-viewstate'] },
+    { id: 'gatsby', name: 'Gatsby', kind: 'ssg', generator: /^Gatsby(?=\s|$)(?:\s+(\d\S*))?/i, markers: ['gatsby-root'] },
+    { id: 'astro', name: 'Astro', kind: 'ssg', generator: /^Astro(?=\s|$)(?:\s+v(\d\S*))?/i, paths: [/\/_astro\//] },
+    { id: 'hugo', name: 'Hugo', kind: 'ssg', generator: /^Hugo(?=\s|$)(?:\s+(\d\S*))?/i },
+    { id: 'jekyll', name: 'Jekyll', kind: 'ssg', generator: /^Jekyll(?=\s|$)(?:\s+v(\d\S*))?/i },
+    { id: 'hexo', name: 'Hexo', kind: 'ssg', generator: /^Hexo(?=\s|$)(?:\s+(\d\S*))?/i },
+    { id: 'docusaurus', name: 'Docusaurus', kind: 'ssg', generator: /^Docusaurus(?=\s|$)(?:\s+v(\d\S*))?/i, markers: ['docusaurus-root'] },
+    { id: 'eleventy', name: 'Eleventy', kind: 'ssg', generator: /^Eleventy(?=\s|$)(?:\s+v(\d\S*))?/i },
+]);
+// WordPress plugins that declare themselves in a generator meta tag or a schema script class: [slug, name, pattern].
+export const PLUGIN_GENERATORS = Object.freeze([
+    ['elementor', 'Elementor', /^Elementor(?=\s|$)(?:\s+(\d[^\s;]*))?/i],
+    ['woocommerce', 'WooCommerce', /^WooCommerce(?=\s|$)(?:\s+(\d\S*))?/i],
+    ['google-site-kit', 'Site Kit by Google', /^Site Kit by Google(?=\s|$)(?:\s+(\d\S*))?/i],
+    ['sitepress-multilingual-cms', 'WPML', /^WPML(?=\s|$)(?:\s+ver:(\d\S*))?/i],
+    ['revslider', 'Slider Revolution', /^Powered by Slider Revolution(?=\s|$)(?:\s+(\d\S*))?/i],
+    ['js_composer', 'WPBakery Page Builder', /^Powered by WPBakery Page Builder(?=\s|$)/i],
+    ['all-in-one-seo-pack', 'All in One SEO', /^All in One SEO \(AIOSEO\)(?=\s|$)(?:\s+(\d\S*))?/i],
+    ['all-in-one-seo-pack-pro', 'All in One SEO Pro', /^All in One SEO Pro \(AIOSEO\)(?=\s|$)(?:\s+(\d\S*))?/i],
+]);
+export const PLUGIN_MARKERS = Object.freeze([['yoast-schema', 'wordpress-seo', 'Yoast SEO'], ['rank-math-schema', 'seo-by-rank-math', 'Rank Math SEO']]);
+// [id, display name, kind, lower-case Server token]. CDN and proxy tokens describe the delivery path only.
+const SERVER_CATALOG = [
+    ['nginx', 'nginx', 'server', 'nginx'], ['apache-httpd', 'Apache HTTP Server', 'server', 'apache'],
+    ['tomcat', 'Apache Tomcat', 'server', 'apache-coyote'], ['litespeed', 'LiteSpeed Web Server', 'server', 'litespeed'],
+    ['iis', 'Microsoft IIS', 'server', 'microsoft-iis'], ['http-sys', 'Microsoft HTTP Server API', 'server', 'microsoft-httpapi'],
+    ['openresty', 'OpenResty', 'server', 'openresty'], ['caddy', 'Caddy', 'server', 'caddy'], ['tengine', 'Tengine', 'server', 'tengine'],
+    ['kestrel', 'Kestrel', 'server', 'kestrel'], ['gunicorn', 'Gunicorn', 'server', 'gunicorn'], ['werkzeug', 'Werkzeug', 'server', 'werkzeug'],
+    ['cloudflare', 'Cloudflare', 'cdn', 'cloudflare'], ['cloudfront', 'Amazon CloudFront', 'cdn', 'cloudfront'],
+    ['akamai', 'Akamai', 'cdn', 'akamaighost'], ['varnish', 'Varnish', 'cdn'], ['amazon-s3', 'Amazon S3', 'hosting', 'amazons3'],
+    ['vercel', 'Vercel', 'hosting', 'vercel'], ['netlify', 'Netlify', 'hosting', 'netlify'],
+    ['github-pages', 'GitHub Pages', 'hosting', 'github.com'], ['wp-engine', 'WP Engine', 'hosting'],
+    ['php', 'PHP', 'runtime', 'php'], ['python', 'Python', 'runtime', 'python'], ['aspnet', 'ASP.NET', 'runtime'],
+    ['aspnet-mvc', 'ASP.NET MVC', 'runtime'], ['express', 'Express', 'runtime'], ['plesk', 'Plesk', 'panel'],
+];
+export const SERVER_PRODUCTS = new Map(SERVER_CATALOG.map(([id, name, kind]) => [id, { name, kind }]));
+export const SERVER_TOKENS = new Map(SERVER_CATALOG.filter((entry) => entry[3] !== undefined).map(([id, , , token]) => [token, id]));
+// Apache-Coyote reports the connector release, not the Tomcat release.
+export const VERSIONLESS_PRODUCTS = new Set(['tomcat']);
+export const POWERED_BY = Object.freeze([
+    [/^PHP(?:\/(\S+))?$/i, 'php'], [/^ASP\.NET$/i, 'aspnet'], [/^Express$/i, 'express'],
+    [/^Plesk(?:Lin|Win)$/i, 'plesk'], [/^WP Engine$/i, 'wp-engine'],
+]);
+// [header name, product id]: presence of the header is the product's own declaration.
+export const SERVER_HEADERS = Object.freeze([
+    ['cf-ray', 'cloudflare'], ['x-amz-cf-id', 'cloudfront'], ['x-akamai-transformed', 'akamai'], ['x-varnish', 'varnish'],
+    ['x-vercel-id', 'vercel'], ['x-nf-request-id', 'netlify'], ['x-litespeed-cache', 'litespeed'],
+]);
+// [header name, product id]: the header value is the product's version.
+export const VERSION_HEADERS = Object.freeze([['x-aspnet-version', 'aspnet'], ['x-aspnetmvc-version', 'aspnet-mvc']]);
+// Every response header name the detector reads. A caller can pass only these (set-cookie is never needed).
+export const RESPONSE_HEADER_NAMES = Object.freeze([...new Set([
+        'server', 'x-powered-by', 'x-generator', 'link', 'x-pingback', 'x-turbo-charged-by',
+        ...PLATFORMS.flatMap(rule => rule.headers ?? []),
+        ...SERVER_HEADERS.map(([name]) => name), ...VERSION_HEADERS.map(([name]) => name),
+    ])]);

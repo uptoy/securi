@@ -1,0 +1,528 @@
+import { describe, test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  ConsentValidationError,
+  checkConsent,
+  checkConsentForDiagnosis,
+  createConsentRecord,
+  createDiagnosisAuditEntry,
+  deserializeConsentRecord,
+  deserializeDiagnosisAuditEntry,
+  isConsentRecord,
+  isConsentValidFor,
+  isConsentValidForDiagnosis,
+  isDiagnosisAuditEntry,
+  isHostInConsentScope,
+  normalizeHostName,
+  parseConsentRecord,
+  parseDiagnosisAuditEntry,
+  revokeConsent,
+  serializeConsentRecord,
+  serializeDiagnosisAuditEntry,
+} from "../src/web-consent.mjs";
+
+const CONSENTED_AT = "2026-01-01T00:00:00.000Z";
+const EXPIRES_AT = "2026-07-01T00:00:00.000Z";
+const NOW_VALID = "2026-03-01T12:00:00.000Z";
+
+function validInput(overrides = {}) {
+  return {
+    id: "consent-001",
+    targetHosts: [{ host: "example.com", includeSubdomains: false }],
+    excludedHosts: [],
+    consentedAt: CONSENTED_AT,
+    expiresAt: EXPIRES_AT,
+    consenterKind: "site-owner",
+    consenterId: "owner-1",
+    ownershipVerificationMethod: "dns-txt",
+    allowedDiagnosisKinds: ["passive-check", "header-check"],
+    ...overrides,
+  };
+}
+
+function validRecord(overrides = {}) {
+  return createConsentRecord(validInput(overrides));
+}
+
+function assertValidationError(fn) {
+  assert.throws(fn, ConsentValidationError);
+}
+
+describe("createConsentRecord", () => {
+  test("正規化して active レコードを作る (大文字・末尾ドット・オフセット時刻)", () => {
+    const record = createConsentRecord(
+      validInput({
+        targetHosts: [{ host: "EXAMPLE.com.", includeSubdomains: false }],
+        consentedAt: "2026-01-01T09:00:00+09:00",
+      }),
+    );
+    assert.equal(record.status, "active");
+    assert.equal(record.schemaVersion, 1);
+    assert.equal(record.targetHosts[0].host, "example.com");
+    assert.equal(record.consentedAt, "2026-01-01T00:00:00.000Z");
+    assert.equal("revokedAt" in record, false);
+  });
+
+  test("入力配列を変更してもレコードは影響を受けず、レコードは凍結される", () => {
+    const hosts = [{ host: "example.com", includeSubdomains: false }];
+    const record = validRecord({ targetHosts: hosts });
+    hosts.push({ host: "evil.example.com", includeSubdomains: true });
+    hosts[0].host = "changed.example.com";
+    assert.equal(record.targetHosts.length, 1);
+    assert.equal(record.targetHosts[0].host, "example.com");
+    assert.equal(Object.isFrozen(record), true);
+    assert.equal(Object.isFrozen(record.targetHosts), true);
+    assert.equal(Object.isFrozen(record.targetHosts[0]), true);
+  });
+
+  test("expiresAt が consentedAt 以前の入力を拒否する", () => {
+    assertValidationError(() => validRecord({ expiresAt: CONSENTED_AT }));
+    assertValidationError(() =>
+      validRecord({ expiresAt: "2025-12-31T23:59:59.000Z" }),
+    );
+  });
+
+  test("壊れた日時文字列を拒否する", () => {
+    // Date.parse は素通りする形式も台帳入力としては拒否する。
+    assertValidationError(() => validRecord({ consentedAt: "2026/01/01" }));
+    assertValidationError(() => validRecord({ consentedAt: "2026-02-30T00:00:00Z" }));
+    assertValidationError(() => validRecord({ consentedAt: "not-a-date" }));
+    assertValidationError(() => validRecord({ expiresAt: 12345 }));
+  });
+
+  test("対象ホストが空・重複・ワイルドカード文字列の入力を拒否する", () => {
+    assertValidationError(() => validRecord({ targetHosts: [] }));
+    assertValidationError(() =>
+      validRecord({
+        targetHosts: [
+          { host: "example.com", includeSubdomains: false },
+          { host: "EXAMPLE.com", includeSubdomains: true },
+        ],
+      }),
+    );
+    assertValidationError(() =>
+      validRecord({ targetHosts: [{ host: "*.example.com", includeSubdomains: true }] }),
+    );
+  });
+
+  test("不正なホスト表記の入力を拒否する", () => {
+    const badHosts = [
+      "https://example.com",
+      "example.com:8080",
+      "example.com/path",
+      "bad_host.example.com",
+      "-bad.example.com",
+      "example..com",
+      "localhost",
+      "example.com ",
+    ];
+    for (const bad of badHosts.slice(0, 7)) {
+      assertValidationError(() =>
+        validRecord({ targetHosts: [{ host: bad, includeSubdomains: false }] }),
+      );
+    }
+    // 前後空白は trim されるため正規化される。
+    assert.equal(
+      validRecord({ targetHosts: [{ host: " example.com ", includeSubdomains: false }] })
+        .targetHosts[0].host,
+      "example.com",
+    );
+  });
+
+  test("未知の診断種別・重複した診断種別・空の許可一覧を拒否する", () => {
+    assertValidationError(() => validRecord({ allowedDiagnosisKinds: [] }));
+    assertValidationError(() =>
+      validRecord({ allowedDiagnosisKinds: ["port-scan"] }),
+    );
+    assertValidationError(() =>
+      validRecord({ allowedDiagnosisKinds: ["passive-check", "passive-check"] }),
+    );
+  });
+
+  test("未知の同意者種別・所有権確認方法・空IDを拒否する", () => {
+    assertValidationError(() => validRecord({ consenterKind: "anyone" }));
+    assertValidationError(() =>
+      validRecord({ ownershipVerificationMethod: "phone-call" }),
+    );
+    assertValidationError(() => validRecord({ id: "  " }));
+    assertValidationError(() => validRecord({ consenterId: "" }));
+  });
+});
+
+describe("parseConsentRecord / isConsentRecord", () => {
+  test("create → parse の往復で同値になる", () => {
+    const record = validRecord();
+    assert.deepEqual(parseConsentRecord(record), record);
+    assert.equal(isConsentRecord(record), true);
+  });
+
+  test("null・配列・欠落フィールド・未知フィールドを拒否する", () => {
+    const record = validRecord();
+    assertValidationError(() => parseConsentRecord(null));
+    assertValidationError(() => parseConsentRecord([]));
+    assertValidationError(() => parseConsentRecord("consent-001"));
+    const missing = { ...record };
+    delete missing.expiresAt;
+    assertValidationError(() => parseConsentRecord(missing));
+    assertValidationError(() => parseConsentRecord({ ...record, extra: 1 }));
+    assert.equal(isConsentRecord({ ...record, extra: 1 }), false);
+    assert.equal(isConsentRecord(null), false);
+  });
+
+  test("schemaVersion と status の不正値を拒否する", () => {
+    const record = validRecord();
+    assertValidationError(() => parseConsentRecord({ ...record, schemaVersion: 2 }));
+    assertValidationError(() => parseConsentRecord({ ...record, schemaVersion: "1" }));
+    assertValidationError(() => parseConsentRecord({ ...record, status: "pending" }));
+  });
+
+  test("status と失効フィールドの不整合を拒否する", () => {
+    const record = validRecord();
+    // active なのに revokedAt を持つ。
+    assertValidationError(() =>
+      parseConsentRecord({ ...record, revokedAt: "2026-02-01T00:00:00.000Z" }),
+    );
+    // revoked なのに revokedAt が無い。
+    assertValidationError(() => parseConsentRecord({ ...record, status: "revoked" }));
+    // revokedAt が同意日時より前。
+    assertValidationError(() =>
+      parseConsentRecord({
+        ...record,
+        status: "revoked",
+        revokedAt: "2025-12-31T00:00:00.000Z",
+      }),
+    );
+  });
+});
+
+describe("serialize / deserialize", () => {
+  test("JSON 往復で同値になる", () => {
+    const record = validRecord({
+      targetHosts: [{ host: "example.com", includeSubdomains: true }],
+      excludedHosts: [{ host: "admin.example.com", includeSubdomains: false }],
+    });
+    const json = serializeConsentRecord(record);
+    assert.equal(typeof json, "string");
+    assert.deepEqual(deserializeConsentRecord(json), record);
+  });
+
+  test("壊れた JSON を拒否する", () => {
+    assertValidationError(() => deserializeConsentRecord("{"));
+    assertValidationError(() => deserializeConsentRecord(""));
+    assertValidationError(() => deserializeConsentRecord("not json"));
+    assertValidationError(() => deserializeConsentRecord(null));
+    assertValidationError(() => deserializeConsentRecord(42));
+  });
+
+  test("JSON として妥当でも台帳として不正な内容を拒否する", () => {
+    assertValidationError(() => deserializeConsentRecord("null"));
+    assertValidationError(() => deserializeConsentRecord("[]"));
+    assertValidationError(() => deserializeConsentRecord('{"id":"x"}'));
+    const tampered = JSON.parse(serializeConsentRecord(validRecord()));
+    tampered.expiresAt = tampered.consentedAt;
+    assertValidationError(() => deserializeConsentRecord(JSON.stringify(tampered)));
+    const tamperedHost = JSON.parse(serializeConsentRecord(validRecord()));
+    tamperedHost.targetHosts = [{ host: "example.com.evil.com", includeSubdomains: false }];
+    // 範囲外ホストの記載自体は台帳として妥当だが、判定では拒否されることを後続で確認する。
+    assert.equal(deserializeConsentRecord(JSON.stringify(tamperedHost)).id, "consent-001");
+  });
+
+  test("壊れたレコードはシリアライズできない", () => {
+    assertValidationError(() => serializeConsentRecord({ id: "broken" }));
+    assertValidationError(() => serializeConsentRecord(null));
+  });
+});
+
+describe("revokeConsent", () => {
+  test("新しい失効レコードを返し、元レコードは active のまま", () => {
+    const record = validRecord();
+    const revoked = revokeConsent(record, {
+      revokedAt: "2026-02-01T00:00:00.000Z",
+      revocationReason: "contract terminated",
+    });
+    assert.equal(revoked.status, "revoked");
+    assert.equal(revoked.revokedAt, "2026-02-01T00:00:00.000Z");
+    assert.equal(revoked.revocationReason, "contract terminated");
+    assert.equal(record.status, "active");
+    assert.equal(isConsentRecord(revoked), true);
+    assert.deepEqual(deserializeConsentRecord(serializeConsentRecord(revoked)), revoked);
+  });
+
+  test("再失効と同意前日時の失効を拒否する", () => {
+    const revoked = revokeConsent(validRecord(), {
+      revokedAt: "2026-02-01T00:00:00.000Z",
+    });
+    assertValidationError(() =>
+      revokeConsent(revoked, { revokedAt: "2026-02-02T00:00:00.000Z" }),
+    );
+    assertValidationError(() =>
+      revokeConsent(validRecord(), { revokedAt: "2025-12-31T00:00:00.000Z" }),
+    );
+    assertValidationError(() =>
+      revokeConsent(validRecord(), { revokedAt: "bogus" }),
+    );
+  });
+});
+
+describe("ホスト範囲マッチ", () => {
+  test("完全一致のみ (includeSubdomains: false ではサブドメインを含めない)", () => {
+    const record = validRecord();
+    assert.equal(isHostInConsentScope(record, "example.com"), true);
+    assert.equal(isHostInConsentScope(record, "sub.example.com"), false);
+    assert.equal(isHostInConsentScope(record, "a.b.example.com"), false);
+  });
+
+  test("includeSubdomains: true のときだけサブドメインを含める", () => {
+    const record = validRecord({
+      targetHosts: [{ host: "example.com", includeSubdomains: true }],
+    });
+    assert.equal(isHostInConsentScope(record, "example.com"), true);
+    assert.equal(isHostInConsentScope(record, "sub.example.com"), true);
+    assert.equal(isHostInConsentScope(record, "a.b.example.com"), true);
+  });
+
+  test("接頭辞・接尾辞の類似ホストを取り違えない", () => {
+    const record = validRecord({
+      targetHosts: [{ host: "example.com", includeSubdomains: true }],
+    });
+    assert.equal(isHostInConsentScope(record, "evil-example.com"), false);
+    assert.equal(isHostInConsentScope(record, "example.com.evil.com"), false);
+    assert.equal(isHostInConsentScope(record, "notexample.com"), false);
+  });
+
+  test("大文字と末尾ドットは正規化して一致する", () => {
+    const record = validRecord();
+    assert.equal(isHostInConsentScope(record, "EXAMPLE.COM"), true);
+    assert.equal(isHostInConsentScope(record, "example.com."), true);
+  });
+
+  test("除外ホストは対象範囲より優先される", () => {
+    const record = validRecord({
+      targetHosts: [{ host: "example.com", includeSubdomains: true }],
+      excludedHosts: [{ host: "admin.example.com", includeSubdomains: false }],
+    });
+    assert.equal(isHostInConsentScope(record, "admin.example.com"), false);
+    assert.equal(isHostInConsentScope(record, "www.example.com"), true);
+  });
+
+  test("除外側でサブドメインを明示した場合も優先される", () => {
+    const record = validRecord({
+      targetHosts: [{ host: "example.com", includeSubdomains: true }],
+      excludedHosts: [{ host: "staging.example.com", includeSubdomains: true }],
+    });
+    assert.equal(isHostInConsentScope(record, "staging.example.com"), false);
+    assert.equal(isHostInConsentScope(record, "dev.staging.example.com"), false);
+    assert.equal(isHostInConsentScope(record, "example.com"), true);
+  });
+
+  test("不正なホスト入力は範囲外として扱う (fail-closed)", () => {
+    const record = validRecord();
+    assert.equal(isHostInConsentScope(record, "https://example.com"), false);
+    assert.equal(isHostInConsentScope(record, "example.com/path"), false);
+    assert.equal(isHostInConsentScope(record, "*.example.com"), false);
+    assert.equal(isHostInConsentScope(record, ""), false);
+    assert.equal(isHostInConsentScope(record, null), false);
+    assert.equal(isHostInConsentScope({ broken: true }, "example.com"), false);
+  });
+});
+
+describe("有効性判定 (checkConsent)", () => {
+  test("有効期間内で範囲内のホストは valid", () => {
+    const record = validRecord();
+    assert.deepEqual(checkConsent(record, "example.com", NOW_VALID), {
+      ok: true,
+      reason: "valid",
+      host: "example.com",
+    });
+    assert.equal(isConsentValidFor(record, "example.com", NOW_VALID), true);
+    // Date オブジェクトと epoch ms でも同じ判定になる。
+    assert.equal(
+      isConsentValidFor(record, "example.com", new Date(NOW_VALID)),
+      true,
+    );
+    assert.equal(
+      isConsentValidFor(record, "example.com", Date.parse(NOW_VALID)),
+      true,
+    );
+  });
+
+  test("同意直前 (consentedAt 未満) は not-yet-valid", () => {
+    const record = validRecord();
+    assert.deepEqual(checkConsent(record, "example.com", "2025-12-31T23:59:59.999Z"), {
+      ok: false,
+      reason: "not-yet-valid",
+    });
+    // consentedAt ちょうどは有効。
+    assert.equal(isConsentValidFor(record, "example.com", CONSENTED_AT), true);
+  });
+
+  test("期限切れは expired (ちょうど expiresAt も期限切れ)", () => {
+    const record = validRecord();
+    assert.deepEqual(checkConsent(record, "example.com", EXPIRES_AT), {
+      ok: false,
+      reason: "expired",
+    });
+    assert.deepEqual(checkConsent(record, "example.com", "2026-07-01T00:00:00.001Z"), {
+      ok: false,
+      reason: "expired",
+    });
+    // 期限の直前は有効。
+    assert.equal(
+      isConsentValidFor(record, "example.com", "2026-06-30T23:59:59.999Z"),
+      true,
+    );
+  });
+
+  test("失効レコードは有効期間内でも revoked として拒否する", () => {
+    const revoked = revokeConsent(validRecord(), {
+      revokedAt: "2026-02-01T00:00:00.000Z",
+    });
+    assert.deepEqual(checkConsent(revoked, "example.com", NOW_VALID), {
+      ok: false,
+      reason: "revoked",
+    });
+    assert.equal(isConsentValidFor(revoked, "example.com", NOW_VALID), false);
+  });
+
+  test("範囲外ホストは host-not-in-scope、除外ホストは host-excluded", () => {
+    const record = validRecord({
+      targetHosts: [{ host: "example.com", includeSubdomains: true }],
+      excludedHosts: [{ host: "admin.example.com", includeSubdomains: false }],
+    });
+    assert.deepEqual(checkConsent(record, "other.example.org", NOW_VALID), {
+      ok: false,
+      reason: "host-not-in-scope",
+    });
+    assert.deepEqual(checkConsent(record, "admin.example.com", NOW_VALID), {
+      ok: false,
+      reason: "host-excluded",
+    });
+    // サブドメイン未許可のレコードでサブドメインは範囲外。
+    assert.deepEqual(checkConsent(validRecord(), "sub.example.com", NOW_VALID), {
+      ok: false,
+      reason: "host-not-in-scope",
+    });
+  });
+
+  test("壊れたレコード・壊れた時刻は fail-closed で拒否する", () => {
+    const record = validRecord();
+    assert.deepEqual(checkConsent({ broken: true }, "example.com", NOW_VALID), {
+      ok: false,
+      reason: "invalid-record",
+    });
+    assert.deepEqual(checkConsent(record, "example.com", "not-a-time"), {
+      ok: false,
+      reason: "invalid-now",
+    });
+    assert.deepEqual(checkConsent(record, "example.com", Number.NaN), {
+      ok: false,
+      reason: "invalid-now",
+    });
+    assert.equal(isConsentValidFor(record, "example.com", undefined), false);
+  });
+});
+
+describe("診断種別込み判定 (checkConsentForDiagnosis)", () => {
+  test("許可診断種別は valid、許可外は diagnosis-kind-not-allowed", () => {
+    const record = validRecord();
+    assert.deepEqual(
+      checkConsentForDiagnosis(record, "example.com", "header-check", NOW_VALID),
+      { ok: true, reason: "valid", host: "example.com" },
+    );
+    assert.deepEqual(
+      checkConsentForDiagnosis(record, "example.com", "performance-check", NOW_VALID),
+      { ok: false, reason: "diagnosis-kind-not-allowed" },
+    );
+    assert.equal(
+      isConsentValidForDiagnosis(record, "example.com", "passive-check", NOW_VALID),
+      true,
+    );
+    assert.equal(
+      isConsentValidForDiagnosis(record, "example.com", "link-check", NOW_VALID),
+      false,
+    );
+  });
+
+  test("同意自体が無効な場合は診断種別よりそちらの理由を優先する", () => {
+    const record = validRecord();
+    assert.deepEqual(
+      checkConsentForDiagnosis(record, "example.com", "performance-check", EXPIRES_AT),
+      { ok: false, reason: "expired" },
+    );
+    assert.deepEqual(
+      checkConsentForDiagnosis(record, "other.example.org", "performance-check", NOW_VALID),
+      { ok: false, reason: "host-not-in-scope" },
+    );
+    // 未知の診断種別文字列は許可一覧に無いので fail-closed で拒否される。
+    assert.deepEqual(
+      checkConsentForDiagnosis(record, "example.com", "port-scan", NOW_VALID),
+      { ok: false, reason: "diagnosis-kind-not-allowed" },
+    );
+  });
+});
+
+describe("normalizeHostName", () => {
+  test("正規化し、不正なホストを例外で拒否する", () => {
+    assert.equal(normalizeHostName("EXAMPLE.com."), "example.com");
+    assert.equal(normalizeHostName("192.0.2.10"), "192.0.2.10");
+    assertValidationError(() => normalizeHostName("*.example.com"));
+    assertValidationError(() => normalizeHostName("bad_host.example.com"));
+    assertValidationError(() => normalizeHostName(""));
+  });
+});
+
+describe("診断監査ログ行", () => {
+  const auditInput = {
+    id: "audit-001",
+    executedAt: "2026-03-01T12:00:00.000Z",
+    consentRecordId: "consent-001",
+    targetHost: "example.com",
+    diagnosisKind: "header-check",
+    tools: ["curl-headers", "lighthouse"],
+    resultSummaryRef: "summary-20260301-001",
+  };
+
+  test("作成でき、正規化と凍結が行われる", () => {
+    const entry = createDiagnosisAuditEntry({
+      ...auditInput,
+      targetHost: "EXAMPLE.com.",
+      tools: [" lighthouse ", "curl-headers"],
+    });
+    assert.equal(entry.targetHost, "example.com");
+    assert.deepEqual(entry.tools, ["lighthouse", "curl-headers"]);
+    assert.equal(Object.isFrozen(entry), true);
+    assert.equal(Object.isFrozen(entry.tools), true);
+    assert.equal(isDiagnosisAuditEntry(entry), true);
+  });
+
+  test("JSON 往復で同値になる", () => {
+    const entry = createDiagnosisAuditEntry(auditInput);
+    assert.deepEqual(
+      deserializeDiagnosisAuditEntry(serializeDiagnosisAuditEntry(entry)),
+      entry,
+    );
+    assert.deepEqual(parseDiagnosisAuditEntry(entry), entry);
+  });
+
+  test("壊れた監査行と壊れた JSON を拒否する", () => {
+    const entry = createDiagnosisAuditEntry(auditInput);
+    assertValidationError(() => createDiagnosisAuditEntry({ ...auditInput, tools: [] }));
+    assertValidationError(() =>
+      createDiagnosisAuditEntry({ ...auditInput, tools: ["a", "a"] }),
+    );
+    assertValidationError(() =>
+      createDiagnosisAuditEntry({ ...auditInput, diagnosisKind: "port-scan" }),
+    );
+    assertValidationError(() =>
+      createDiagnosisAuditEntry({ ...auditInput, executedAt: "2026-03-01" }),
+    );
+    assertValidationError(() =>
+      createDiagnosisAuditEntry({ ...auditInput, resultSummaryRef: " " }),
+    );
+    assertValidationError(() => parseDiagnosisAuditEntry({ ...entry, extra: 1 }));
+    assertValidationError(() => deserializeDiagnosisAuditEntry("{broken"));
+    assertValidationError(() => deserializeDiagnosisAuditEntry("null"));
+    assert.equal(isDiagnosisAuditEntry({ ...entry, tools: [] }), false);
+  });
+});

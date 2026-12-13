@@ -1,0 +1,56 @@
+FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
+
+WORKDIR /app
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends unbound=1.17.1-2+deb12u4 dns-root-data=2024071801~deb12u1 \
+    && mkdir -m 0755 /app/dnssec \
+    && test -s /usr/share/dns/root.hints \
+    && awk '$1 == "." && $(NF-3) == "38696" && $(NF-2) == "8" && $(NF-1) == "2" && toupper($NF) == "683D2D0ACB8C9B712A1948B27F741219298D0A450D612C483AF444A4C0FB2B16" { print ". IN DS 38696 8 2 " toupper($NF) }' /usr/share/dns/root.ds > /app/dnssec/root.ds \
+    && test -s /app/dnssec/root.ds \
+    && chmod 0444 /app/dnssec/root.ds \
+    && dpkg-query -W unbound dns-root-data \
+    && rm -rf /var/lib/apt/lists/*
+COPY --chmod=0444 unbound-portfolio.conf unbound-recursive.conf start-dnssec.mjs /app/dnssec/
+
+COPY --from=engine /bin/ /app/bin/
+COPY --from=engine /src/ /app/src/
+COPY --from=engine /demo/ /app/demo/
+COPY --from=engine /data/ /app/data/
+COPY --from=engine --chmod=0444 /engine-manifest.json /app/engine-manifest.json
+RUN set -eu; \
+    test -z "$(find /app/bin /app/src /app/demo /app/data -type l -print -quit)"; \
+    test -s /app/bin/portfolio.mjs; \
+    test -s /app/bin/diagnose-shared.mjs; \
+    test -s /app/demo/report.html; \
+    test -s /app/demo/report.pdf; \
+    test -s /app/data/retire-projection.json; \
+    test -s /app/data/LICENSE-Retire.md; \
+    test -s /app/data/NOTICE-Retire.md; \
+    test -s /app/data/kev-projection.json; \
+    test -s /app/data/LICENSE-CISA-KEV.txt; \
+    test -s /app/data/eol-projection.json; \
+    test -s /app/data/LICENSE-endoflife.date.txt; \
+    find /app/bin /app/src /app/demo /app/data -type d -exec chmod 0555 {} +; \
+    find /app/bin /app/src /app/demo /app/data -type f -exec chmod 0444 {} +
+
+# Default for local/Sakura runs publishing :8080; Cloud Run injects PORT and runtime -e/--env-file overrides this.
+# Web-Check bridge is default-off (DEPLOY-CONSISTENCY M3): enabling it needs runtime
+# PORTFOLIO_WEB_CHECK=1 plus a loopback PORTFOLIO_WEB_CHECK_BASE_URL (e.g. http://127.0.0.1:3000).
+# No Web-Check sidecar runs in this single-container image, so checks stay "unverified" while off.
+ENV PORT=8080 \
+    PORTFOLIO_RUNTIME=cloud-run \
+    PORTFOLIO_REPORT_DIR=/app/demo \
+    PORTFOLIO_AUTH=basic \
+    PORTFOLIO_AUDIT_ADVISORIES=/app/data/retire-projection.json \
+    PORTFOLIO_AUDIT_KEV=/app/data/kev-projection.json \
+    PORTFOLIO_AUDIT_EOL=/app/data/eol-projection.json \
+    PORTFOLIO_AUDIT_DNSSEC=unbound \
+    PORTFOLIO_WEB_CHECK=0 \
+    PORTFOLIO_WEB_CHECK_BASE_URL=
+USER node
+# The slim base image includes no HTTP fetch command (verified), so the probe
+# uses node itself against the unauthenticated /healthz route.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/healthz',{signal:AbortSignal.timeout(2000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+EXPOSE 8080
+CMD ["node", "/app/dnssec/start-dnssec.mjs"]

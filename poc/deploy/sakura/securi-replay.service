@@ -1,0 +1,38 @@
+[Unit]
+Description=Securi isolated Chromium replay broker
+Requires=docker.service
+After=docker.service
+StartLimitIntervalSec=300s
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+SupplementaryGroups=docker
+UMask=0177
+RuntimeDirectory=securi-replay
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/local/libexec/securi/node /usr/local/libexec/securi/replay-broker.mjs
+Restart=on-failure
+RestartSec=2s
+KillMode=mixed
+TimeoutStopSec=30s
+# RuntimeMaxSec intentionally unset: long-lived service, default is infinity; recovery via Restart=, not wall-clock recycling.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/run/securi-replay /home/ubuntu/.local/share/securi/diagnostic.lock
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+MemoryMax=512M
+CPUQuota=100%
+
+[Install]
+WantedBy=multi-user.target

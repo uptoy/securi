@@ -1,0 +1,16 @@
+/* Synthetic fixture stylesheet (vuln-assets). */
+@import url("https://fonts.example.com/bench.css");
+
+.hero {
+  background-image: url("http://cdn.example.com/bg.png");
+}
+
+.pixel {
+  background-image: url(//cdn.example.com/pixel.png);
+}
+
+body {
+  margin: 0;
+}
+
+/*# sourceMappingURL=style.css.map */

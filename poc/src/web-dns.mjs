@@ -1,0 +1,253 @@
+// MX / CAA の公開 DNS 照会（応答の有無と件数だけを観測し、配送先・認証局名は表示しない）。
+// 実行時動作は従来の web-dns.mjs と同一に保つ。
+// @types/node が無いため、node:dns/promises の Resolver は文字列指定子の動的読込で
+// 最小型に絞る（inspectPublicDns が同期的に Resolver を作るため top-level await で初期化時に読む。
+// web-dnssec-unbound.mts と同じ作法）。本モジュールは MX / CAA の照会のみで、接続も IP 固定もしない。
+import { isRecord } from './web-types.mjs';
+const dnsSpecifier = 'node:dns/promises';
+const dnsModule = await import(dnsSpecifier);
+const resolverValue = isRecord(dnsModule) ? dnsModule['Resolver'] : undefined;
+if (typeof resolverValue !== 'function') {
+    throw new TypeError('node:dns/promises の Resolver を取得できませんでした');
+}
+const Resolver = resolverValue;
+const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+// Node が「その名前・型のレコードは無い」と返すコードだけをレコードなしとする。
+// ETIMEOUT・ESERVFAIL・EREFUSED・ECONNREFUSED・ECANCELLED・EBADRESP・コードなし等は取得失敗（未確認）。
+const NO_RECORD_CODES = new Set(['ENODATA', 'ENOTFOUND']);
+const NODE_DNS_DOC = 'https://nodejs.org/api/dns.html';
+const CAA_DOC = 'https://www.rfc-editor.org/rfc/rfc8659.html#section-3';
+const CAA_WILDCARD_DOC = 'https://www.rfc-editor.org/rfc/rfc8659.html#section-4.3';
+const NULL_MX_DOC = 'https://www.rfc-editor.org/rfc/rfc7505.html#section-3';
+const SMTP_MX_DOC = 'https://www.rfc-editor.org/rfc/rfc5321.html#section-5.1';
+const CAA_KNOWN_TAGS = new Set(['issue', 'issuewild', 'iodef', 'issuemail', 'contactemail', 'contactphone']);
+const CAA_CRITICAL = 128;
+export function classifyDnsError(error) {
+    const code = (typeof error === 'object' && error !== null) || typeof error === 'function'
+        ? error['code']
+        : undefined;
+    return typeof code === 'string' && NO_RECORD_CODES.has(code) ? 'no-record' : 'failed';
+}
+function validHost(host) {
+    if (typeof host !== 'string' || host.length > 253)
+        return false;
+    const labels = host.split('.');
+    return labels.length > 1 && /[a-z]/.test(labels.at(-1)) && labels.every((label) => HOST_LABEL.test(label));
+}
+// 登録ホストから親へたどる候補。単一ラベル（TLD）は照会しない。
+export function ancestorNames(host) {
+    const labels = host.split('.');
+    return labels.slice(0, -1).map((_, index) => labels.slice(index).join('.'));
+}
+const FAILED = Object.freeze({ failed: true });
+function row(spec, name, result) {
+    return {
+        id: spec.id, title: spec.title, category: 'dns', field: `${name} ${spec.type}`, scoreable: false,
+        source: spec.source, criterion: spec.criterion, verify: spec.verify, ...result,
+    };
+}
+const MX = {
+    id: 'dns-mx', type: 'MX', title: 'MX（メール配送先）', source: ['実行環境に設定された DNS リゾルバー', NULL_MX_DOC, SMTP_MX_DOC],
+    criterion: '対象ホスト名の MX を照会し、件数と Null MX（RFC 7505、受信しない宣言）を確認します。配送先のホスト名は表示しません。',
+    verify: 'メールを受信するドメインの DNS 設定と、利用中のメールサービスの指定を照らし合わせてください。',
+};
+function mxResult(outcome) {
+    if (outcome.failed)
+        return {
+            status: 'unverified', observedValue: 'DNS 応答を確認できず',
+            evidence: '照会がタイムアウトまたは失敗しました。MX の有無は判定していません。',
+        };
+    const records = outcome.records;
+    const nullTargets = records.filter((record) => record?.exchange === '' || record?.exchange === '.');
+    if (!records.length)
+        return {
+            status: 'observed', observedValue: 'MX 0 件',
+            evidence: 'MX レコードはありません。SMTP では宛先名の A・AAAA への代替配送があり得るため、受信の有無は未確認です。受信しない場合は Null MX で明示できます。',
+        };
+    if (nullTargets.length && (records.length !== 1 || records[0].priority !== 0))
+        return {
+            status: 'review', observedValue: `MX ${records.length} 件（Null MX の形式が不一致）`,
+            evidence: '配送先が空の MX が、優先度 0 の単独レコードではありません。RFC 7505 の Null MX として解釈できません。',
+            recommendation: 'メールを受信しない場合は優先度 0 の Null MX だけを残し、受信する場合は空の配送先を削除してください。',
+        };
+    if (nullTargets.length)
+        return {
+            status: 'observed', observedValue: 'Null MX（メールを受信しない宣言）',
+            evidence: '優先度 0、配送先が空の単独 MX です（RFC 7505）。',
+        };
+    return {
+        status: 'observed', observedValue: `MX ${records.length} 件`,
+        evidence: '対象ホスト名への DNS 照会に対し、応答に含まれた MX の件数です。配送先の稼働と受信設定は未確認です。',
+    };
+}
+const CAA = {
+    id: 'dns-caa', type: 'CAA', title: 'CAA（証明書発行の認可）', source: ['実行環境に設定された DNS リゾルバー', CAA_DOC, CAA_WILDCARD_DOC],
+    criterion: '対象ホスト名から親ドメインへ順に CAA を照会し、最初に得た空でないレコード集合の件数とタグを確認します。通常名の issue とワイルドカード専用の issuewild を区別します。TLD は照会せず、連絡先と認証局名は表示しません。',
+    verify: '利用する認証局と、適用元のドメインの CAA を照らし合わせてください。',
+};
+function caaTag(record) {
+    return Object.keys(record ?? {}).find((key) => key !== 'critical')?.toLowerCase() ?? '';
+}
+function caaSummary(records) {
+    const counts = new Map();
+    for (const record of records) {
+        const tag = CAA_KNOWN_TAGS.has(caaTag(record)) ? caaTag(record) : 'その他';
+        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    }
+    return [...counts].map(([tag, count]) => `${tag} ${count}`).join('・');
+}
+function caaResult(lookup) {
+    if (lookup.failed)
+        return {
+            status: 'unverified', observedValue: 'DNS 応答を確認できず',
+            evidence: `${lookup.name} の照会がタイムアウトまたは失敗しました。適用される CAA を確定できないため、有無は判定していません。`,
+        };
+    if (!lookup.records)
+        return {
+            status: 'missing', priority: 'P3', observedValue: 'CAA なし',
+            evidence: `${lookup.searched.join(' → ')} に CAA がありません。照会した範囲では制限を確認できませんでした。TLD は照会していません。`,
+            recommendation: '利用する認証局を確認し、その認証局だけに発行を認める CAA（issue）の設定を検討してください。',
+        };
+    const { records, name, inherited } = lookup;
+    const origin = inherited ? `、適用元 ${name}` : '';
+    const observedValue = `CAA ${records.length} 件（${caaSummary(records)}${origin}）`;
+    const unknownCritical = records.some((record) => (Number(record?.critical) & CAA_CRITICAL) && !CAA_KNOWN_TAGS.has(caaTag(record)));
+    if (unknownCritical)
+        return {
+            status: 'review', observedValue,
+            evidence: '重要フラグ付きの未知のタグがあります。RFC 8659 では、認証局は理解できない重要タグがあると発行しません。',
+            recommendation: '重要フラグ付きのタグが意図したものかを確認してください。',
+        };
+    const tags = records.map(caaTag);
+    if (!tags.includes('issue') && tags.includes('issuewild'))
+        return {
+            status: 'review', observedValue,
+            evidence: 'issuewild はワイルドカード証明書専用です。このレコード集合に通常名の発行を制限する issue はありません。',
+            recommendation: '通常名の証明書にも発行制限が必要であれば、利用する認証局の issue を追加してください。',
+        };
+    if (!tags.includes('issue'))
+        return {
+            status: 'review', observedValue,
+            evidence: 'issue・issuewild がないため、この CAA は発行できる認証局を限定していません。',
+            recommendation: '利用する認証局を限定する issue タグの追加を検討してください。',
+        };
+    return {
+        status: 'observed', observedValue,
+        evidence: inherited ? '対象ホスト名には CAA がなく、最初に見つけた親ドメインの CAA です。発行設定や利用する認証局との一致は未確認です。'
+            : '対象ホスト名の公開 CAA です。発行設定や利用する認証局との一致は未確認です。',
+    };
+}
+const DNSSEC = {
+    id: 'dns-dnssec', type: 'DS・DNSKEY（照会なし）', title: 'DNSSEC（DNS 応答の署名）', source: NODE_DNS_DOC,
+    criterion: '本ツールの照会機能（Node.js の DNS Resolver）は DS・DNSKEY・RRSIG を取得できず、リゾルバーの検証結果（AD ビット）も参照できません。DNSSEC は確認範囲外として未確認と表示します。',
+    verify: '管理端末で dig +dnssec DS <ゾーン名> と delv <ホスト名> を実行し、親ゾーンの DS と検証結果を確認してください。',
+};
+const DNSSEC_VALIDATED = {
+    ...DNSSEC,
+    type: 'A（DNSSEC 検証）',
+    source: ['ローカル DNSSEC 検証器', 'https://www.rfc-editor.org/rfc/rfc4035.html'],
+    criterion: '対象ホストの A 照会について、信頼の起点から署名と委任を検証した結果を表示します。',
+};
+const DNSSEC_RESULTS = Object.freeze({
+    secure: {
+        status: 'observed', observedValue: '署名を検証済み',
+        evidence: '対象の A 照会に対する DNS 応答を検証器が認証しました。判定は今回の照会に限ります。',
+    },
+    'secure-denial': {
+        status: 'observed', observedValue: 'A レコードがない応答を検証済み',
+        evidence: '検証器は、A レコードが存在しない事実を DNSSEC で認証しました。IPv6 や他のレコード型は確認していません。',
+    },
+    unsigned: {
+        status: 'review', observedValue: '署名の保護なし',
+        evidence: '検証器は、この A 照会に署名による保護が適用されていないと判定しました。',
+        recommendation: 'DNS 管理者に対象名の署名と親ゾーンの委任を確認してください。',
+    },
+    'unsigned-denial': {
+        status: 'review', observedValue: 'A レコードがない応答に署名の保護なし',
+        evidence: 'A レコードがないと検証器が応答しました。この応答には DNSSEC の保護が適用されていません。',
+    },
+    bogus: {
+        status: 'review', observedValue: '署名の検証に失敗',
+        evidence: '検証器がこの A 照会を DNSSEC の検証エラーと判定しました。',
+        recommendation: 'DNS 管理者に署名の有効期間、DNSKEY と親ゾーンの DS の整合性を確認してください。',
+    },
+    error: {
+        status: 'unverified', observedValue: '検証結果を取得できず',
+        evidence: '検証器から確定した結果を期限内に得られませんでした。',
+    },
+});
+function dnssecResult() {
+    return {
+        status: 'unverified', observedValue: '未確認（照会していません）',
+        evidence: 'DNSSEC の署名・委任・検証結果は照会していません。設定なしとは判定しません。',
+    };
+}
+async function inspectDnssec(name, validateDnssec, timeoutMs) {
+    if (typeof validateDnssec !== 'function')
+        return row(DNSSEC, name, dnssecResult());
+    const controller = new AbortController();
+    let timer;
+    const deadline = new Promise((resolve) => {
+        timer = setTimeout(() => {
+            resolve('error');
+            controller.abort();
+        }, timeoutMs);
+    });
+    try {
+        const result = await Promise.race([
+            Promise.resolve().then(() => validateDnssec(name, { signal: controller.signal })).catch(() => 'error'),
+            deadline,
+        ]);
+        const outcome = typeof result === 'string' && Object.hasOwn(DNSSEC_RESULTS, result) ? result : 'error';
+        return row(DNSSEC_VALIDATED, name, { ...DNSSEC_RESULTS[outcome], dnssecState: outcome });
+    }
+    finally {
+        clearTimeout(timer);
+    }
+}
+async function climbCaa(lookup, host) {
+    const searched = [];
+    for (const candidate of ancestorNames(host)) {
+        const name = `${candidate}.`;
+        const outcome = await lookup('resolveCaa', name);
+        if (outcome.failed)
+            return { failed: true, name };
+        searched.push(name);
+        if (outcome.records.length)
+            return { records: outcome.records, name, inherited: candidate !== host };
+    }
+    return { searched };
+}
+export async function inspectPublicDns(host, { makeResolver = () => new Resolver(), timeoutMs = 2500, validateDnssec } = {}) {
+    // createWebAudit checks the target against the registered hosts before calling this function.
+    if (!validHost(host))
+        throw new Error('入力ホストが不正です。');
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 5000)
+        throw new Error('DNS の期限が不正です。');
+    const name = `${host}.`;
+    const dnssec = inspectDnssec(name, validateDnssec, timeoutMs);
+    let resolver;
+    try {
+        resolver = makeResolver();
+    }
+    catch {
+        return [row(MX, name, mxResult(FAILED)), row(CAA, name, caaResult({ failed: true, name })), await dnssec];
+    }
+    let timer;
+    const deadline = new Promise((resolve) => {
+        timer = setTimeout(() => {
+            resolve(FAILED);
+            try {
+                resolver.cancel?.();
+            }
+            catch { /* 期限切れは未確認として扱う */ }
+        }, timeoutMs);
+    });
+    const lookup = (method, queryName) => Promise.race([
+        Promise.resolve().then(() => resolver[method](queryName)).then((records) => (Array.isArray(records) ? { records } : FAILED), (error) => (classifyDnsError(error) === 'no-record' ? { records: [] } : FAILED)),
+        deadline,
+    ]);
+    const [mx, caa] = await Promise.all([lookup('resolveMx', name), climbCaa(lookup, host)])
+        .finally(() => clearTimeout(timer));
+    return [row(MX, name, mxResult(mx)), row(CAA, name, caaResult(caa)), await dnssec];
+}

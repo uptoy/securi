@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "description": "Synthetic asset-benchmark ground truth for vuln-assets/ and healthy-assets/. Each entry states whether an asset finding ID is expected to be PRESENT (the pattern should be detected in that file) or ABSENT (it should not be detected) for a given site-relative path. Score is per entry, as in ground-truth.json of the HTML bench.",
+  "labelDefinitions": {
+    "VULN_LIB_VERSION": "An identified library (filename, banner comment, or HTML src/href reference) whose explicit version falls in the bench-defined vulnerable ranges in run-assets.mjs (jquery <3.0.0, bootstrap <4.0.0, lodash <4.17.16, moment <2.25.0, angular <1.6.0). Candidate identification only; not a CVE match.",
+    "LIBRARY_IDENTIFIED": "Control label: at least one library with an explicit version was identified in the file (or, for HTML, in its script/stylesheet references). Expected present in both sites for the library files and index.html.",
+    "EXTERNAL_REFERENCE": "At least one external (absolute, protocol-relative, or bare-host) reference in the file body (JS/HTML) or CSS body, per web-js-analysis extractors.",
+    "CSS_EXTERNAL_REFERENCE": "CSS only: at least one external url(...) or @import reference in a .css file.",
+    "SOURCEMAP_REFERENCE": "The file text contains a sourceMappingURL= mention (JS //# or CSS /*# form).",
+    "SECRET_CANDIDATE": "JS/HTML only: findPossibleSecrets reports at least one candidate. Values are never printed by the runner.",
+    "DANGEROUS_API_EVAL": "findSecurityCandidates reports kind=eval in this file.",
+    "DANGEROUS_API_DOCUMENT_WRITE": "kind=document-write in this file.",
+    "DANGEROUS_API_NEW_FUNCTION": "kind=new-function in this file.",
+    "DANGEROUS_API_STRING_TIMER": "kind=string-timer in this file.",
+    "DANGEROUS_API_INNER_HTML": "kind=inner-html in this file.",
+    "DANGEROUS_API_OUTER_HTML": "kind=outer-html in this file.",
+    "DANGEROUS_API_JAVASCRIPT_URL": "kind=javascript-url in this file."
+  },
+  "sites": {
+    "vuln-assets": {
+      "index.html": [
+        { "id": "VULN_LIB_VERSION", "expect": "present", "note": "References assets/jquery-1.12.4.min.js and assets/bootstrap-3.3.7.min.css" },
+        { "id": "LIBRARY_IDENTIFIED", "expect": "present", "note": "Versioned library references (control)" },
+        { "id": "EXTERNAL_REFERENCE", "expect": "present", "note": "Script src https://cdn.example.com/track.js" },
+        { "id": "DANGEROUS_API_DOCUMENT_WRITE", "expect": "present", "note": "Inline script calls document.write" },
+        { "id": "DANGEROUS_API_EVAL", "expect": "absent", "note": "Control: no eval call in this file" },
+        { "id": "SOURCEMAP_REFERENCE", "expect": "absent", "note": "No sourceMappingURL mention" },
+        { "id": "SECRET_CANDIDATE", "expect": "absent", "note": "No secret-shaped assignment" }
+      ],
+      "assets/app.js": [
+        { "id": "DANGEROUS_API_EVAL", "expect": "present", "note": "runLegacy returns eval(code)" },
+        { "id": "DANGEROUS_API_INNER_HTML", "expect": "present", "note": "el.innerHTML = message" },
+        { "id": "DANGEROUS_API_DOCUMENT_WRITE", "expect": "absent", "note": "Control: that pattern lives in utils.js / index.html" },
+        { "id": "DANGEROUS_API_NEW_FUNCTION", "expect": "absent", "note": "Control: that pattern lives in utils.js" },
+        { "id": "EXTERNAL_REFERENCE", "expect": "present", "note": "https://api.example.com absolute URL and //cdn.example.com protocol-relative beacon" },
+        { "id": "SOURCEMAP_REFERENCE", "expect": "present", "note": "Trailing //# sourceMappingURL=app.js.map" },
+        { "id": "SECRET_CANDIDATE", "expect": "present", "note": "Synthetic apiKey assignment (fake fixture value, never printed)" },
+        { "id": "VULN_LIB_VERSION", "expect": "absent", "note": "No library identified in this file" },
+        { "id": "LIBRARY_IDENTIFIED", "expect": "absent", "note": "Control: app.js is not a library file" }
+      ],
+      "assets/utils.js": [
+        { "id": "DANGEROUS_API_DOCUMENT_WRITE", "expect": "present", "note": "legacyBanner calls document.write" },
+        { "id": "DANGEROUS_API_NEW_FUNCTION", "expect": "present", "note": "new Function(...) in buildLegacyGreeter" },
+        { "id": "DANGEROUS_API_STRING_TIMER", "expect": "present", "note": "setTimeout with a string argument" },
+        { "id": "DANGEROUS_API_OUTER_HTML", "expect": "present", "note": "el.outerHTML = html" },
+        { "id": "DANGEROUS_API_JAVASCRIPT_URL", "expect": "present", "note": "javascript:void(0) string" },
+        { "id": "DANGEROUS_API_EVAL", "expect": "absent", "note": "Control: eval lives in app.js" },
+        { "id": "EXTERNAL_REFERENCE", "expect": "present", "note": "Bare-host string legacy.example.org/socket" },
+        { "id": "SOURCEMAP_REFERENCE", "expect": "absent", "note": "No sourceMappingURL mention" },
+        { "id": "SECRET_CANDIDATE", "expect": "absent", "note": "No secret-shaped assignment" }
+      ],
+      "assets/jquery-1.12.4.min.js": [
+        { "id": "LIBRARY_IDENTIFIED", "expect": "present", "note": "jQuery 1.12.4 via filename and banner comment" },
+        { "id": "VULN_LIB_VERSION", "expect": "present", "note": "1.12.4 is below the bench jquery range bound 3.0.0" },
+        { "id": "DANGEROUS_API_EVAL", "expect": "absent", "note": "Control: stub body is clean" },
+        { "id": "EXTERNAL_REFERENCE", "expect": "absent", "note": "No URLs in stub body or banner" },
+        { "id": "SOURCEMAP_REFERENCE", "expect": "absent", "note": "No sourceMappingURL mention" }
+      ],
+      "assets/bootstrap-3.3.7.min.css": [
+        { "id": "LIBRARY_IDENTIFIED", "expect": "present", "note": "Bootstrap 3.3.7 via filename and banner comment" },
+        { "id": "VULN_LIB_VERSION", "expect": "present", "note": "3.3.7 is below the bench bootstrap range bound 4.0.0" },
+        { "id": "CSS_EXTERNAL_REFERENCE", "expect": "absent", "note": "Control: external CSS references live in style.css" },
+        { "id": "EXTERNAL_REFERENCE", "expect": "absent", "note": "No external references in this file" },
+        { "id": "SOURCEMAP_REFERENCE", "expect": "absent", "note": "No sourceMappingURL mention" }
+      ],
+      "assets/style.css": [
+        { "id": "CSS_EXTERNAL_REFERENCE", "expect": "present", "note": "@import https fonts, url(http://...) hero, url(//...) pixel" },
+        { "id": "EXTERNAL_REFERENCE", "expect": "present", "note": "Same external references as CSS_EXTERNAL_REFERENCE" },
+        { "id": "SOURCEMAP_REFERENCE", "expect": "present", "note": "Trailing /*# sourceMappingURL=style.css.map */" },
+        { "id": "VULN_LIB_VERSION", "expect": "absent", "note": "No library identified in this file" },
+        { "id": "LIBRARY_IDENTIFIED", "expect": "absent", "note": "Control: stylesheet is not a library file" }
+      ]
+    },
+    "healthy-assets": {
+      "index.html": [
+        { "id": "VULN_LIB_VERSION", "expect": "absent", "note": "References jquery-3.7.1 and bootstrap-5.3.3" },
+        { "id": "LIBRARY_IDENTIFIED", "expect": "present", "note": "Versioned library references (control)" },
+        { "id": "EXTERNAL_REFERENCE", "expect": "absent", "note": "All references are relative" },
+        { "id": "DANGEROUS_API_DOCUMENT_WRITE", "expect": "absent", "note": "No inline script at all" },
+        { "id": "SOURCEMAP_REFERENCE", "expect": "absent", "note": "No sourceMappingURL mention" },
+        { "id": "SECRET_CANDIDATE", "expect": "absent", "note": "No secret-shaped assignment" }
+      ],
+      "assets/app.js": [
+        { "id": "DANGEROUS_API_EVAL", "expect": "absent", "note": "No eval call" },
+        { "id": "DANGEROUS_API_INNER_HTML", "expect": "absent", "note": "textContent is used instead" },
+        { "id": "EXTERNAL_REFERENCE", "expect": "absent", "note": "No absolute, protocol-relative, or bare-host strings" },
+        { "id": "SOURCEMAP_REFERENCE", "expect": "absent", "note": "No sourceMappingURL mention" },
+        { "id": "SECRET_CANDIDATE", "expect": "absent", "note": "No secret-shaped assignment" },
+        { "id": "VULN_LIB_VERSION", "expect": "absent", "note": "No library identified in this file" },
+        { "id": "LIBRARY_IDENTIFIED", "expect": "absent", "note": "Control: app.js is not a library file" }
+      ],
+      "assets/utils.js": [
+        { "id": "DANGEROUS_API_DOCUMENT_WRITE", "expect": "absent", "note": "DOM APIs are used instead" },
+        { "id": "DANGEROUS_API_NEW_FUNCTION", "expect": "absent", "note": "Plain closure is used instead" },
+        { "id": "DANGEROUS_API_STRING_TIMER", "expect": "absent", "note": "setTimeout receives a function reference" },
+        { "id": "DANGEROUS_API_JAVASCRIPT_URL", "expect": "absent", "note": "Returns the #help anchor instead" },
+        { "id": "EXTERNAL_REFERENCE", "expect": "absent", "note": "No external strings" }
+      ],
+      "assets/jquery-3.7.1.min.js": [
+        { "id": "LIBRARY_IDENTIFIED", "expect": "present", "note": "jQuery 3.7.1 via filename and banner comment (control)" },
+        { "id": "VULN_LIB_VERSION", "expect": "absent", "note": "3.7.1 is at or above the bench jquery range bound 3.0.0" },
+        { "id": "DANGEROUS_API_EVAL", "expect": "absent", "note": "Stub body is clean" },
+        { "id": "EXTERNAL_REFERENCE", "expect": "absent", "note": "No URLs in stub body or banner" }
+      ],
+      "assets/bootstrap-5.3.3.min.css": [
+        { "id": "LIBRARY_IDENTIFIED", "expect": "present", "note": "Bootstrap 5.3.3 via filename and banner comment (control)" },
+        { "id": "VULN_LIB_VERSION", "expect": "absent", "note": "5.3.3 is at or above the bench bootstrap range bound 4.0.0" },
+        { "id": "CSS_EXTERNAL_REFERENCE", "expect": "absent", "note": "No external references" },
+        { "id": "EXTERNAL_REFERENCE", "expect": "absent", "note": "No external references" }
+      ],
+      "assets/style.css": [
+        { "id": "CSS_EXTERNAL_REFERENCE", "expect": "absent", "note": "Only a relative url(bg-texture.svg)" },
+        { "id": "EXTERNAL_REFERENCE", "expect": "absent", "note": "No external references" },
+        { "id": "SOURCEMAP_REFERENCE", "expect": "absent", "note": "No sourceMappingURL mention" },
+        { "id": "LIBRARY_IDENTIFIED", "expect": "absent", "note": "Control: stylesheet is not a library file" }
+      ]
+    }
+  }
+}

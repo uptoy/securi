@@ -1,0 +1,21 @@
+[Unit]
+Description=Egress rules for the Securi public diagnostic Docker network
+Requires=docker.service
+After=docker.service ufw.service
+Before=caddy.service
+PartOf=docker.service
+StartLimitIntervalSec=300s
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/securi-guest-egress
+ExecStart=/bin/sh -ec 'iptables -w -C SECURI-EGRESS -d 153.127.26.83/32 -j REJECT || iptables -w -A SECURI-EGRESS -d 153.127.26.83/32 -j REJECT'
+TimeoutStopSec=30s
+# RuntimeMaxSec intentionally unset: default is infinity; oneshot with RemainAfterExit=yes needs no wall-clock recycling.
+MemoryMax=512M
+CPUQuota=100%
+
+[Install]
+WantedBy=multi-user.target

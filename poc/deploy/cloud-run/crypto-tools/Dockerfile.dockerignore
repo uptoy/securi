@@ -1,0 +1,4 @@
+**
+!bin/
+!bin/verify-ocsp-offline.c
+!bin/verify-crl-offline.c

@@ -1,0 +1,528 @@
+/**
+ * web-lab-result — Lab 条件付きランナー共通結果型モジュール。
+ *
+ * 対象ランナー: testssl / trivy / nuclei / wapiti / zap / semgrep / playwright
+ * （poc/tools/lab/ 配下。実ランナーはこのワークツリーには存在しないため、
+ * 本モジュールは一般的な共通形として設計している。ランナー側の実形への
+ * 寄せ込み・統合は親が実施する想定であり、ランナーが返す生オブジェクトの
+ * 候補フィールド名は代表的な別名（code / outputPath 等）を吸収する。）
+ *
+ * 設計方針:
+ * - 結果は判別可能な単一の共通形 {@link LabResult} に正規化する。
+ * - 分類は installed / not-installed / rejected / succeeded / failed の5値。
+ * - 実行時引数（args 等）・生出力（stdout 等）は結果に一切含めない。
+ *   保持するのは出力への参照（outputRef: パス文字列）のみ。
+ * - message 中の秘密様式文字列は伏字化し、outputRef 中に含まれる場合は
+ *   例外で拒否する（fail closed）。
+ * - 入力に所見（findings: Finding[]）と assetId の材料（target / host）が
+ *   ある場合のみ、診断スキーマ形の diagnosticFindings を任意欄として足す。
+ *   変換は web-diagnostic-convert.mts の findingToDiagnostic を使い、
+ *   変換できない所見（null）は取り除く。材料が無い場合は欄ごと省略する
+ *   （ID を捏造しない）。既存の6欄は従来どおり必須で不変。
+ *
+ * 終了コード対応表（既定）:
+ * - 0 → succeeded
+ * - 2 → rejected
+ * - 上記以外（1, 127, ...）→ failed
+ *
+ * ランナー間で食い違う点:
+ * - 前提条件のみを確認するランナーでは「未導入でも終了コード0で正常終了」
+ *   となる場合があるため、終了コード0だけでは成功と区別できない。
+ *   そのため未導入の場合は status="not-installed"（または installed=false）
+ *   を明示することを必須とし、明示分類を終了コードより優先する。
+ * - trivy / semgrep は「指摘あり（所見検出）」でも終了コード1を返す。
+ *   スキャン自体は完了しているため、明示分類が無い場合のみ
+ *   「1 → succeeded」と読み替える（後述 SCAN_COMPLETED_EXIT_CODES）。
+ *   一方で nuclei / wapiti / zap / testssl / playwright の1は失敗として扱う。
+ * - 2 = rejected（前提条件拒否: 対象外ホスト・危険な対象・引数不正等）は
+ *   共通の既定として扱う。ランナー側READMEの定義が異なる場合は、
+ *   ランナーには明示 status を返させることで本モジュールの既定に依存しない。
+ */
+
+import { findingToDiagnostic } from "./web-diagnostic-convert.mjs";
+import { parseDiagnosticFinding } from "./web-types.mjs";
+import type { DiagnosticFinding, Finding } from "./web-types.mts";
+
+export const LAB_TOOL_IDS = [
+  "testssl",
+  "trivy",
+  "nuclei",
+  "wapiti",
+  "zap",
+  "semgrep",
+  "playwright",
+] as const;
+
+export type LabToolId = (typeof LAB_TOOL_IDS)[number];
+
+export type LabResultStatus =
+  | "installed"
+  | "not-installed"
+  | "rejected"
+  | "succeeded"
+  | "failed";
+
+export const LAB_RESULT_STATUSES: readonly LabResultStatus[] = [
+  "installed",
+  "not-installed",
+  "rejected",
+  "succeeded",
+  "failed",
+];
+
+export interface LabResult {
+  readonly tool: LabToolId;
+  readonly status: LabResultStatus;
+  /** 終了コード。不明・未実行（未導入確認等）の場合は null。 */
+  readonly exitCode: number | null;
+  /** 所要時間（ミリ秒）。不明の場合は null。 */
+  readonly durationMs: number | null;
+  /** 出力への参照（パス文字列）。生出力そのものは保持しない。 */
+  readonly outputRef: string | null;
+  /** 伏字化・切り詰め済みの短いメッセージ。 */
+  readonly message: string;
+  /**
+   * 診断スキーマ形の所見（任意欄）。入力の findings を findingToDiagnostic で
+   * 変換したもので、変換できない所見は含まれない。findings が無い、
+   * assetId の材料（target / host 等）が無い、または変換結果が空の場合は
+   * 欄ごと省略する（既存の消費者は従来の6欄だけを読めばよい）。
+   */
+  readonly diagnosticFindings?: readonly DiagnosticFinding[];
+}
+
+export function isLabToolId(value: unknown): value is LabToolId {
+  return (
+    typeof value === "string" &&
+    (LAB_TOOL_IDS as readonly string[]).includes(value)
+  );
+}
+
+export function isLabResultStatus(value: unknown): value is LabResultStatus {
+  return (
+    typeof value === "string" &&
+    (LAB_RESULT_STATUSES as readonly string[]).includes(value)
+  );
+}
+
+const SECRET_PATTERNS: readonly RegExp[] = [
+  /\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|authorization)\b\s*[:=]\s*(?!\[\REDACTED\])\S+/i,
+  /\bBearer\s+[A-Za-z0-9._~+\/-]+=*/i,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bsk-[A-Za-z0-9_-]{8,}\b/,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+];
+
+/** 秘密様式の文字列を含むかを判定する（引数・出力の混入検出用）。 */
+export function containsSecretLike(text: string): boolean {
+  // 伏字化済み値（[REDACTED]）は秘密として数えない（パターン側の先読みで除外）。
+  return SECRET_PATTERNS.some((pattern) => pattern.test(text));
+}
+
+/** 秘密様式の部分を [REDACTED] に伏字化する。 */
+export function redactSecrets(text: string): string {
+  let result = text.replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi, "Bearer [REDACTED]");
+  result = result.replace(
+    /\b([A-Za-z0-9_-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|authorization)[A-Za-z0-9_-]*)\b\s*[:=]\s*(?!\[REDACTED\])\S+/gi,
+    (_match: string, key: string) => `${key}=[REDACTED]`,
+  );
+  result = result.replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED]");
+  result = result.replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "[REDACTED]");
+  result = result.replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, "[REDACTED]");
+  result = result.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----/g, "[REDACTED]");
+  return result;
+}
+
+/** 所見検出でもスキャン完了として扱う終了コード（明示分類が無い場合のみ）。 */
+const SCAN_COMPLETED_EXIT_CODES: Readonly<
+  Partial<Record<LabToolId, readonly number[]>>
+> = {
+  trivy: [1],
+  semgrep: [1],
+};
+
+function statusFromExitCode(
+  tool: LabToolId,
+  exitCode: number,
+): LabResultStatus {
+  if (exitCode === 0) {
+    return "succeeded";
+  }
+  if (exitCode === 2) {
+    return "rejected";
+  }
+  const completed = SCAN_COMPLETED_EXIT_CODES[tool];
+  if (completed !== undefined && completed.includes(exitCode)) {
+    return "succeeded";
+  }
+  return "failed";
+}
+
+const MAX_MESSAGE_LENGTH = 200;
+const MAX_OUTPUT_REF_LENGTH = 512;
+
+const DEFAULT_MESSAGES: Readonly<Record<LabResultStatus, (tool: LabToolId) => string>> = {
+  installed: (tool) => `${tool} is installed`,
+  "not-installed": (tool) => `${tool} is not installed`,
+  rejected: (tool) => `${tool} run was rejected`,
+  succeeded: (tool) => `${tool} run succeeded`,
+  failed: (tool) => `${tool} run failed`,
+};
+
+function isValidOutputRef(value: string): boolean {
+  return (
+    value.trim() === value &&
+    value.length > 0 &&
+    value.length <= MAX_OUTPUT_REF_LENGTH &&
+    !/\s/.test(value) &&
+    !/[\u0000-\u001f\u007f]/.test(value) &&
+    !value.includes("://") &&
+    !containsSecretLike(value)
+  );
+}
+
+function asRecord(input: unknown): Record<string, unknown> {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new TypeError("lab result must be an object");
+  }
+  return input as Record<string, unknown>;
+}
+
+function readStringField(
+  record: Record<string, unknown>,
+  keys: readonly string[],
+): string | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (value !== undefined) {
+      if (typeof value !== "string") {
+        throw new TypeError(`lab result field "${key}" must be a string`);
+      }
+      return value;
+    }
+  }
+  return undefined;
+}
+
+function readNumberField(
+  record: Record<string, unknown>,
+  keys: readonly string[],
+): number | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (value !== undefined) {
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        throw new TypeError(`lab result field "${key}" must be a finite number`);
+      }
+      return value;
+    }
+  }
+  return undefined;
+}
+
+function readBooleanField(
+  record: Record<string, unknown>,
+  key: string,
+): boolean | undefined {
+  const value = record[key];
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== "boolean") {
+    throw new TypeError(`lab result field "${key}" must be a boolean`);
+  }
+  return value;
+}
+
+function sanitizeMessage(raw: string | undefined, tool: LabToolId, status: LabResultStatus): string {
+  if (raw === undefined) {
+    return DEFAULT_MESSAGES[status](tool);
+  }
+  const cleaned = redactSecrets(raw)
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .trim()
+    .slice(0, MAX_MESSAGE_LENGTH);
+  return cleaned.length > 0 ? cleaned : DEFAULT_MESSAGES[status](tool);
+}
+
+/**
+ * assetId の材料を順に探す。優先順位は options.assetId、入力の
+ * assetId、target、host。最初に見つかった空欄でない文字列を両端除去して
+ * 返す。材料が全て欠落・空欄なら null（変換しない。ID を捏造しない）。
+ * 材料に文字列でない値がある場合は fail closed で例外にする。
+ */
+function readAssetId(
+  record: Record<string, unknown>,
+  optionAssetId: string | undefined,
+): string | null {
+  const candidates: readonly (readonly [string, unknown])[] = [
+    ["assetId", optionAssetId],
+    ["assetId", record["assetId"]],
+    ["target", record["target"]],
+    ["host", record["host"]],
+  ];
+  for (const [key, value] of candidates) {
+    if (value === undefined) continue;
+    if (typeof value !== "string") {
+      throw new TypeError(`lab result field "${key}" must be a string`);
+    }
+    const trimmed = value.trim();
+    if (trimmed !== "") return trimmed;
+  }
+  return null;
+}
+
+/** 入力の findings（Finding[] 想定）。欠落時は undefined、配列でない場合は例外。 */
+function readFindings(record: Record<string, unknown>): readonly unknown[] | undefined {
+  const value = record["findings"];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) {
+    throw new TypeError('lab result field "findings" must be an array');
+  }
+  return value;
+}
+
+/**
+ * findings を診断スキーマ形へ寄せる。assetId が無い場合は変換せず undefined。
+ * 変換できない所見（findingToDiagnostic が null を返したもの）は取り除き、
+ * 結果が空なら undefined（欄ごと省略する）。
+ */
+function toDiagnosticFindings(
+  findings: readonly unknown[],
+  assetId: string | null,
+): readonly DiagnosticFinding[] | undefined {
+  if (assetId === null) return undefined;
+  const converted: DiagnosticFinding[] = [];
+  for (const item of findings) {
+    const diagnostic = findingToDiagnostic(item as Finding, { assetId });
+    if (diagnostic !== null) converted.push(diagnostic);
+  }
+  return converted.length > 0 ? Object.freeze(converted) : undefined;
+}
+
+const DIAGNOSTIC_FINDING_KEYS: readonly string[] = [
+  "id",
+  "assetId",
+  "classification",
+  "confidence",
+  "evidenceIds",
+  "references",
+  "remediation",
+];
+
+/**
+ * 診断所見として厳密に妥当か。余分・欠落キーと、検証で寄せられる値
+ * （両端空白や日本語ラベルの確度など）の不一致を不正として弾く。
+ */
+function isStrictDiagnosticFinding(value: unknown): boolean {
+  const parsed = parseDiagnosticFinding(value);
+  if (parsed === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (
+    keys.length !== DIAGNOSTIC_FINDING_KEYS.length ||
+    !keys.every((k) => DIAGNOSTIC_FINDING_KEYS.includes(k))
+  ) {
+    return false;
+  }
+  if (
+    record["id"] !== parsed.id ||
+    record["assetId"] !== parsed.assetId ||
+    record["classification"] !== parsed.classification ||
+    record["confidence"] !== parsed.confidence ||
+    record["remediation"] !== parsed.remediation
+  ) {
+    return false;
+  }
+  const evidenceIds = record["evidenceIds"];
+  const references = record["references"];
+  if (!Array.isArray(evidenceIds) || !Array.isArray(references)) return false;
+  return (
+    evidenceIds.length === parsed.evidenceIds.length &&
+    evidenceIds.every((entry, index) => entry === parsed.evidenceIds[index]) &&
+    references.length === parsed.references.length &&
+    references.every((entry, index) => entry === parsed.references[index])
+  );
+}
+
+/**
+ * 未知の入力（ランナーが返した生オブジェクト）を検証し、共通形へ寄せる。
+ *
+ * 受理する代表フィールド（別名を含む）:
+ * - tool: LabToolId。省略時は options.defaultTool を使う。
+ * - status: LabResultStatus。最優先で分類に使う。
+ * - installed: boolean。status が無い場合は installed / not-installed へ変換。
+ * - exitCode（別名 code）: 0〜255の整数。分類も無く installed も無い場合は
+ *   対応表（statusFromExitCode）で分類する。
+ * - durationMs（別名 elapsedMs）: 0以上の有限数。小数点以下は丸める。
+ * - outputRef（別名 outputPath / logPath）: 出力参照のみ。秘密様式・空白・
+ *   URL を含む場合は例外。
+ * - message（別名 error）: 伏字化・制御文字除去・200字切り詰めを行う。
+ * - findings: Finding[] 想定の所見。配列でない場合は例外。要素そのものは
+ *   findingToDiagnostic で診断スキーマ形へ変換し、変換できない要素は
+ *   取り除く（結果が空なら diagnosticFindings 欄ごと省略する）。
+ * - assetId / target / host: 診断所見の assetId の材料。options.assetId、
+ *   assetId、target、host の順で最初にある空欄でない文字列を使う。
+ *   材料が無い・空欄だけの場合は変換せず diagnosticFindings を省略する
+ *   （ID は捏造しない）。文字列でない場合は例外。
+ *
+ * args / argv / command / stdout / output 等の生フィールドは結果に含めない
+ * （読み捨てる）ため、引数・出力中の秘密が結果へ漏れることはない。
+ * 不正な型・値の場合は TypeError を投げる（fail closed）。
+ */
+export function normalizeLabResult(
+  input: unknown,
+  options?: { readonly defaultTool?: LabToolId; readonly assetId?: string },
+): LabResult {
+  const record = asRecord(input);
+
+  const rawTool = readStringField(record, ["tool"]);
+  let tool: LabToolId;
+  if (rawTool !== undefined) {
+    if (!isLabToolId(rawTool)) {
+      throw new TypeError(`unknown lab tool: ${rawTool}`);
+    }
+    tool = rawTool;
+  } else if (options?.defaultTool !== undefined) {
+    if (!isLabToolId(options.defaultTool)) {
+      throw new TypeError(`unknown lab tool: ${String(options.defaultTool)}`);
+    }
+    tool = options.defaultTool;
+  } else {
+    throw new TypeError("lab result requires a tool (or defaultTool option)");
+  }
+
+  const rawExitCode = readNumberField(record, ["exitCode", "code"]);
+  let exitCode: number | null = null;
+  if (rawExitCode !== undefined) {
+    if (!Number.isInteger(rawExitCode) || rawExitCode < 0 || rawExitCode > 255) {
+      throw new TypeError("lab result exitCode must be an integer between 0 and 255");
+    }
+    exitCode = rawExitCode;
+  }
+
+  const rawDuration = readNumberField(record, ["durationMs", "elapsedMs"]);
+  let durationMs: number | null = null;
+  if (rawDuration !== undefined) {
+    if (rawDuration < 0) {
+      throw new TypeError("lab result durationMs must not be negative");
+    }
+    durationMs = Math.round(rawDuration);
+  }
+
+  const rawStatus = readStringField(record, ["status"]);
+  const installed = readBooleanField(record, "installed");
+  let status: LabResultStatus;
+  if (rawStatus !== undefined) {
+    if (!isLabResultStatus(rawStatus)) {
+      throw new TypeError(`unknown lab result status: ${rawStatus}`);
+    }
+    status = rawStatus;
+  } else if (installed !== undefined) {
+    status = installed ? "installed" : "not-installed";
+  } else if (exitCode !== null) {
+    status = statusFromExitCode(tool, exitCode);
+  } else {
+    throw new TypeError(
+      "lab result requires status, installed, or exitCode to classify the result",
+    );
+  }
+
+  const rawOutputRef = readStringField(record, ["outputRef", "outputPath", "logPath"]);
+  let outputRef: string | null = null;
+  if (rawOutputRef !== undefined && rawOutputRef.length > 0) {
+    if (!isValidOutputRef(rawOutputRef)) {
+      throw new TypeError(
+        "lab result outputRef must be a secret-free path-like reference without whitespace or URL",
+      );
+    }
+    outputRef = rawOutputRef;
+  }
+
+  const rawMessage = readStringField(record, ["message", "error"]);
+  const message = sanitizeMessage(rawMessage, tool, status);
+
+  const findings = readFindings(record);
+  const diagnosticFindings =
+    findings === undefined
+      ? undefined
+      : toDiagnosticFindings(findings, readAssetId(record, options?.assetId));
+
+  if (diagnosticFindings === undefined) {
+    return Object.freeze({ tool, status, exitCode, durationMs, outputRef, message });
+  }
+  return Object.freeze({ tool, status, exitCode, durationMs, outputRef, message, diagnosticFindings });
+}
+
+const LAB_RESULT_KEYS: readonly string[] = [
+  "tool",
+  "status",
+  "exitCode",
+  "durationMs",
+  "outputRef",
+  "message",
+];
+
+/**
+ * 値が既に共通形 LabResult として妥当かを厳密に判定する。
+ * 別名フィールド・余分なキー・秘密様式文字列を含む場合は false。
+ * 任意欄の diagnosticFindings は、ある場合は空でない配列で全要素が
+ * 厳密な DiagnosticFinding のときに限り認める（省略形も従来どおり妥当）。
+ */
+export function isLabResult(value: unknown): value is LabResult {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (!LAB_RESULT_KEYS.every((k) => keys.includes(k))) {
+    return false;
+  }
+  if (!keys.every((k) => LAB_RESULT_KEYS.includes(k) || k === "diagnosticFindings")) {
+    return false;
+  }
+  if (!isLabToolId(record["tool"]) || !isLabResultStatus(record["status"])) {
+    return false;
+  }
+  const exitCode = record["exitCode"];
+  if (
+    exitCode !== null &&
+    (typeof exitCode !== "number" ||
+      !Number.isInteger(exitCode) ||
+      exitCode < 0 ||
+      exitCode > 255)
+  ) {
+    return false;
+  }
+  const durationMs = record["durationMs"];
+  if (
+    durationMs !== null &&
+    (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0)
+  ) {
+    return false;
+  }
+  const outputRef = record["outputRef"];
+  if (outputRef !== null && (typeof outputRef !== "string" || !isValidOutputRef(outputRef))) {
+    return false;
+  }
+  const message = record["message"];
+  if (
+    typeof message !== "string" ||
+    message.length === 0 ||
+    message.length > MAX_MESSAGE_LENGTH ||
+    /[\u0000-\u001f\u007f]/.test(message) ||
+    containsSecretLike(message)
+  ) {
+    return false;
+  }
+  if (Object.hasOwn(record, "diagnosticFindings")) {
+    const diagnosticFindings = record["diagnosticFindings"];
+    if (!Array.isArray(diagnosticFindings) || diagnosticFindings.length === 0) {
+      return false;
+    }
+    if (!diagnosticFindings.every(isStrictDiagnosticFinding)) {
+      return false;
+    }
+  }
+  return true;
+}

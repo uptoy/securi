@@ -1,0 +1,1 @@
+{"version":"6.1.2","start":"2026-12-12T09:07:01.514Z","data":[],"messages":[],"errors":["Error: ENOENT: no such file or directory, open '<scratch>/does-not-exist.json'"],"time":0.003,"vulnerabilityRepositories":["<scratch>/does-not-exist.json"]}

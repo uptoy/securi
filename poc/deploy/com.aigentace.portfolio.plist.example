@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.aigentace.portfolio</string>
+  <key>UserName</key>
+  <string>REPLACE_WITH_DEDICATED_NONADMIN_USER</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/REPLACE_WITH_SYSTEM_NODE/bin/node</string>
+    <string>/opt/aigentace-portfolio/bin/portfolio.mjs</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PORTFOLIO_PORT</key>
+    <string>8787</string>
+    <key>PORTFOLIO_REPORT_DIR</key>
+    <string>/opt/aigentace-portfolio/reports</string>
+    <key>PORTFOLIO_ACCESS_ISSUER</key>
+    <string>https://REPLACE_WITH_TEAM.cloudflareaccess.com</string>
+    <key>PORTFOLIO_ACCESS_AUD</key>
+    <string>REPLACE_WITH_ACCESS_APPLICATION_AUDIENCE</string>
+    <key>PORTFOLIO_ACCESS_JWKS</key>
+    <string>/opt/aigentace-portfolio/config/access-jwks.json</string>
+    <!-- Web-Check bridge is default-off (DEPLOY-CONSISTENCY M3). To enable, set
+         PORTFOLIO_WEB_CHECK to 1 and PORTFOLIO_WEB_CHECK_BASE_URL to a loopback
+         URL such as http://127.0.0.1:3000; no Web-Check sidecar is deployed here. -->
+    <key>PORTFOLIO_WEB_CHECK</key>
+    <string>0</string>
+    <key>PORTFOLIO_WEB_CHECK_BASE_URL</key>
+    <string></string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>15</integer>
+</dict>
+</plist>

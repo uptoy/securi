@@ -1,0 +1,62 @@
+[
+         {
+              "id"           : "scanTime",
+              "ip"           : "203.0.113.10/203.0.113.10",
+              "port"         : "443",
+              "severity"     : "INFO",
+              "finding"      : "23"
+          }
+,         {
+              "id"           : "engine_problem",
+              "ip"           : "/",
+              "port"         : "443",
+              "severity"     : "WARN",
+              "finding"      : "No engine or GOST support via engine with your openssl"
+          }
+,         {
+              "id"           : "cipher_order",
+              "ip"           : "203.0.113.10/203.0.113.10",
+              "port"         : "443",
+              "severity"     : "WARN",
+              "finding"      : "no server order, thus listed by this program"
+          }
+,         {
+              "id"           : "BEAST",
+              "ip"           : "203.0.113.10/203.0.113.10",
+              "port"         : "443",
+              "severity"     : "MEDIUM",
+              "cve"          : "CVE-2011-3389",
+              "cwe"          : "CWE-20",
+              "finding"      : "VULNERABLE -- but also supports higher protocols  TLSv1.1 TLSv1.2 (likely mitigated)"
+          }
+,         {
+              "id"           : "DROWN",
+              "ip"           : "203.0.113.10/203.0.113.10",
+              "port"         : "443",
+              "severity"     : "HIGH",
+              "cve"          : "CVE-2016-0800 CVE-2016-0703",
+              "cwe"          : "CWE-310",
+              "finding"      : "VULNERABLE (NOT ok), also with SSLv2 supported"
+          }
+,         {
+              "id"           : "cert_expiration",
+              "ip"           : "203.0.113.10/203.0.113.10",
+              "port"         : "443",
+              "severity"     : "OK",
+              "finding"      : "expires > 30 days (200)"
+          }
+,         {
+              "id"           : "protocol_x",
+              "ip"           : "203.0.113.10/203.0.113.10",
+              "port"         : "443",
+              "severity"     : "DEBUG",
+              "finding"      : "protocol x not supported yet"
+          }
+,         {
+              "id"           : "HSTS",
+              "ip"           : "203.0.113.10/203.0.113.10",
+              "port"         : "443",
+              "severity"     : "INFO",
+              "finding"      : "max-age=31536000 \"quoted\"\nnext line"
+          }
+]

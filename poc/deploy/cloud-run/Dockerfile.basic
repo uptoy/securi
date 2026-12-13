@@ -1,0 +1,41 @@
+FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS base
+WORKDIR /app
+# Default for local/Sakura runs publishing :8080; Cloud Run injects PORT and runtime -e/--env-file overrides this.
+# Web-Check bridge is default-off (DEPLOY-CONSISTENCY M3): enabling it needs runtime
+# PORTFOLIO_WEB_CHECK=1 plus a loopback PORTFOLIO_WEB_CHECK_BASE_URL (e.g. http://127.0.0.1:3000).
+# No Web-Check sidecar runs in this single-container image, so checks stay "unverified" while off.
+ENV PORT=8080 \
+    PORTFOLIO_RUNTIME=cloud-run \
+    PORTFOLIO_REPORT_DIR=/app/demo \
+    PORTFOLIO_AUTH=basic \
+    PORTFOLIO_AUDIT_ADVISORIES=/app/data/retire-projection.json \
+    PORTFOLIO_WEB_CHECK=0 \
+    PORTFOLIO_WEB_CHECK_BASE_URL=
+RUN mkdir -m 0755 /app/demo /app/bin /app/src /app/src/detect /app/src/normalize /app/data
+COPY --chmod=0444 portfolio.mjs diagnose-shared.mjs /app/bin/
+COPY --chmod=0444 web-audit-routes.mjs web-abort.mjs web-passive.mjs web-ui.mjs web-report.mjs web-score.mjs web-audit.mjs web-advisories.mjs web-product-advisories.mjs web-eol.mjs web-dns.mjs web-dnssec-unbound.mjs web-reputation.mjs web-mail.mjs web-signals.mjs web-dynamic.mjs web-feodo-cache.mjs web-tls-checks.mjs evaluate.mjs html.mjs carpathian-projection.mjs tls-reference.mjs web-asset-checks.mjs web-asset-reader.mjs web-assets.mjs web-carpathian-feed.mjs web-crawl.mjs web-detailed-response.mjs web-js-analysis.mjs web-mode-comparison.mjs web-mode-policy.mjs web-mode-projection.mjs web-check-bridge.mjs web-check-adapter.mjs web-types.mjs web-consent-watch.mjs web-consent.mjs /app/src/
+COPY --chmod=0444 detect/fingerprints.mjs /app/src/detect/
+COPY --chmod=0444 normalize/common.mjs /app/src/normalize/
+COPY --chmod=0444 retire-projection.json LICENSE-Retire.md NOTICE-Retire.md /app/data/
+COPY --chmod=0444 report.html report.pdf /app/demo/
+USER node
+# The slim base image includes no HTTP fetch command (verified), so the probe
+# uses node itself against the unauthenticated /healthz route.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/healthz',{signal:AbortSignal.timeout(2000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+EXPOSE 8080
+CMD ["node", "/app/bin/portfolio.mjs"]
+
+FROM base AS feeds
+ENV PORTFOLIO_AUDIT_KEV=/app/data/kev-projection.json \
+    PORTFOLIO_AUDIT_EOL=/app/data/eol-projection.json
+COPY --chmod=0444 kev-projection.json LICENSE-CISA-KEV.txt eol-projection.json LICENSE-endoflife.date.txt /app/data/
+
+FROM feeds AS full
+ARG CARPATHIAN_SHA256
+COPY --chmod=0444 carpathian-ipv4.json /app/data/
+RUN printf '%s  /app/data/carpathian-ipv4.json\n' "$CARPATHIAN_SHA256" | sha256sum -c -
+ENV PORTFOLIO_AUDIT_CARPATHIAN=/app/data/carpathian-ipv4.json \
+    PORTFOLIO_AUDIT_CARPATHIAN_SHA256=${CARPATHIAN_SHA256}
+
+FROM base AS default

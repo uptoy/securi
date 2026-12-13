@@ -1,0 +1,26 @@
+ARG CRYPTO_IMAGE=portfolio-crypto-tools:local
+FROM ${CRYPTO_IMAGE} AS approved-worker
+USER root
+COPY --chmod=0444 bin/verify-archived-revocation.mjs bin/revocation-process.mjs bin/tls-archive.mjs /app/bin/
+COPY --chmod=0444 src/web-tls.mjs src/web-tls-checks.mjs src/evaluate.mjs /app/src/
+COPY --chmod=0444 src/normalize/testssl.mjs src/normalize/common.mjs /app/src/normalize/
+COPY --chmod=0444 deploy/cloud-run/crypto-tools/approved-archive.mjs /app/deploy/cloud-run/crypto-tools/
+COPY --from=approved /manifest.json /leaf.pem /issuer.pem /roots.pem /response.der /approved/
+RUN find /app /approved -type d -exec chmod 0555 {} + \
+    && find /app /approved -type f -exec chmod 0444 {} +
+
+FROM approved-worker AS captured
+COPY --from=approved --chmod=0444 /capture.json /approved/capture.json
+USER node
+CMD ["node", "/app/deploy/cloud-run/crypto-tools/approved-archive.mjs"]
+
+FROM approved-worker AS archived
+ARG TLS_ARCHIVE
+RUN printf '%s\n' "$TLS_ARCHIVE" | grep -Ex 'tls-aigent-ace\.com_-[0-9]{8}-[0-9]{6}'
+COPY --from=approved /archive/${TLS_ARCHIVE}/timings.json /archive/${TLS_ARCHIVE}/egress.json /approved/archive/${TLS_ARCHIVE}/
+COPY --from=approved /archive/${TLS_ARCHIVE}/tool-outputs/testssl.json /approved/archive/${TLS_ARCHIVE}/tool-outputs/
+COPY --from=approved /archive/${TLS_ARCHIVE}/tool-logs/testssl.stdout /approved/archive/${TLS_ARCHIVE}/tool-logs/
+RUN find /approved -type d -exec chmod 0555 {} + \
+    && find /approved -type f -exec chmod 0444 {} +
+USER node
+CMD ["node", "/app/deploy/cloud-run/crypto-tools/approved-archive.mjs"]

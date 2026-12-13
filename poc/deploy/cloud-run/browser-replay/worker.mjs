@@ -1,0 +1,234 @@
+import { readFile, readdir } from 'node:fs/promises';
+import { networkInterfaces } from 'node:os';
+import { createConnection } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const ORIGIN = 'https://replay.invalid';
+const APPROVED_REPLAY_ORIGIN = 'https://aigent-ace.com';
+const INPUT_LIMIT = 2 * 1024 * 1024;
+const HTML_LIMIT = 512 * 1024;
+const ASSET_LIMIT = 128 * 1024;
+const REQUEST_LIMIT = 100;
+const COOKIE_LIMIT = 32;
+const OBSERVATION_MS = 600;
+const ASSET_TYPES = new Set(['application/javascript', 'text/javascript', 'text/css', 'application/json', 'text/plain']);
+const PROCESS_CAPABILITIES = ['CapInh', 'CapPrm', 'CapEff', 'CapBnd', 'CapAmb'];
+const SYNTHETIC = process.argv.length === 3 && process.argv[2] === '--synthetic-preflight';
+
+class ReplayError extends Error {}
+
+async function checkIsolation() {
+  if (process.platform !== 'linux') throw new ReplayError('linux-required');
+  if (process.getuid() === 0) throw new ReplayError('non-root-required');
+  const devices = await readdir('/sys/class/net', { withFileTypes: true }).catch(() => []);
+  const links = devices.filter((device) => device.isSymbolicLink()).map((device) => device.name);
+  const interfaces = networkInterfaces();
+  const hasExternalAddress = Object.keys(interfaces).some((name) => name !== 'lo');
+  // Linux may expose built-in tunnel interfaces even in a network namespace with no link up.
+  const flags = await Promise.all(links.filter((name) => name !== 'lo')
+    .map((name) => readFile(`/sys/class/net/${name}/flags`, 'utf8').catch(() => '')));
+  const hasExternalLink = flags.some((value) => !/^0x[0-9a-f]+$/i.test(value.trim()) || (Number(value) & 1) !== 0);
+  if (!links.includes('lo') || !interfaces.lo?.length || hasExternalAddress || hasExternalLink) {
+    throw new ReplayError('loopback-only-network-required');
+  }
+  const status = await readFile('/proc/self/status', 'utf8').catch(() => '');
+  const fields = new Map(Array.from(status.matchAll(/^([a-zA-Z]+):[ \t]+(\S+)$/gm), ([, key, value]) => [key, value]));
+  if (fields.get('NoNewPrivs') !== '1' || fields.get('Seccomp') !== '2'
+      || PROCESS_CAPABILITIES.some((key) => !/^0+$/.test(fields.get(key) ?? ''))) {
+    throw new ReplayError('restricted-process-required');
+  }
+}
+
+async function checkSyntheticSocketFilter() {
+  if (process.platform !== 'linux' || process.getuid() === 0) throw new ReplayError('non-root-linux-required');
+  const status = await readFile('/proc/self/status', 'utf8');
+  if (!/^NoNewPrivs:[ \t]+1$/m.test(status) || !/^Seccomp:[ \t]+2$/m.test(status)) {
+    throw new ReplayError('restricted-process-required');
+  }
+  const result = await new Promise((resolve) => {
+    const socket = createConnection({ host: '127.0.0.1', port: 1 });
+    socket.once('error', error => resolve(error.code));
+    socket.once('connect', () => { socket.destroy(); resolve('connected'); });
+    socket.setTimeout(300, () => { socket.destroy(); resolve('timeout'); });
+  });
+  if (result !== 'EACCES') throw new ReplayError('socket-filter-not-observed');
+}
+
+async function readFixture() {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of process.stdin) {
+    size += chunk.length;
+    if (size > INPUT_LIMIT) throw new ReplayError('fixture-too-large');
+    chunks.push(chunk);
+  }
+  let value;
+  try {
+    value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new ReplayError('invalid-fixture');
+  }
+  if (typeof value?.html !== 'string' || Buffer.byteLength(value.html) > HTML_LIMIT
+      || (value.assets !== undefined && !Array.isArray(value.assets)) || (value.assets?.length ?? 0) > 48) {
+    throw new ReplayError('invalid-fixture');
+  }
+  const origin = value.origin === undefined ? ORIGIN : value.origin;
+  if (origin !== ORIGIN && origin !== APPROVED_REPLAY_ORIGIN) throw new ReplayError('invalid-fixture-origin');
+  const assets = new Map();
+  for (const asset of value.assets ?? []) {
+    const path = asset?.path;
+    const url = typeof path === 'string' && path.length <= 2048 ? URL.parse(path, origin) : null;
+    if (!url || url.origin !== origin || url.hash || url.username || url.password
+        || url.pathname + url.search !== path || path === '/' || assets.has(path)
+        || !ASSET_TYPES.has(asset.contentType) || typeof asset.body !== 'string'
+        || Buffer.byteLength(asset.body) > ASSET_LIMIT) {
+      throw new ReplayError('invalid-fixture-asset');
+    }
+    assets.set(path, { contentType: asset.contentType, body: asset.body });
+  }
+  return { html: value.html, assets, origin };
+}
+
+async function replay(chromium, fixture) {
+  const browser = await chromium.launch({
+    headless: true, chromiumSandbox: false, timeout: 6_000,
+    args: [
+      '--disable-background-networking', '--disable-component-update', '--disable-sync', '--no-pings',
+      '--proxy-server=http://127.0.0.1:9', '--host-resolver-rules=MAP * ~NOTFOUND',
+      '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+    ],
+  });
+  try {
+    const context = await browser.newContext({ serviceWorkers: 'block', acceptDownloads: false });
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    const counts = {
+      document: 0, asset: 0, scripts: 0, runtimeInitiatedScripts: 0, crossOrigin: 0,
+      missingAsset: 0, method: 0, navigation: 0, webSocket: 0, overBudget: false,
+    };
+    let intercepted = 0;
+    let failedInterception = false;
+    cdp.on('Network.requestWillBeSent', ({ type, initiator }) => {
+      if (type === 'Script' && initiator?.type === 'script') {
+        counts.runtimeInitiatedScripts = Math.min(REQUEST_LIMIT, counts.runtimeInitiatedScripts + 1);
+      }
+    });
+    await cdp.send('Network.enable');
+    await context.routeWebSocket('**/*', async (socket) => {
+      counts.webSocket = Math.min(REQUEST_LIMIT, counts.webSocket + 1);
+      try {
+        await socket.close({ code: 1008, reason: 'Offline fixture replay' });
+      } catch {
+        failedInterception = true;
+      }
+    });
+    const intercept = async (route) => {
+      const request = route.request();
+      if (intercepted >= REQUEST_LIMIT) {
+        counts.overBudget = true;
+        await route.abort();
+        return;
+      }
+      intercepted += 1;
+      const url = new URL(request.url());
+      const method = request.method();
+      const key = url.pathname + url.search;
+      if (request.resourceType() === 'script') counts.scripts += 1;
+      const fulfill = (response) => route.fulfill({
+        status: 200, ...response, headers: { 'cache-control': 'no-store' },
+        ...(method === 'HEAD' && { body: '' }),
+      });
+      if (url.origin !== fixture.origin) counts.crossOrigin += 1;
+      else if (!['GET', 'HEAD'].includes(method)) counts.method += 1;
+      else if (request.isNavigationRequest()) {
+        if (!counts.document && key === '/' && request.frame() === page.mainFrame()) {
+          counts.document += 1;
+          await fulfill({ contentType: 'text/html; charset=utf-8', body: fixture.html });
+          return;
+        }
+        counts.navigation += 1;
+      } else if (fixture.assets.has(key)) {
+        counts.asset += 1;
+        await fulfill(fixture.assets.get(key));
+        return;
+      } else counts.missingAsset += 1;
+      await route.abort();
+    };
+    await context.route('**/*', async (route) => {
+      try {
+        await intercept(route);
+      } catch {
+        failedInterception = true;
+        await route.abort().catch(() => {});
+      }
+    });
+    await page.goto(fixture.origin + '/', { waitUntil: 'commit', timeout: 4_000 });
+    await delay(OBSERVATION_MS);
+    const replayCookies = await context.cookies(fixture.origin);
+    if (failedInterception) throw new ReplayError('interception-failed');
+    const cookies = replayCookies.slice(0, COOKIE_LIMIT).map(({ secure, httpOnly, sameSite, expires }) => ({
+      secure, httpOnly, sameSite, persistent: expires !== -1,
+    }));
+    const chromiumVersion = browser.version();
+    return {
+      observedMsAfterCommit: OBSERVATION_MS, requestLimit: REQUEST_LIMIT, requests: counts,
+      cookies: { total: replayCookies.length, truncated: replayCookies.length > COOKIE_LIMIT, attributes: cookies },
+      capabilities: {
+        ...(/^\d{1,4}(?:\.\d{1,6}){3}$/.test(chromiumVersion) && { chromiumVersion }),
+        chromiumSandbox: 'disabled',
+        processGuard: 'non-root-capabilities-empty-no-new-privileges-seccomp-filter',
+        networkGuard: 'loopback-only-at-start',
+        httpPolicy: 'fixture-only',
+        serviceWorkers: 'blocked',
+        webSockets: 'closed',
+      },
+    };
+  } finally {
+    await browser.close();
+  }
+}
+
+async function memoryMeasurement() {
+  try {
+    const directory = '/sys/fs/cgroup/';
+    const [peak, limit] = await Promise.all(['memory.peak', 'memory.max'].map((name) => readFile(directory + name, 'utf8')));
+    const peakBytes = Number(peak.trim());
+    const limitBytes = limit.trim() === 'max' ? null : Number(limit.trim());
+    return Number.isSafeInteger(peakBytes) && (limitBytes === null || Number.isSafeInteger(limitBytes))
+      ? { source: 'container-cgroup-v2', peakBytes, limitBytes } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const format = { schemaVersion: 1, mode: SYNTHETIC ? 'synthetic-socket-filter-preflight' : 'offline-fixture-replay' };
+const watchdog = setTimeout(() => {
+  console.log(JSON.stringify({ ...format, status: 'unverified', reason: 'worker-deadline' }));
+  process.exit(1);
+}, 15_000);
+watchdog.unref();
+try {
+  if (SYNTHETIC) await checkSyntheticSocketFilter();
+  else await checkIsolation();
+  const fixture = SYNTHETIC ? {
+    origin: ORIGIN,
+    html: '<!doctype html><script src="/fixture.js"></script>',
+    assets: new Map([['/fixture.js', {
+      contentType: 'application/javascript',
+      body: 'document.cookie = "sample=1; Secure; SameSite=Strict";',
+    }]]),
+  } : await readFixture();
+  const { chromium } = await import('playwright-core');
+  const observation = await replay(chromium, fixture);
+  if (SYNTHETIC) {
+    delete observation.capabilities.networkGuard;
+    delete observation.capabilities.processGuard;
+    observation.capabilities.socketFilter = 'ipv4-denied-in-worker';
+  }
+  console.log(JSON.stringify({ ...format, status: 'observed', ...observation, memory: await memoryMeasurement() }));
+} catch (error) {
+  console.log(JSON.stringify({ ...format, status: 'unverified', reason: error instanceof ReplayError ? error.message : 'browser-replay-failed' }));
+  process.exitCode = 1;
+} finally {
+  clearTimeout(watchdog);
+}

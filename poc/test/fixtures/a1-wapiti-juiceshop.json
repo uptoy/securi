@@ -1,0 +1,64 @@
+{
+  "infos": {
+    "target": "http://127.0.0.1:3000/",
+    "date": "Sat, 12 Dec 2026 08:57:55 +0000",
+    "version": "Wapiti 3.2.3",
+    "scope": "folder",
+    "auth": null,
+    "crawled_pages_nbr": 10,
+    "detailed_report_level": 0
+  },
+  "classifications": {
+    "Content Security Policy Configuration": {
+      "sol": "Configuring Content Security Policy involves adding the Content-Security-Policy HTTP header to a web page and giving it values to control what resources the user agent is allowed to load for that page."
+    },
+    "SQL Injection": {
+      "sol": "To protect against SQL injection, user input must not directly be embedded in SQL statements. Instead, user input must be escaped or filtered or parameterized statements must be used."
+    }
+  },
+  "vulnerabilities": {
+    "Content Security Policy Configuration": [
+      {
+        "method": "GET",
+        "path": "/",
+        "info": "CSP is not set",
+        "level": 1,
+        "parameter": "",
+        "referer": "",
+        "module": "csp",
+        "http_request": "GET / HTTP/1.1\nhost: 127.0.0.1:3000\nconnection: keep-alive\nuser-agent: aigent-ace-poc/0.1 (lab)\naccept-language: en-US\naccept-encoding: gzip, deflate, br\naccept: text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+        "curl_command": "curl \"http://127.0.0.1:3000/\"",
+        "wstg": [
+          "WSTG-CONF-12",
+          "OSHP-Content-Security-Policy"
+        ]
+      }
+    ],
+    "SQL Injection": [
+      {
+        "method": "GET",
+        "path": "/rest/products/search",
+        "info": "SQL Injection (DBMS: SQLite) via injection in the parameter q",
+        "level": 4,
+        "parameter": "q",
+        "referer": "",
+        "module": "sql",
+        "http_request": "GET /rest/products/search?q=apple%C2%BF%27%22%28 HTTP/1.1\nhost: 127.0.0.1:3000\nconnection: keep-alive\nuser-agent: aigent-ace-poc/0.1 (lab)\naccept-language: en-US\naccept-encoding: gzip, deflate, br\naccept: text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+        "curl_command": "curl \"http://127.0.0.1:3000/rest/products/search?q=apple%C2%BF%27%22%28\"",
+        "wstg": [
+          "WSTG-INPV-05"
+        ]
+      }
+    ]
+  },
+  "anomalies": {
+    "Internal Server Error": [],
+    "Resource consumption": []
+  },
+  "additionals": {
+    "Review Webserver Metafiles for Information Leakage": [],
+    "Fingerprint web technology": [],
+    "HTTP Methods": [],
+    "TLS/SSL misconfigurations": []
+  }
+}

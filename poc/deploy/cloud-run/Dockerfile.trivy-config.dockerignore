@@ -1,0 +1,8 @@
+**
+!bin/
+!bin/trivy-config-evidence.mjs
+!deploy/
+!deploy/cloud-run/
+!deploy/cloud-run/trivy-config-service.mjs
+!deploy/cloud-run/trivy-sbom-service.mjs
+!deploy/cloud-run/trivy-advisories-service.mjs

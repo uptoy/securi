@@ -1,0 +1,45 @@
+<!doctype html>
+<!-- SYNTHETIC BENCHMARK FIXTURE (healthy). Same content as vulnerable/, security/SEO settings fixed. -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Example Dental Clinic は地域のみなさまに寄り添う歯科医院です。一般歯科・小児歯科・矯正歯科のご予約を承っています。">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.example.com; style-src 'self' https://cdn.example.com; img-src 'self' https:; frame-ancestors 'none'; upgrade-insecure-requests">
+<meta http-equiv="X-Content-Type-Options" content="nosniff">
+<meta http-equiv="X-Frame-Options" content="DENY">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Example Dental Clinic | 予約・診療案内</title>
+<link rel="stylesheet" href="https://cdn.example.com/bootstrap-5.3.3.min.css" integrity="sha384-HEALTHYBOOTSTRAPCSSSRIHASH000000000000000000000000000000" crossorigin="anonymous">
+<link rel="stylesheet" href="assets/style.css">
+<link rel="icon" href="assets/logo.svg">
+</head>
+<body>
+<header class="site-header">
+<img src="assets/logo.svg" alt="Example Dental Clinic ロゴ" width="120" height="120">
+<h1>Example Dental Clinic</h1>
+<p>地域のみなさまに寄り添う歯科医院です。初診のご予約を承っています。</p>
+</header>
+<main>
+<section>
+<h2>診療のご案内</h2>
+<img src="assets/hero.svg" alt="診療室の写真" width="800" height="400">
+<p>一般歯科・小児歯科・矯正歯科に対応しています。お気軽にご相談ください。</p>
+<p>提携先のご案内は <a href="https://example.org/partner" target="_blank" rel="noopener noreferrer">パートナーページ</a> をご覧ください。</p>
+<p>旧サイトの情報は <a href="https://example.org/old-info">こちら</a> にあります。</p>
+<button type="button" id="reserve-button">Web予約をはじめる</button>
+</section>
+<section>
+<h2>会員ログイン</h2>
+<form action="https://example.com/login" method="post">
+<label>メールアドレス <input type="email" name="email" autocomplete="username" required></label>
+<label>パスワード <input type="password" name="password" autocomplete="current-password" required></label>
+<button type="submit">ログイン</button>
+</form>
+</section>
+</main>
+<footer><small>&copy; Example Dental Clinic</small></footer>
+<script src="https://cdn.example.com/jquery-3.7.1.min.js" integrity="sha384-HEALTHYJQUERY311SRIHASH0000000000000000000000000000000000" crossorigin="anonymous"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

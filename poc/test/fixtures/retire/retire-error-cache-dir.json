@@ -1,0 +1,1 @@
+{"version":"6.1.2","start":"2026-12-12T08:50:55.347Z","data":[],"messages":[],"errors":["Error: ENOENT: no such file or directory, mkdir '<poc>/cache/retire'"],"time":0.004,"vulnerabilityRepositories":["https://raw.githubusercontent.com/RetireJS/retire.js/master/repository/jsrepository-v5.json"]}

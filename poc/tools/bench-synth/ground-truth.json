@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "description": "Synthetic benchmark ground truth. Each entry states whether a diagnostic finding ID is expected to be PRESENT (issue should be detected) or ABSENT (issue should NOT be detected) for a given site and page. Findings are issue IDs: present = the problem exists on that page.",
+  "sites": {
+    "vulnerable": {
+      "index.html": [
+        { "id": "CSP_MISSING", "expect": "present", "note": "No Content-Security-Policy meta in <head>" },
+        { "id": "XCTO_MISSING", "expect": "present", "note": "No X-Content-Type-Options meta" },
+        { "id": "FRAME_PROTECTION_MISSING", "expect": "present", "note": "No X-Frame-Options and no CSP frame-ancestors" },
+        { "id": "REFERRER_MISSING", "expect": "present", "note": "No Referrer-Policy meta" },
+        { "id": "MIXED_CONTENT", "expect": "present", "note": "http:// references in src/href/action (CDN CSS/JS, hero image, old-info link, form action)" },
+        { "id": "VULN_LIB_VERSION", "expect": "present", "note": "jquery-1.12.4 and bootstrap-3.3.7 references" },
+        { "id": "SRI_MISSING", "expect": "present", "note": "External CDN script/stylesheet without integrity attribute" },
+        { "id": "INLINE_EVENT_HANDLER", "expect": "present", "note": "onclick attribute on the reserve button" },
+        { "id": "INLINE_SCRIPT", "expect": "present", "note": "Inline <script> block using document.write" },
+        { "id": "TARGET_BLANK_NOOPENER", "expect": "present", "note": "target=_blank link without rel=noopener" },
+        { "id": "IMG_ALT_MISSING", "expect": "present", "note": "Logo img with alt=\"\" and hero img without alt" },
+        { "id": "IMG_SIZE_MISSING", "expect": "present", "note": "Images without width/height attributes" },
+        { "id": "FORM_HTTP_ACTION", "expect": "present", "note": "Login form action=http://example.com/login" },
+        { "id": "PASSWORD_AUTOCOMPLETE_MISSING", "expect": "present", "note": "Password input without autocomplete attribute" },
+        { "id": "TITLE_MISSING", "expect": "absent", "note": "Control: <title> is present on both sites" },
+        { "id": "DEPRECATED_TAG", "expect": "absent", "note": "Control: no marquee/blink/font tags on either site" }
+      ],
+      "about.html": [
+        { "id": "META_DESCRIPTION_MISSING", "expect": "present", "note": "Older template omits meta description" },
+        { "id": "VIEWPORT_MISSING", "expect": "present", "note": "Older template omits viewport meta" },
+        { "id": "LANG_MISSING", "expect": "present", "note": "<html> without lang attribute" },
+        { "id": "CHARSET_MISSING", "expect": "present", "note": "No <meta charset> declaration" }
+      ]
+    },
+    "healthy": {
+      "index.html": [
+        { "id": "CSP_MISSING", "expect": "absent", "note": "CSP meta present" },
+        { "id": "XCTO_MISSING", "expect": "absent", "note": "X-Content-Type-Options: nosniff present" },
+        { "id": "FRAME_PROTECTION_MISSING", "expect": "absent", "note": "X-Frame-Options DENY and CSP frame-ancestors 'none'" },
+        { "id": "REFERRER_MISSING", "expect": "absent", "note": "Referrer-Policy meta present" },
+        { "id": "MIXED_CONTENT", "expect": "absent", "note": "All references https or relative" },
+        { "id": "VULN_LIB_VERSION", "expect": "absent", "note": "jquery-3.7.1 and bootstrap-5.3.3 references" },
+        { "id": "SRI_MISSING", "expect": "absent", "note": "External CDN assets carry integrity + crossorigin" },
+        { "id": "INLINE_EVENT_HANDLER", "expect": "absent", "note": "No inline event handler attributes" },
+        { "id": "INLINE_SCRIPT", "expect": "absent", "note": "No inline script blocks" },
+        { "id": "TARGET_BLANK_NOOPENER", "expect": "absent", "note": "rel=\"noopener noreferrer\" present" },
+        { "id": "IMG_ALT_MISSING", "expect": "absent", "note": "All images have non-empty alt" },
+        { "id": "IMG_SIZE_MISSING", "expect": "absent", "note": "All images have width and height" },
+        { "id": "FORM_HTTP_ACTION", "expect": "absent", "note": "Form action is https://" },
+        { "id": "PASSWORD_AUTOCOMPLETE_MISSING", "expect": "absent", "note": "autocomplete=current-password present" },
+        { "id": "TITLE_MISSING", "expect": "absent", "note": "Control: <title> present" },
+        { "id": "DEPRECATED_TAG", "expect": "absent", "note": "Control: no deprecated tags" }
+      ],
+      "about.html": [
+        { "id": "META_DESCRIPTION_MISSING", "expect": "absent", "note": "Meta description present" },
+        { "id": "VIEWPORT_MISSING", "expect": "absent", "note": "Viewport meta present" },
+        { "id": "LANG_MISSING", "expect": "absent", "note": "lang=\"ja\" present" },
+        { "id": "CHARSET_MISSING", "expect": "absent", "note": "meta charset present" }
+      ]
+    }
+  }
+}

@@ -1,0 +1,405 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  applyScan,
+  clearFalsePositiveMark,
+  isCoverageComparable,
+  isEvaluatedInSnapshot,
+  markFalsePositive,
+  summarizeLifecycle,
+} from '../src/web-finding-lifecycle.mjs';
+
+const ASSET = 'asset-1';
+const FP_A = 'fp-a';
+const FP_B = 'fp-b';
+
+const obs = (fingerprint, extra = {}) => ({
+  fingerprint,
+  itemId: `check:${fingerprint}`,
+  classification: 'misconfiguration',
+  severity: 'High',
+  ...extra,
+});
+
+const snap = (scanId, findings, extra = {}) => ({
+  assetId: ASSET,
+  scanId,
+  findings,
+  ...extra,
+});
+
+const byFp = (records) => new Map(records.map((r) => [r.fingerprint, r]));
+const stateOf = (records, fp) => byFp(records).get(fp)?.state;
+
+test('worked timeline S1..S5: new -> continuing -> fixed -> unverified(carried fixed) -> recurred', () => {
+  let records = applyScan([], snap('S1', [obs(FP_A)]));
+  assert.equal(stateOf(records, FP_A), 'new');
+
+  records = applyScan(records, snap('S2', [obs(FP_A)]));
+  assert.equal(stateOf(records, FP_A), 'continuing');
+
+  records = applyScan(records, snap('S3', [], { evaluatedFingerprints: [FP_A] }));
+  let record = byFp(records).get(FP_A);
+  assert.equal(record.state, 'fixed');
+  assert.equal(record.fixedScanId, 'S3');
+  assert.equal(record.lastSeenScanId, 'S2');
+
+  // Not evaluated in S4: unverified carrying fixed, never a second fixed claim.
+  records = applyScan(records, snap('S4', [], { unevaluatedFingerprints: [FP_A] }));
+  record = byFp(records).get(FP_A);
+  assert.equal(record.state, 'unverified');
+  assert.equal(record.lastConfirmedState, 'fixed');
+  assert.equal(record.fixedScanId, 'S3');
+
+  records = applyScan(records, snap('S5', [obs(FP_A)]));
+  record = byFp(records).get(FP_A);
+  assert.equal(record.state, 'recurred');
+  assert.equal(record.recurrenceCount, 1);
+});
+
+test('coverage gate: disappearance without evaluation evidence is unverified, not fixed', () => {
+  let records = applyScan([], snap('S1', [obs(FP_A), obs(FP_B)]));
+  records = applyScan(records, snap('S2', [obs(FP_A), obs(FP_B)]));
+  assert.equal(stateOf(records, FP_A), 'continuing');
+
+  // No evaluated set and no coverage: fail-closed unverified for both absent fps.
+  const gated = applyScan(records, snap('S3', []));
+  assert.equal(stateOf(gated, FP_A), 'unverified');
+  assert.equal(byFp(gated).get(FP_A).lastConfirmedState, 'continuing');
+  assert.equal(byFp(gated).get(FP_A).fixedScanId, null);
+
+  // Summary must not decrement open counts for unverified rows (§4.5).
+  const summary = summarizeLifecycle(gated);
+  assert.equal(summary.open, 0);
+  assert.equal(summary.unverified, 2);
+  assert.equal(summary.unverifiedCarriedOpen, 2);
+  assert.deepEqual(summary.unverifiedByCarriedState, { continuing: 2 });
+});
+
+test('coverage gate: incomparable aggregate coverage blocks fixed; comparable allows it', () => {
+  let records = applyScan([], snap('S1', [obs(FP_A)]));
+  const unknownCoverage = { eligible: 4, attempted: 4, evaluated: 3, unknown: 1, excluded: 0, reasons: [] };
+  const partial = applyScan(records, snap('S2', [], { coverage: unknownCoverage }));
+  assert.equal(stateOf(partial, FP_A), 'unverified');
+
+  const completeCoverage = { eligible: 4, attempted: 4, evaluated: 4, unknown: 0, excluded: 0, reasons: [] };
+  const fixed = applyScan(records, snap('S2', [], { coverage: completeCoverage }));
+  assert.equal(stateOf(fixed, FP_A), 'fixed');
+  assert.equal(byFp(fixed).get(FP_A).fixedScanId, 'S2');
+});
+
+test('partial scan fixes only explicitly evaluated checks', () => {
+  let records = applyScan([], snap('S1', [obs(FP_A), obs(FP_B)]));
+  const after = applyScan(records, snap('S2', [], {
+    jobState: 'partial',
+    evaluatedFingerprints: [FP_A],
+  }));
+  assert.equal(stateOf(after, FP_A), 'fixed');
+  assert.equal(stateOf(after, FP_B), 'unverified');
+  assert.equal(byFp(after).get(FP_B).lastConfirmedState, 'new');
+});
+
+test('failed and cancelled scans cause no transitions', () => {
+  let records = applyScan([], snap('S1', [obs(FP_A)]));
+  for (const jobState of ['failed', 'cancelled', 'running', 'queued']) {
+    const after = applyScan(records, snap('S2', [], { jobState, evaluatedFingerprints: [FP_A] }));
+    assert.equal(stateOf(after, FP_A), 'new', jobState);
+  }
+});
+
+test('present but unevaluated first sighting is unverified (not counted open), then new', () => {
+  let records = applyScan([], snap('S1', [obs(FP_A, { evaluated: false })]));
+  let record = byFp(records).get(FP_A);
+  assert.equal(record.state, 'unverified');
+  assert.equal(record.lastConfirmedState, null);
+  assert.equal(record.lastSeenScanId, null);
+  assert.equal(summarizeLifecycle(records).open, 0);
+
+  records = applyScan(records, snap('S2', [obs(FP_A)]));
+  assert.equal(stateOf(records, FP_A), 'new');
+});
+
+test('evaluated absent with no prior creates no row; unevaluated absent also creates none', () => {
+  const evaluated = applyScan([], snap('S1', [], { evaluatedFingerprints: [FP_A] }));
+  assert.deepEqual(evaluated, []);
+  const unevaluated = applyScan([], snap('S1', [], { unevaluatedFingerprints: [FP_A] }));
+  assert.deepEqual(unevaluated, []);
+});
+
+test('false-positive overlay wins across scans; unmark restores scan-derived state', () => {
+  let records = applyScan([], snap('S1', [obs(FP_A)]));
+  records = applyScan(records, snap('S2', [obs(FP_A)]));
+  records = markFalsePositive(records, ASSET, FP_A, {
+    reasonCode: 'backported-fix',
+    noteRef: 'note-1',
+    markedBy: 'operator-1',
+    markedAt: '2026-12-13T00:00:00Z',
+  });
+  assert.equal(stateOf(records, FP_A), 'false-positive');
+  assert.equal(byFp(records).get(FP_A).lastConfirmedState, 'continuing');
+
+  // Still present in the next scan: overlay wins, confirmed state advances underneath.
+  records = applyScan(records, snap('S3', [obs(FP_A)]));
+  assert.equal(stateOf(records, FP_A), 'false-positive');
+
+  records = clearFalsePositiveMark(records, ASSET, FP_A);
+  assert.equal(stateOf(records, FP_A), 'continuing');
+  assert.equal(byFp(records).get(FP_A).suppressed, null);
+
+  records = applyScan(records, snap('S4', [], { evaluatedFingerprints: [FP_A] }));
+  assert.equal(stateOf(records, FP_A), 'fixed');
+});
+
+test('false-positive over a fixed finding recurs underneath; unmark reveals recurred', () => {
+  let records = applyScan([], snap('S1', [obs(FP_A)]));
+  records = applyScan(records, snap('S2', [], { evaluatedFingerprints: [FP_A] }));
+  records = markFalsePositive(records, ASSET, FP_A, {
+    reasonCode: 'other',
+    noteRef: 'note-2',
+    markedBy: 'operator-1',
+    markedAt: '2026-12-13T00:00:00Z',
+  });
+  records = applyScan(records, snap('S3', [obs(FP_A)]));
+  assert.equal(stateOf(records, FP_A), 'false-positive');
+  records = clearFalsePositiveMark(records, ASSET, FP_A);
+  const record = byFp(records).get(FP_A);
+  assert.equal(record.state, 'recurred');
+  assert.equal(record.recurrenceCount, 1);
+});
+
+test('severity/classification changes are snapshot deltas, not state transitions', () => {
+  let records = applyScan([], snap('S1', [obs(FP_A, { severity: 'Low' })]));
+  records = applyScan(records, snap('S2', [obs(FP_A, { severity: 'Critical', classification: 'confirmed-vulnerability' })]));
+  const record = byFp(records).get(FP_A);
+  assert.equal(record.state, 'continuing');
+  assert.equal(record.severity, 'Critical');
+  assert.equal(record.previousSeverity, 'Low');
+  assert.equal(record.classification, 'confirmed-vulnerability');
+  assert.equal(record.previousClassification, 'misconfiguration');
+});
+
+test('other assets are untouched by a scan for one asset', () => {
+  let records = applyScan([], snap('S1', [obs(FP_A)]));
+  records = applyScan(records, {
+    assetId: 'asset-2',
+    scanId: 'S1',
+    findings: [obs(FP_A)],
+  });
+  const after = applyScan(records, snap('S2', [], { evaluatedFingerprints: [FP_A] }));
+  assert.equal(after.find((r) => r.assetId === ASSET).state, 'fixed');
+  assert.equal(after.find((r) => r.assetId === 'asset-2').state, 'new');
+});
+
+test('summarizeLifecycle counts follow §4.5 buckets', () => {
+  let records = applyScan([], snap('S1', [obs(FP_A), obs(FP_B)]));
+  records = applyScan(records, snap('S2', [obs(FP_A)], { evaluatedFingerprints: [FP_A, FP_B] }));
+  records = markFalsePositive(records, ASSET, FP_A, {
+    reasonCode: 'vendor-confirmed-not-vulnerable',
+    noteRef: 'note-3',
+    markedBy: 'operator-1',
+    markedAt: '2026-12-13T00:00:00Z',
+  });
+  const summary = summarizeLifecycle(records);
+  assert.equal(summary.total, 2);
+  assert.equal(summary.open, 0);
+  assert.equal(summary.fixed, 1);
+  assert.equal(summary.falsePositive, 1);
+  assert.equal(summary.unverified, 0);
+});
+
+test('isCoverageComparable and isEvaluatedInSnapshot gate semantics', () => {
+  assert.equal(isCoverageComparable(undefined), false);
+  assert.equal(isCoverageComparable(null), false);
+  assert.equal(isCoverageComparable({ eligible: 2, attempted: 2, evaluated: 2, unknown: 0, excluded: 0, reasons: [] }), true);
+  assert.equal(isCoverageComparable({ eligible: 2, attempted: 2, evaluated: 1, unknown: 0, excluded: 0, reasons: [] }), false);
+  assert.equal(isCoverageComparable({ eligible: 2, attempted: 2, evaluated: 2, unknown: 1, excluded: 0, reasons: [] }), false);
+
+  const snapshot = snap('S1', [obs(FP_A)], {
+    evaluatedFingerprints: [FP_A, FP_B],
+    unevaluatedFingerprints: ['fp-c'],
+  });
+  assert.equal(isEvaluatedInSnapshot(FP_A, snapshot), true);
+  assert.equal(isEvaluatedInSnapshot(FP_B, snapshot), true);
+  assert.equal(isEvaluatedInSnapshot('fp-c', snapshot), false);
+  assert.equal(isEvaluatedInSnapshot('fp-absent', snapshot), false);
+});
+
+test('invalid inputs are rejected and inputs are not mutated', () => {
+  const records = applyScan([], snap('S1', [obs(FP_A)]));
+  assert.throws(
+    () => applyScan(records, snap('S2', [obs(FP_A), obs(FP_A)])),
+    TypeError,
+  );
+  assert.throws(
+    () => applyScan(records, snap('S2', [], { evaluatedFingerprints: [FP_A], unevaluatedFingerprints: [FP_A] })),
+    TypeError,
+  );
+  assert.throws(
+    () => markFalsePositive(records, ASSET, 'fp-unknown', {
+      reasonCode: 'other', noteRef: 'n', markedBy: 'op', markedAt: '2026-12-13T00:00:00Z',
+    }),
+    TypeError,
+  );
+  assert.throws(
+    () => markFalsePositive(records, ASSET, FP_A, {
+      reasonCode: '', noteRef: 'n', markedBy: 'op', markedAt: '2026-12-13T00:00:00Z',
+    }),
+    TypeError,
+  );
+  const snapshot = snap('S2', [obs(FP_A)]);
+  const before = JSON.stringify(records);
+  applyScan(records, snapshot);
+  assert.equal(JSON.stringify(records), before);
+  assert.equal(Object.isFrozen(records[0]), true);
+});
+
+test('vacuous coverage is not comparable and cannot fix an absent finding', () => {
+  const vacuous = { eligible: 0, attempted: 0, evaluated: 0, unknown: 0, excluded: 0, reasons: [] };
+  assert.equal(isCoverageComparable(vacuous), false);
+  assert.equal(isCoverageComparable({ eligible: 0, attempted: 0, evaluated: 3, unknown: 0, excluded: 0, reasons: [] }), false);
+  assert.equal(isCoverageComparable({ eligible: 2, attempted: 2, evaluated: 0, unknown: 0, excluded: 0, reasons: [] }), false);
+
+  const records = applyScan([], snap('S1', [obs(FP_A)]));
+  const after = applyScan(records, snap('S2', [], { coverage: vacuous }));
+  assert.equal(stateOf(after, FP_A), 'unverified');
+  assert.equal(byFp(after).get(FP_A).fixedScanId, null);
+  assert.equal(isEvaluatedInSnapshot(FP_A, snap('S2', [], { coverage: vacuous })), false);
+});
+
+test('validateRecords rejects invalid suppressed marks and lastConfirmedState values', () => {
+  const base = applyScan([], snap('S1', [obs(FP_A)]))[0];
+  for (const suppressed of [{}, true, 'yes', 1, [], { reasonCode: 'other' }, { reasonCode: '', noteRef: 'n', markedBy: 'op', markedAt: 't' }]) {
+    const bad = { ...base, suppressed };
+    assert.throws(() => applyScan([bad], snap('S2', [obs(FP_A)])), TypeError);
+    assert.throws(() => summarizeLifecycle([bad]), TypeError);
+  }
+  for (const lastConfirmedState of ['unverified', 'false-positive', 'bogus', '', 42]) {
+    const bad = { ...base, lastConfirmedState };
+    assert.throws(() => applyScan([bad], snap('S2', [obs(FP_A)])), TypeError);
+    assert.throws(() => summarizeLifecycle([bad]), TypeError);
+  }
+  for (const lastConfirmedState of [null, 'new', 'continuing', 'fixed', 'recurred']) {
+    assert.doesNotThrow(() => summarizeLifecycle([{ ...base, lastConfirmedState }]));
+  }
+});
+
+test('absent suppressed defaults to no mark (null), not a truthy empty object', () => {
+  let records = applyScan([], snap('S1', [obs(FP_A)]));
+  records = applyScan(records, snap('S2', [obs(FP_A)]));
+  const { suppressed: _omit, ...withoutSuppressed } = records[0];
+  assert.equal('suppressed' in withoutSuppressed, false);
+
+  const after = applyScan([withoutSuppressed], snap('S3', [obs(FP_A)]));
+  const record = byFp(after).get(FP_A);
+  assert.equal(record.state, 'continuing');
+  assert.equal(record.suppressed, null);
+
+  const unverifiedAbsent = { ...withoutSuppressed, state: 'unverified' };
+  const cleared = clearFalsePositiveMark([unverifiedAbsent], ASSET, FP_A);
+  assert.equal(byFp(cleared).get(FP_A).state, 'unverified');
+  assert.equal(byFp(cleared).get(FP_A).suppressed, null);
+  assert.equal(summarizeLifecycle([withoutSuppressed]).open, 1);
+});
+
+test('unknown jobState vocabulary is rejected (typo partail throws)', () => {
+  const records = applyScan([], snap('S1', [obs(FP_A)]));
+  assert.throws(() => applyScan(records, snap('S2', [], { jobState: 'partail' })), TypeError);
+  assert.throws(() => isEvaluatedInSnapshot(FP_A, snap('S2', [], { jobState: 'partail' })), TypeError);
+  for (const jobState of ['queued', 'running', 'completed', 'partial', 'failed', 'cancelled']) {
+    assert.doesNotThrow(() => applyScan(records, snap('S2', [obs(FP_A)], { jobState })));
+  }
+});
+
+test('never-confirmed evaluated-absent: fixed without fixedScanId, summary counts consistent, next sighting is new', () => {
+  let records = applyScan([], snap('S1', [obs(FP_A, { evaluated: false })]));
+  assert.equal(stateOf(records, FP_A), 'unverified');
+  assert.equal(byFp(records).get(FP_A).lastConfirmedState, null);
+
+  records = applyScan(records, snap('S2', [], { evaluatedFingerprints: [FP_A] }));
+  const fixed = byFp(records).get(FP_A);
+  assert.equal(fixed.state, 'fixed');
+  assert.equal(fixed.lastConfirmedState, 'fixed');
+  assert.equal(fixed.fixedScanId, null);
+  assert.equal(fixed.lastSeenScanId, null);
+
+  const summary = summarizeLifecycle(records);
+  assert.equal(summary.total, 1);
+  assert.equal(summary.fixed, 1);
+  assert.equal(summary.open, 0);
+  assert.equal(summary.unverified, 0);
+  assert.equal(summary.falsePositive, 0);
+  assert.equal(Object.values(summary.byState).reduce((sum, n) => sum + n, 0), summary.total);
+  assert.equal(summary.open + summary.fixed + summary.unverified + summary.falsePositive, summary.total);
+  assert.deepEqual(summary.unverifiedByCarriedState, {});
+
+  records = applyScan(records, snap('S3', [obs(FP_A)]));
+  const back = byFp(records).get(FP_A);
+  assert.equal(back.state, 'new');
+  assert.equal(back.recurrenceCount, 0);
+});
+
+test('validateSnapshot rejects invalid coverage shapes (fail-closed TypeError)', () => {
+  const records = applyScan([], snap('S1', [obs(FP_A)]));
+  const good = { eligible: 2, attempted: 2, evaluated: 2, unknown: 0, excluded: 0, reasons: [] };
+  assert.doesNotThrow(() => applyScan(records, snap('S2', [], { coverage: good })));
+  assert.doesNotThrow(() => applyScan(records, snap('S2', [])));
+
+  const badCoverages = [
+    null,
+    'complete',
+    42,
+    [],
+    {},
+    { eligible: 2, attempted: 2, evaluated: 2, unknown: 0, excluded: 0 },
+    { attempted: 2, evaluated: 2, unknown: 0, excluded: 0, reasons: [] },
+    { ...good, eligible: -1 },
+    { ...good, evaluated: 1.5 },
+    { ...good, unknown: Number.NaN },
+    { ...good, attempted: Number.POSITIVE_INFINITY },
+    { ...good, eligible: '2' },
+    { ...good, reasons: 'none' },
+    { ...good, reasons: [42] },
+    { ...good, reasons: [''] },
+  ];
+  for (const coverage of badCoverages) {
+    assert.throws(() => applyScan(records, snap('S2', [], { coverage })), TypeError);
+    assert.throws(() => applyScan([], snap('S2', [], { coverage })), TypeError);
+    assert.equal(isCoverageComparable(coverage), false);
+  }
+  assert.equal(isCoverageComparable(good), true);
+});
+
+test('validateRecords rejects non-finite / negative / non-integer recurrenceCount', () => {
+  const base = applyScan([], snap('S1', [obs(FP_A)]))[0];
+  assert.equal(base.recurrenceCount, 0);
+  const badValues = [
+    undefined, null, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY,
+    -1, 1.5, '2', true, {}, [],
+  ];
+  for (const recurrenceCount of badValues) {
+    const bad = { ...base, recurrenceCount };
+    assert.throws(() => applyScan([bad], snap('S2', [obs(FP_A)])), TypeError);
+    assert.throws(() => summarizeLifecycle([bad]), TypeError);
+    assert.throws(
+      () => markFalsePositive([bad], ASSET, FP_A, {
+        reasonCode: 'other', noteRef: 'n', markedBy: 'op', markedAt: '2026-12-13T00:00:00Z',
+      }),
+      TypeError,
+    );
+  }
+  const { recurrenceCount: _omitCount, ...withoutCount } = base;
+  assert.equal('recurrenceCount' in withoutCount, false);
+  assert.throws(() => summarizeLifecycle([withoutCount]), TypeError);
+
+  for (const recurrenceCount of [0, 1, 7]) {
+    assert.doesNotThrow(() => summarizeLifecycle([{ ...base, recurrenceCount }]));
+  }
+
+  // Valid counts re-enter and increment normally (no NaN propagation).
+  let records = applyScan([{ ...base, recurrenceCount: 2 }], snap('S2', [], { evaluatedFingerprints: [FP_A] }));
+  assert.equal(stateOf(records, FP_A), 'fixed');
+  assert.equal(byFp(records).get(FP_A).recurrenceCount, 2);
+  records = applyScan(records, snap('S3', [obs(FP_A)]));
+  assert.equal(stateOf(records, FP_A), 'recurred');
+  assert.equal(byFp(records).get(FP_A).recurrenceCount, 3);
+});

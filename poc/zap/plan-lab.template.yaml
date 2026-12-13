@@ -1,0 +1,106 @@
+# OWASP ZAP Automation Framework のプラン（検証環境専用）。
+# 置換する値（src/modes.mjs の runLabTool が置換する。手動で使うときも同じ値にする）：
+#   __TARGET__（例 http://127.0.0.1:3000/）、__TARGET_RE__（例 http://127\.0\.0\.1:3000.*。単一引用符のまま使う）、
+#   __SEED_1__・__SEED_2__（読み取り専用の GET の開始点。例 http://127.0.0.1:3000/api/Products）、__REPORT_DIR__。
+# ルール ID は ZAP 2.17.1 の同梱 ascanrules-release-84 に合わせた。40024（SQLite）はこの版に無いため含めない。
+# 方針：loopback の検証環境だけに使う。robots.txt・sitemap・.git・SVN の参照は無効。
+# 能動的ルールは、XSS・SQLi・CRLF の少数に限定する（defaultThreshold を off にして他を無効化）。
+env:
+  contexts:
+    - name: lab
+      urls:
+        - "__TARGET__"
+      includePaths:
+        - '__TARGET_RE__'
+  parameters:
+    failOnError: true
+    failOnWarning: false
+    progressToStdout: true
+jobs:
+  - type: spider
+    parameters:
+      context: lab
+      url: "__TARGET__"
+      maxDuration: 2
+      maxDepth: 3
+      maxChildren: 30
+      parseRobotsTxt: false
+      parseSitemapXml: false
+      parseGit: false
+      parseSVNEntries: false
+      parseComments: false
+  # 開始点：読み取り専用の API（GET）。従来型のクローラーは、SPA のリンクから入力点を見つけにくいため。
+  - type: spider
+    parameters:
+      context: lab
+      url: "__SEED_1__"
+      maxDuration: 1
+      maxDepth: 1
+      maxChildren: 10
+      parseRobotsTxt: false
+      parseSitemapXml: false
+      parseGit: false
+      parseSVNEntries: false
+      parseComments: false
+  - type: spider
+    parameters:
+      context: lab
+      url: "__SEED_2__"
+      maxDuration: 1
+      maxDepth: 1
+      maxChildren: 10
+      parseRobotsTxt: false
+      parseSitemapXml: false
+      parseGit: false
+      parseSVNEntries: false
+      parseComments: false
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 2
+  - type: activeScan
+    parameters:
+      context: lab
+      maxRuleDurationInMins: 1
+      maxScanDurationInMins: 5
+      threadPerHost: 2
+    policyDefinition:
+      defaultStrength: low
+      defaultThreshold: "off"
+      rules:
+        - id: 40003
+          strength: low
+          threshold: medium
+        - id: 40012
+          strength: low
+          threshold: medium
+        - id: 40014
+          strength: low
+          threshold: medium
+        - id: 40016
+          strength: low
+          threshold: medium
+        - id: 40017
+          strength: low
+          threshold: medium
+        - id: 40018
+          strength: low
+          threshold: medium
+        - id: 40019
+          strength: low
+          threshold: medium
+        - id: 40020
+          strength: low
+          threshold: medium
+        - id: 40021
+          strength: low
+          threshold: medium
+        - id: 40022
+          strength: low
+          threshold: medium
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: "__REPORT_DIR__"
+      reportFile: "zap-report.json"
+      reportTitle: "lab-zap"
+      reportDescription: "検証環境（Juice Shop、loopback）"

@@ -1,0 +1,16 @@
+**
+!bin/
+!bin/verify-archived-revocation.mjs
+!bin/revocation-process.mjs
+!bin/tls-archive.mjs
+!src/
+!src/web-tls.mjs
+!src/web-tls-checks.mjs
+!src/evaluate.mjs
+!src/normalize/
+!src/normalize/testssl.mjs
+!src/normalize/common.mjs
+!deploy/
+!deploy/cloud-run/
+!deploy/cloud-run/crypto-tools/
+!deploy/cloud-run/crypto-tools/approved-archive.mjs

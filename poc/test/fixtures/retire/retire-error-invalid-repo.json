@@ -1,0 +1,1 @@
+{"version":"6.1.2","start":"2026-12-12T09:07:01.667Z","data":[],"messages":[],"errors":["Invalid repository from <scratch>/e3/bad-repo.json: SyntaxError: Unexpected end of JSON input"],"time":0.003,"vulnerabilityRepositories":["<scratch>/e3/bad-repo.json"]}

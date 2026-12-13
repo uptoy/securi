@@ -1,0 +1,12 @@
+[
+  {
+    "name": "delete-viewer-older-than-7-days",
+    "action": {"type": "Delete"},
+    "condition": {"packageNamePrefixes": ["viewer"], "tagState": "any", "olderThan": "7d"}
+  },
+  {
+    "name": "keep-two-recent-viewer-versions",
+    "action": {"type": "Keep"},
+    "mostRecentVersions": {"packageNamePrefixes": ["viewer"], "keepCount": 2}
+  }
+]

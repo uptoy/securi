@@ -1,0 +1,151 @@
+// testssl.sh の JSON（--jsonfile の配列）を指摘へ変換する。所有：A3（Trivy・testssl・Retire.js）。
+// 形式は securi/tools/testssl.sh の fileout_json_finding に従う：要素は文字列の値を持ち、cve・cwe は値が空ならキーごと無い。
+// OK・DEBUG は所見から除き、走査状態と処理上の警告は未確認として集約する。
+// 設定値そのものは決定的に読めるので、確度は「確認済み」。
+// Finding / FindingInput などは normalize/common.mts（元の型は ../web-types.mts）から
+// 直接 import する（実行時 import は './common.mjs' のまま。NodeNext では common.mts へ解決される）。
+// 従来の局所名（ConfidenceLabel / MakeFindingInput）は共通型への別名として残す。
+import { CONFIDENCE, makeFinding, short } from './common.mjs';
+// testssl の深刻度表記から指摘の深刻度への対応。WARN は設定警告のときだけ指摘になり、値自体は low。
+const SEVERITY_MAP = Object.freeze({
+    CRITICAL: 'critical',
+    HIGH: 'high',
+    MEDIUM: 'medium',
+    LOW: 'low',
+    WARN: 'low',
+    INFO: 'info',
+});
+const CVE_ID = /^CVE-\d{4}-\d+$/;
+const LOCAL_ID = /^(engine_problem|cmdline_.*|clientProblem\d*|old_fart|too_old_openssl|hostname_problem)$/;
+const STATUS_IDS = new Set(['scanTime', 'scanProblem']);
+const PROTOCOL_ID = /^(SSLv[23]|TLS1(?:_[123])?)$/;
+// JSON 由来の要素だけが対象（関数要素は来ない）ため、オブジェクト判定で元の entry?.id と等価になる。
+function isRecord(value) {
+    return typeof value === 'object' && value !== null;
+}
+function rawField(entry, field) {
+    return isRecord(entry) ? entry[field] : undefined;
+}
+function validEntry(entry) {
+    if (!isRecord(entry))
+        return null;
+    const id = entry.id;
+    if (typeof id !== 'string' || id === '')
+        return null;
+    return { id, severity: entry.severity, finding: entry.finding, cve: entry.cve };
+}
+function isSeverityKey(value) {
+    return Object.hasOwn(SEVERITY_MAP, value);
+}
+function isSettingWarning(entry) {
+    const finding = String(entry.finding ?? '');
+    // testssl.sh: cipher_pref_check / server cipher order output, and
+    // protocol checks' explicit STARTTLS downgrade branch.
+    return (entry.id === 'cipher_order' && /^(?:no server order(?:, thus listed by this program)?|not a server cipher order(?: for TLS 1\.3)? configured)$/i.test(finding))
+        || (PROTOCOL_ID.test(entry.id) && /^(?:SSL|TLS) downgraded to STARTTLS plaintext$/.test(finding));
+}
+function warningReasons(entry) {
+    const valid = validEntry(entry);
+    if (!valid)
+        return ['判定不能: 不正な結果項目'];
+    const severity = severityOf(valid);
+    if (STATUS_IDS.has(valid.id) || severity === 'OK' || severity === 'DEBUG' || severity === 'FATAL')
+        return [];
+    if (severity === 'WARN') {
+        if (isSettingWarning(valid))
+            return [];
+        // testssl.sh の HTTP ヘッダー取得が失敗する際の固定文言。
+        const httpRequestFailed = valid.id === 'HTTP_status_code' && valid.finding === 'HTTP header request failed';
+        const kind = isLocalWarning(valid) || httpRequestFailed ? '診断処理の問題' : '判定不能';
+        return [short(`${kind}: ${valid.id} — ${String(valid.finding ?? '')}`, 200)];
+    }
+    return isSeverityKey(severity) ? [] : [short(`判定不能: ${valid.id} の深刻度 ${severity || 'なし'}`, 200)];
+}
+export function isLocalWarning(entry) {
+    return LOCAL_ID.test(String(rawField(entry, 'id') ?? ''));
+}
+function severityOf(entry) {
+    return String(rawField(entry, 'severity') ?? '').toUpperCase();
+}
+function cveList(value) {
+    return String(value ?? '').split(/\s+/).filter((c) => CVE_ID.test(c));
+}
+function sourceLabel(version) {
+    return /^testssl\b/i.test(String(version ?? '')) ? String(version) : `testssl.sh ${String(version ?? '')}`.trim();
+}
+// 実行の状態を返す。state は次のいずれか：
+// - completed：完了の印（scanTime の秒数）があり、FATAL も中断も無い。
+// - interrupted：FATAL（scanProblem）があるか、scanTime が "Scan interrupted"。この結果は不完全。
+// - unknown：完了の印も中断の印も無い。
+// - empty：配列でない、または空。
+export function testsslScanStatus(entries) {
+    if (!Array.isArray(entries) || entries.length === 0) {
+        return { state: 'empty', reasons: ['JSON の結果がない'], localWarnings: [] };
+    }
+    const list = entries;
+    const localWarnings = list.filter(isLocalWarning).map((e) => String(rawField(e, 'id') ?? ''));
+    const problems = list
+        .filter((e) => severityOf(e) === 'FATAL' || rawField(e, 'id') === 'scanProblem')
+        .map((e) => short(String(rawField(e, 'finding') || rawField(e, 'id') || 'FATAL'), 160));
+    const interrupted = list.some((e) => rawField(e, 'id') === 'scanTime' && /scan interrupted/i.test(String(rawField(e, 'finding') ?? '')));
+    if (problems.length > 0 || interrupted) {
+        return { state: 'interrupted', reasons: [...problems, ...(interrupted ? ['Scan interrupted'] : [])], localWarnings };
+    }
+    const timed = list.find((e) => rawField(e, 'id') === 'scanTime' && /^\d+$/.test(String(rawField(e, 'finding') ?? '')));
+    if (!timed)
+        return { state: 'unknown', reasons: ['完了の印（scanTime）がない'], localWarnings };
+    return { state: 'completed', scanSeconds: Number(rawField(timed, 'finding')), reasons: [], localWarnings };
+}
+export function normalizeTestssl(entries, meta = {}) {
+    const list = Array.isArray(entries) ? entries : [];
+    const out = [];
+    for (const raw of list) {
+        const e = validEntry(raw);
+        if (!e)
+            continue;
+        if (STATUS_IDS.has(e.id) || isLocalWarning(e))
+            continue;
+        const sev = severityOf(e);
+        if (!isSeverityKey(sev))
+            continue;
+        if (sev === 'WARN' && !isSettingWarning(e))
+            continue;
+        out.push(makeFinding({
+            tool: 'testssl',
+            source: sourceLabel(meta.version),
+            mode: meta.mode,
+            category: 'tls',
+            title: `${e.id}: ${short(String(e.finding ?? ''), 120)}`,
+            severity: SEVERITY_MAP[sev],
+            target: meta.target ?? '',
+            evidence: String(e.finding ?? ''),
+            confidence: CONFIDENCE.confirmed,
+            cve: cveList(e.cve),
+            dedupe_key: `tls|${e.id}`,
+        }));
+    }
+    // 走査の完了と個々の検査結果は別に扱う。未確認項目を対象の弱い設定として数えない。
+    const status = testsslScanStatus(list);
+    const exceptions = [...new Set(list.flatMap(warningReasons))];
+    if (status.state !== 'completed' || exceptions.length) {
+        const title = {
+            interrupted: '中断',
+            empty: '結果なし',
+            unknown: '完了を確認できない',
+            completed: '一部の結果が未確認',
+        };
+        out.push(makeFinding({
+            tool: 'testssl',
+            source: sourceLabel(meta.version),
+            mode: meta.mode,
+            category: 'tls',
+            title: `実行の状態：${title[status.state]}`,
+            severity: 'info',
+            target: meta.target ?? '',
+            evidence: [...(status.reasons ?? []), ...exceptions].join('。'),
+            confidence: CONFIDENCE.unverified,
+            dedupe_key: 'tls|scan-status',
+        }));
+    }
+    return out;
+}

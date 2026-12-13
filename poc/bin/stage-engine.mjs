@@ -1,0 +1,168 @@
+import { createHash } from 'node:crypto';
+import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isKevCatalogFresh, MAX_DATA_AGE_DAYS, prepareKevCatalog, prepareRetireCatalog, RETIRE_FORMAT } from '../src/web-advisories.mjs';
+import { prepareLifecycle } from '../src/web-eol.mjs';
+
+const COMPONENTS = ['bin/portfolio.mjs', 'bin/diagnose-shared.mjs'];
+const FEED_MAX_AGE_MS = MAX_DATA_AGE_DAYS * 86_400_000;
+const REQUIRED = [
+  ['report.html', 'demo', 1 << 20], ['report.pdf', 'demo', 4 << 20],
+  ['retire-projection.json', 'data', 512 << 10],
+  ['LICENSE-Retire.md', 'data', 64 << 10], ['NOTICE-Retire.md', 'data', 64 << 10],
+  ['kev-projection.json', 'data', 512 << 10], ['LICENSE-CISA-KEV.txt', 'data', 64 << 10],
+  ['eol-projection.json', 'data', 64 << 10], ['LICENSE-endoflife.date.txt', 'data', 64 << 10],
+];
+const MODULE_ROOTS = new Set(['bin', 'src']);
+const OPTIONAL_DATA = [['carpathian-ipv4.json', 512 << 10], ['tls-reference.json', 8 << 10]];
+const FORBIDDEN = new Set([
+  'bin/diagnose.mjs', 'src/modes.mjs', 'src/exec.mjs', 'src/probe.mjs', 'src/target-lock.mjs',
+  'node:child_process', 'child_process', 'playwright', 'playwright-core', 'puppeteer', 'puppeteer-core',
+]);
+// Parse the literal module specifiers used in this dependency-free engine.
+const IMPORT = /(?:(?<!['"])\bfrom\s*|\bimport\s*\(\s*|^\s*import\s*)['"]([^'"]+)['"]/gm;
+
+function inside(root, path) {
+  const name = relative(root, path);
+  return name && !name.startsWith('..' + sep) && name !== '..' && !isAbsolute(name) ? name : null;
+}
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\$]/g, '\\$&');
+}
+
+// The .mts sources bind node:* specifiers with a const string literal and
+// import the identifier (no @types/node for a literal specifier; see
+// TYPESCRIPT.md). Resolve the nearest preceding such binding, rejecting
+// redeclaration, reassignment, or a scope boundary in between.
+function literalBindingBefore(source, name, before) {
+  const escaped = escapeRegExp(name);
+  let binding = null;
+  for (const match of source.matchAll(new RegExp(`\\bconst\\s+${escaped}\\s*=\\s*(['"])([^'"]+)\\1;`, 'g'))) {
+    if (match.index >= before) break;
+    binding = match;
+  }
+  if (!binding) return null;
+  const between = source.slice(binding.index + binding[0].length, before);
+  if (between.includes('{') || between.includes('}') || between.includes('`')) return null;
+  if (new RegExp(`\\b(?:const|let|var)\\s+${escaped}\\b`).test(between)) return null;
+  if (new RegExp(`\\b${escaped}\\s*=(?![=>])`).test(between)) return null;
+  return binding[2];
+}
+
+async function verifiedFile(root, file, maxBytes) {
+  if (!inside(root, file) || await realpath(file) !== file) throw new Error('Unexpected staging path or link.');
+  const stat = await lstat(file);
+  if (!stat.isFile() || !stat.size || stat.size > maxBytes) throw new Error('Unexpected staging file type or size.');
+  return readFile(file);
+}
+
+async function collectModules(root) {
+  const pending = [...COMPONENTS];
+  const modules = new Map();
+  while (pending.length) {
+    const name = pending.shift();
+    if (modules.has(name)) continue;
+    if (FORBIDDEN.has(name) || !MODULE_ROOTS.has(name.split(sep)[0]) || !name.endsWith('.mjs')) {
+      throw new Error('Unexpected executable in the shared Web and CLI closure.');
+    }
+    const bytes = await verifiedFile(root, join(root, name), 256 << 10);
+    modules.set(name, bytes);
+    const source = bytes.toString('utf8');
+    const specifiers = [...source.matchAll(IMPORT)].map(([, specifier]) => specifier);
+    for (const match of source.matchAll(/\bawait\s+import\s*\(\s*([^\s])/g)) {
+      const opener = match[1];
+      if (opener === '"' || opener === "'") continue;
+      const identifier = /^[A-Za-z_$][\w$]*/.exec(source.slice(match.index + match[0].length - 1))?.[0];
+      const value = identifier && literalBindingBefore(source, identifier, match.index);
+      if (!value) throw new Error('Module paths in the shared engine must be literal.');
+      specifiers.push(value);
+    }
+    for (const specifier of specifiers) {
+      if (FORBIDDEN.has(specifier)) throw new Error('Unexpected runtime executable dependency.');
+      if (specifier.startsWith('node:')) continue;
+      if (!specifier.startsWith('.')) throw new Error('Unexpected package in the dependency-free runtime.');
+      const dependency = inside(root, resolve(root, dirname(name), specifier));
+      if (!dependency) throw new Error('A module resolves outside the engine.');
+      pending.push(dependency);
+    }
+  }
+  return modules;
+}
+
+function validateReleaseFeeds(files, now) {
+  function readProjection(name, prepare) {
+    try {
+      return prepare(JSON.parse(files.get(join('data', name))));
+    } catch {
+      throw new Error(`Invalid release projection: ${name}.`);
+    }
+  }
+
+  function isFresh(date) {
+    if (typeof date !== 'string') return false;
+    const timestamp = Date.parse(date);
+    if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== date) return false;
+    const age = now.getTime() - timestamp;
+    return age >= 0 && age <= FEED_MAX_AGE_MS;
+  }
+
+  const retire = readProjection('retire-projection.json', (projection) => {
+    if (projection?.format !== RETIRE_FORMAT || !Array.isArray(projection.identifiers)
+        || projection.identifiers.length !== 1 || projection.identifiers[0] !== 'CVE') {
+      throw new Error('Expected a CVE-only Retire v2 projection.');
+    }
+    const validated = prepareRetireCatalog(projection);
+    if (projection.publishedAt !== validated.publishedAt || !validated.components.some(({ rules }) => rules.length)) {
+      throw new Error('Expected a dated Retire v2 projection with advisory rules.');
+    }
+    return validated;
+  });
+  if (!isFresh(retire.publishedAt)) throw new Error('Retire release projection publication date is outside the freshness window.');
+
+  const kev = readProjection('kev-projection.json', prepareKevCatalog);
+  if (!isKevCatalogFresh(kev.catalogVersion, now)) throw new Error('CISA KEV release catalog date is outside the freshness window.');
+
+  const lifecycle = readProjection('eol-projection.json', prepareLifecycle);
+  if (!lifecycle.length || lifecycle.some(({ releases }) => !releases.length)) {
+    throw new Error('EOL release projection is missing lifecycle release data.');
+  }
+  if (lifecycle.some(({ generatedAt }) => !isFresh(generatedAt))) {
+    throw new Error('EOL release projection generation date is outside the freshness window.');
+  }
+}
+
+async function main() {
+  const [destination, assets, ...extra] = process.argv.slice(2);
+  if (!destination || !assets || extra.length) throw new Error('Usage: node bin/stage-engine.mjs <new-directory> <verified-data-and-demo-directory>');
+  const root = await realpath(fileURLToPath(new URL('../', import.meta.url)));
+  const source = await realpath(assets);
+  const files = await collectModules(root);
+  for (const [name, group, limit] of REQUIRED) {
+    files.set(join(group, name), await verifiedFile(source, join(source, name), limit));
+  }
+  validateReleaseFeeds(files, new Date());
+  for (const [name, limit] of OPTIONAL_DATA) {
+    const path = join(source, name);
+    const exists = await lstat(path).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return null;
+    });
+    if (exists) files.set(join('data', name), await verifiedFile(source, path, limit));
+  }
+  const target = resolve(destination);
+  await mkdir(target, { mode: 0o700 });
+  const entries = [];
+  for (const [name, bytes] of files) {
+    const path = join(target, name);
+    await mkdir(dirname(path), { recursive: true, mode: 0o755 });
+    await writeFile(path, bytes, { flag: 'wx', mode: 0o444 });
+    entries.push({ name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
+  }
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  await writeFile(join(target, 'engine-manifest.json'), JSON.stringify(entries, null, 2), { flag: 'wx', mode: 0o444 });
+  console.log(JSON.stringify({ directory: target, files: entries.length, modules: entries.filter(entry => entry.name.endsWith('.mjs')).length }));
+}
+
+main().catch(error => { console.error(error.message); process.exitCode = 1; });

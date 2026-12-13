@@ -1,0 +1,9 @@
+FROM portfolio-retire-tools:cloud-base
+USER root
+COPY --from=approved /manifest.json /approved/manifest.json
+COPY --from=approved /scripts/ /approved/scripts/
+COPY --chmod=0444 approved-scripts.mjs /securi/poc/bin/
+RUN find /approved -type d -exec chmod 0555 {} + \
+    && find /approved -type f -exec chmod 0444 {} +
+USER node
+ENTRYPOINT ["node", "/securi/poc/bin/approved-scripts.mjs"]

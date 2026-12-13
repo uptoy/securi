@@ -1,0 +1,468 @@
+#!/usr/bin/env node
+import { spawnSync } from 'node:child_process';
+import { createHash, createPublicKey, scrypt, timingSafeEqual, verify } from 'node:crypto';
+import { constants, realpathSync } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const deriveKey = promisify(scrypt);
+
+const IAP_ISSUER = 'https://cloud.google.com/iap';
+const IAP_AUDIENCE = /^\/projects\/[1-9][0-9]*\/locations\/[a-z0-9]+(?:-[a-z0-9]+)+\/services\/[a-z](?:[a-z0-9-]*[a-z0-9])?$/;
+const IAP_CLOCK_SKEW = 30;
+const BASE64URL = /^[A-Za-z0-9_-]+$/;
+const MAX_TOKEN_BYTES = 8192;
+const MAX_REPORT_BYTES = 20 * 1024 * 1024;
+const SECURITY_HEADERS = Object.freeze({
+  'Cache-Control': 'private, no-store',
+  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'Referrer-Policy': 'no-referrer',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Robots-Tag': 'noindex, nofollow',
+});
+
+async function readLocalFile(path, limit) {
+  // Reject links, devices and FIFOs at the fixed filenames. Read at most the initial bounded size.
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.size < 1 || stat.size > limit) {
+      throw new Error('The local file must be a nonempty regular file within the size limit.');
+    }
+    const content = Buffer.alloc(stat.size);
+    let offset = 0;
+    while (offset < content.length) {
+      const { bytesRead } = await file.read(content, offset, content.length - offset, offset);
+      if (!bytesRead) throw new Error('The local file changed during startup.');
+      offset += bytesRead;
+    }
+    const tail = await file.read(Buffer.alloc(1), 0, 1, offset);
+    if (tail.bytesRead) throw new Error('The local file changed during startup.');
+    return content;
+  } finally {
+    await file.close();
+  }
+}
+
+function loadKeys({ keys } = {}, iap) {
+  if (!Array.isArray(keys) || keys.length === 0 || keys.length > 16) {
+    throw new Error('A local JWKS with at least one signing key is required.');
+  }
+  const keyById = new Map();
+  for (const jwk of keys) {
+    const validKeyType = iap
+      ? jwk?.kty === 'EC' && jwk.crv === 'P-256' && jwk.alg === 'ES256'
+      : jwk?.kty === 'RSA' && jwk.alg === 'RS256';
+    if (!validKeyType || jwk.use !== 'sig'
+        || typeof jwk.kid !== 'string' || !BASE64URL.test(jwk.kid)
+        || keyById.has(jwk.kid) || 'd' in jwk) {
+      throw new Error('The local JWKS contains an invalid signing key.');
+    }
+    const key = createPublicKey({ key: jwk, format: 'jwk' });
+    if (!iap && key.asymmetricKeyDetails.modulusLength < 2048) {
+      throw new Error('Access RSA signing keys must be at least 2048 bits.');
+    }
+    keyById.set(jwk.kid, key);
+  }
+  return keyById;
+}
+
+function validAccessToken(token, { issuer, audience, keyById, iap }) {
+  try {
+    if (typeof token !== 'string' || token.length > MAX_TOKEN_BYTES) return false;
+    const parts = token.split('.');
+    if (parts.length !== 3 || !parts.every((part) => BASE64URL.test(part))) return false;
+    const [encodedHeader, encodedClaims, encodedSignature] = parts;
+    const header = JSON.parse(Buffer.from(encodedHeader, 'base64url'));
+    const key = keyById.get(header.kid);
+    if (header.alg !== (iap ? 'ES256' : 'RS256') || header.crit !== undefined || !key) return false;
+
+    const signature = Buffer.from(encodedSignature, 'base64url');
+    const message = Buffer.from(encodedHeader + '.' + encodedClaims, 'ascii');
+    const verificationKey = iap ? { key, dsaEncoding: 'ieee-p1363' } : key;
+    if (!verify('sha256', message, verificationKey, signature)) return false;
+
+    const claims = JSON.parse(Buffer.from(encodedClaims, 'base64url'));
+    const now = Math.floor(Date.now() / 1000);
+    if (claims.iss !== issuer || typeof claims.email !== 'string' || !claims.email.trim()
+        || typeof claims.sub !== 'string' || !claims.sub.trim()
+        || !Number.isSafeInteger(claims.exp) || !Number.isSafeInteger(claims.iat)) return false;
+    if (iap) {
+      return claims.aud === audience
+        && claims.exp > now - IAP_CLOCK_SKEW
+        && claims.iat <= now + IAP_CLOCK_SKEW
+        && claims.exp > claims.iat
+        && claims.exp - claims.iat <= 600 + 2 * IAP_CLOCK_SKEW
+        && (claims.nbf === undefined || (Number.isSafeInteger(claims.nbf) && claims.nbf <= now + IAP_CLOCK_SKEW));
+    }
+    return Array.isArray(claims.aud) && claims.aud.includes(audience)
+      && claims.type === 'app' && claims.exp > now && claims.iat <= now
+      && Number.isSafeInteger(claims.nbf) && claims.nbf <= now;
+  } catch {
+    return false;
+  }
+}
+
+function sendText(response, status, text, headers = {}) {
+  response.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8', ...headers });
+  response.end(text);
+}
+
+const AUTH_BUSY = Symbol('authentication busy');
+const BASIC_CHALLENGE = { 'WWW-Authenticate': 'Basic realm="Portfolio", charset="UTF-8"' };
+
+function createBasicAuthenticator(credentials) {
+  const users = JSON.parse(credentials ?? 'null');
+  if (!users || typeof users !== 'object' || Array.isArray(users)) {
+    throw new Error('Basic authentication requires a JSON object of invitees and credential hashes.');
+  }
+  const entries = Object.entries(users);
+  if (!entries.length || entries.length > 50
+      || entries.some(([user, hash]) => !/^[a-zA-Z0-9_.@-]{1,128}$/.test(user)
+        || typeof hash !== 'string' || !/^(?:[a-f0-9]{64}|scrypt:[a-f0-9]{32}:[a-f0-9]{64})$/.test(hash))) {
+    throw new Error('Invalid Basic authentication credential hashes.');
+  }
+  const hashes = new Map(entries.map(([user, value]) => {
+    const [, salt, digest] = value.split(':');
+    return [user, { salt: salt && Buffer.from(salt, 'hex'), digest: Buffer.from(digest ?? value, 'hex') }];
+  }));
+  let deriving = 0;
+  const absent = Buffer.alloc(32);
+  const dummySalt = entries.some(([, value]) => value.startsWith('scrypt:')) ? Buffer.alloc(16) : null;
+  return async (header) => {
+    const match = typeof header === 'string' && header.length <= 600
+      ? /^Basic ([A-Za-z0-9+/]+={0,2})$/i.exec(header) : null;
+    if (!match) return false;
+    const credential = Buffer.from(match[1], 'base64');
+    if (credential.toString('base64') !== match[1]) return false;
+    const fields = /^([a-zA-Z0-9_.@-]{1,128}):([^\x00-\x1f\x7f]{1,256})$/.exec(credential.toString('utf8'));
+    if (!fields) return false;
+    const expected = hashes.get(fields[1]);
+    const salt = expected?.salt ?? (expected ? null : dummySalt);
+    if (salt) {
+      if (deriving >= 4) return AUTH_BUSY;
+      deriving += 1;
+      try {
+        const digest = await deriveKey(credential, salt, 32);
+        const matches = timingSafeEqual(digest, expected?.digest ?? absent);
+        return matches && expected ? fields[1] : false;
+      } catch {
+        return false;
+      } finally {
+        deriving -= 1;
+      }
+    }
+    const digest = createHash('sha256').update(credential).digest();
+    const valid = timingSafeEqual(digest, expected?.digest ?? absent) && expected !== undefined && fields[2].length === 43;
+    return valid ? fields[1] : false;
+  };
+}
+
+async function createAuthenticator({ issuer, audience, jwksPath, auth, basicCredentials }) {
+  if (auth === 'basic') {
+    return { header: 'authorization', verify: createBasicAuthenticator(basicCredentials), challenge: BASIC_CHALLENGE };
+  }
+  if (auth !== 'cloudflare' && auth !== 'iap') throw new Error('Unknown portfolio authentication mode.');
+  const iap = auth === 'iap';
+  if (!jwksPath || typeof audience !== 'string' || !audience) {
+    throw new Error('Application audience and local JWKS are required.');
+  }
+  if (iap && !IAP_AUDIENCE.test(audience)) throw new Error('A Cloud Run IAP audience is required.');
+  if (!iap && !/^https:\/\/[a-z0-9-]+\.cloudflareaccess\.com$/.test(issuer ?? '')) {
+    throw new Error('Exact Access team issuer is required.');
+  }
+  const jwksBytes = await readLocalFile(jwksPath, 64 * 1024);
+  const access = { issuer: iap ? IAP_ISSUER : issuer, audience, iap, keyById: loadKeys(JSON.parse(jwksBytes), iap) };
+  return { header: iap ? 'x-goog-iap-jwt-assertion' : 'cf-access-jwt-assertion', verify: (value) => validAccessToken(value, access) };
+}
+
+export async function createPortfolioServer({ directory, issuer, audience, jwksPath, auth = 'cloudflare', basicCredentials, auditSettings }) {
+  if (!directory) throw new Error('Report directory is required.');
+  const [html, pdf, authenticator] = await Promise.all([
+    readLocalFile(join(directory, 'report.html'), MAX_REPORT_BYTES),
+    readLocalFile(join(directory, 'report.pdf'), MAX_REPORT_BYTES),
+    createAuthenticator({ issuer, audience, jwksPath, auth, basicCredentials }),
+  ]);
+  if (auditSettings && auth !== 'basic') throw new Error('Web diagnosis requires Basic authentication.');
+  const auditRoute = auditSettings && (await import('../src/web-audit-routes.mjs')).createAuditRoutes(auditSettings);
+  const reports = new Map([
+    ['/report.html', { body: html, type: 'text/html; charset=utf-8' }],
+    ['/report.pdf', { body: pdf, type: 'application/pdf', filename: 'report.pdf' }],
+  ]);
+
+  return createServer({ headersTimeout: 5000, requestTimeout: 10000, maxHeaderSize: 16384 },
+    async (request, response) => {
+      for (const [name, value] of Object.entries(SECURITY_HEADERS)) response.setHeader(name, value);
+
+      // Unauthenticated liveness probe: exact raw target, GET/HEAD only, fixed
+      // plain body. Returns before the authenticator and the audit routes, so
+      // it runs no scan and reveals nothing beyond liveness.
+      if (request.url === '/healthz') {
+        if (request.method !== 'GET' && request.method !== 'HEAD') {
+          sendText(response, 405, 'Method not allowed.\n', { Allow: 'GET, HEAD' });
+          return;
+        }
+        response.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        response.setHeader('Content-Length', 2);
+        response.end(request.method === 'HEAD' ? undefined : 'ok');
+        return;
+      }
+
+      const tokens = request.headersDistinct[authenticator.header];
+      const owner = tokens?.length === 1 && await authenticator.verify(tokens[0]);
+      if (owner === AUTH_BUSY) {
+        sendText(response, 503, 'Authentication temporarily busy.\n', { 'Retry-After': '1' });
+        return;
+      }
+      if (!owner) {
+        sendText(response, 401, 'Authentication required.\n', authenticator.challenge);
+        return;
+      }
+      try {
+        if (auditRoute && await auditRoute(request, response, owner)) return;
+      } catch {
+        if (response.headersSent) response.destroy();
+        else sendText(response, 500, 'Request could not be completed.\n');
+        return;
+      }
+      if (request.method !== 'GET' && request.method !== 'HEAD') {
+        sendText(response, 405, 'Method not allowed.\n', { Allow: 'GET, HEAD' });
+        return;
+      }
+
+      // Match the raw request target. The remote caller never chooses a path on disk.
+      const report = reports.get(request.url === '/' ? '/report.html' : request.url);
+      if (!report) {
+        sendText(response, 404, 'Not found.\n');
+        return;
+      }
+      response.setHeader('Content-Type', report.type);
+      response.setHeader('Content-Length', report.body.length);
+      if (report.filename) {
+        response.setHeader('Content-Disposition', 'attachment; filename="' + report.filename + '"');
+      }
+      response.end(request.method === 'HEAD' ? undefined : report.body);
+    });
+}
+
+// Production Web-Check fetchJson for the bridge contract: plain GET, no
+// credentials. The bridge races its own per-check timeout and passes its
+// signal through, so no second timer belongs here. Non-2xx throws and the
+// bridge reports the check as unconfirmed instead of failing the audit.
+export async function webCheckFetchJson(url, { signal } = {}) {
+  const response = await fetch(url, { signal, credentials: 'omit', headers: { Accept: 'application/json' } });
+  if (!response.ok) throw new Error(`Web-Check request failed with status ${response.status}`);
+  return response.json();
+}
+
+// Offline CRL revocation for the web audit, opt-in only: the exact gate
+// PORTFOLIO_OFFLINE_REVOCATION=1 loads a digest-pinnable manifest (the same
+// shape runTls accepts in diagnose.mjs) and hands createWebAudit a loader
+// built on modes.mjs loadOfflineCrlRevocation. Unset means the setting key
+// is absent entirely and no manifest, verifier or modes.mjs import happens
+// (the staged images exclude modes.mjs; enabling there needs the verifier
+// and evidence files staged under a separate approval). Relative evidence
+// paths resolve against PORTFOLIO_OFFLINE_REVOCATION_DIR, or the manifest
+// file's directory when that env is unset. The verifier binary is the
+// pinned /usr/local/bin/verify-crl-offline unless a SECURI_VERIFIER_PATH
+// (or the SECURi/SECURi spellings) override names another executable; a
+// missing or failing verifier degrades to unknown rows in the loader, it
+// never fails the audit or turns unverified into a pass.
+const OFFLINE_REVOCATION_MANIFEST_MAX_BYTES = 64 * 1024;
+
+function resolveOfflineEvidencePath(baseDir, value) {
+  return typeof value === 'string' && value && !isAbsolute(value) ? join(baseDir, value) : value;
+}
+
+async function buildOfflineRevocationLoader(env) {
+  const manifestPath = env.PORTFOLIO_OFFLINE_REVOCATION_MANIFEST;
+  if (!manifestPath) {
+    throw new Error('PORTFOLIO_OFFLINE_REVOCATION_MANIFEST is required when PORTFOLIO_OFFLINE_REVOCATION=1.');
+  }
+  const bytes = await readLocalFile(manifestPath, OFFLINE_REVOCATION_MANIFEST_MAX_BYTES);
+  const pin = env.PORTFOLIO_OFFLINE_REVOCATION_MANIFEST_SHA256;
+  if (pin !== undefined && createHash('sha256').update(bytes).digest('hex') !== pin) {
+    throw new Error('Offline revocation manifest digest mismatch.');
+  }
+  const manifest = JSON.parse(bytes.toString('utf8'));
+  const baseDir = env.PORTFOLIO_OFFLINE_REVOCATION_DIR
+    ? resolve(env.PORTFOLIO_OFFLINE_REVOCATION_DIR) : dirname(resolve(manifestPath));
+  if (manifest && typeof manifest === 'object' && !Array.isArray(manifest)) {
+    manifest.rootsPath = resolveOfflineEvidencePath(baseDir, manifest.rootsPath);
+    for (const certificate of Array.isArray(manifest.certificates) ? manifest.certificates : [manifest]) {
+      if (certificate && typeof certificate === 'object' && !Array.isArray(certificate)) {
+        for (const field of ['leafPath', 'issuerPath', 'crlPath', 'chainPath']) {
+          certificate[field] = resolveOfflineEvidencePath(baseDir, certificate[field]);
+        }
+      }
+    }
+  }
+  const verifierPath = env.SECURI_VERIFIER_PATH || env.SECURi_VERIFIER_PATH || env.SECURi_VERIFIER_PATH;
+  if (verifierPath && manifest && typeof manifest === 'object' && !manifest.verifierLabel) {
+    manifest.verifierLabel = verifierPath;
+  }
+  const [{ loadOfflineCrlRevocation, normalizeOfflineRevocationManifest }, revocationProcess] = await Promise.all([
+    import('../src/modes.mjs'),
+    import('./revocation-process.mjs'),
+  ]);
+  // Fail loudly at startup on a structurally invalid manifest; file-level
+  // problems (missing, mismatched, stale) stay unknown rows at audit time.
+  const normalized = normalizeOfflineRevocationManifest(manifest);
+  let runVerifier;
+  if (verifierPath) {
+    const { revocationCommand, REVOCATION_RESULT_MAX_BYTES } = revocationProcess;
+    runVerifier = ({ kind, directory, untrustedChain }) => spawnSync(
+      verifierPath, revocationCommand(kind, directory, { untrustedChain }).args,
+      {
+        encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', maxBuffer: REVOCATION_RESULT_MAX_BYTES,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
+    );
+  }
+  return async ({ host, now = new Date() } = {}) => loadOfflineCrlRevocation(normalized, {
+    host, now, ...(runVerifier ? { runVerifier } : {}),
+  });
+}
+
+export async function loadPortfolioAuditSettings(env = process.env) {
+  const cloudRun = env.PORTFOLIO_RUNTIME === 'cloud-run';
+  const feodoCacheDir = env.PORTFOLIO_LOCAL_FEODO_DIR;
+  if (feodoCacheDir && (cloudRun || env.PORTFOLIO_AUDIT_FEODO_FILE)) {
+    throw new Error('PORTFOLIO_LOCAL_FEODO_DIR is local-only and cannot be combined with PORTFOLIO_AUDIT_FEODO_FILE.');
+  }
+  let feodo;
+  if (env.PORTFOLIO_AUDIT_HOSTS && feodoCacheDir) {
+    const { loadFeodoCache } = await import('../src/web-feodo-cache.mjs');
+    feodo = await loadFeodoCache(feodoCacheDir);
+  } else if (env.PORTFOLIO_AUDIT_HOSTS && env.PORTFOLIO_AUDIT_FEODO_FILE) {
+    const { prepareFeodoSnapshot } = await import('../src/web-reputation.mjs');
+    feodo = prepareFeodoSnapshot(
+      await readLocalFile(env.PORTFOLIO_AUDIT_FEODO_FILE, 512 * 1024),
+      env.PORTFOLIO_AUDIT_FEODO_COLLECTED_AT, env.PORTFOLIO_AUDIT_FEODO_SHA256,
+    );
+  }
+  const offlineRevocation = env.PORTFOLIO_OFFLINE_REVOCATION === '1' && env.PORTFOLIO_AUDIT_HOSTS
+    ? await buildOfflineRevocationLoader(env) : undefined;
+  return env.PORTFOLIO_AUDIT_HOSTS ? {
+    reportAudience: env.PORTFOLIO_AUDIT_AUDIENCE,
+    allowedHosts: env.PORTFOLIO_AUDIT_HOSTS.split(',').map(host => host.trim()),
+    origin: env.PORTFOLIO_AUDIT_ORIGIN,
+    verificationOrigin: env.PORTFOLIO_AUDIT_VERIFICATION_ORIGIN,
+    inspectOwnScripts: env.PORTFOLIO_AUDIT_OWN_SCRIPTS === '1',
+    replayOwnPage: env.PORTFOLIO_REPLAY_SOCKET === '1'
+      ? (await import('../src/web-passive.mjs')).requestOfflineReplay : undefined,
+    beginDiagnosticLease: env.PORTFOLIO_DIAGNOSTIC_LEASE === '1'
+      ? (await import('../src/web-passive.mjs')).beginDiagnosticLease : undefined,
+    inspectModernTls: env.PORTFOLIO_AUDIT_TLS_MODERN === '1',
+    inspectCrawl: env.PORTFOLIO_AUDIT_CRAWL === '1',
+    // Web-Check bridge, opt-in only: PORTFOLIO_WEB_CHECK=1 enables it and
+    // createWebAudit still gates every call to the detailed tier. The base
+    // URL defaults to the bridge default http://127.0.0.1:3000 (the local
+    // Web-Check port); PORTFOLIO_WEB_CHECK_BASE_URL overrides it and
+    // non-loopback values fail startup through bridge validation.
+    inspectWebCheck: env.PORTFOLIO_WEB_CHECK === '1',
+    webCheckFetchJson: env.PORTFOLIO_WEB_CHECK === '1' ? webCheckFetchJson : undefined,
+    webCheckBaseUrl: env.PORTFOLIO_WEB_CHECK === '1' ? env.PORTFOLIO_WEB_CHECK_BASE_URL : undefined,
+    tlsReference: env.PORTFOLIO_AUDIT_TLS_REFERENCE
+      ? (await import('../src/tls-reference.mjs')).prepareTlsReference(
+        await readLocalFile(env.PORTFOLIO_AUDIT_TLS_REFERENCE, 8 * 1024), env.PORTFOLIO_AUDIT_TLS_REFERENCE_SHA256,
+      ) : undefined,
+    // Offline CRL loader, opt-in only (see buildOfflineRevocationLoader).
+    // Absent key when unset, so default-off settings are unchanged.
+    ...(offlineRevocation ? { offlineRevocation } : {}),
+    validateDnssec: env.PORTFOLIO_AUDIT_DNSSEC === 'unbound'
+      ? (await import('../src/web-dnssec-unbound.mjs')).validateUnboundDnssec : undefined,
+    allowPublicChecks: env.PORTFOLIO_AUDIT_PUBLIC_CHECKS === '1',
+    allowPublicLookup: env.PORTFOLIO_AUDIT_PUBLIC_LOOKUP === '1',
+    proofSecret: env.PORTFOLIO_AUDIT_PROOF_SECRET,
+    dkimByHost: env.PORTFOLIO_AUDIT_DKIM ? JSON.parse(env.PORTFOLIO_AUDIT_DKIM) : undefined,
+    advisories: env.PORTFOLIO_AUDIT_ADVISORIES
+      ? JSON.parse(await readLocalFile(env.PORTFOLIO_AUDIT_ADVISORIES, 512 * 1024)) : undefined,
+    productAdvisories: env.PORTFOLIO_AUDIT_PRODUCT_ADVISORIES
+      ? (await import('../src/web-product-advisories.mjs')).prepareProductAdvisories(
+        await readLocalFile(env.PORTFOLIO_AUDIT_PRODUCT_ADVISORIES, 512 * 1024), env.PORTFOLIO_AUDIT_PRODUCT_ADVISORIES_SHA256,
+      ) : undefined,
+    kevCatalog: env.PORTFOLIO_AUDIT_KEV
+      ? JSON.parse(await readLocalFile(env.PORTFOLIO_AUDIT_KEV, 512 * 1024)) : undefined,
+    lifecycle: env.PORTFOLIO_AUDIT_EOL
+      ? JSON.parse(await readLocalFile(env.PORTFOLIO_AUDIT_EOL, 64 * 1024)) : undefined,
+    feodo,
+    carpathian: env.PORTFOLIO_AUDIT_CARPATHIAN
+      ? (await import('../src/web-reputation.mjs')).prepareCarpathianSnapshot(
+        await readLocalFile(env.PORTFOLIO_AUDIT_CARPATHIAN, 512 * 1024), env.PORTFOLIO_AUDIT_CARPATHIAN_SHA256,
+      ) : undefined,
+    refreshCarpathian: env.PORTFOLIO_AUDIT_CARPATHIAN_REFRESH === '1',
+    localPsbl: !cloudRun && env.PORTFOLIO_LOCAL_PSBL
+      ? (await import('../src/web-reputation.mjs')).prepareLocalPsbl(
+        await readLocalFile(env.PORTFOLIO_LOCAL_PSBL, 4 * 1024 * 1024),
+        env.PORTFOLIO_LOCAL_PSBL_COLLECTED_AT, env.PORTFOLIO_LOCAL_PSBL_SHA256,
+      ) : undefined,
+  } : undefined;
+}
+
+export async function startPortfolio(env = process.env) {
+  const cloudRun = env.PORTFOLIO_RUNTIME === 'cloud-run';
+  if (env.PORTFOLIO_RUNTIME && !cloudRun) {
+    throw new Error('Unknown portfolio runtime.');
+  }
+  const host = cloudRun ? '0.0.0.0' : '127.0.0.1';
+  const port = Number(cloudRun ? env.PORT : (env.PORTFOLIO_PORT ?? '8787'));
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`${cloudRun ? 'PORT' : 'PORTFOLIO_PORT'} must be a valid TCP port.`);
+  }
+
+  const auth = env.PORTFOLIO_AUTH ?? 'cloudflare';
+  const iap = auth === 'iap';
+  if (cloudRun && env.PORTFOLIO_AUDIT_PUBLIC_CHECKS === '1'
+      && (env.PORTFOLIO_AUDIT_PROOF_SECRET?.length ?? 0) < 32) {
+    throw new Error('PORTFOLIO_AUDIT_PROOF_SECRET must be at least 32 characters.');
+  }
+  const server = await createPortfolioServer({
+    directory: env.PORTFOLIO_REPORT_DIR,
+    auth,
+    basicCredentials: env.PORTFOLIO_BASIC_CREDENTIALS,
+    auditSettings: await loadPortfolioAuditSettings(env),
+    issuer: env.PORTFOLIO_ACCESS_ISSUER,
+    audience: iap ? env.PORTFOLIO_IAP_AUDIENCE : env.PORTFOLIO_ACCESS_AUD,
+    jwksPath: iap ? env.PORTFOLIO_IAP_JWKS : env.PORTFOLIO_ACCESS_JWKS,
+  });
+  await new Promise((resolveStarted, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => {
+      server.off('error', reject);
+      resolveStarted();
+    });
+  });
+  return server;
+}
+
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  let entryPath;
+  try {
+    entryPath = realpathSync(process.argv[1]);
+  } catch {
+    entryPath = resolve(process.argv[1]);
+  }
+  const modulePath = fileURLToPath(import.meta.url);
+  let realModulePath = modulePath;
+  try {
+    realModulePath = realpathSync(modulePath);
+  } catch {
+    // Fall back to the unresolved module path when it cannot be read.
+  }
+  return entryPath === realModulePath;
+}
+
+if (isMainModule()) {
+  startPortfolio().then((server) => {
+    console.log('Portfolio origin listening on ' + server.address().address + ':' + server.address().port);
+  }).catch(() => {
+    // Startup configuration and filesystem errors can contain sensitive local details.
+    console.error('Portfolio startup failed. Check authentication configuration, report files and port.');
+    process.exitCode = 1;
+  });
+}

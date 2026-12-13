@@ -1,0 +1,572 @@
+{
+  "reviewers": [
+    {
+      "number": 1,
+      "key": "auth",
+      "code": 0,
+      "seconds": 100.1,
+      "stdout_bytes": 3226
+    },
+    {
+      "number": 2,
+      "key": "workflow",
+      "code": 0,
+      "seconds": 125.9,
+      "stdout_bytes": 5377
+    },
+    {
+      "number": 3,
+      "key": "transport",
+      "code": 0,
+      "seconds": 172.6,
+      "stdout_bytes": 1631
+    },
+    {
+      "number": 4,
+      "key": "dns-eval",
+      "code": 0,
+      "seconds": 158.4,
+      "stdout_bytes": 7578
+    },
+    {
+      "number": 5,
+      "key": "html",
+      "code": 0,
+      "seconds": 110.7,
+      "stdout_bytes": 8073
+    },
+    {
+      "number": 6,
+      "key": "advisories",
+      "code": 0,
+      "seconds": 125.0,
+      "stdout_bytes": 9476
+    },
+    {
+      "number": 7,
+      "key": "ui-score",
+      "code": 0,
+      "seconds": 219.1,
+      "stdout_bytes": 6387
+    },
+    {
+      "number": 8,
+      "key": "reports",
+      "code": 0,
+      "seconds": 110.4,
+      "stdout_bytes": 7727
+    },
+    {
+      "number": 9,
+      "key": "cli-policy",
+      "code": 0,
+      "seconds": 88.5,
+      "stdout_bytes": 3507
+    },
+    {
+      "number": 10,
+      "key": "process",
+      "code": 0,
+      "seconds": 117.1,
+      "stdout_bytes": 4337
+    },
+    {
+      "number": 11,
+      "key": "mode-boundaries",
+      "code": 0,
+      "seconds": 95.8,
+      "stdout_bytes": 5681
+    },
+    {
+      "number": 12,
+      "key": "normalize-a",
+      "code": 0,
+      "seconds": 126.5,
+      "stdout_bytes": 7284
+    },
+    {
+      "number": 13,
+      "key": "normalize-b",
+      "code": 0,
+      "seconds": 85.2,
+      "stdout_bytes": 11699
+    },
+    {
+      "number": 14,
+      "key": "deploy-release",
+      "code": 0,
+      "seconds": 118.1,
+      "stdout_bytes": 8009
+    }
+  ],
+  "coverage": {
+    "1": {
+      "key": "auth",
+      "files": [
+        {
+          "path": "poc/bin/portfolio.mjs",
+          "lines": 288,
+          "sha256": "5ff0599593ab49d3c35e25a412b381a1e59569da6e35d7505b318d4dd60f05ff"
+        },
+        {
+          "path": "poc/test/portfolio.test.mjs",
+          "lines": 294,
+          "sha256": "b39fcb0985628b69866bc29783896eeeeb1b88854a0ed495bb41c7ae645ce635"
+        }
+      ]
+    },
+    "2": {
+      "key": "workflow",
+      "files": [
+        {
+          "path": "poc/src/web-audit-routes.mjs",
+          "lines": 220,
+          "sha256": "10815ad4c8abbb479de67bb9bc22764fe3a13767cbb1e6bd3d9b08f73176107f"
+        },
+        {
+          "path": "poc/src/web-audit.mjs",
+          "lines": 93,
+          "sha256": "9e2d45bc97b270510d16388492bfd9a6b01f090b06ce15f2301b10d2e7ce80b8"
+        },
+        {
+          "path": "poc/test/web-audit.test.mjs",
+          "lines": 124,
+          "sha256": "d31d80293d3bbd6b618fefe5b7817899ea090e5681986a8a1c4e324355365c76"
+        }
+      ]
+    },
+    "3": {
+      "key": "transport",
+      "files": [
+        {
+          "path": "poc/src/web-passive.mjs",
+          "lines": 441,
+          "sha256": "fe88c506d75a544f1e4fda8cb07170c334a427d696564040c448343aac3748b3"
+        },
+        {
+          "path": "poc/test/web-passive.test.mjs",
+          "lines": 344,
+          "sha256": "75cf22abbaf014a0830005a9f348d52aeb723a45f03e0b31ddb3676826638f8c"
+        }
+      ]
+    },
+    "4": {
+      "key": "dns-eval",
+      "files": [
+        {
+          "path": "poc/src/web-dns.mjs",
+          "lines": 78,
+          "sha256": "544b5f5ecfd761f0e924e45f20d0d4ccda7839d431410226b0d776cc0fa21697"
+        },
+        {
+          "path": "poc/src/web-mail.mjs",
+          "lines": 167,
+          "sha256": "863f880780368f436a1c8145794b1111f8b47620cb6e5b05de2f82a466bd3de3"
+        },
+        {
+          "path": "poc/src/evaluate.mjs",
+          "lines": 422,
+          "sha256": "95e702e145f5f3e091b5bb447614de42ef8897f5931c1e0e38b394fcf5b0c5e5"
+        },
+        {
+          "path": "poc/test/web-dns.test.mjs",
+          "lines": 73,
+          "sha256": "80454986bd42173f51da14296438ebebf3621cf2d8363fff335df70946f4a32a"
+        },
+        {
+          "path": "poc/test/web-mail.test.mjs",
+          "lines": 94,
+          "sha256": "028fdb276f7b339a1c838111f344d511e1f91326eef2f27be7eb6d4aa5385bb6"
+        },
+        {
+          "path": "poc/test/evaluate.test.mjs",
+          "lines": 161,
+          "sha256": "c145fe95a9d28365752cb75e8e5d9c4b0aaf64f972a721a437eb4e305738f39a"
+        },
+        {
+          "path": "poc/test/evaluate-retire.test.mjs",
+          "lines": 190,
+          "sha256": "c01878f3e55c864ba1e94195cc20d8af00545de2299150f4bd6802f786d9ddaf"
+        }
+      ]
+    },
+    "5": {
+      "key": "html",
+      "files": [
+        {
+          "path": "poc/src/html.mjs",
+          "lines": 85,
+          "sha256": "a3ad2a89743f97324d033e043a1d78c3c10762ba2b3a243677a3ed7296b3510f"
+        },
+        {
+          "path": "poc/src/web-signals.mjs",
+          "lines": 362,
+          "sha256": "374058afc154d7c85997b8e2abb51c3be262cc3c3ce140434bcd7cefc30d0f7c"
+        },
+        {
+          "path": "poc/test/html.test.mjs",
+          "lines": 31,
+          "sha256": "7e12f037d245ece799d49df2de1eb1554e97d61313247cc7e027d54771f286ea"
+        },
+        {
+          "path": "poc/test/web-signals.test.mjs",
+          "lines": 229,
+          "sha256": "5cb9bc20e0842cd2049909626604505a4c1785b83e4031e6e429734381092370"
+        }
+      ]
+    },
+    "6": {
+      "key": "advisories",
+      "files": [
+        {
+          "path": "poc/src/kev.mjs",
+          "lines": 92,
+          "sha256": "0f4f4ce3b074470c9288e5110a4ce11f9b98a6682e3b950e953095d982b670b6"
+        },
+        {
+          "path": "poc/src/web-advisories.mjs",
+          "lines": 160,
+          "sha256": "5d8e692334db3256cf26c66e953347b06f49272a9790dbf96ec46e64ae6ce7e9"
+        },
+        {
+          "path": "poc/src/web-eol.mjs",
+          "lines": 45,
+          "sha256": "c2ee5c8373cdcee0f8a575ee2858f462d2b5637a5fba6f9917d71d7cba9df0f9"
+        },
+        {
+          "path": "poc/src/web-reputation.mjs",
+          "lines": 103,
+          "sha256": "fa901fc7e3edecc4b7ac9b0f75927312fd2fd73a09fac80ab39965ac9904ed49"
+        },
+        {
+          "path": "poc/bin/project-web-advisories.mjs",
+          "lines": 13,
+          "sha256": "519c84f654c0b1d740cb7340e49f582d838a023bc12b4b9a428ec482b8b3fe1b"
+        },
+        {
+          "path": "poc/bin/project-web-kev.mjs",
+          "lines": 10,
+          "sha256": "0068156cc12bbc6de9eddd2902bcfd419fc164423e460c4fb9b15ae9a4d6abcc"
+        },
+        {
+          "path": "poc/test/web-eol.test.mjs",
+          "lines": 26,
+          "sha256": "c576824ed88fb160b970c96ea58d1dd8831780261339f472d38f97b768161614"
+        },
+        {
+          "path": "poc/test/web-kev.test.mjs",
+          "lines": 117,
+          "sha256": "bcfd851406fd3084f439968701faf3b3bc228d95f27d637e0e7d3009a70b3ae6"
+        },
+        {
+          "path": "poc/test/web-reputation.test.mjs",
+          "lines": 47,
+          "sha256": "319696cd48749f1ad5b95421e814cba8ad65be7803e99ba270342fc7153e7ed8"
+        }
+      ]
+    },
+    "7": {
+      "key": "ui-score",
+      "files": [
+        {
+          "path": "poc/src/web-ui.mjs",
+          "lines": 422,
+          "sha256": "0000f749d8aea97dd04f23766a9d3bed80c97dd6ec860c07fa133c50cca838d0"
+        },
+        {
+          "path": "poc/src/web-score.mjs",
+          "lines": 140,
+          "sha256": "24c1c3e0452d02b03a08aeed7305f91ee3f01cc3c07df1674e1302605309efc8"
+        },
+        {
+          "path": "poc/test/web-score.test.mjs",
+          "lines": 85,
+          "sha256": "5af3e88c169cc8f4732f5735ece759ba20f528f26690393dc0d4efea81491412"
+        }
+      ]
+    },
+    "8": {
+      "key": "reports",
+      "files": [
+        {
+          "path": "poc/src/web-report.mjs",
+          "lines": 304,
+          "sha256": "d342aad5a2b4cf71d67a97d1974a857bb5497c382ef2713790084e7e68be37dc"
+        },
+        {
+          "path": "poc/src/render.mjs",
+          "lines": 297,
+          "sha256": "eb7596a5c870780e206dd1fe3d6f1b25ab83561aa815d4f0a47dbe90a6f2dc28"
+        },
+        {
+          "path": "poc/bin/build-portfolio-demo.mjs",
+          "lines": 120,
+          "sha256": "eda760913830eef1c83357460ae9f5e566f6682ff2e5f190aa11552fa4ecb6f0"
+        },
+        {
+          "path": "poc/test/web-report.test.mjs",
+          "lines": 78,
+          "sha256": "c1971e8bbfe2b611858f2d0cc27eb596b71d472c34ef086d69bc06299151d4a9"
+        },
+        {
+          "path": "poc/test/render.test.mjs",
+          "lines": 250,
+          "sha256": "36957c20bbce403aa8718603b4782f28e0b8939a2295d251d8fd652ccdac3f13"
+        },
+        {
+          "path": "poc/test/portfolio-demo.test.mjs",
+          "lines": 31,
+          "sha256": "292d4b618820f1fddaebce18524b5d7e000f5b4f1c94cc13a8c9eb8b9c17060b"
+        }
+      ]
+    },
+    "9": {
+      "key": "cli-policy",
+      "files": [
+        {
+          "path": "poc/bin/diagnose.mjs",
+          "lines": 344,
+          "sha256": "889d7e3eb17ff922c39bf2568d4d3dda102bf43ed0de0453d4bc9bbef35e97f6"
+        },
+        {
+          "path": "poc/src/policy.mjs",
+          "lines": 117,
+          "sha256": "30aa043ca8f8616d56571e198f3681d9332a36ab5f93e047d4d1cb24ae26eb6d"
+        },
+        {
+          "path": "poc/test/policy.test.mjs",
+          "lines": 130,
+          "sha256": "f847aa3e1bd844ebba2d30f9cb369efc7a84517a11a934a7414066d8d23fc4d6"
+        },
+        {
+          "path": "poc/test/review-fixes.test.mjs",
+          "lines": 141,
+          "sha256": "c9b0291f42999ced653d2ee6dfad6a8eeddd5e3006f54d661d1c67ade04f6c22"
+        }
+      ]
+    },
+    "10": {
+      "key": "process",
+      "files": [
+        {
+          "path": "poc/src/exec.mjs",
+          "lines": 311,
+          "sha256": "00c1c23185ab916fb3e9a7ad31ae66aa199a087946e3ecea7559dfaa8c6a7eec"
+        },
+        {
+          "path": "poc/src/probe.mjs",
+          "lines": 228,
+          "sha256": "892d651331c02944b8da7645a832ee0e155ee332cedf3d70bfb27a9985940bb8"
+        },
+        {
+          "path": "poc/test/exec.test.mjs",
+          "lines": 348,
+          "sha256": "a892208da50ca14377a61c9556600cb5c0df98818997aaea18259ea498646dda"
+        },
+        {
+          "path": "poc/test/probe.test.mjs",
+          "lines": 274,
+          "sha256": "b8f5bde0f4b65ce3447cb63dcd7beba711133d4462c960098ea69a9120425f1b"
+        }
+      ]
+    },
+    "11": {
+      "key": "mode-boundaries",
+      "files": [
+        {
+          "path": "poc/src/modes.mjs",
+          "lines": 383,
+          "sha256": "856b54cd07133ec13528626f482cb96d52f66ce2bf72dd45e19656f3593f42e4"
+        },
+        {
+          "path": "poc/zap/plan-lab.template.yaml",
+          "lines": 106,
+          "sha256": "dbe73382b0dff3dc39477f56d2a6cb9d97966e9b27785938715a81205ade8ae4"
+        },
+        {
+          "path": "poc/test/safety-fixes.test.mjs",
+          "lines": 70,
+          "sha256": "33c0ff5e768c562ebad1ab5bf34c41a762162d1e57b410f7c4c3f5584933f275"
+        }
+      ]
+    },
+    "12": {
+      "key": "normalize-a",
+      "files": [
+        {
+          "path": "poc/src/normalize.mjs",
+          "lines": 10,
+          "sha256": "2fbdccc28fcb05968af5241cd6bb41d90cb0aadf8c975c5c531d2943b0d50403"
+        },
+        {
+          "path": "poc/src/normalize/common.mjs",
+          "lines": 354,
+          "sha256": "44f7b3bd806eb159df07d4c38a619933b2038f5b529a801b4315b29270afc8fe"
+        },
+        {
+          "path": "poc/src/normalize/testssl.mjs",
+          "lines": 124,
+          "sha256": "06f609358555b389f1752dacc0f3c5afa4046918877cda2c26eb0148f68e8936"
+        },
+        {
+          "path": "poc/src/normalize/retire.mjs",
+          "lines": 68,
+          "sha256": "abbfa370122ffa00d3589cc4238709879394968f6ed48df7a3ad9a958ff8c08b"
+        },
+        {
+          "path": "poc/src/normalize/trivy.mjs",
+          "lines": 64,
+          "sha256": "c41c0450095028bda357d9cd8f785bf36fbdb61ac417d8806ad700a4dc68ceaf"
+        },
+        {
+          "path": "poc/test/normalize.test.mjs",
+          "lines": 199,
+          "sha256": "807f2cdb767e96cc7bf6f3be87a18bfca6cbaff0464b0a1819e3fc33acda286a"
+        },
+        {
+          "path": "poc/test/normalize-common.test.mjs",
+          "lines": 555,
+          "sha256": "90b742b14dbe56513555e82d6fb3f7dcebee039df5f493af3ab82cca426b060f"
+        },
+        {
+          "path": "poc/test/normalize-deps-tls.test.mjs",
+          "lines": 226,
+          "sha256": "0c56204d7cb2b1e6a1a0b36933aee9843517b3878d77e8e2cff915a26c8e157c"
+        }
+      ]
+    },
+    "13": {
+      "key": "normalize-b",
+      "files": [
+        {
+          "path": "poc/src/normalize/nikto.mjs",
+          "lines": 45,
+          "sha256": "f50be06545c1f1466926494f695fecc21a67f6cc2522f6b7c0d789b25d19c8ec"
+        },
+        {
+          "path": "poc/src/normalize/nuclei.mjs",
+          "lines": 95,
+          "sha256": "7a9c2c274a67e058df9a764eaaa1ea75fbcf19fcae581738191545834ef1363c"
+        },
+        {
+          "path": "poc/src/normalize/wapiti.mjs",
+          "lines": 50,
+          "sha256": "dfe4bdefd203a4af6e4f6b4e5d9b312d5bcf34d3958b32cefdca9af629fd87a8"
+        },
+        {
+          "path": "poc/src/normalize/zap.mjs",
+          "lines": 57,
+          "sha256": "7c6617fefe9f82e76a363ad486a1f00eaa4552317833e91b39a460b4ee916069"
+        },
+        {
+          "path": "poc/test/normalize-nuclei-wapiti.test.mjs",
+          "lines": 179,
+          "sha256": "fcde0de6dd955077345681ac2a612fff78c5c2c04805c459e380cf7d10ff2817"
+        },
+        {
+          "path": "poc/test/normalize-zap-nikto.test.mjs",
+          "lines": 129,
+          "sha256": "3ad94d20e05143a9d2cc9e929e67aac94f1df3f248ba17c8bd555ee71f3b6917"
+        }
+      ]
+    },
+    "14": {
+      "key": "deploy-release",
+      "files": [
+        {
+          "path": "poc/src/sales.mjs",
+          "lines": 607,
+          "sha256": "ba0a9c59fe79e6a9239265c927b376cfb949fe8692e11fdfd4ef14cfde030c2c"
+        },
+        {
+          "path": "poc/package.json",
+          "lines": 13,
+          "sha256": "0daf01492b28955d7f07c1bcb2b0b0ab32726d1fa3b6194616c0f8d03daea2a2"
+        },
+        {
+          "path": "poc/deploy/cloud-run/Dockerfile",
+          "lines": 11,
+          "sha256": "8c795880ba5255f7307f222dec8aa46926950ae6f4f8f2191134da544c28e365"
+        },
+        {
+          "path": "poc/deploy/cloud-run/Dockerfile.basic",
+          "lines": 15,
+          "sha256": "f6119b9a4398e91d94370c9b9b75c3db832550c2032c0ee2fdfd1883519c8f66"
+        },
+        {
+          "path": "poc/deploy/cloud-run/artifact-cleanup.json",
+          "lines": 12,
+          "sha256": "fea29239d9dba3cccf403a950e70204c2f7764e7777a009db4babeab9114a3d8"
+        },
+        {
+          "path": "poc/deploy/com.aigentace.portfolio.plist.example",
+          "lines": 34,
+          "sha256": "fe0f6f64938f79344c0120b8ed89e244f15f80ba5f6902134c60c343789c11c4"
+        },
+        {
+          "path": "tools/lab/loopback-only.cjs",
+          "lines": 21,
+          "sha256": "2111713e5d8ffd82f118b8be75eda1d39d451a23418c178c13417195920ebd8b"
+        },
+        {
+          "path": "web-check/server.js",
+          "scope": "local diff",
+          "lines": 13,
+          "sha256": "4847ff59b939fcee9319be041d0813d0552bf2b174ec31012a5be54884581d5c"
+        }
+      ]
+    }
+  },
+  "upstream_inventory": [
+    {
+      "path": "WhatWeb",
+      "head": "d279d93042d034f3fd29d5a893d44ccc0595d3f8",
+      "tracked": 1942,
+      "changes": []
+    },
+    {
+      "path": "http-observatory",
+      "head": "8b59e6e1cef14221b6ba75a59a5005dd4bd930b4",
+      "tracked": 81,
+      "changes": []
+    },
+    {
+      "path": "retire.js",
+      "head": "432538543ac16b1ab3c1d22f89a103d50624a130",
+      "tracked": 235,
+      "changes": []
+    },
+    {
+      "path": "web-check",
+      "head": "d7b2ea8b04de30d533373bcc213e5a21f9562c2b",
+      "tracked": 397,
+      "changes": [
+        " M server.js"
+      ]
+    },
+    {
+      "path": "tools/juice-shop",
+      "head": "9fdb1f8f09d13bf12b18219ace3d8f7c3d77222f",
+      "tracked": 1500,
+      "changes": []
+    },
+    {
+      "path": "tools/nikto",
+      "head": "312645d873478a77986627ab1fc8cffe595e85d4",
+      "tracked": 80,
+      "changes": []
+    },
+    {
+      "path": "tools/nuclei-templates",
+      "head": "b26700ffefd642a4934a70c309169b2db02bcd49",
+      "tracked": 15107,
+      "changes": []
+    },
+    {
+      "path": "tools/testssl.sh",
+      "head": "f14f6610b86fa76735ec935a9b9d165e1eec51ee",
+      "tracked": 99,
+      "changes": []
+    }
+  ]
+}

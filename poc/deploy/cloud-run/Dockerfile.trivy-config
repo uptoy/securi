@@ -1,0 +1,38 @@
+FROM aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36 AS trivy
+FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS trivy-runtime
+RUN install -d -m 0555 /app /input /usr/share/doc/trivy
+COPY --from=trivy --chmod=0555 /usr/local/bin/trivy /usr/local/bin/trivy
+COPY --from=approved --chmod=0444 /LICENSE /usr/share/doc/trivy/LICENSE
+
+FROM trivy-runtime AS trivy-advisories
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=approved --chmod=0444 /image.cdx.json /input/image.cdx.json
+COPY --chmod=0444 bin/trivy-config-evidence.mjs deploy/cloud-run/trivy-advisories-service.mjs /app/
+ARG SBOM_SHA256
+ARG TRIVY_DB_IMAGE
+RUN printf '%s  /input/image.cdx.json\n' "$SBOM_SHA256" | sha256sum -c - \
+    && chmod 0555 /app /input /usr/share/doc/trivy
+ENV TRIVY_ADVISORIES_SBOM_SHA256=$SBOM_SHA256 TRIVY_ADVISORIES_DB_IMAGE=$TRIVY_DB_IMAGE
+USER 65532:65532
+CMD ["node", "/app/trivy-advisories-service.mjs"]
+
+FROM trivy-runtime AS trivy-sbom
+COPY --from=approved --chmod=0444 /image.tar /input/image.tar
+COPY --chmod=0444 bin/trivy-config-evidence.mjs deploy/cloud-run/trivy-sbom-service.mjs /app/
+ARG ARCHIVE_SHA256
+RUN printf '%s  /input/image.tar\n' "$ARCHIVE_SHA256" | sha256sum -c - \
+    && chmod 0555 /app /input /usr/share/doc/trivy
+ENV TRIVY_ARCHIVE_SHA256=$ARCHIVE_SHA256
+USER 65532:65532
+CMD ["node", "/app/trivy-sbom-service.mjs"]
+
+FROM trivy-runtime AS trivy-config
+COPY --from=approved --chmod=0444 /Dockerfile /input/Dockerfile
+COPY --chmod=0444 bin/trivy-config-evidence.mjs deploy/cloud-run/trivy-config-service.mjs /app/
+ARG INPUT_SHA256
+RUN printf '%s  /input/Dockerfile\n' "$INPUT_SHA256" | sha256sum -c - \
+    && chmod 0555 /app /input /usr/share/doc/trivy
+ENV TRIVY_CONFIG_INPUT_SHA256=$INPUT_SHA256
+USER 65532:65532
+CMD ["node", "/app/trivy-config-service.mjs"]

@@ -1,0 +1,21 @@
+ARG PORTFOLIO_BASE
+FROM ${PORTFOLIO_BASE}
+
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends unbound=1.17.1-2+deb12u4 dns-root-data=2024071801~deb12u1 \
+    && mkdir -m 0755 /app/dnssec \
+    && test -s /usr/share/dns/root.hints \
+    && awk '$1 == "." && $(NF-3) == "38696" && $(NF-2) == "8" && $(NF-1) == "2" && toupper($NF) == "683D2D0ACB8C9B712A1948B27F741219298D0A450D612C483AF444A4C0FB2B16" { print ". IN DS 38696 8 2 " toupper($NF) }' /usr/share/dns/root.ds > /app/dnssec/root.ds \
+    && test -s /app/dnssec/root.ds \
+    && chmod 0444 /app/dnssec/root.ds \
+    && dpkg-query -W unbound dns-root-data \
+    && rm -rf /var/lib/apt/lists/*
+COPY --chmod=0444 unbound-portfolio.conf unbound-recursive.conf start-dnssec.mjs /app/dnssec/
+USER node
+# Web-Check bridge is default-off (DEPLOY-CONSISTENCY M3): enabling it needs runtime
+# PORTFOLIO_WEB_CHECK=1 plus a loopback PORTFOLIO_WEB_CHECK_BASE_URL (e.g. http://127.0.0.1:3000).
+ENV PORTFOLIO_AUDIT_DNSSEC=unbound \
+    PORTFOLIO_WEB_CHECK=0 \
+    PORTFOLIO_WEB_CHECK_BASE_URL=
+CMD ["node", "/app/dnssec/start-dnssec.mjs"]

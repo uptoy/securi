@@ -1,0 +1,70 @@
+# securi — generated files, secrets, and caches only. Source stays tracked.
+# Nested upstream checkouts (http-observatory/, retire.js/, web-check/, WhatWeb/,
+# tools/{nikto,testssl.sh,juice-shop,nuclei-templates,httpobs}) each carry their
+# own .git/.gitignore (except tools/nuclei-templates, which has no .gitignore);
+# decide submodule-vs-vendor before the first commit.
+# dist/, build/, *.key, *.py[cod] rely on nested-repo/submodule assumption (git does not descend into embedded .git dirs).
+
+# OS / editor / logs
+.DS_Store
+Thumbs.db
+.idea/
+*.log
+*.swp
+
+# Secrets: env files and keys (templates stay tracked)
+.env*
+!.env.sample
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+# Tracked fixtures/CA bundles in vendored checkouts — not secrets:
+!tools/testssl.sh/etc/*.pem
+!retire.js/node/spec/fixtures/tls/*.pem
+!http-observatory/httpobs/conf/amazon-rds.pem
+
+# Python (venvs incl. the observed tools/httpobs-venv and tools/wapiti-venv)
+.venv/
+venv/
+tools/httpobs-venv/
+tools/wapiti-venv/
+poc/tools/semgrep-venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+.mypy_cache/
+.ruff_cache/
+
+# Node / TypeScript build output
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+coverage/
+.nyc_output/
+**/.yarn/cache/
+
+# Caches (incl. Trivy) and Docker artifacts
+.cache/
+.trivy-cache/
+.trivy/
+poc/cache/
+*.tar
+docker-compose.override.yml
+
+# Generated run evidence / reports (regenerable, bulky)
+results/
+poc/out/
+poc/demo/
+
+# Vendored upstream checkouts and logs under tools/ (re-fetch via tools/fetch-vendored.sh)
+tools/httpobs/
+tools/juice-shop/
+tools/nikto/
+tools/nuclei-templates/
+tools/retire/
+tools/testssl.sh/
+tools/*.log

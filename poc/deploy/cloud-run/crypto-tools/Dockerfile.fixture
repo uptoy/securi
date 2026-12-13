@@ -1,0 +1,8 @@
+ARG CRYPTO_IMAGE=portfolio-crypto-tools:local
+FROM ${CRYPTO_IMAGE}
+USER root
+COPY --chmod=0444 cloud-fixture.mjs /app/cloud-fixture.mjs
+COPY --from=fixture --chmod=0444 / /fixtures/
+RUN chmod 0555 /app /fixtures
+USER node
+CMD ["node", "/app/cloud-fixture.mjs"]

@@ -1,0 +1,213 @@
+#!/usr/bin/env node
+/**
+ * bench-synth runner: diagnose the two synthetic sites and score against ground-truth.json.
+ *
+ * Diagnosis source:
+ *   1. If poc/src/web-signals.mjs exists and exports an `analyze(html)` (or `diagnose(html)`)
+ *      function returning finding IDs, it is used.
+ *   2. Otherwise, a built-in pure static analyzer over the HTML string is used. See README.md.
+ *      In this checkout poc/src/web-signals.mjs exists but exports `inspectPublicHtml`
+ *      (no `analyze`/`diagnose`), so the fallback applies.
+ *
+ * No network access: only local files under this directory are read.
+ * URLs appearing inside the fixture HTML are never fetched.
+ *
+ * Usage:
+ *   node poc/tools/bench-synth/run.mjs
+ * Exit code: 0 when every ground-truth entry matches, 1 otherwise.
+ */
+import { readFileSync, existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+
+// ---------------------------------------------------------------------------
+// Built-in static analyzer (fallback). Pure string rules over one HTML page.
+// Returns a Set of finding IDs (issue IDs; present = problem detected).
+// ---------------------------------------------------------------------------
+
+// Known-vulnerable library version patterns (filename fragments).
+const VULN_LIB_PATTERNS = [
+  /jquery[-/.]1\./i,
+  /jquery[-/.]2\./i,
+  /bootstrap[-/.]3\./i,
+  /moment[-/.]2\.(1\d|2[0-4])\./i,
+  /lodash[-/.]4\.17\.(0|1[0-5])\b/i,
+  /angular[-/.]1\.[0-5]\./i,
+];
+
+function tags(html, tagName) {
+  const re = new RegExp(`<${tagName}\\b[^>]*>`, 'gi');
+  return html.match(re) ?? [];
+}
+
+function hasAttr(tag, name) {
+  return new RegExp(`\\b${name}\\s*=`, 'i').test(tag);
+}
+
+function attrValue(tag, name) {
+  const m = tag.match(new RegExp(`\\b${name}\\s*=\\s*["']([^"']*)["']`, 'i'));
+  return m ? m[1] : '';
+}
+
+function analyzeHtmlBuiltIn(html) {
+  const found = new Set();
+  const add = (id) => found.add(id);
+
+  if (!/<meta[^>]+http-equiv\s*=\s*["']?Content-Security-Policy/i.test(html)) add('CSP_MISSING');
+  if (!/<meta[^>]+http-equiv\s*=\s*["']?X-Content-Type-Options/i.test(html)) add('XCTO_MISSING');
+  if (!/(X-Frame-Options|frame-ancestors)/i.test(html)) add('FRAME_PROTECTION_MISSING');
+  if (!/<meta[^>]+name\s*=\s*["']?referrer/i.test(html)) add('REFERRER_MISSING');
+  if (!/<meta[^>]+name\s*=\s*["']?description/i.test(html)) add('META_DESCRIPTION_MISSING');
+  if (!/<meta[^>]+name\s*=\s*["']?viewport/i.test(html)) add('VIEWPORT_MISSING');
+  if (!/<meta[^>]+charset/i.test(html)) add('CHARSET_MISSING');
+  if (!/<html\b[^>]*\blang\s*=/i.test(html)) add('LANG_MISSING');
+  if (!/<title>\s*\S/i.test(html)) add('TITLE_MISSING');
+  if (/<(marquee|blink|font)\b/i.test(html)) add('DEPRECATED_TAG');
+
+  // Mixed content: any src/href/action reference over plain http://
+  if (/\b(?:src|href|action)\s*=\s*["']http:\/\//i.test(html)) add('MIXED_CONTENT');
+  if (/<form\b[^>]*\baction\s*=\s*["']http:\/\//i.test(html)) add('FORM_HTTP_ACTION');
+
+  // Known-vulnerable library versions referenced anywhere in the page.
+  const libRefs = [...html.matchAll(/\b(?:src|href)\s*=\s*["']([^"']+)["']/gi)].map((m) => m[1]);
+  if (libRefs.some((ref) => VULN_LIB_PATTERNS.some((p) => p.test(ref)))) add('VULN_LIB_VERSION');
+
+  // SRI: external (http/https/protocol-relative) script or stylesheet without integrity.
+  const externalAssets = [
+    ...tags(html, 'script').filter((t) => /^(https?:)?\/\//i.test(attrValue(t, 'src'))),
+    ...tags(html, 'link')
+      .filter((t) => /stylesheet/i.test(attrValue(t, 'rel')))
+      .filter((t) => /^(https?:)?\/\//i.test(attrValue(t, 'href'))),
+  ];
+  if (externalAssets.some((t) => !hasAttr(t, 'integrity'))) add('SRI_MISSING');
+
+  if (/\son(?:click|load|error|submit|change|input|mouseover|keydown|keyup|focus|blur)\s*=/i.test(html)) {
+    add('INLINE_EVENT_HANDLER');
+  }
+  if (/<script\b(?![^>]*\bsrc\s*=)[^>]*>/i.test(html)) add('INLINE_SCRIPT');
+
+  for (const a of tags(html, 'a')) {
+    if (attrValue(a, 'target').toLowerCase() === '_blank') {
+      const rel = attrValue(a, 'rel').toLowerCase();
+      if (!/\bnoopener\b/.test(rel)) add('TARGET_BLANK_NOOPENER');
+    }
+  }
+
+  for (const img of tags(html, 'img')) {
+    if (attrValue(img, 'alt').trim() === '') add('IMG_ALT_MISSING');
+    if (!hasAttr(img, 'width') || !hasAttr(img, 'height')) add('IMG_SIZE_MISSING');
+  }
+
+  for (const input of tags(html, 'input')) {
+    if (attrValue(input, 'type').toLowerCase() === 'password' && !hasAttr(input, 'autocomplete')) {
+      add('PASSWORD_AUTOCOMPLETE_MISSING');
+    }
+  }
+
+  return found;
+}
+
+async function loadAnalyzer() {
+  const candidate = join(HERE, '..', '..', 'src', 'web-signals.mjs'); // poc/src/web-signals.mjs
+  if (existsSync(candidate)) {
+    try {
+      const mod = await import(pathToFileURL(candidate).href);
+      const fn = mod.analyze ?? mod.diagnose ?? mod.analyzeHtml ?? null;
+      if (typeof fn === 'function') {
+        return {
+          name: 'poc/src/web-signals.mjs',
+          analyze: (html) => new Set((fn(html) ?? []).map((x) => (typeof x === 'string' ? x : x.id))),
+        };
+      }
+      console.log('[bench-synth] poc/src/web-signals.mjs found but exports no analyze/diagnose; using built-in analyzer.');
+    } catch (err) {
+      console.log(`[bench-synth] poc/src/web-signals.mjs import failed (${err.code ?? err.message}); using built-in analyzer.`);
+    }
+  } else {
+    console.log('[bench-synth] poc/src/web-signals.mjs not found in this checkout; using built-in static analyzer (see README.md).');
+  }
+  return { name: 'built-in static analyzer', analyze: analyzeHtmlBuiltIn };
+}
+
+// ---------------------------------------------------------------------------
+// Scoring
+// ---------------------------------------------------------------------------
+
+async function main() {
+  const analyzer = await loadAnalyzer();
+  console.log(`[bench-synth] analyzer: ${analyzer.name}`);
+
+  const gt = JSON.parse(readFileSync(join(HERE, 'ground-truth.json'), 'utf8'));
+
+  const pageCache = new Map();
+  const findingsFor = (site, page) => {
+    const key = `${site}/${page}`;
+    if (!pageCache.has(key)) {
+      const html = readFileSync(join(HERE, site, page), 'utf8');
+      pageCache.set(key, analyzer.analyze(html));
+    }
+    return pageCache.get(key);
+  };
+
+  let tp = 0, fp = 0, fn = 0, tn = 0;
+  const perSite = {};
+  const rows = [];
+
+  for (const [site, pages] of Object.entries(gt.sites)) {
+    perSite[site] = { tp: 0, fp: 0, fn: 0, tn: 0 };
+    for (const [page, entries] of Object.entries(pages)) {
+      const detected = findingsFor(site, page);
+      for (const entry of entries) {
+        const expectedPresent = entry.expect === 'present';
+        const actualPresent = detected.has(entry.id);
+        let bucket;
+        if (expectedPresent && actualPresent) bucket = 'tp';
+        else if (!expectedPresent && actualPresent) bucket = 'fp';
+        else if (expectedPresent && !actualPresent) bucket = 'fn';
+        else bucket = 'tn';
+        perSite[site][bucket]++;
+        if (bucket === 'tp') tp++;
+        else if (bucket === 'fp') fp++;
+        else if (bucket === 'fn') fn++;
+        else tn++;
+        rows.push({ site, page, id: entry.id, expect: entry.expect, detected: actualPresent ? 'present' : 'absent', verdict: bucket.toUpperCase() });
+      }
+    }
+  }
+
+  const metrics = ({ tp, fp, fn }) => {
+    const precision = tp + fp === 0 ? 1 : tp / (tp + fp);
+    const recall = tp + fn === 0 ? 1 : tp / (tp + fn);
+    const f1 = precision + recall === 0 ? 0 : (2 * precision * recall) / (precision + recall);
+    return { precision, recall, f1 };
+  };
+
+  console.log('\n[bench-synth] per-entry results (TP=expected+detected, TN=neither, FP=unexpected detection, FN=missed detection)');
+  for (const r of rows) {
+    const mark = r.verdict === 'TP' || r.verdict === 'TN' ? 'PASS' : 'FAIL';
+    console.log(`  [${mark}] ${r.site}/${r.page} ${r.id.padEnd(32)} expect=${r.expect.padEnd(6)} detected=${r.detected}`);
+  }
+
+  console.log('\n[bench-synth] scores');
+  for (const [site, s] of Object.entries(perSite)) {
+    const m = metrics(s);
+    console.log(`  ${site.padEnd(12)} TP=${s.tp} FP=${s.fp} FN=${s.fn} TN=${s.tn}  precision=${m.precision.toFixed(3)} recall=${m.recall.toFixed(3)} F1=${m.f1.toFixed(3)}`);
+  }
+  const overall = metrics({ tp, fp, fn });
+  const total = tp + fp + fn + tn;
+  console.log(`  ${'OVERALL'.padEnd(12)} TP=${tp} FP=${fp} FN=${fn} TN=${tn} (n=${total})  precision=${overall.precision.toFixed(3)} recall=${overall.recall.toFixed(3)} F1=${overall.f1.toFixed(3)}`);
+
+  const mismatches = fp + fn;
+  if (mismatches > 0) {
+    console.log(`\n[bench-synth] ${mismatches} mismatched entr${mismatches === 1 ? 'y' : 'ies'}.`);
+    process.exit(1);
+  }
+  console.log('\n[bench-synth] all ground-truth entries matched.');
+}
+
+main().catch((err) => {
+  console.error('[bench-synth] fatal:', err);
+  process.exit(2);
+});

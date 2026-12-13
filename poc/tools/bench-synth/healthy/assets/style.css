@@ -1,0 +1,5 @@
+/* SYNTHETIC BENCHMARK FIXTURE (healthy site stylesheet). */
+body { font-family: sans-serif; margin: 0; color: #222; }
+.site-header { padding: 16px; border-bottom: 1px solid #ccc; }
+main { padding: 16px; }
+footer { padding: 16px; color: #666; }

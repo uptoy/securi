@@ -1,0 +1,6 @@
+; IANA DNS root trust anchor KSK-2024, key tag 38696.
+; Source: https://data.iana.org/root-anchors/root-anchors.xml
+; XML SHA-256: 3ccaab38830025ee0a0f6c1f25769427544f81ea2865aa860468f3ef5278b908
+; Detached PKCS#7 signature verified with IANA icannbundle.pem on 2026-12-13 JST.
+; Keep this file current with IANA root key rollovers.
+. IN DS 38696 8 2 683D2D0ACB8C9B712A1948B27F741219298D0A450D612C483AF444A4C0FB2B16
