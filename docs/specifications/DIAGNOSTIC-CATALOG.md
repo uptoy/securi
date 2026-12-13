@@ -287,3 +287,21 @@
 - ID・名称・分野・`scoreable` はチェックオブジェクト字面からの静的抽出で機械的に得られる。本表の抽出もこの方法（字面の走査）で行い、出典の関数名は字面を囲む関数から付けた。
 - 「出しうる状態」と「未確認時の扱い」は分岐条件（応答の有無、解析可否、鮮度など）を読む必要があり、字面走査だけでは過不足が出る。生成スクリプト化する場合は、ID一覧の自動照合（コードにあって表に無い項目の検出）までを自動化し、状態列は手作業で維持する形が現実的である。
 - 本表は手作業抽出の成果物であり、生成物ではない。コードと表の乖離検出は上記の照合を別に行うこと。
+
+### 自動照合スクリプト
+
+- `poc/tools/check-diagnostic-catalog.mjs` が ID 集合の照合を行う。リポジトリのルートから `node poc/tools/check-diagnostic-catalog.mjs` で実行する。読み取り専用の静的走査であり、対象モジュールは読み込まない。実行場所によらず、スクリプトの位置からリポジトリのルートを決める。
+- 抽出は本書の「抽出方法と件数」の節に追随する。CLI は `evaluate.mjs` の `evaluateSite` の `item({ id })` と `referenceItems` の件数、Web は `createWebAudit` の生産者ファイル（スクリプトの `WEB_PRODUCER_FILES` が正本）のチェックオブジェクト字面、分野は `web-score.mjs` の `GROUPS` である。動的な ID は字面だけでは得られないため、`TLS_DETAIL_IDS` の一覧、`POLICIES` の各行の先頭要素、`WEB_CHECK_HANDLER_TITLES` の鍵から作る `web-check-<handler>`、`dkim-<n>` の形、`expandUnavailableModeChecks` の置換行を個別に補う。
+- 終了コードは `0` が説明されていない差異なし、`1` が説明されていない差異あり、`2` が抽出の失敗（ファイルや節が無い）である。状態列と名称列の正しさはこのスクリプトの対象外であり、引き続き手作業で維持する（上記のとおり字面走査だけでは過不足が出るため）。
+- 追加時点の現行ツリーでの実行結果は次のとおりである。CLI 評価項目はコード側と表の双方で相異なる ID が 13 種、参考項目は双方で 8 件、Web 採点分野は双方で 16 件であり、差異は無い。Web 項目は表が 95 行（相異なる ID は 94 種）であるのに対し、コード側の相異なる ID は 103 種であり、9 件の既知の差異がある（2026-12-14 再確認）。
+
+既知の差異（コード側にあり表に無い ID）:
+
+- `dns-a`、`dns-aaaa`、`dns-cname`、`dns-ns`: `poc/src/web-dns.mjs` の `inspectPublicDns` が返す行であり、`poc/src/web-audit.mjs` の `expandUnavailableModeChecks` の DNS 置換行にも現れる。第 G 節は `dns-mx`・`dns-caa`・`dns-dnssec` だけを数えるため、これら 4 件は表に無い。
+- `frame`: `poc/src/web-audit.mjs` の `expandUnavailableModeChecks` が `head-response` の置換として作る行である。第 C 節に Web の `frame` は無く、第 A 節の CLI の `frame` とは別エンジンの項目である。
+- `asset-fetch-coverage`: `poc/src/web-asset-checks.mts` の `ASSET_FETCH_COVERAGE_CHECK_ID` が作る資産取得カバレッジの集計行である（2026-12-14 追加確認）。
+- `debug-error-disclosure`: `poc/src/web-signals.mts` が返す静的解析の候補行（分野 server、採点外、候補のみ）である（2026-12-14 追加確認）。
+- `inline-script-secrets`: `poc/src/web-signals.mts` が返す静的解析の候補行（分野 js、採点外）である（2026-12-14 追加確認）。
+- `tls-revocation-leaf-ocsp-staple`: `poc/src/web-tls-checks.mts` が返す OCSP ステープル検証行（分野 tls、採点外）である（2026-12-14 追加確認）。
+
+- スクリプトはこの 9 件だけを `KNOWN_WEB_CODE_ONLY` の既知の差異として扱い（理由を併記する）、それ以外の差異があれば非ゼロで終わる。表に行を追加してコード側と一致させた場合は、この一覧から外すこと。一覧に残したまま一致した場合は、未使用の許容として報告されるが終了コードは変わらない。
