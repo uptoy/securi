@@ -19,15 +19,23 @@ import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
 
 import { isAbortError } from '../../src/web-abort.mjs';
+import { isLoopbackHost } from './lib/loopback-host.mjs';
 
 const execFileAsync = promisify(execFile);
 
-/** 読み取り中心として runner が許可する Wapiti モジュール。 */
+/**
+ * 読み取り中心として runner が許可する Wapiti モジュール。
+ * W-P0（LAB-PASSIVE-EXPANSION.md §4.3）: 既定 4 件に http_headers /
+ * https_redirect / htp を追加した 7 件。いずれも取得済み応答の判定のみ。
+ */
 export const READ_ONLY_MODULES = Object.freeze([
   'cookieflags',
   'csp',
   'ssl',
   'wapp',
+  'http_headers',
+  'https_redirect',
+  'htp',
 ]);
 
 /** 既定で有効化する読み取り中心モジュール。 */
@@ -352,6 +360,13 @@ export function validateRunOptions(options) {
     fail('INVALID_OPTION', 'オプションオブジェクトが必要です');
   }
   const { url, host } = parseTargetUrl(options.targetUrl);
+  // Loopback-only launch (§3.3): 許可リストに名前があっても非 loopback は拒否する。
+  if (!isLoopbackHost(host)) {
+    fail(
+      'NON_LOOPBACK_HOST',
+      `対象ホスト ${host} は loopback ではありません（lab runner は 127.0.0.1/localhost/::1 のみ）`,
+    );
+  }
   if (!Array.isArray(options.allowlist) || options.allowlist.length === 0) {
     fail('EMPTY_ALLOWLIST', '許可リストが空のため実行できません（fail-closed）');
   }
@@ -670,9 +685,9 @@ export const USAGE = [
   '',
   'Options:',
   '  --url <URL>          対象 URL（http/https のみ、資格情報埋め込み禁止）',
-  '  --allow-host <host>  許可ホスト（繰り返し可、カンマ区切り可、*.example.local 可）',
+  '  --allow-host <host>  許可ホスト（繰り返し可、カンマ区切り可。対象は loopback のみ）',
   `  --output <file>      JSON 出力先（既定: ${DEFAULT_OUTPUT_FILE}）`,
-  '  --modules <list>     カンマ区切り（読み取り中心のみ、既定: cookieflags,csp,ssl,wapp）',
+  `  --modules <list>     カンマ区切り（読み取り中心のみ、既定: ${READ_ONLY_MODULES.join(',')}）`,
   `  --timeout-ms <n>     タイムアウト ミリ秒（既定: ${DEFAULT_TIMEOUT_MS}）`,
   `  --bin <path>         wapiti バイナリ（既定: ${DEFAULT_BIN}）`,
   '  --dry-run            実行せず argv だけを表示する',

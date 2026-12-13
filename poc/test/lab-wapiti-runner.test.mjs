@@ -25,6 +25,10 @@ import {
 
 const LAB_URL = 'http://lab.example.local:8080/scan?x=1#frag';
 const LAB_HOST = 'lab.example.local';
+// Launch-gate fixtures: lab runner は loopback 対象のみ起動する（§3.3）。
+// LAB_* は純粋ヘルパー（normalizeHost / isHostAllowed / parseTargetUrl）の試験専用。
+const LOOPBACK_URL = 'http://127.0.0.1:8080/scan?x=1#frag';
+const LOOPBACK_HOST = '127.0.0.1';
 
 function recordingExec(impl) {
   const calls = [];
@@ -87,6 +91,17 @@ test('validateModules は読み取り中心のみ許可し禁止・未知・空�
   assert.throws(() => validateModules([]), (e) => e.code === 'INVALID_OPTION');
 });
 
+test('W-P0 モジュール http_headers/https_redirect/htp を許可する', () => {
+  assert.deepEqual(
+    validateModules(['http_headers', 'https_redirect', 'htp']),
+    ['http_headers', 'https_redirect', 'htp'],
+  );
+  for (const m of ['http_headers', 'https_redirect', 'htp']) {
+    assert.ok(READ_ONLY_MODULES.includes(m), m);
+    assert.ok(!FORBIDDEN_MODULES.includes(m), m);
+  }
+});
+
 test('validateExtraArgs は禁止モジュール有効化・レベル引き上げ・再指定を拒否する', () => {
   assert.deepEqual(validateExtraArgs(undefined), []);
   assert.deepEqual(validateExtraArgs(['--proxy', 'http://127.0.0.1:9000']), [
@@ -130,23 +145,44 @@ test('buildExecOptions は shell 禁止とタイムアウトを固定する', ()
 
 test('validateRunOptions は許可リスト外ホストと空リストを fail-closed で拒否する', () => {
   assert.throws(
-    () => validateRunOptions({ targetUrl: LAB_URL, allowlist: ['other.local'] }),
+    () => validateRunOptions({ targetUrl: LOOPBACK_URL, allowlist: ['other.local'] }),
     (e) => e.code === 'HOST_NOT_ALLOWED',
   );
   assert.throws(
-    () => validateRunOptions({ targetUrl: LAB_URL, allowlist: [] }),
+    () => validateRunOptions({ targetUrl: LOOPBACK_URL, allowlist: [] }),
     (e) => e.code === 'EMPTY_ALLOWLIST',
   );
-  const ok = validateRunOptions({ targetUrl: LAB_URL, allowlist: [LAB_HOST] });
-  assert.equal(ok.host, LAB_HOST);
+  const ok = validateRunOptions({ targetUrl: LOOPBACK_URL, allowlist: [LOOPBACK_HOST] });
+  assert.equal(ok.host, LOOPBACK_HOST);
   assert.deepEqual(ok.modules, [...READ_ONLY_MODULES]);
 });
 
+test('validateRunOptions は許可リスト内でも非 loopback 対象を拒否する', () => {
+  assert.throws(
+    () => validateRunOptions({ targetUrl: LAB_URL, allowlist: [LAB_HOST] }),
+    (e) => e.code === 'NON_LOOPBACK_HOST',
+  );
+  assert.throws(
+    () => validateRunOptions({
+      targetUrl: 'http://host1.lab.example.local/',
+      allowlist: ['*.lab.example.local'],
+    }),
+    (e) => e.code === 'NON_LOOPBACK_HOST',
+  );
+  assert.throws(
+    () => validateRunOptions({
+      targetUrl: 'http://sub.localhost:8080/',
+      allowlist: ['sub.localhost'],
+    }),
+    (e) => e.code === 'NON_LOOPBACK_HOST',
+  );
+});
+
 test('runWapiti 成功時は argv 実行と JSON 引き渡し形（data）を返す', async () => {
-  const report = { target: LAB_URL, vulnerabilities: { XSS: [] } };
+  const report = { target: LOOPBACK_URL, vulnerabilities: { XSS: [] } };
   const exec = recordingExec(async () => ({ stdout: 'done', stderr: '' }));
   const result = await runWapiti(
-    { targetUrl: LAB_URL, allowlist: [LAB_HOST], outputFile: 'out.json' },
+    { targetUrl: LOOPBACK_URL, allowlist: [LOOPBACK_HOST], outputFile: 'out.json' },
     { execFileFn: exec, readReport: async () => report },
   );
   assert.equal(result.status, 'ok');
@@ -164,7 +200,7 @@ test('runWapiti 成功時は argv 実行と JSON 引き渡し形（data）を返
 test('runWapiti は未導入時に例外なく not-installed を返し代替スキャンしない', async () => {
   const exec = recordingExec(async () => { throw enoentError(); });
   const result = await runWapiti(
-    { targetUrl: LAB_URL, allowlist: [LAB_HOST] },
+    { targetUrl: LOOPBACK_URL, allowlist: [LOOPBACK_HOST] },
     { execFileFn: exec, readReport: async () => { throw new Error('読まない'); } },
   );
   assert.equal(result.status, 'not-installed');
@@ -178,7 +214,7 @@ test('runWapiti はタイムアウトと一般失敗を status で返し例外�
   timeoutErr.code = 'ETIMEDOUT';
   timeoutErr.killed = true;
   const r1 = await runWapiti(
-    { targetUrl: LAB_URL, allowlist: [LAB_HOST], timeoutMs: 5000 },
+    { targetUrl: LOOPBACK_URL, allowlist: [LOOPBACK_HOST], timeoutMs: 5000 },
     { execFileFn: recordingExec(async () => { throw timeoutErr; }) },
   );
   assert.equal(r1.status, 'timeout');
@@ -189,7 +225,7 @@ test('runWapiti はタイムアウトと一般失敗を status で返し例外�
   failErr.stdout = 'o';
   failErr.stderr = 'e';
   const r2 = await runWapiti(
-    { targetUrl: LAB_URL, allowlist: [LAB_HOST] },
+    { targetUrl: LOOPBACK_URL, allowlist: [LOOPBACK_HOST] },
     { execFileFn: recordingExec(async () => { throw failErr; }) },
   );
   assert.equal(r2.status, 'failed');
@@ -199,7 +235,7 @@ test('runWapiti はタイムアウトと一般失敗を status で返し例外�
 
 test('runWapiti はレポート欠落時も ok + data=null とし理由を保持する', async () => {
   const result = await runWapiti(
-    { targetUrl: LAB_URL, allowlist: [LAB_HOST] },
+    { targetUrl: LOOPBACK_URL, allowlist: [LOOPBACK_HOST] },
     {
       execFileFn: recordingExec(async () => ({ stdout: '', stderr: '' })),
       readReport: async () => { throw new Error('ENOENT report'); },
@@ -214,22 +250,29 @@ test('dry-run とゲート違反と禁止モジュールでは子プロセスを
   const exec = recordingExec(async () => ({ stdout: '', stderr: '' }));
 
   const dry = await runWapiti(
-    { targetUrl: LAB_URL, allowlist: [LAB_HOST], dryRun: true },
+    { targetUrl: LOOPBACK_URL, allowlist: [LOOPBACK_HOST], dryRun: true },
     { execFileFn: exec },
   );
   assert.equal(dry.status, 'dry-run');
   assert.match(dry.argv.join(' '), /--level 1/);
 
   await assert.rejects(
-    runWapiti({ targetUrl: LAB_URL, allowlist: ['other.local'] }, { execFileFn: exec }),
+    runWapiti({ targetUrl: LOOPBACK_URL, allowlist: ['other.local'] }, { execFileFn: exec }),
     (e) => e.code === 'HOST_NOT_ALLOWED',
   );
   await assert.rejects(
     runWapiti(
-      { targetUrl: LAB_URL, allowlist: [LAB_HOST], modules: ['xss'] },
+      { targetUrl: LOOPBACK_URL, allowlist: [LOOPBACK_HOST], modules: ['xss'] },
       { execFileFn: exec },
     ),
     (e) => e.code === 'FORBIDDEN_MODULE',
+  );
+  await assert.rejects(
+    runWapiti(
+      { targetUrl: LAB_URL, allowlist: [LAB_HOST] },
+      { execFileFn: exec },
+    ),
+    (e) => e.code === 'NON_LOOPBACK_HOST',
   );
   assert.equal(exec.calls.length, 0);
 });
@@ -247,8 +290,8 @@ test('runWapiti は同時実行でも直列に実行される', async () => {
     return { stdout: '', stderr: '' };
   });
   const opts = (n) => ({
-    targetUrl: `http://host${n}.lab.example.local/`,
-    allowlist: ['*.lab.example.local'],
+    targetUrl: `http://127.0.0.1:${18080 + n}/`,
+    allowlist: [LOOPBACK_HOST],
   });
   const [r1, r2] = await Promise.all([
     runWapiti(opts(1), { execFileFn: exec, readReport: async () => ({}) }),
@@ -258,9 +301,21 @@ test('runWapiti は同時実行でも直列に実行される', async () => {
   assert.equal(r2.status, 'ok');
   assert.equal(maxActive, 1);
   assert.deepEqual(order, [
-    'http://host1.lab.example.local/',
-    'http://host2.lab.example.local/',
+    'http://127.0.0.1:18081/',
+    'http://127.0.0.1:18082/',
   ]);
+});
+
+test('runWapiti はワイルドカード許可でも非 loopback 対象を起動しない', async () => {
+  const exec = recordingExec(async () => ({ stdout: '', stderr: '' }));
+  await assert.rejects(
+    runWapiti(
+      { targetUrl: 'http://host1.lab.example.local/', allowlist: ['*.lab.example.local'] },
+      { execFileFn: exec },
+    ),
+    (e) => e.code === 'NON_LOOPBACK_HOST',
+  );
+  assert.equal(exec.calls.length, 0);
 });
 
 test('parseCliArgs は繰り返し・カンマ区切りを集約し未知引数を拒否する', () => {
@@ -287,21 +342,28 @@ test('main はゲート違反で 2、dry-run と未導入で 0 を返す', async
   const exec = recordingExec(async () => ({ stdout: '', stderr: '' }));
 
   const denied = await main(
-    ['--url', LAB_URL, '--allow-host', 'other.local'],
+    ['--url', LOOPBACK_URL, '--allow-host', 'other.local'],
     { ...silent, execFileFn: exec },
   );
   assert.equal(denied, 2);
   assert.equal(exec.calls.length, 0);
 
+  const publicDenied = await main(
+    ['--url', LAB_URL, '--allow-host', LAB_HOST],
+    { ...silent, execFileFn: exec },
+  );
+  assert.equal(publicDenied, 2);
+  assert.equal(exec.calls.length, 0);
+
   const dry = await main(
-    ['--url', LAB_URL, '--allow-host', LAB_HOST, '--dry-run'],
+    ['--url', LOOPBACK_URL, '--allow-host', LOOPBACK_HOST, '--dry-run'],
     { ...silent, execFileFn: exec },
   );
   assert.equal(dry, 0);
   assert.equal(exec.calls.length, 0);
 
   const notInstalled = await main(
-    ['--url', LAB_URL, '--allow-host', LAB_HOST],
+    ['--url', LOOPBACK_URL, '--allow-host', LOOPBACK_HOST],
     {
       ...silent,
       execFileFn: recordingExec(async () => { throw enoentError(); }),
@@ -316,7 +378,7 @@ test('main は実行失敗で 1 を返し JSON 結果を標準出力へ出す', 
   const failErr = new Error('boom');
   failErr.code = 1;
   const code = await main(
-    ['--url', LAB_URL, '--allow-host', LAB_HOST],
+    ['--url', LOOPBACK_URL, '--allow-host', LOOPBACK_HOST],
     {
       writeStdout: (s) => lines.push(s),
       writeStderr: () => {},

@@ -119,6 +119,7 @@ describe('parseArgs', () => {
       '--host', 'example.com', '--allow-host', 'example.com,other.example',
       '--allow-host=example.org', '--tool', 'testssl,nuclei', '--tool=wapiti',
       '--timeout-ms=5000', '--nuclei-tag', 'cve', '--nuclei-tag', 'xss',
+      '--nuclei-passive-tree', 'dns,ssl',
       '--trivy-target', 'package-lock.json', '--ignore-unfixed',
       '--zap-input', 'zap.json', '--playwright-file', 'page.html',
       '--semgrep-target', 'src/a.js', '--out', 'summary.json',
@@ -128,6 +129,7 @@ describe('parseArgs', () => {
     assert.deepEqual(opts.tools, ['testssl', 'nuclei', 'wapiti']);
     assert.equal(opts.timeoutMs, 5000);
     assert.deepEqual(opts.nuclei.tags, ['cve', 'xss']);
+    assert.deepEqual(opts.nuclei.passiveTrees, ['dns', 'ssl']);
     assert.equal(opts.trivy.targetPath, 'package-lock.json');
     assert.equal(opts.trivy.ignoreUnfixed, true);
     assert.equal(opts.zap.inputPath, 'zap.json');
@@ -342,7 +344,7 @@ describe('ゲート透過（共通検証と各ランナーゲートの両立）'
 
   test('real nuclei gate rejects when no template is selected despite common pass', async () => {
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['nuclei'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['nuclei'],
     });
     assert.equal(summary.tools[0].status, 'rejected');
     assert.equal(summary.tools[0].rawStatus, 'invalid');
@@ -367,7 +369,7 @@ describe('実ランナー経由（実行部のみフェイク注入、実スキ�
 
   test('testssl not-installed mixed with real nuclei ok keeps overall ok', async () => {
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl', 'nuclei'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl', 'nuclei'],
       testssl: { locateImpl: () => null },
       nuclei: {
         tags: ['cve'],
@@ -377,6 +379,25 @@ describe('実ランナー経由（実行部のみフェイク注入、実スキ�
     });
     assert.deepEqual(summary.tools.map((e) => e.status), ['not-installed', 'ok']);
     assert.equal(summary.status, 'ok');
+  });
+
+  test('real nuclei passiveTrees are forwarded through run-lab dispatch', async () => {
+    const calls = [];
+    const summary = await runLab({
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['nuclei'],
+      nuclei: {
+        tags: ['tech'],
+        passiveTrees: ['dns'],
+        resolveBinary: () => '/fake/nuclei',
+        execFileFn: async (_file, args) => {
+          calls.push(args);
+          return { stdout: nucleiJsonl, stderr: '' };
+        },
+      },
+    });
+    assert.equal(summary.tools[0].status, 'ok');
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].includes('-passive'));
   });
 
   test('trivy not-installed via ENOENT probe and gate rejection via traversal target', async () => {
@@ -406,8 +427,8 @@ describe('実ランナー経由（実行部のみフェイク注入、実スキ�
     const enoentErr = new Error('spawn wapiti ENOENT');
     enoentErr.code = 'ENOENT';
     const base = {
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['wapiti'],
-      targetUrl: 'https://example.com/',
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['wapiti'],
+      targetUrl: 'http://127.0.0.1:8080/',
     };
     const notInstalled = await runLab({
       ...base,

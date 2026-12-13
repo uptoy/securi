@@ -92,7 +92,7 @@ describe('(a) pre-aborted signal spawns nothing', () => {
     let execCalls = 0;
     let resolveCalls = 0;
     const result = await runNuclei({
-      targets: ['https://example.com/'], allowedHosts: ['example.com'], tags: ['cve'],
+      targets: ['http://127.0.0.1:8080/'], allowedHosts: ['127.0.0.1'], tags: ['cve'],
       signal: preAborted().signal,
     }, {
       execFileFn: async () => { execCalls += 1; return { stdout: '' }; },
@@ -106,7 +106,7 @@ describe('(a) pre-aborted signal spawns nothing', () => {
   test('wapiti: execFileFn is never called', async () => {
     let execCalls = 0;
     const result = await runWapiti({
-      targetUrl: 'https://example.com/', allowlist: ['example.com'], signal: preAborted().signal,
+      targetUrl: 'http://127.0.0.1:8080/', allowlist: ['127.0.0.1'], signal: preAborted().signal,
     }, { execFileFn: async () => { execCalls += 1; return { stdout: '', stderr: '' }; } });
     assert.equal(result.status, 'aborted');
     assert.equal(result.aborted, true);
@@ -218,7 +218,7 @@ describe('(b) abort during a fake long run stops promptly', () => {
     let seenSignal = null;
     let execCalls = 0;
     const pending = runNuclei({
-      targets: ['https://example.com/'], allowedHosts: ['example.com'], tags: ['cve'],
+      targets: ['http://127.0.0.1:8080/'], allowedHosts: ['127.0.0.1'], tags: ['cve'],
     }, {
       signal: controller.signal,
       resolveBinary: () => '/fake/nuclei',
@@ -242,7 +242,7 @@ describe('(b) abort during a fake long run stops promptly', () => {
     const controller = new AbortController();
     let seenSignal = null;
     const pending = runWapiti({
-      targetUrl: 'https://example.com/', allowlist: ['example.com'], signal: controller.signal,
+      targetUrl: 'http://127.0.0.1:8080/', allowlist: ['127.0.0.1'], signal: controller.signal,
     }, {
       execFileFn: (_file, _args, opts) => {
         seenSignal = opts?.signal ?? null;
@@ -263,8 +263,8 @@ describe('(b) abort during a fake long run stops promptly', () => {
     const controller = new AbortController();
     let seenSignal = null;
     const pending = launchZapBaseline({
-      targetUrl: 'https://example.com/', outputPath: '/tmp/zap-out.json',
-      allowlist: ['example.com'], allowLaunch: true, signal: controller.signal,
+      targetUrl: 'http://127.0.0.1:18080/', outputPath: '/tmp/zap-out.json',
+      allowlist: ['127.0.0.1'], allowLaunch: true, signal: controller.signal,
       execFileFn: (_command, _args, opts) => {
         seenSignal = opts?.signal ?? null;
         return waitForAbort(opts?.signal, rejectAborted);

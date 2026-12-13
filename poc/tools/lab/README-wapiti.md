@@ -20,7 +20,7 @@ Wapiti（GPL-2.0）は Web アプリケーション脆弱性スキャナーで�
 | 条件 | 内容 |
 | --- | --- |
 | バイナリ | 利用者が別途導入した `wapiti` が `PATH` 上にあること（未導入時は後述） |
-| 対象 | 許可リスト（`--allow-host`）に明示したホストのみ。既定値・環境変数による自動許可なし |
+| 対象 | loopback（`127.0.0.1` / `localhost` / `::1`）かつ許可リスト（`--allow-host`）に明示したホストのみ。既定値・環境変数による自動許可なし |
 | 環境 | スキャン対象は自組織のラボ・検証環境に限ること。本番・第三者サイトへの無許可スキャン禁止 |
 | 実行者 | スキャン対象について認可を持つ担当者。ワンショット実行のみ（常駐・定期実行はしない） |
 
@@ -32,11 +32,12 @@ Wapiti（GPL-2.0）は Web アプリケーション脆弱性スキャナーで�
 
 1. **ホスト許可リスト（fail-closed）**
    - 対象 URL のホストが `--allow-host` に完全一致する場合のみ実行します。
-   - `*.example.local` はサブドメインのみ許可し、頂点ドメインは許可しません。
+   - 起動対象は loopback（`127.0.0.1` / `localhost` / `::1`）のみです。許可リストに
+     名前があっても非 loopback 対象は拒否します（`NON_LOOPBACK_HOST`）。
    - リストが空の場合はすべて拒否します。
 2. **攻撃的モジュールの既定無効化**
    - 既定は読み取り中心モジュールのみ有効です:
-     `cookieflags, csp, ssl, wapp`
+     `cookieflags, csp, ssl, wapp, http_headers, https_redirect, htp`
    - `xss`, `sql`, `exec`, `file`, `upload`, `ssrf`, `csrf`, `brute_login_form`,
      `all` など攻撃的・破壊的モジュールは、引数で明示しても拒否します
      （`FORBIDDEN_MODULE`）。読み取り中心リストにない未知モジュールも拒否します。
@@ -54,14 +55,14 @@ Wapiti（GPL-2.0）は Web アプリケーション脆弱性スキャナーで�
 ```sh
 # まず実行せず argv だけ確認する（推奨）
 node poc/tools/lab/wapiti-runner.mjs \
-  --url http://lab.example.local:8080/ \
-  --allow-host lab.example.local \
+  --url http://127.0.0.1:8080/ \
+  --allow-host 127.0.0.1 \
   --dry-run
 
 # lab 環境でのみ実行する
 node poc/tools/lab/wapiti-runner.mjs \
-  --url http://lab.example.local:8080/ \
-  --allow-host lab.example.local \
+  --url http://127.0.0.1:8080/ \
+  --allow-host 127.0.0.1 \
   --output wapiti-report.json \
   --timeout-ms 180000
 ```
@@ -94,8 +95,8 @@ node poc/tools/lab/wapiti-runner.mjs \
 import { runWapiti, toNormalizeInput } from './wapiti-runner.mjs';
 
 const result = await runWapiti({
-  targetUrl: 'http://lab.example.local:8080/',
-  allowlist: ['lab.example.local'],
+  targetUrl: 'http://127.0.0.1:8080/',
+  allowlist: ['127.0.0.1'],
   outputFile: 'wapiti-report.json',
 });
 

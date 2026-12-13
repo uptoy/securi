@@ -85,8 +85,42 @@ describe('evaluateGate', () => {
   test('denies non-allowlisted host', () => {
     const g = evaluateGate({ target: 'https://example.com/', allowedHosts: ['127.0.0.1'] });
     assert.equal(g.allowed, false);
-    assert.equal(g.reason, 'host-not-allowed');
+    assert.equal(g.reason, 'non-loopback-host');
     assert.equal(g.host, 'example.com');
+  });
+  test('denies loopback host that is not allowlisted', () => {
+    const g = evaluateGate({ target: 'http://127.0.0.1:8080/', allowedHosts: ['localhost'] });
+    assert.equal(g.allowed, false);
+    assert.equal(g.reason, 'host-not-allowed');
+  });
+  test('denies public host even when allowlisted (loopback only)', () => {
+    assert.equal(
+      evaluateGate({ target: 'https://example.com/', allowedHosts: ['example.com'] }).reason,
+      'non-loopback-host',
+    );
+    assert.equal(
+      evaluateGate({ target: 'http://10.0.0.5/', allowedHosts: ['10.0.0.5'] }).allowed,
+      false,
+    );
+    // Lookalike subdomains and wildcard entries never satisfy the launch gate.
+    assert.equal(
+      evaluateGate({ target: 'http://sub.localhost:3000/', allowedHosts: ['sub.localhost'] }).allowed,
+      false,
+    );
+    assert.equal(
+      evaluateGate({ target: 'http://127.0.0.1:3000/', allowedHosts: ['*.localhost'] }).allowed,
+      false,
+    );
+  });
+  test('allows allowlisted localhost and ::1 loopback targets', () => {
+    assert.equal(
+      evaluateGate({ target: 'http://localhost:3000/', allowedHosts: ['localhost'] }).allowed,
+      true,
+    );
+    assert.equal(
+      evaluateGate({ target: 'http://[::1]:3000/', allowedHosts: ['http://[::1]:3000/'] }).allowed,
+      true,
+    );
   });
   test('denies when allowlist is empty or missing', () => {
     assert.equal(evaluateGate({ target: 'http://127.0.0.1/', allowedHosts: [] }).reason, 'allowlist-empty');
@@ -111,7 +145,7 @@ describe('evaluateGate', () => {
   test('explicit default port matches an implicit default-port target', () => {
     assert.equal(evaluateGate({ target: 'http://127.0.0.1/', allowedHosts: ['http://127.0.0.1:80/'] }).allowed, true);
     assert.equal(evaluateGate({ target: 'http://127.0.0.1:8080/', allowedHosts: ['http://127.0.0.1:80/'] }).allowed, false);
-    assert.equal(evaluateGate({ target: 'https://example.com/', allowedHosts: ['https://example.com:443/'] }).allowed, true);
+    assert.equal(evaluateGate({ target: 'https://127.0.0.1/', allowedHosts: ['https://127.0.0.1:443/'] }).allowed, true);
   });
   test('credential-bearing target url is denied', () => {
     const g = evaluateGate({ target: 'http://user:pass@127.0.0.1:8080/', allowedHosts: ['127.0.0.1'] });
@@ -482,7 +516,19 @@ describe('runNuclei (fake exec only)', () => {
       { execFileFn: async () => { execCalls++; }, resolveBinary: () => { resolveCalls++; return 'fake-nuclei'; } },
     );
     assert.equal(r.status, 'denied');
-    assert.equal(r.reason, 'host-not-allowed');
+    assert.equal(r.reason, 'non-loopback-host');
+    assert.equal(execCalls, 0);
+    assert.equal(resolveCalls, 0);
+  });
+
+  test('public target denied even when allowlisted (loopback only)', async () => {
+    let execCalls = 0; let resolveCalls = 0;
+    const r = await runNuclei(
+      { ...base, target: 'https://example.com/', allowedHosts: ['example.com'] },
+      { execFileFn: async () => { execCalls++; }, resolveBinary: () => { resolveCalls++; return 'fake-nuclei'; } },
+    );
+    assert.equal(r.status, 'denied');
+    assert.equal(r.reason, 'non-loopback-host');
     assert.equal(execCalls, 0);
     assert.equal(resolveCalls, 0);
   });

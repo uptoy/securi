@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Nuclei conditional runner for lab use only.
-// Runs Nuclei only when every target host is explicitly allowlisted,
-// only with explicitly selected template tags/ids, serially, with timeout.
+// Runs Nuclei only when every target host is loopback (127.0.0.1 /
+// localhost / ::1) and explicitly allowlisted, only with explicitly
+// selected template tags/ids, serially, with timeout.
 // Tag deny-list and -ni mirror poc/src/modes.mjs; dns/ssl/javascript
 // template trees are opt-in passive extras (default: http subset only).
 // When the nuclei binary is absent it reports "not-installed" and exits
@@ -15,6 +16,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { validateBoundedInt } from './lib/validate-bounded-int.mjs';
+import { isLoopbackHost } from './lib/loopback-host.mjs';
 import { isAbortError } from '../../src/web-abort.mjs';
 
 export { validateBoundedInt } from './lib/validate-bounded-int.mjs';
@@ -40,10 +42,13 @@ export const NUCLEI_EXCLUDED_TAGS = Object.freeze([
   'exposure', 'panel', 'ssrf', 'lfi', 'rce', 'file-upload',
 ]);
 const EXCLUDED_TAG_SET = new Set(NUCLEI_EXCLUDED_TAGS);
-// Opt-in passive template trees (http-passive-safe single-request
-// templates per securi-oss-audit-v2/OSS-UNUSED-REAUDIT.md §2). Passing
-// any of these adds -passive plus one extra -t directory per tree;
-// the default stays the http subset only.
+// Opt-in passive template trees. Measured NO-GO as modes passive
+// (securi-oss-audit-v2/NUCLEI-N1-SPIKE.md §4/§6; see README-nuclei.md):
+// ssl + -passive executes 0 templates and exits 1, and the javascript
+// tree is template code execution, not passive. They remain opt-in
+// lab-runner extras with that caveat. Passing any of these adds
+// -passive plus one extra -t directory per tree; the default stays
+// the http subset only.
 export const PASSIVE_TEMPLATE_TREES = Object.freeze(['dns', 'ssl', 'javascript']);
 const TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -159,8 +164,10 @@ export function normalizeAllowedHosts(allowedHosts) {
 }
 
 /**
- * Allowlist gate. Exact hostname match only: no wildcards, no parent-domain
- * implication, empty allowlist denies everything. When an entry carries
+ * Allowlist gate. Loopback hosts only (127.0.0.1 / localhost / ::1):
+ * a non-loopback target is denied even when allowlisted. Exact hostname
+ * match only: no wildcards, no parent-domain implication, empty
+ * allowlist denies everything. When an entry carries
  * an explicit port, the target's effective port must equal it; entries
  * without a port match any port on that host. Pure function.
  * @returns {{allowed:boolean, host:string|null, reason:string}}
@@ -169,6 +176,9 @@ export function evaluateGate({ target, allowedHosts } = {}) {
   const parsed = parseTargetUrl(target);
   if (!parsed) return { allowed: false, host: null, reason: 'invalid-target' };
   const host = parsed.host;
+  // Loopback-only launch (§3.3): a public host is refused even when the
+  // operator allowlist names it; wildcards never reach this exact match.
+  if (!isLoopbackHost(host)) return { allowed: false, host, reason: 'non-loopback-host' };
   const allowed = normalizeAllowedHosts(allowedHosts);
   if (allowed.length === 0) return { allowed: false, host, reason: 'allowlist-empty' };
   const hostMatches = allowed.filter((entry) => entry.host === host);
@@ -210,8 +220,10 @@ export function validateTemplateSelection({ tags, ids } = {}) {
 
 /**
  * Validate opt-in passive template trees. Only dns/ssl/javascript are
- * http-passive-safe (single-request templates; see
- * securi-oss-audit-v2/OSS-UNUSED-REAUDIT.md §2). Input may be a single
+ * accepted, as opt-in lab extras; measured NO-GO as modes passive
+ * (ssl + -passive runs 0 templates; javascript tree is code
+ * execution; see securi-oss-audit-v2/NUCLEI-N1-SPIKE.md §4/§6 and
+ * README-nuclei.md). Input may be a single
  * name, a comma-separated string, or an array; matching is
  * case-insensitive. Returns the trees de-duplicated in canonical
  * PASSIVE_TEMPLATE_TREES order; empty input is ok with no trees.
@@ -552,7 +564,7 @@ export async function runNuclei(options = {}, deps = {}) {
   };
 }
 
-const USAGE = `Usage (lab only; targets must be allowlisted):
+const USAGE = `Usage (lab only; loopback targets must be allowlisted):
   node poc/tools/lab/nuclei-runner.mjs --target <url> --allow-host <host>
     [--tag <tag>]... [--id <template-id>]... [--out <file.jsonl>]
     [--timeout-ms <n>] [--rate-limit <n>] [--templates-dir <dir>]

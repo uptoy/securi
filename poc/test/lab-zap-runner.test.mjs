@@ -26,6 +26,9 @@ import {
 } from '../tools/lab/zap-runner.mjs';
 
 const ALLOW = ['example.com'];
+// Launch fixtures: ZAP 起動は loopback 対象のみ（§3.3）。取込試験は ALLOW のまま。
+const LAUNCH_ALLOW = ['127.0.0.1'];
+const LAUNCH_TARGET = 'http://127.0.0.1:18080/';
 
 function validReport() {
   return {
@@ -267,26 +270,26 @@ describe('buildZapBaselineArgs / launchZapBaseline / checkZapAvailability', () =
 
   test('フラグ＋許可リスト通過時のみ引数を構築する', () => {
     const built = buildZapBaselineArgs({
-      targetUrl: 'https://example.com/',
+      targetUrl: LAUNCH_TARGET,
       outputPath: 'report.json',
-      allowlist: ALLOW,
+      allowlist: LAUNCH_ALLOW,
       allowLaunch: true,
       zapScript: 'zap-baseline.py',
     });
     assert.equal(built.command, 'zap-baseline.py');
-    assert.deepEqual(built.args, ['-t', 'https://example.com/', '-J', 'report.json']);
+    assert.deepEqual(built.args, ['-t', LAUNCH_TARGET, '-J', 'report.json']);
   });
 
   test('zapHomeDir を渡したときだけ -dir を引数の先頭に付ける', () => {
     const built = buildZapBaselineArgs({
-      targetUrl: 'https://example.com/',
+      targetUrl: LAUNCH_TARGET,
       outputPath: 'report.json',
-      allowlist: ALLOW,
+      allowlist: LAUNCH_ALLOW,
       allowLaunch: true,
       zapScript: 'zap-baseline.py',
       zapHomeDir: '/tmp/zap-home-fixture',
     });
-    assert.deepEqual(built.args, ['-dir', '/tmp/zap-home-fixture', '-t', 'https://example.com/', '-J', 'report.json']);
+    assert.deepEqual(built.args, ['-dir', '/tmp/zap-home-fixture', '-t', LAUNCH_TARGET, '-J', 'report.json']);
     throwsCode(
       () => buildZapBaselineArgs({
         targetUrl: 'https://example.com/',
@@ -334,12 +337,67 @@ describe('buildZapBaselineArgs / launchZapBaseline / checkZapAvailability', () =
     );
   });
 
+  test('許可リスト内・ワイルドカードでも非 loopback 対象の起動引数は構築しない', () => {
+    throwsCode(
+      () =>
+        buildZapBaselineArgs({
+          targetUrl: 'https://example.com/',
+          outputPath: 'report.json',
+          allowlist: ALLOW,
+          allowLaunch: true,
+          zapScript: 'zap-baseline.py',
+        }),
+      'non_loopback_host',
+    );
+    throwsCode(
+      () =>
+        buildZapBaselineArgs({
+          targetUrl: 'https://sub.example.com/',
+          outputPath: 'report.json',
+          allowlist: ['*.example.com'],
+          allowLaunch: true,
+          zapScript: 'zap-baseline.py',
+        }),
+      'non_loopback_host',
+    );
+  });
+
+  test('資格情報付き対象の起動引数は構築せず、起動もしない', async () => {
+    throwsCode(
+      () =>
+        buildZapBaselineArgs({
+          targetUrl: 'http://user:pass@127.0.0.1:18080/',
+          outputPath: 'report.json',
+          allowlist: LAUNCH_ALLOW,
+          allowLaunch: true,
+          zapScript: 'zap-baseline.py',
+        }),
+      'invalid_url',
+    );
+    let called = 0;
+    await rejectsCode(
+      launchZapBaseline({
+        targetUrl: 'https://example.com/',
+        outputPath: 'report.json',
+        allowlist: ALLOW,
+        allowLaunch: true,
+        zapScript: 'zap-baseline.py',
+        execFileFn: async () => {
+          called += 1;
+          return { stdout: '', stderr: '' };
+        },
+      }),
+      'non_loopback_host',
+    );
+    assert.equal(called, 0);
+  });
+
   test('フェイク execFileFn で起動を検証する（実バイナリは実行しない）', async () => {
     const calls = [];
     const result = await launchZapBaseline({
-      targetUrl: 'https://example.com/',
+      targetUrl: LAUNCH_TARGET,
       outputPath: 'report.json',
-      allowlist: ALLOW,
+      allowlist: LAUNCH_ALLOW,
       allowLaunch: true,
       zapScript: 'zap-baseline.py',
       execFileFn: async (command, args) => {
@@ -353,7 +411,7 @@ describe('buildZapBaselineArgs / launchZapBaseline / checkZapAvailability', () =
     const args = calls[0][1];
     assert.equal(args[0], '-dir');
     assert.ok(args[1].startsWith(join(tmpdir(), 'securi-zap-home-')), args[1]);
-    assert.deepEqual(args.slice(2), ['-t', 'https://example.com/', '-J', 'report.json']);
+    assert.deepEqual(args.slice(2), ['-t', LAUNCH_TARGET, '-J', 'report.json']);
     assert.equal(result.zapHomeDir, args[1]);
     assert.equal(existsSync(args[1]), false);
   });
@@ -369,9 +427,9 @@ describe('buildZapBaselineArgs / launchZapBaseline / checkZapAvailability', () =
     };
     for (let i = 0; i < 2; i += 1) {
       await launchZapBaseline({
-        targetUrl: 'https://example.com/',
+        targetUrl: LAUNCH_TARGET,
         outputPath: 'report.json',
-        allowlist: ALLOW,
+        allowlist: LAUNCH_ALLOW,
         allowLaunch: true,
         zapScript: 'zap-baseline.py',
         execFileFn,
@@ -390,9 +448,9 @@ describe('buildZapBaselineArgs / launchZapBaseline / checkZapAvailability', () =
     let home;
     await rejectsCode(
       launchZapBaseline({
-        targetUrl: 'https://example.com/',
+        targetUrl: LAUNCH_TARGET,
         outputPath: 'report.json',
-        allowlist: ALLOW,
+        allowlist: LAUNCH_ALLOW,
         allowLaunch: true,
         zapScript: 'zap-baseline.py',
         execFileFn: async (_command, args) => {
@@ -410,9 +468,9 @@ describe('buildZapBaselineArgs / launchZapBaseline / checkZapAvailability', () =
     try {
       const calls = [];
       const result = await launchZapBaseline({
-        targetUrl: 'https://example.com/',
+        targetUrl: LAUNCH_TARGET,
         outputPath: 'report.json',
-        allowlist: ALLOW,
+        allowlist: LAUNCH_ALLOW,
         allowLaunch: true,
         zapScript: 'zap-baseline.py',
         zapHomeDir: home,
@@ -421,7 +479,7 @@ describe('buildZapBaselineArgs / launchZapBaseline / checkZapAvailability', () =
           return { stdout: '', stderr: '' };
         },
       });
-      assert.deepEqual(calls, [['zap-baseline.py', ['-dir', home, '-t', 'https://example.com/', '-J', 'report.json']]]);
+      assert.deepEqual(calls, [['zap-baseline.py', ['-dir', home, '-t', LAUNCH_TARGET, '-J', 'report.json']]]);
       assert.equal(result.zapHomeDir, home);
       assert.equal(existsSync(home), true);
     } finally {
@@ -449,9 +507,9 @@ describe('buildZapBaselineArgs / launchZapBaseline / checkZapAvailability', () =
   test('ZAP 未導入（ENOENT）の起動は zap_not_found として返す', async () => {
     await rejectsCode(
       launchZapBaseline({
-        targetUrl: 'https://example.com/',
+        targetUrl: LAUNCH_TARGET,
         outputPath: 'report.json',
-        allowlist: ALLOW,
+        allowlist: LAUNCH_ALLOW,
         allowLaunch: true,
         execFileFn: async () => {
           throw enoentError();
@@ -604,13 +662,17 @@ describe('ingestZapReportFile / main（フェイク I/O）', () => {
   test('CLI 起動モード: フラグ＋許可時のみフェイク実行し、その後取り込む', async () => {
     const execCalls = [];
     const out = [];
+    const loopbackReport = validReport();
+    loopbackReport.site[0]['@name'] = LAUNCH_TARGET;
+    loopbackReport.site[0]['@host'] = '127.0.0.1';
+    loopbackReport.site[0].alerts[0].uri = 'http://127.0.0.1:18080/search?q=test';
     const code = await main(
       [
         '--launch-zap',
         '--target',
-        'https://example.com/',
+        LAUNCH_TARGET,
         '--allow-host',
-        'example.com',
+        '127.0.0.1',
         '--output',
         'report.json',
       ],
@@ -619,7 +681,7 @@ describe('ingestZapReportFile / main（フェイク I/O）', () => {
           execCalls.push([command, args]);
           return { stdout: '', stderr: '' };
         },
-        readFileFn: async () => JSON.stringify(validReport()),
+        readFileFn: async () => JSON.stringify(loopbackReport),
         stdoutFn: (s) => out.push(s),
         stderrFn: () => {},
       },
@@ -713,9 +775,9 @@ describe('resolveZapScript（解決順序・fail-closed）', () => {
 
   test('buildZapBaselineArgs は解決順序に従い、解決失敗時は構築しない', () => {
     const built = buildZapBaselineArgs({
-      targetUrl: 'https://example.com/',
+      targetUrl: LAUNCH_TARGET,
       outputPath: 'report.json',
-      allowlist: ALLOW,
+      allowlist: LAUNCH_ALLOW,
       allowLaunch: true,
       zapShPath,
       wrapperPath,
@@ -725,9 +787,9 @@ describe('resolveZapScript（解決順序・fail-closed）', () => {
     throwsCode(
       () =>
         buildZapBaselineArgs({
-          targetUrl: 'https://example.com/',
+          targetUrl: LAUNCH_TARGET,
           outputPath: 'report.json',
-          allowlist: ALLOW,
+          allowlist: LAUNCH_ALLOW,
           allowLaunch: true,
           zapShPath,
           wrapperPath,
@@ -741,9 +803,9 @@ describe('resolveZapScript（解決順序・fail-closed）', () => {
     let called = 0;
     await rejectsCode(
       launchZapBaseline({
-        targetUrl: 'https://example.com/',
+        targetUrl: LAUNCH_TARGET,
         outputPath: 'report.json',
-        allowlist: ALLOW,
+        allowlist: LAUNCH_ALLOW,
         allowLaunch: true,
         zapShPath,
         wrapperPath,

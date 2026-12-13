@@ -21,6 +21,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { isAbortError } from '../../src/web-abort.mjs';
+import { isLoopbackHost } from './lib/loopback-host.mjs';
 
 export class ZapRunnerError extends Error {
   constructor(code, message, { exitCode = 2, cause } = {}) {
@@ -388,6 +389,17 @@ export function buildZapBaselineArgs({
   const target = typeof targetUrl === 'string' ? targetUrl.trim() : targetUrl;
   const url = parseTargetUrl(target);
   assertHostAllowed(url.hostname, allowlist);
+  // Launch gate (§3.3): loopback targets only, no embedded credentials.
+  // Ingest validation above stays host-generic; this applies to launch only.
+  if (url.username !== '' || url.password !== '') {
+    throw new ZapRunnerError('invalid_url', `対象 URL に資格情報を含めることはできません: ${targetUrl}`);
+  }
+  if (!isLoopbackHost(url.hostname)) {
+    throw new ZapRunnerError(
+      'non_loopback_host',
+      `ZAP 起動の対象は loopback（127.0.0.1/localhost/::1）だけです: ${targetUrl}`,
+    );
+  }
   const command = zapScript !== undefined
     ? zapScript.trim()
     : resolveZapScript({ zapShPath, wrapperPath, existsFn });
@@ -549,7 +561,7 @@ export const USAGE = [
   '  --output <path>      取込先パス（取込モードでは検証済み JSON の保存先。起動モードでは生成先で必須）',
   '  --allow-host <host>  許可ホスト（[,区切り可]、繰り返し可、*.example.com 可。未指定なら全拒否）',
   '  --launch-zap         ZAP 起動を明示許可する（既定は無効。許可リスト通過時のみ起動する）',
-  '  --target <url>       起動モードの対象 URL（http/https、許可ホスト内のみ）',
+  '  --target <url>       起動モードの対象 URL（http/https、loopback かつ許可ホスト内のみ）',
   '  --zap-script <path>  起動する ZAP スクリプト（既定: zap.sh 隣接の zap-baseline.py、なければ同梱ラッパー）',
   '  --help, -h           この使い方を表示する',
 ].join('\n');
