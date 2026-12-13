@@ -29,6 +29,7 @@
 - [REQUIREMENTS](specifications/REQUIREMENTS.md#requirements)
 - [DIAGNOSTIC-MODES](specifications/DIAGNOSTIC-MODES.md#diagnostic-modes)
 - [DIAGNOSTIC-RULES](specifications/DIAGNOSTIC-RULES.md)
+- [DIAGNOSTIC-CATALOG](specifications/DIAGNOSTIC-CATALOG.md)
 - [FINDING-STATES](specifications/FINDING-STATES.md#finding-states)
 - [API](specifications/API.md)
 - [DATA-SCHEMA](specifications/DATA-SCHEMA.md#data-schema)

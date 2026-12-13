@@ -7,3 +7,4 @@
 - 未修正の既知の誤判定: 未知の深刻度がinfoに寄る (R12-07/D09-05)。正しい仕様として書かない。
 - 項目条件の正本は各チェックの criterion 文字列 (web-passive.mts/web-signals.mts)。一般知識で補完しない (D09-07)。
 - 指紋検出は推定。確度は根拠の強さとgroup独立性で決まる。検出≠確定 (D09-08)。
+- 診断項目の正本一覧は [DIAGNOSTIC-CATALOG](DIAGNOSTIC-CATALOG.md) を参照する（項目ID・出しうる状態・未確認時の扱い・出典）。
