@@ -387,6 +387,15 @@ async function buildOfflineRevocationLoader(env) {
 // the staged closure, unlike the offline loader above); enabling it
 // requires PORTFOLIO_CONSENT=1 plus PORTFOLIO_CONSENT_FILE, so enablement
 // stays approval-gated.
+// The separate head file (Tier B) uses the same robust ledger IO at
+// PORTFOLIO_CONSENT_HEAD_FILE, or <consent file>.head.json when that env
+// is unset. The store cross-checks ledgerId/generation/head (MAC'd)
+// against the ledger on every read and writes the head atomically
+// after the ledger, so a ledger-only rollback, a missing head file, or
+// a v1 downgrade fails startup (invalid-ledger). A simultaneous
+// rollback of ledger and head files is not detectable locally (no
+// Tier C anchor). A pre-existing v1 (non-empty) ledger is rejected at
+// startup until migrated with the store's migrateLedger().
 
 function parseConsentIntervalMs(value) {
   if (value === undefined) return undefined;
@@ -416,8 +425,10 @@ async function buildConsentStore(env) {
   const { createConsentStore, createFileConsentAppendSinkIO, createFileConsentLedgerIO } =
     await import('../src/web-consent-store.mjs');
   const denialFile = env.PORTFOLIO_CONSENT_DENIAL_FILE || consentFile + '.denials.jsonl';
+  const headFile = env.PORTFOLIO_CONSENT_HEAD_FILE || consentFile + '.head.json';
   const consentStore = createConsentStore({
     ledger: createFileConsentLedgerIO(consentFile),
+    headLedger: createFileConsentLedgerIO(headFile),
     denialLog: createFileConsentAppendSinkIO(denialFile),
   });
   // Fail loudly at startup on a corrupt or loosely permissioned ledger

@@ -22,12 +22,26 @@
  *   読み込み時に検証する。形式妥当な改竄・integrity 欠落・鍵なしは
  *   すべて `invalid-ledger` として拒否する。鍵は deps.integrityKey
  *   または環境変数 SECURI_CONSENT_INTEGRITY_KEY から読む。
+ * - 台帳全体の完全性 (Tier A+B): 台帳形式 v2 は世代連鎖ヘッド
+ *   (`{ schemaVersion: 2, ledgerId, generation, prevHead, head,
+ *   records }`、head は台帳全体への HMAC) を持ち、別ファイルの
+ *   ヘッドファイル (deps.headLedger 設定時) が最新世代を保持する。
+ *   毎回の読込みで版・未知フィールド・レコード HMAC・ヘッド再計算
+ *   (定数時間比較)・ヘッドファイル突合を検証し、失敗はすべて
+ *   `invalid-ledger` で拒否する (fail-closed)。単一レコードの
+ *   差し戻し・削除・並べ替え・切り詰めと、台帳のみのロールバックを
+ *   検知する。台帳とヘッドの同時ロールバックは検知できない
+ *   (Tier C アンカー未実装。残存リスクとして明示する)。
+ * - 移行: v1 台帳は読込み専用では受理しない (空台帳のみ互換)。
+ *   書込み時と `migrateLedger()` でのみ、検証を通った v1 を第 1 世代
+ *   の v2 として書き直す。
  *
- * 台帳の保存形式は `{ schemaVersion: 1, records: ConsentRecord[] }` の
- * 単一 JSON とする。診断実行履歴と拒否ログは追記専用シンクへの
- * 注入とし、1 行 = 1 JSON (JSONL) として追記する。
+ * 台帳の保存形式は上記 v2 の単一 JSON、ヘッドファイルは
+ * `{ ledgerId, generation, head, mac }` の単一 JSON とする。
+ * 診断実行履歴と拒否ログは追記専用シンクへの注入とし、
+ * 1 行 = 1 JSON (JSONL) として追記する。
  */
-import { checkConsent, createConsentRecord, createDiagnosisAuditEntry, ensureConsentRecordIntegrity, isHostInConsentScope, normalizeHostName, parseConsentRecord, parseDiagnosisAuditEntry, revokeConsent, serializeDiagnosisAuditEntry, ConsentValidationError, } from "./web-consent.mjs";
+import { checkConsent, createConsentRecord, createDiagnosisAuditEntry, ensureConsentRecordIntegrity, isHostInConsentScope, normalizeHostName, parseConsentRecord, parseDiagnosisAuditEntry, resolveConsentIntegrityKey, revokeConsent, serializeDiagnosisAuditEntry, ConsentValidationError, } from "./web-consent.mjs";
 export class ConsentStoreError extends Error {
     code;
     constructor(code, message) {
@@ -191,41 +205,157 @@ export function serializeConsentDenialLog(log) {
 /* ------------------------------------------------------------------ */
 /* 台帳全体の JSON (検証してから差し替える原子性の単位)                    */
 /* ------------------------------------------------------------------ */
-const LEDGER_SCHEMA_VERSION = 1;
-const LEDGER_KEYS = ["schemaVersion", "records"];
+const LEDGER_V2_SCHEMA_VERSION = 2;
+const LEDGER_V1_SCHEMA_VERSION = 1;
+const LEDGER_V2_KEYS = [
+    "schemaVersion",
+    "ledgerId",
+    "generation",
+    "prevHead",
+    "head",
+    "records",
+];
+const LEDGER_V1_KEYS = ["schemaVersion", "records"];
+/** 創世世代の prevHead (64 桁の 0)。 */
+const LEDGER_HEAD_GENESIS_PREV = "0".repeat(64);
+const LEDGER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const LEDGER_HEX64_RE = /^[0-9a-f]{64}$/;
+// ドメイン分離用の接頭辞 (台帳ヘッド / ヘッドファイル MAC)。
+const LEDGER_HEAD_DOMAIN = "securi-consent-ledger-head-v2:";
+const LEDGER_HEADFILE_DOMAIN = "securi-consent-ledger-headfile-v2:";
+const LEDGER_HEAD_FILE_KEYS = ["ledgerId", "generation", "head", "mac"];
+function invalidLedger(message) {
+    throw new ConsentStoreError("invalid-ledger", message);
+}
+function validatedLedgerId(value) {
+    return typeof value === "string" && LEDGER_ID_RE.test(value) ? value : null;
+}
+function validatedGeneration(value) {
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 1
+        ? value
+        : null;
+}
+function validatedHex64(value) {
+    return typeof value === "string" && LEDGER_HEX64_RE.test(value) ? value : null;
+}
+/** 16 進 64 字同士の定数時間比較。形式不正は不一致として false。 */
+function timingEqualHex64(a, b) {
+    if (!LEDGER_HEX64_RE.test(a) || !LEDGER_HEX64_RE.test(b))
+        return false;
+    const ab = consentBufferFrom(a, "hex");
+    const bb = consentBufferFrom(b, "hex");
+    return ab.length === bb.length && consentTimingSafeEqual(ab, bb);
+}
+function computeLedgerHeadWithKey(keyBytes, ledgerId, generation, prevHead, records) {
+    return consentCreateHmac("sha256", keyBytes)
+        .update(`${LEDGER_HEAD_DOMAIN}${ledgerId}:${generation}:${prevHead}:${JSON.stringify(records)}`)
+        .digest("hex");
+}
+function computeHeadFileMacWithKey(keyBytes, ledgerId, generation, head) {
+    return consentCreateHmac("sha256", keyBytes)
+        .update(`${LEDGER_HEADFILE_DOMAIN}${ledgerId}:${generation}:${head}`)
+        .digest("hex");
+}
 /**
- * 保存済み台帳テキストを検証してレコード列を返す。
- * null および空白のみのテキストは空台帳として扱う。それ以外で
- * 壊れている場合 (不正な JSON / 未知フィールド / schemaVersion 不一致 /
- * レコード検証失敗 / 完全性不一致・欠落 / id 重複) はいずれも
- * `invalid-ledger` を投げる。空台帳の検証に鍵は不要だが、レコードが
- * 1 件でもある場合は検証鍵が必須 (無い場合は fail-closed)。
+ * 台帳ヘッド (台帳全体の HMAC) を計算する。レコードは検証・正規化し
+ * 格納順を保持する。形式不正な引数は ConsentValidationError。
  */
-export function parseConsentLedgerText(text, integrityKey) {
+export function computeConsentLedgerHead(ledgerId, generation, prevHead, records, integrityKey) {
+    if (validatedLedgerId(ledgerId) === null) {
+        throw new ConsentValidationError("invalid-input", "ledgerId の形式が不正です");
+    }
+    if (validatedGeneration(generation) === null) {
+        throw new ConsentValidationError("invalid-input", "generation は 1 以上の整数でなければなりません");
+    }
+    if (validatedHex64(prevHead) === null) {
+        throw new ConsentValidationError("invalid-input", "prevHead は 16 進 64 字でなければなりません");
+    }
+    if (generation === 1 && prevHead !== LEDGER_HEAD_GENESIS_PREV) {
+        throw new ConsentValidationError("invalid-input", "創世世代の prevHead は 64 桁の 0 でなければなりません");
+    }
+    const canonical = [];
+    const seen = new Set();
+    for (const record of records) {
+        const validated = parseConsentRecord(record, integrityKey);
+        if (seen.has(validated.id)) {
+            throw new ConsentValidationError("duplicate-entry", `同意レコード "${validated.id}" が重複しています`);
+        }
+        seen.add(validated.id);
+        canonical.push(validated);
+    }
+    const keyBytes = resolveConsentIntegrityKey(integrityKey);
+    return computeLedgerHeadWithKey(keyBytes, ledgerId, generation, prevHead, canonical);
+}
+/** ヘッドファイルの MAC を計算して検証済み文字列を返す。 */
+export function serializeConsentLedgerHeadFile(input, integrityKey) {
+    if (validatedLedgerId(input.ledgerId) === null) {
+        throw new ConsentValidationError("invalid-input", "ledgerId の形式が不正です");
+    }
+    if (validatedGeneration(input.generation) === null) {
+        throw new ConsentValidationError("invalid-input", "generation は 1 以上の整数でなければなりません");
+    }
+    if (validatedHex64(input.head) === null) {
+        throw new ConsentValidationError("invalid-input", "head は 16 進 64 字でなければなりません");
+    }
+    const keyBytes = resolveConsentIntegrityKey(integrityKey);
+    const mac = computeHeadFileMacWithKey(keyBytes, input.ledgerId, input.generation, input.head);
+    const text = JSON.stringify({
+        ledgerId: input.ledgerId,
+        generation: input.generation,
+        head: input.head,
+        mac,
+    });
+    parseConsentLedgerHeadText(text, integrityKey);
+    return text;
+}
+/**
+ * ヘッドファイルテキストを厳密に検証する (未知フィールド拒否・
+ * 全フィールド形式検査・MAC の定数時間比較)。欠落・空白・不正は
+ * すべて `invalid-ledger`。
+ */
+export function parseConsentLedgerHeadText(text, integrityKey) {
     if (text === null || text.trim() === "") {
-        return Object.freeze([]);
+        invalidLedger("ヘッドファイルが欠落しています");
     }
     let parsed;
     try {
         parsed = JSON.parse(text);
     }
     catch {
-        throw new ConsentStoreError("invalid-ledger", "保存済み同意台帳が不正な JSON です");
+        invalidLedger("ヘッドファイルが不正な JSON です");
     }
     if (!isPlainObject(parsed)) {
-        throw new ConsentStoreError("invalid-ledger", "保存済み同意台帳はオブジェクトでなければなりません");
+        invalidLedger("ヘッドファイルはオブジェクトでなければなりません");
     }
-    for (const key of Object.keys(parsed)) {
-        if (!LEDGER_KEYS.includes(key)) {
-            throw new ConsentStoreError("invalid-ledger", `保存済み同意台帳に未知のフィールド "${key}" があります`);
+    const obj = parsed;
+    for (const key of Object.keys(obj)) {
+        if (!LEDGER_HEAD_FILE_KEYS.includes(key)) {
+            invalidLedger(`ヘッドファイルに未知のフィールド "${key}" があります`);
         }
     }
-    if (parsed["schemaVersion"] !== LEDGER_SCHEMA_VERSION) {
-        throw new ConsentStoreError("invalid-ledger", `保存済み同意台帳の schemaVersion は ${LEDGER_SCHEMA_VERSION} でなければなりません`);
+    const ledgerId = validatedLedgerId(obj["ledgerId"]);
+    if (ledgerId === null)
+        invalidLedger("ヘッドファイルの ledgerId が不正です");
+    const generation = validatedGeneration(obj["generation"]);
+    if (generation === null)
+        invalidLedger("ヘッドファイルの generation が不正です");
+    const head = validatedHex64(obj["head"]);
+    if (head === null)
+        invalidLedger("ヘッドファイルの head が不正です");
+    const mac = validatedHex64(obj["mac"]);
+    if (mac === null)
+        invalidLedger("ヘッドファイルの mac が不正です");
+    const keyBytes = resolveConsentIntegrityKey(integrityKey);
+    const expected = computeHeadFileMacWithKey(keyBytes, ledgerId, generation, head);
+    if (!timingEqualHex64(expected, mac)) {
+        invalidLedger("ヘッドファイルの MAC が一致しません");
     }
-    const rawRecords = parsed["records"];
+    return Object.freeze({ ledgerId, generation, head, mac });
+}
+/** raw records 配列をレコード単位 HMAC まで厳密検証する (失敗は invalid-ledger)。 */
+function parseLedgerRecordsStrict(rawRecords, integrityKey) {
     if (!Array.isArray(rawRecords)) {
-        throw new ConsentStoreError("invalid-ledger", "保存済み同意台帳の records は配列でなければなりません");
+        invalidLedger("保存済み同意台帳の records は配列でなければなりません");
     }
     const records = [];
     const seen = new Set();
@@ -236,23 +366,112 @@ export function parseConsentLedgerText(text, integrityKey) {
         }
         catch (err) {
             const detail = err instanceof Error ? err.message : String(err);
-            throw new ConsentStoreError("invalid-ledger", `保存済み同意台帳の ${index} 件目が不正です: ${detail}`);
+            invalidLedger(`保存済み同意台帳の ${index} 件目が不正です: ${detail}`);
         }
         if (seen.has(record.id)) {
-            throw new ConsentStoreError("invalid-ledger", `保存済み同意台帳に重複した id "${record.id}" があります`);
+            invalidLedger(`保存済み同意台帳に重複した id "${record.id}" があります`);
         }
         seen.add(record.id);
         records.push(record);
     }
-    return Object.freeze(records);
+    return records;
+}
+/** v1 封筒 ({schemaVersion:1, records}) を厳密検証してレコード列を返す (移行・空互換専用)。 */
+function parseV1LedgerRecords(parsed, integrityKey) {
+    for (const key of Object.keys(parsed)) {
+        if (!LEDGER_V1_KEYS.includes(key)) {
+            invalidLedger(`保存済み同意台帳に未知のフィールド "${key}" があります`);
+        }
+    }
+    return parseLedgerRecordsStrict(parsed["records"], integrityKey);
+}
+/** v2 封筒オブジェクトを厳密検証する (ヘッド再計算と定数時間比較を含む)。 */
+function parseV2LedgerEnvelope(parsed, integrityKey) {
+    for (const key of Object.keys(parsed)) {
+        if (!LEDGER_V2_KEYS.includes(key)) {
+            invalidLedger(`保存済み同意台帳に未知のフィールド "${key}" があります`);
+        }
+    }
+    const ledgerId = validatedLedgerId(parsed["ledgerId"]);
+    if (ledgerId === null)
+        invalidLedger("保存済み同意台帳の ledgerId が不正です");
+    const generation = validatedGeneration(parsed["generation"]);
+    if (generation === null)
+        invalidLedger("保存済み同意台帳の generation が不正です");
+    const prevHead = validatedHex64(parsed["prevHead"]);
+    if (prevHead === null)
+        invalidLedger("保存済み同意台帳の prevHead が不正です");
+    const head = validatedHex64(parsed["head"]);
+    if (head === null)
+        invalidLedger("保存済み同意台帳の head が不正です");
+    if (generation === 1 && prevHead !== LEDGER_HEAD_GENESIS_PREV) {
+        invalidLedger("保存済み同意台帳の創世世代 prevHead が不正です");
+    }
+    const records = parseLedgerRecordsStrict(parsed["records"], integrityKey);
+    const keyBytes = resolveConsentIntegrityKey(integrityKey);
+    const expected = computeLedgerHeadWithKey(keyBytes, ledgerId, generation, prevHead, records);
+    if (!timingEqualHex64(expected, head)) {
+        invalidLedger("保存済み同意台帳のヘッドが一致しません (改竄・差し戻し・削除の可能性があります)");
+    }
+    return Object.freeze({
+        schemaVersion: 2,
+        ledgerId,
+        generation,
+        prevHead,
+        head,
+        records: Object.freeze(records),
+    });
+}
+function parseLedgerObject(text) {
+    let parsed;
+    try {
+        parsed = JSON.parse(text);
+    }
+    catch {
+        invalidLedger("保存済み同意台帳が不正な JSON です");
+    }
+    if (!isPlainObject(parsed)) {
+        invalidLedger("保存済み同意台帳はオブジェクトでなければなりません");
+    }
+    return parsed;
 }
 /**
- * レコード列を台帳 JSON 文字列へ変換する。各レコードを検証し、
- * 重複 id を拒否したうえで、生成した文字列全体を再検証してから返す。
- * 呼び出し側はこの文字列を注入 write へ 1 回だけ渡すことで、
- * 壊れた状態を保存先へ差し替えない (書き込みの原子性)。
+ * 保存済み台帳テキストを検証して封筒を返す。空台帳 (null / 空白のみ /
+ * v1 の `records: []` の空互換) は null を返す。それ以外で壊れている
+ * 場合はすべて `invalid-ledger` を投げる。v1 (レコードあり) は
+ * 読込み専用では受理しない (ダウングレード拒否)。移行は書込み時と
+ * `migrateLedger()` でのみ行う。
  */
-export function serializeConsentLedger(records, integrityKey) {
+export function parseConsentLedgerEnvelope(text, integrityKey) {
+    if (text === null || text.trim() === "") {
+        return null;
+    }
+    const parsed = parseLedgerObject(text);
+    if (parsed["schemaVersion"] === LEDGER_V1_SCHEMA_VERSION) {
+        const records = parseV1LedgerRecords(parsed, integrityKey);
+        if (records.length === 0)
+            return null;
+        invalidLedger("保存済み同意台帳が旧形式 (v1) のため拒否します。書込みまたは migrateLedger() で v2 へ移行してください");
+    }
+    if (parsed["schemaVersion"] !== LEDGER_V2_SCHEMA_VERSION) {
+        invalidLedger(`保存済み同意台帳の schemaVersion は ${LEDGER_V2_SCHEMA_VERSION} でなければなりません`);
+    }
+    return parseV2LedgerEnvelope(parsed, integrityKey);
+}
+/**
+ * 保存済み台帳テキストを検証してレコード列を返す。
+ * null および空白のみのテキストは空台帳として扱う。それ以外で
+ * 壊れている場合 (不正な JSON / 未知フィールド / schemaVersion 不一致 /
+ * レコード検証失敗 / 完全性不一致・欠落 / id 重複) はいずれも
+ * `invalid-ledger` を投げる。空台帳の検証に鍵は不要だが、レコードが
+ * 1 件でもある場合は検証鍵が必須 (無い場合は fail-closed)。
+ */
+export function parseConsentLedgerText(text, integrityKey) {
+    const envelope = parseConsentLedgerEnvelope(text, integrityKey);
+    return envelope === null ? Object.freeze([]) : envelope.records;
+}
+/** レコード列を正規化し、重複 id を拒否する (信頼できる書込み経路)。 */
+function canonicalizeLedgerRecords(records, integrityKey) {
     const canonical = [];
     const seen = new Set();
     for (const record of records) {
@@ -264,12 +483,59 @@ export function serializeConsentLedger(records, integrityKey) {
         seen.add(validated.id);
         canonical.push(validated);
     }
-    const text = JSON.stringify({
-        schemaVersion: LEDGER_SCHEMA_VERSION,
-        records: canonical,
+    return canonical;
+}
+/** 封筒文字列を組み立て、再検証してから返す (書込みの原子性の単位)。 */
+function buildLedgerEnvelopeText(input, canonicalRecords, integrityKey) {
+    const keyBytes = resolveConsentIntegrityKey(integrityKey);
+    const head = computeLedgerHeadWithKey(keyBytes, input.ledgerId, input.generation, input.prevHead, canonicalRecords);
+    const envelope = Object.freeze({
+        schemaVersion: 2,
+        ledgerId: input.ledgerId,
+        generation: input.generation,
+        prevHead: input.prevHead,
+        head,
+        records: Object.freeze([...canonicalRecords]),
     });
-    parseConsentLedgerText(text, integrityKey);
-    return text;
+    const text = JSON.stringify(envelope);
+    parseConsentLedgerEnvelope(text, integrityKey);
+    return { text, envelope };
+}
+/**
+ * レコード列を台帳形式 v2 の JSON 文字列へ変換する。各レコードを検証し、
+ * 重複 id を拒否したうえで、生成した文字列全体を再検証してから返す。
+ * 世代情報 (options) を省略した場合は新しい ledgerId を発行し創世
+ * 世代 (generation 1 / prevHead は 64 桁の 0) として書く。空の
+ * レコード列は空台帳テキスト "" を返し、鍵を要しない (空互換)。
+ * 呼び出し側はこの文字列を注入 write へ渡すことで、壊れた状態を
+ * 保存先へ差し替えない (書き込みの原子性)。
+ */
+export function serializeConsentLedger(records, integrityKey, options) {
+    const canonical = canonicalizeLedgerRecords(records, integrityKey);
+    if (canonical.length === 0)
+        return "";
+    const opts = options === undefined ? {} : requirePlainObject(options, "options");
+    for (const key of Object.keys(opts)) {
+        if (key !== "ledgerId" && key !== "generation" && key !== "prevHead") {
+            throw new ConsentValidationError("unknown-field", `options に未知のフィールド "${key}" があります`);
+        }
+    }
+    const ledgerId = validatedLedgerId(opts["ledgerId"] === undefined ? consentRandomUUID() : opts["ledgerId"]);
+    if (ledgerId === null) {
+        throw new ConsentValidationError("invalid-input", "ledgerId の形式が不正です");
+    }
+    const generation = validatedGeneration(opts["generation"] === undefined ? 1 : opts["generation"]);
+    if (generation === null) {
+        throw new ConsentValidationError("invalid-input", "generation は 1 以上の整数でなければなりません");
+    }
+    const prevHead = validatedHex64(opts["prevHead"] === undefined ? LEDGER_HEAD_GENESIS_PREV : opts["prevHead"]);
+    if (prevHead === null) {
+        throw new ConsentValidationError("invalid-input", "prevHead は 16 進 64 字でなければなりません");
+    }
+    if (generation === 1 && prevHead !== LEDGER_HEAD_GENESIS_PREV) {
+        throw new ConsentValidationError("invalid-input", "創世世代の prevHead は 64 桁の 0 でなければなりません");
+    }
+    return buildLedgerEnvelopeText({ ledgerId, generation, prevHead }, canonical, integrityKey).text;
 }
 /* ------------------------------------------------------------------ */
 /* ファイル I/O アダプタ                                               */
@@ -337,6 +603,8 @@ const LEDGER_O_NONBLOCK = requireModuleNumber(fsConstantsValue, "O_NONBLOCK", "n
 const cryptoSpecifier = "node:crypto";
 const cryptoModule = await import(cryptoSpecifier);
 const consentRandomUUID = requireModuleFunction(cryptoModule, "randomUUID", "node:crypto");
+const consentCreateHmac = requireModuleFunction(cryptoModule, "createHmac", "node:crypto");
+const consentTimingSafeEqual = requireModuleFunction(cryptoModule, "timingSafeEqual", "node:crypto");
 const pathSpecifier = "node:path";
 const pathModule = await import(pathSpecifier);
 const consentDirname = requireModuleFunction(pathModule, "dirname", "node:path");
@@ -361,6 +629,13 @@ if (typeof bufferByteLengthValue !== "function") {
     throw new TypeError("node:buffer の Buffer.byteLength を取得できませんでした");
 }
 const consentBufferByteLength = bufferByteLengthValue;
+const bufferFromValue = typeof bufferCtorValue === "function"
+    ? bufferCtorValue["from"]
+    : undefined;
+if (typeof bufferFromValue !== "function") {
+    throw new TypeError("node:buffer の Buffer.from を取得できませんでした");
+}
+const consentBufferFrom = bufferFromValue;
 async function assertConsentDirHardened(dirPath, kindLabel = "同意台帳") {
     // ENOENT (ディレクトリ不在) はそのまま伝播する: 自動作成しない。
     const stat = await fsStatFn(dirPath);
@@ -724,26 +999,145 @@ export function createConsentStore(deps) {
         return enqueueLedgerMutation(deps.ledger, task);
     }
     const integrityKey = deps.integrityKey;
+    const headLedger = deps.headLedger;
+    async function readState(forWrite) {
+        const text = await deps.ledger.read();
+        const headText = headLedger === undefined ? null : await headLedger.read();
+        const emptyState = {
+            ledgerId: null,
+            generation: 0,
+            prevHead: LEDGER_HEAD_GENESIS_PREV,
+            head: null,
+            records: Object.freeze([]),
+            migratedBase: false,
+        };
+        const headPresent = headText !== null && headText.trim() !== "";
+        if (text === null || text.trim() === "") {
+            if (headPresent) {
+                invalidLedger("空台帳ですがヘッドファイルが存在します (不一致のため拒否します)");
+            }
+            return emptyState;
+        }
+        const parsed = parseLedgerObject(text);
+        if (parsed["schemaVersion"] === LEDGER_V1_SCHEMA_VERSION) {
+            const records = parseV1LedgerRecords(parsed, integrityKey);
+            if (records.length === 0) {
+                if (headPresent) {
+                    invalidLedger("空台帳ですがヘッドファイルが存在します (不一致のため拒否します)");
+                }
+                return emptyState;
+            }
+            if (!forWrite) {
+                invalidLedger("保存済み同意台帳が旧形式 (v1) のため拒否します。書込みまたは migrateLedger() で v2 へ移行してください");
+            }
+            if (headPresent) {
+                invalidLedger("旧形式 (v1) 台帳にヘッドファイルが存在します (不一致のため拒否します)");
+            }
+            // 検証を通った v1 を第 1 世代相当の基底状態にする。実際の
+            // 書込みは次世代として、migrateLedger() はそのまま書き直す。
+            const ledgerId = consentRandomUUID();
+            const head = computeConsentLedgerHead(ledgerId, 1, LEDGER_HEAD_GENESIS_PREV, records, integrityKey);
+            return {
+                ledgerId,
+                generation: 1,
+                prevHead: LEDGER_HEAD_GENESIS_PREV,
+                head,
+                records: Object.freeze(records),
+                migratedBase: true,
+            };
+        }
+        if (parsed["schemaVersion"] !== LEDGER_V2_SCHEMA_VERSION) {
+            invalidLedger(`保存済み同意台帳の schemaVersion は ${LEDGER_V2_SCHEMA_VERSION} でなければなりません`);
+        }
+        const envelope = parseV2LedgerEnvelope(parsed, integrityKey);
+        if (headLedger !== undefined) {
+            if (!headPresent) {
+                invalidLedger("ヘッドファイルが欠落しています");
+            }
+            const headFile = parseConsentLedgerHeadText(headText, integrityKey);
+            if (headFile.ledgerId !== envelope.ledgerId ||
+                headFile.generation !== envelope.generation ||
+                headFile.head !== envelope.head) {
+                invalidLedger(`ヘッドファイルと台帳が一致しません (ヘッド generation=${headFile.generation} / 台帳 generation=${envelope.generation})`);
+            }
+        }
+        return {
+            ledgerId: envelope.ledgerId,
+            generation: envelope.generation,
+            prevHead: envelope.prevHead,
+            head: envelope.head,
+            records: envelope.records,
+            migratedBase: false,
+        };
+    }
     async function readAll() {
-        return parseConsentLedgerText(await deps.ledger.read(), integrityKey);
+        return (await readState(false)).records;
+    }
+    /**
+     * 検証済みの次状態を書く。手順は台帳を原子的に書き、次にヘッドを
+     * 原子的に書く。台帳だけ書けてヘッドが失敗した場合は次回読込みが
+     * 不一致で拒否する (その状態では書込みも拒否され、運用者の復旧が
+     * 必要になる)。
+     */
+    async function writeEnvelope(input, records) {
+        const canonical = canonicalizeLedgerRecords(records, integrityKey);
+        const built = buildLedgerEnvelopeText(input, canonical, integrityKey);
+        await deps.ledger.write(built.text);
+        if (headLedger !== undefined) {
+            await headLedger.write(serializeConsentLedgerHeadFile({
+                ledgerId: input.ledgerId,
+                generation: input.generation,
+                head: built.envelope.head,
+            }, integrityKey));
+        }
+        return {
+            ledgerId: input.ledgerId,
+            generation: input.generation,
+            prevHead: input.prevHead,
+            head: built.envelope.head,
+            records: built.envelope.records,
+            migratedBase: false,
+        };
+    }
+    async function writeNextGeneration(base, records) {
+        return writeEnvelope({
+            ledgerId: base.ledgerId ?? consentRandomUUID(),
+            generation: base.generation + 1,
+            prevHead: base.head ?? LEDGER_HEAD_GENESIS_PREV,
+        }, records);
+    }
+    async function migrateLedger() {
+        return enqueue(async () => {
+            const base = await readState(true);
+            if (!base.migratedBase || base.ledgerId === null) {
+                return Object.freeze({
+                    migrated: false,
+                    generation: base.generation,
+                    ledgerId: base.ledgerId,
+                });
+            }
+            const ledgerId = base.ledgerId;
+            await writeEnvelope({ ledgerId, generation: 1, prevHead: LEDGER_HEAD_GENESIS_PREV }, base.records);
+            return Object.freeze({ migrated: true, generation: 1, ledgerId });
+        });
     }
     async function addRecord(record) {
         // 検証に失敗した入力は読み書きの前に拒否し、既存データを壊さない。
         // integrity 付きは検証し、無ければこの信頼できる経路で付与する。
         const canonical = ensureConsentRecordIntegrity(record, integrityKey);
         return enqueue(async () => {
-            const current = await readAll();
-            if (current.some((existing) => existing.id === canonical.id)) {
+            const base = await readState(true);
+            if (base.records.some((existing) => existing.id === canonical.id)) {
                 throw new ConsentStoreError("duplicate-id", `同意レコード "${canonical.id}" は既に存在します`);
             }
-            const text = serializeConsentLedger([...current, canonical], integrityKey);
-            await deps.ledger.write(text);
+            await writeNextGeneration(base, [...base.records, canonical]);
             return canonical;
         });
     }
     async function revokeRecord(id, input) {
         return enqueue(async () => {
-            const current = await readAll();
+            const base = await readState(true);
+            const current = base.records;
             const index = current.findIndex((existing) => existing.id === id);
             const existing = current[index];
             if (index === -1 || existing === undefined) {
@@ -753,8 +1147,7 @@ export function createConsentStore(deps) {
             const revoked = revokeConsent(existing, input, integrityKey);
             const next = current.slice();
             next[index] = revoked;
-            const text = serializeConsentLedger(next, integrityKey);
-            await deps.ledger.write(text);
+            await writeNextGeneration(base, next);
             return revoked;
         });
     }
@@ -770,10 +1163,10 @@ export function createConsentStore(deps) {
             throw new ConsentValidationError("invalid-input", "pruneExpiredOptions.retentionDays が大きすぎます");
         }
         return enqueue(async () => {
-            const current = await readAll();
+            const base = await readState(true);
             const kept = [];
             const prunedIds = [];
-            for (const record of current) {
+            for (const record of base.records) {
                 if (isPrunableConsentRecord(record, cutoffMs)) {
                     prunedIds.push(record.id);
                 }
@@ -782,9 +1175,9 @@ export function createConsentStore(deps) {
                 }
             }
             // 対象が無ければ書き込み自体を行わない (台帳を書き換えない)。
+            // v1 台帳で対象が無い場合も書き直さない (移行は migrateLedger())。
             if (prunedIds.length > 0) {
-                const text = serializeConsentLedger(kept, integrityKey);
-                await deps.ledger.write(text);
+                await writeNextGeneration(base, kept);
             }
             return Object.freeze({
                 prunedIds: Object.freeze(prunedIds),
@@ -830,6 +1223,7 @@ export function createConsentStore(deps) {
         addInput: async (input) => addRecord(createConsentRecord(input, integrityKey)),
         revoke: (id, input) => revokeRecord(id, input),
         pruneExpired: (now, options) => pruneExpiredRecords(now, options),
+        migrateLedger: () => migrateLedger(),
         getById: async (id) => {
             const all = await readAll();
             return all.find((record) => record.id === id) ?? null;

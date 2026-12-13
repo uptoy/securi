@@ -67,8 +67,10 @@ import {
   ConsentStoreError,
   createConsentStore,
   createFileConsentLedgerIO,
+  parseConsentLedgerEnvelope,
   parseConsentLedgerText,
   serializeConsentLedger,
+  serializeConsentLedgerHeadFile,
 } from "../src/web-consent-store.mjs";
 import { ConsentWatchError, createConsentWatch } from "../src/web-consent-watch.mjs";
 import { openModesConsentGate } from "../src/modes.mjs";
@@ -200,7 +202,12 @@ describe("権限 (portfolio 経路) [AL11-F1]", () => {
   async function settingsWithLedger(t, { fileMode, dirMode }) {
     const dir = await makeConsentDir(t);
     const ledgerPath = join(dir, "consent.json");
-    await writeFile(ledgerPath, serializeConsentLedger([validRecord()]), { mode: 0o600 });
+    const ledgerText = serializeConsentLedger([validRecord()]);
+    await writeFile(ledgerPath, ledgerText, { mode: 0o600 });
+    // portfolio 配線は分離ヘッドファイル (Tier B) を必須とするため、
+    // 台帳封筒に対応するヘッドも 0600 で置く。
+    const envelope = parseConsentLedgerEnvelope(ledgerText);
+    await writeFile(ledgerPath + ".head.json", serializeConsentLedgerHeadFile(envelope), { mode: 0o600 });
     await chmod(ledgerPath, fileMode);
     if (dirMode !== null) await chmod(dir, dirMode);
     return loadPortfolioAuditSettings({
