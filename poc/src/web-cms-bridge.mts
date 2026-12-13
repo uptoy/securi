@@ -1,3 +1,8 @@
+// NOT-WIRED (quarantine, 監査 G8): 本モジュールと web-cms-detect.mts /
+// web-wp-detect.mts は web-audit.mjs / web-signals.mjs / ルートからは
+// 参照されていない。本番の CMS 検出は web-signals.mjs の
+// inspectWordPress / detectPlatforms が担う。本モジュールは単体テストでのみ
+// 使う隔離資産であり、到達可能性 (reachability) を主張しないこと。
 // web-cms-detect.mts（新規検出器 detectCmsComponents）の結果を、
 // web-signals.mjs（既存 fingerprints 側）の所見形へ変換するアダプタ。
 // web-audit.mjs への取り込みは行わない。重複排除の最終判断は呼び出し側（親）が行う。
@@ -26,7 +31,7 @@ import type {
   EvidenceItem,
   VersionStatus,
 } from './web-cms-detect.mts';
-import type { WebCheck } from './web-types.mts';
+
 
 /** web-signals.mjs の detection() が出す versionBasis の語彙。 */
 export type WebSignalsVersionBasis =
@@ -147,6 +152,7 @@ const EVIDENCE_LABEL: Readonly<Record<string, string>> = Object.freeze({
   metaMarker: '製品固有の meta 要素',
   marker: '製品固有の要素属性',
   path: '同一オリジンの製品固有パス',
+  genericPath: '同一オリジンの汎用的な製品パス',
   host: '製品の配信元ホストからの資産参照',
   wpContent: '同一オリジンの wp-content 参照',
   wpIncludes: '同一オリジンの wp-includes 参照',
@@ -174,6 +180,7 @@ const BASIS_CODE_MAP: Readonly<Record<string, string>> = Object.freeze({
   'next-data': 'marker',
   'nuxt-root': 'marker',
   'sveltekit-marker': 'marker',
+  'generic-asset-path': 'genericPath',
   'asset-path-remote': 'host',
 });
 
@@ -183,9 +190,9 @@ const CMS_SPEC = {
   category: 'cms',
   source: '公開ルートの HTML・応答ヘッダー・資産URL参照から得た手がかり'
     + '（web-cms-detect の検出結果を既存所見形へ変換）',
-  criterion: '製品の宣言（generator メタタグ、X-Generator・X-Powered-By・製品固有の応答ヘッダー）、'
-    + '同一オリジンの製品固有パス、製品固有の要素属性・link 要素を照合します。'
-    + '確度は宣言を「高」、製品固有の構造を「中」、間接的な手がかりを「低」とし、'
+  criterion: '製品の宣言（generator メタタグ、X-Generator・X-Powered-By）、製品固有の応答ヘッダー・同一オリジンの製品固有パス、'
+    + '製品固有の要素属性・link 要素、汎用的な製品パス・製品の配信元ホストを照合します。'
+    + '確度は宣言を「高」、製品固有の構造を「中」、配信元ホストなどの間接的な手がかりを「低」とし、'
     + '独立した種類の根拠がそろうと1段上げます。'
     + '版は明示宣言だけを候補とし、資産URLの ver は版として扱いません。'
     + '確度が低い手がかりは候補として示し、矛盾する宣言は版未確認として残します。',
@@ -199,6 +206,8 @@ function mappedProductId(productId: string): string {
 
 function mapBasisCode(item: EvidenceItem, productId: string): string {
   if (item.code === 'asset-path') {
+    // 同一オリジンでも hint の資産パスは汎用パスとして扱う（generic-asset-path と同義）。
+    if (item.strength === 'hint') return 'genericPath';
     if (productId === 'wordpress') {
       if (item.detail.includes('/wp-content/')) return 'wpContent';
       if (item.detail.includes('/wp-includes/')) return 'wpIncludes';

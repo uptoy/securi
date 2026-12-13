@@ -48,9 +48,9 @@ const RECORD_WINDOW = {
   ownershipVerificationMethod: 'dns-txt',
 };
 
-async function addRecord(store, { id, host, kinds, consenterId = RECORD_WINDOW.consenterId }) {
+async function addRecord(store, { id, host, kinds, consenterId = RECORD_WINDOW.consenterId, ownershipVerificationMethod = RECORD_WINDOW.ownershipVerificationMethod }) {
   return store.addInput({
-    id, targetHosts: [{ host, includeSubdomains: false }], ...RECORD_WINDOW, consenterId,
+    id, targetHosts: [{ host, includeSubdomains: false }], ...RECORD_WINDOW, consenterId, ownershipVerificationMethod,
     allowedDiagnosisKinds: kinds,
   });
 }
@@ -178,7 +178,8 @@ test('routes admit a detailed diagnosis with an owner-scoped passive+content-che
 
 test('routes deny detailed when the record only allows passive-check (kind mismatch)', async () => {
   const { store } = memoryStore();
-  await addRecord(store, { id: 'own-passive', host: 'aigent-ace.com', kinds: ['passive-check'], consenterId: 'owner' });
+  // Passive-only + non-proof method: detailed scope not reached (spec03 W4-67); simple tier still admitted below.
+  await addRecord(store, { id: 'own-passive', host: 'aigent-ace.com', kinds: ['passive-check'], consenterId: 'owner', ownershipVerificationMethod: 'manual-review' });
   const auditCalls = [];
   const handler = routesHandler(countingStore(store), auditCalls);
   const denied = await postDiagnosis(handler, { url: 'https://aigent-ace.com/', mode: 'detailed' });

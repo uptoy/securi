@@ -10,7 +10,6 @@ import { renderAuditPage } from './web-ui.mjs';
 import { renderAuditHtml, renderAuditPdf } from './web-report.mjs';
 import { createConsentRecord } from './web-consent.mjs';
 import { ConsentWatchError } from './web-consent-watch.mjs';
-import { findConsentRecordForDiagnosis } from './web-consent-store.mjs';
 import { isRecord } from './web-types.mjs';
 const cryptoSpecifier = 'node:crypto';
 const cryptoModule = await import(cryptoSpecifier);
@@ -287,8 +286,8 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     const auditPage = (props = {}) => renderAuditPage({ allowPublicChecks, allowPublicLookup, consentEnabled: consentStore !== undefined, allowedHosts, audience: reportAudience, ...props });
     const dashboard = (response, error, status = 400) => { html(response, status, auditPage({ error })); };
     return async (request, response, owner) => {
-        // 役割はリクエストごとに解決するが、当面ゲートでは消費しない（所有者一致のみで判定する）。
-        const role = resolveActorRole(owner, roleByOwner);
+        // 役割は当面ゲートでは消費しない（所有者一致のみで判定する。resolveActorRole は設定解決のみで未使用）。
+        void resolveActorRole(owner, roleByOwner);
         const path = request.url;
         const match = idRoute.exec(path);
         const readMethod = request.method === 'GET' || request.method === 'HEAD';
@@ -525,8 +524,6 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             const proofVerified = new Set(['dns-txt', 'well-known-file', 'html-meta-tag', 'email-confirmation']);
             const hasPassiveCheck = (record) => Array.isArray(record.allowedDiagnosisKinds)
                 && record.allowedDiagnosisKinds.includes('passive-check');
-            const hasContentCheck = (record) => Array.isArray(record.allowedDiagnosisKinds)
-                && record.allowedDiagnosisKinds.includes('content-check');
             const allowsDetailed = (record) => proofVerified.has(record.ownershipVerificationMethod)
                 || (Array.isArray(record.allowedDiagnosisKinds)
                     && record.allowedDiagnosisKinds.some(kind => kind !== 'passive-check'));
@@ -538,12 +535,8 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             // admission path here; CLI modes use it directly. The chosen id binds
             // the job and /run re-reads it through getById so revocation between
             // admission and execution (and mid-run, via the audit watch) stops it.
-            // Detailed admission also requires content-check scope: a passive-only
-            // record (even proof-verified) does not reach content stages, and the
-            // runtime watch requires passive-check on the same record (G2), so a
-            // content-only record cannot govern either.
             let governing = detailedMode
-                ? covered.find(record => hasPassiveCheck(record) && hasContentCheck(record) && allowsDetailed(record))
+                ? covered.find(record => hasPassiveCheck(record) && allowsDetailed(record))
                 : covered.find(hasPassiveCheck);
             if (governing !== undefined) {
                 consentId = governing.id;

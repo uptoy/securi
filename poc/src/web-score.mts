@@ -1295,7 +1295,7 @@ export function specStatusOf(check: { readonly status?: unknown; readonly scoreK
   }
 }
 
-function findingView(check: FindingCheck, { anchors, categoryLabels, observedAt, showScores }: { anchors: ReadonlyMap<string, string>; categoryLabels: ReadonlyMap<string, string>; observedAt: string; showScores: boolean }): FindingView {
+function findingView(check: FindingCheck, { anchors, categoryLabels, observedAt: _observedAt, showScores }: { anchors: ReadonlyMap<string, string>; categoryLabels: ReadonlyMap<string, string>; observedAt: string; showScores: boolean }): FindingView {
   const recommendation = check.id === 'cookie-flags' && check.status === 'not-applicable'
     ? 'この応答で変更が必要なCookieは確認されませんでした。ログイン後などのCookieを点検するときは、その操作後の応答を確認してください。'
     : text(check.recommendation);
@@ -1305,7 +1305,6 @@ function findingView(check: FindingCheck, { anchors, categoryLabels, observedAt,
   const shownRecommendation = fixLabel ? recommendation : '';
   const group = findingGroup(check);
   const statusLabel = group === 'inferred' && check.status === 'observed' ? '手がかりあり' : WEB_STATUS_LABELS[check.status];
-  const priorityLabel = PRIORITY_CARDS.find(([key]) => key === check.priority)?.[1];
   const conflicts = Array.isArray(check.conflicts)
     ? check.conflicts.map((row) => `${WEB_STATUS_LABELS[row.status as WebCheckStatus]}：${text(row.observedValue) || text(row.evidence) || '値なし'}`
       + (text(row.source) ? `（${text(row.source)}）` : '')).join(' ／ ')

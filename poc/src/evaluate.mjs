@@ -303,7 +303,7 @@ const VALID_SAMESITE = new Set(['strict', 'lax', 'none']);
 // web-passive parseCookieFlags と同じ Cookie 名のトークン。前後の空白は space/tab のみを許し、
 // 空名・空白や制御文字を含む名・区切り文字を含む名はこの形にならない（判読不能）。
 const COOKIE_NAME_TOKEN = /^[ \t]*([!#$%&'*+.\w`|~-]+)[ \t]*=/;
-export function evaluateCookies(setCookies, { isHttps }) {
+export function evaluateCookies(setCookies, { isHttps: _isHttps }) {
     // 値が無い（取得していない）ことは「Set-Cookie なし」と区別する。空の配列だけを対象外にする。
     if (setCookies == null || !Array.isArray(setCookies))
         return { grade: UNCONFIRMED, status: 'Set-Cookie を確認できず（応答を取得していない）' };
