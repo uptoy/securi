@@ -2,7 +2,7 @@
 
 Read-only preparation scan. No files were edited, moved, or deleted by this scan
 (`git init` was not run). The only file written is this report.
-Date: 2026-12-13. Workspace: `/Users/m1/Desktop/securi`.
+Date: 2026-12-13. Workspace: `<home>/Desktop/securi`.
 
 **Redaction rule:** this report never prints a secret value. Each hit shows only
 `file:line`, the pattern type, the class, the first 4 characters of the captured
@@ -1519,7 +1519,7 @@ Change only the two assignment scanners; keep signatures, placeholder formats
 ## Appendix E — Candidate-zone secret rescan (2026-12-13)
 
 Read-only rescan. No file was edited, moved, or deleted except this dated
-appendix. Date: 2026-12-13. Workspace: `/Users/m1/Desktop/securi`.
+appendix. Date: 2026-12-13. Workspace: `<home>/Desktop/securi`.
 
 **Redaction rule:** values are never printed. Each hit shows only file, line,
 pattern name, first 4 characters of the captured value, and its length.

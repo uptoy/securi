@@ -37,7 +37,7 @@ Production entry is the portfolio server. The chain has three hops, and
 
 ### Hop 1: `poc/bin/portfolio.mjs` — settings never contain consent
 
-- `loadPortfolioAuditSettings(env)` ([portfolio.mjs](/Users/m1/Desktop/securi/poc/bin/portfolio.mjs:330))
+- `loadPortfolioAuditSettings(env)` ([portfolio.mjs](<home>/Desktop/securi/poc/bin/portfolio.mjs:330))
   returns the settings object at lines 349–403. Keys present (each
   env-gated or absent-when-unset): `reportAudience`, `allowedHosts`,
   `origin`, `verificationOrigin`, `inspectOwnScripts`, `replayOwnPage`,
@@ -53,18 +53,18 @@ Production entry is the portfolio server. The chain has three hops, and
 - W4-14 cited line 260 for the settings return; the offline-revocation
   loader has since pushed it to line 349. The omission is unchanged.
 - `startPortfolio` passes these settings into `createPortfolioServer`
-  ([portfolio.mjs](/Users/m1/Desktop/securi/poc/bin/portfolio.mjs:427)),
+  ([portfolio.mjs](<home>/Desktop/securi/poc/bin/portfolio.mjs:427)),
   which hands them to `createAuditRoutes(auditSettings)`
-  ([portfolio.mjs](/Users/m1/Desktop/securi/poc/bin/portfolio.mjs:190)).
+  ([portfolio.mjs](<home>/Desktop/securi/poc/bin/portfolio.mjs:190)).
 
 ### Hop 2: `poc/src/web-audit-routes.mjs` — explicit allowlist drops it again
 
 - `createAuditRoutes` destructures a fixed parameter list
-  ([web-audit-routes.mjs](/Users/m1/Desktop/securi/poc/src/web-audit-routes.mjs:110)).
+  ([web-audit-routes.mjs](<home>/Desktop/securi/poc/src/web-audit-routes.mjs:110)).
   Consent parameters are not in the list, so even if hop 1 supplied
   them, they would be discarded here.
 - The audit factory call forwards an explicit key list
-  ([web-audit-routes.mjs](/Users/m1/Desktop/securi/poc/src/web-audit-routes.mjs:138)):
+  ([web-audit-routes.mjs](<home>/Desktop/securi/poc/src/web-audit-routes.mjs:138)):
   `createWebAudit({ allowedHosts, dkimByHost, advisories, ...,
   inspectWebCheck, webCheck, webCheckFetchJson, webCheckBaseUrl,
   webCheckTimeoutMs, webCheckDeadlineMs })`. No consent keys. The
@@ -72,28 +72,28 @@ Production entry is the portfolio server. The chain has three hops, and
   forwarded flag; there is no injected audit in production.
 - The per-job call at `/run` passes only `allowedHosts`, `targetHosts`,
   `publicOnly`, `auditMode`, optional `leaseId`, and `onProgress`
-  ([web-audit-routes.mjs](/Users/m1/Desktop/securi/poc/src/web-audit-routes.mjs:228)).
+  ([web-audit-routes.mjs](<home>/Desktop/securi/poc/src/web-audit-routes.mjs:228)).
   No per-call consent source, signal, or consent id.
 - Form parsing (`readTarget`,
-  [web-audit-routes.mjs](/Users/m1/Desktop/securi/poc/src/web-audit-routes.mjs:87))
+  [web-audit-routes.mjs](<home>/Desktop/securi/poc/src/web-audit-routes.mjs:87))
   reads exactly one `url` and at most one `mode`. Any other field is
   ignored, so no consent value could arrive even if the form sent one.
 - Job records created at admission hold only `id`, `owner`, `target`,
   `mode`, `state`, `expires`
-  ([web-audit-routes.mjs](/Users/m1/Desktop/securi/poc/src/web-audit-routes.mjs:337)).
+  ([web-audit-routes.mjs](<home>/Desktop/securi/poc/src/web-audit-routes.mjs:337)).
   No consent id or attestation timestamp is stored.
 
 ### Hop 3: `poc/bin/diagnose-shared.mjs` — passes settings through, still none
 
 - The local CLI loads the same settings and calls
   `createWebAudit(settings)`
-  ([diagnose-shared.mjs](/Users/m1/Desktop/securi/poc/bin/diagnose-shared.mjs:15)).
+  ([diagnose-shared.mjs](<home>/Desktop/securi/poc/bin/diagnose-shared.mjs:15)).
   Because hop 1 omits consent, the shared CLI is also dormant.
   (If hop 1 ever adds a factory key, this CLI would inherit it
   automatically by spread; routes would still need its own change
   because of the destructuring allowlist at hop 2.)
 - The Sakura capture fixture
-  ([capture-browser-fixture.mjs](/Users/m1/Desktop/securi/poc/deploy/sakura/capture-browser-fixture.mjs:13))
+  ([capture-browser-fixture.mjs](<home>/Desktop/securi/poc/deploy/sakura/capture-browser-fixture.mjs:13))
   spreads settings the same way and likewise gets no consent.
 
 Result: in production, `createWebAudit` is always constructed with
@@ -104,18 +104,18 @@ Result: in production, `createWebAudit` is always constructed with
 `poc/src/web-audit.mjs` accepts factory parameters `consentRecord`,
 `consentIntervalMs`, `consentNowFn`, `consentSetTimeoutFn`,
 `consentClearTimeoutFn`
-([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:262)).
+([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:262)).
 Per call, if `consentRecord !== undefined`, it creates a watch before
 transport, starts it fail-closed, asserts validity, and replaces the
 effective signal with the watch's combined signal
-([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:349)).
+([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:349)).
 The comment states the contract plainly: "active only when a record
 source was supplied; without one the behavior below is unchanged"
-([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:338)).
+([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:338)).
 `assertConsent()` gates sit at every stage boundary (after transport,
 DNS, mail, Web-Check, HTML signals, scripts, assets, crawl, offline
 revocation, and before return), and the `finally` stops the watch on
-every exit ([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:675)).
+every exit ([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:675)).
 A pure external abort still returns the partial `aborted: true` report;
 consent loss instead throws `ConsentWatchError` (lines 398, 402).
 
@@ -123,7 +123,7 @@ Two structural facts constrain any supply fix:
 
 1. **Factory-scoped, not per-call.** The returned function accepts
    `onProgress`, `targetHosts`, `publicOnly`, `auditMode`, `leaseId`,
-   `signal` per call ([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:304)).
+   `signal` per call ([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:304)).
    Consent is factory-only. There is one factory per server, but the
    host is per-target, and the watch checks the record against the
    per-call host (line 351). A single static record therefore only
@@ -133,8 +133,8 @@ Two structural facts constrain any supply fix:
    (revoked / expired / host scope), never `checkConsentForDiagnosis`.
    `allowedDiagnosisKinds` is not enforced on this path.
 
-The watch API itself ([web-consent-watch.mts](/Users/m1/Desktop/securi/poc/src/web-consent-watch.mts:316),
-built to [web-consent-watch.mjs](/Users/m1/Desktop/securi/poc/src/web-consent-watch.mjs:1)):
+The watch API itself ([web-consent-watch.mts](<home>/Desktop/securi/poc/src/web-consent-watch.mts:316),
+built to [web-consent-watch.mjs](<home>/Desktop/securi/poc/src/web-consent-watch.mjs:1)):
 `createConsentWatch({ record, host, diagnosisKind?, checkConsentFn?,
 intervalMs?, nowFn?, setTimeoutFn?, clearTimeoutFn?, controller?,
 signal?, onConsentLost? })`. `record` may be a value, a sync getter, or
@@ -147,7 +147,7 @@ than `intervalMs` (line 601), so a boundary reached after a long stage
 fails closed even if no recheck has fired yet.
 
 The seam is exercised only by tests:
-[web-audit-consent.test.mjs](/Users/m1/Desktop/securi/poc/test/web-audit-consent.test.mjs:83)
+[web-audit-consent.test.mjs](<home>/Desktop/securi/poc/test/web-audit-consent.test.mjs:83)
 supplies `consentRecord` (value and getter forms) with fake clocks,
 proves mid-run revoke rejects before the assets stage (line 122),
 initial denial fails before transport (line 148), and explicitly pins
@@ -156,7 +156,7 @@ initial denial fails before transport (line 148), and explicitly pins
 ## 3. Where user consent enters: nowhere on the server
 
 The only user-facing consent act in production is the landing-page
-checkbox in [web-ui.mjs](/Users/m1/Desktop/securi/poc/src/web-ui.mjs:266):
+checkbox in [web-ui.mjs](<home>/Desktop/securi/poc/src/web-ui.mjs:266):
 
 ```html
 <label class="lp-consent"><input type="checkbox" required
@@ -170,7 +170,7 @@ checkbox in [web-ui.mjs](/Users/m1/Desktop/securi/poc/src/web-ui.mjs:266):
   reads only `url` and `mode` (see §1, hop 2). A direct `curl` POST
   without any checkbox is indistinguishable from a ticked one.
 - The two other forms that post to `/diagnosis` — the DNS challenge
-  form ([web-ui.mjs](/Users/m1/Desktop/securi/poc/src/web-ui.mjs:359))
+  form ([web-ui.mjs](<home>/Desktop/securi/poc/src/web-ui.mjs:359))
   and the retry form (line 375) — have no checkbox at all, and the
   progress page's `/run` POST carries no body. Any server-side consent
   requirement must therefore key off stored job/record state, not off
@@ -182,7 +182,7 @@ Cloudflare / IAP, routes receive `owner`); the target must be on the
 operator allowlist, or `allowPublicChecks`/`allowPublicLookup` must be
 enabled; `detailed` for non-own hosts is rejected; mode `verified`
 requires a DNS TXT proof (`proofFor`/`hasProof`,
-[web-audit-routes.mjs](/Users/m1/Desktop/securi/poc/src/web-audit-routes.mjs:142))
+[web-audit-routes.mjs](<home>/Desktop/securi/poc/src/web-audit-routes.mjs:142))
 checked at `/run` time. The TXT proof is the only cryptographic
 ownership gate, and it covers only the `verified` mode.
 
@@ -193,15 +193,15 @@ The constructors exist and are unused in production:
 - Record type, `createConsentRecord(input)`, `revokeConsent(record,
   input)`, `parseConsentRecord`, `checkConsent`,
   `checkConsentForDiagnosis`:
-  [web-consent.mts](/Users/m1/Desktop/securi/poc/src/web-consent.mts:74),
-  ([web-consent.mts](/Users/m1/Desktop/securi/poc/src/web-consent.mts:567)),
-  ([web-consent.mts](/Users/m1/Desktop/securi/poc/src/web-consent.mts:588)),
-  ([web-consent.mts](/Users/m1/Desktop/securi/poc/src/web-consent.mts:655)).
+  [web-consent.mts](<home>/Desktop/securi/poc/src/web-consent.mts:74),
+  ([web-consent.mts](<home>/Desktop/securi/poc/src/web-consent.mts:567)),
+  ([web-consent.mts](<home>/Desktop/securi/poc/src/web-consent.mts:588)),
+  ([web-consent.mts](<home>/Desktop/securi/poc/src/web-consent.mts:655)).
   The header frames the record as the gate for full-scale diagnosis
   ("本格診断モードで診断対象ホストへ検査を実施する前に", line 5).
 - Ledger store `createConsentStore(deps)` with `add`/`addInput`,
   `revoke`, `getById`, `loadByHost`, audit-history and denial-log sinks:
-  [web-consent-store.mts](/Users/m1/Desktop/securi/poc/src/web-consent-store.mts:457).
+  [web-consent-store.mts](<home>/Desktop/securi/poc/src/web-consent-store.mts:457).
   The store re-reads and re-validates the whole ledger on every
   operation and requires injected file I/O, so nothing persists unless
   a caller wires `ledger.read/write`.
@@ -213,13 +213,13 @@ in tests (`web-audit-consent.test.mjs`, `web-consent.test.mjs`,
 `web-consent-store.test.mjs`, `lab-run-cli.test.mjs`) and the lab
 watch's record-check builder. The one designed production wiring is
 the unbuilt proposal in
-[a5-admin-mode-integration-design.md](/Users/m1/Desktop/securi/poc/out/phase2/a5-admin-mode-integration-design.md:500)
+[a5-admin-mode-integration-design.md](<home>/Desktop/securi/poc/out/phase2/a5-admin-mode-integration-design.md:500)
 (`PORTFOLIO_CONSENT_FILE` + `loadConsentStore`, a `web-active-audit.mjs`
 that does not exist, and an `/admin` surface with an abort route).
 None of it is in the tree as code.
 
 The lab path is wired but still caller-fed:
-[run-lab.mjs](/Users/m1/Desktop/securi/poc/tools/lab/run-lab.mjs:464)
+[run-lab.mjs](<home>/Desktop/securi/poc/tools/lab/run-lab.mjs:464)
 resolves `consentRecord`/`consentCheck` from options/deps, starts its
 own (separate lab) `createConsentWatch` at line 532, asserts at stage
 boundaries (line 596), and stops it at line 692. Whoever invokes the
@@ -245,7 +245,7 @@ lab supplies the record; the portfolio path never does.
   `finally` stops the watch. Note the granularity: loss is detected at
   the next recheck tick or stage boundary, not instantly.
 - **Routes handling of that throw (once wired):** today the `/run`
-  catch is generic ([web-audit-routes.mjs](/Users/m1/Desktop/securi/poc/src/web-audit-routes.mjs:244))
+  catch is generic ([web-audit-routes.mjs](<home>/Desktop/securi/poc/src/web-audit-routes.mjs:244))
   and would label a consent rejection with the then-current
   `failureMessage` ("HTTPS 応答を確認できませんでした…", line 220) —
   misleading. The fix spec adds a specific branch.
@@ -258,15 +258,15 @@ consent handling in-tree:
 - When `PORTFOLIO_REPLAY_SOCKET=1`, portfolio supplies
   `replayOwnPage` from `requestOfflineReplay` and, under
   `PORTFOLIO_DIAGNOSTIC_LEASE=1`, `beginDiagnosticLease`
-  ([portfolio.mjs](/Users/m1/Desktop/securi/poc/bin/portfolio.mjs:355)).
+  ([portfolio.mjs](<home>/Desktop/securi/poc/bin/portfolio.mjs:355)).
   Routes forward `replayOwnPage` into the factory (routes line 138),
   acquire a lease at `/run` (line 214), and pass `leaseId` per call
   (line 235). The engine invokes replay only in detailed own-page mode
   with a 2xx response and bounded HTML
-  ([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:645)).
+  ([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:645)).
 - The client side talks HTTP over the fixed unix socket
   `/run/securi-replay/worker.sock` (`brokerRequest`,
-  [web-passive.mjs](/Users/m1/Desktop/securi/poc/src/web-passive.mjs:831);
+  [web-passive.mjs](<home>/Desktop/securi/poc/src/web-passive.mjs:831);
   lease ids are 64-hex, line 829). `beginDiagnosticLease` and
   `requestOfflineReplay({ html, assets }, leaseId)` (lines 862–878)
   send only the lease id and the isolated page/assets — no owner, host
@@ -427,11 +427,11 @@ In `loadPortfolioAuditSettings` (after line 348), mirror
 - **Today (gap open): low technical, medium trust/compliance.**
   Exposure is bounded: the portfolio path performs passive public
   GET/DNS/mail checks only (scope statement,
-  [web-ui.mjs](/Users/m1/Desktop/securi/poc/src/web-ui.mjs:347));
+  [web-ui.mjs](<home>/Desktop/securi/poc/src/web-ui.mjs:347));
   detailed own-host adds same-origin asset fetch, crawl, a second TLS
   hello, and offline replay of already-fetched HTML — still GET-only,
   and detailed for arbitrary hosts is rejected
-  ([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:309)).
+  ([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:309)).
   Callers are authenticated invitees; targets are allowlisted, public,
   or TXT-verified. So the missing gate does not enable intrusive
   scanning. The risk is false assurance: UI/terms imply "only sites

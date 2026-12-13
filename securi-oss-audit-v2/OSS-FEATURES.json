@@ -3,7 +3,7 @@
   "status": "DRAFT - workspace-evidence only; binary presence re-checked on this M1 during drafting",
   "generated_from": "securi-oss-audit-v2/03-OSS-INVENTORY.md candidate list (15 OSS)",
   "row_count": 15,
-  "location": "/Users/m1/Desktop/securi/securi-oss-audit-v2/ (audit dir; securi-oss-audit-v2/25-DEPLOYMENT-COMPLETION.md lists these filenames as deliverables)",
+  "location": "<repo>/securi-oss-audit-v2/ (audit dir; securi-oss-audit-v2/25-DEPLOYMENT-COMPLETION.md lists these filenames as deliverables)",
   "fields": {
     "installed": "yes = clone/binary present in workspace; no = absent; partial = component present but engine absent/unverified",
     "integrated": "yes | gated | bridge-only | lab-only | internal-only | reference-only | no",

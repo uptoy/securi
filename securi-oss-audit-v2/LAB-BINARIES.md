@@ -54,11 +54,11 @@ Headline: **every PATH binary is currently missing**, so both poc paths still de
 - **Version if present:** 3.2.3 (venv, Python 3.12). `modes.mjs` hardcodes `wapiti 3.2.3` as the provenance label for normalized findings, matching the verified venv.
 - **Restore command (would recreate if lost):** recreate the venv at the exact expected path, pinned to Python 3.12 (already installed via Homebrew; Wapiti's dependency set is not guaranteed on this host's Python 3.14). The PyPI distribution is **`wapiti3`** (it provides the `wapiti` binary); PyPI `wapiti` is an unrelated Wikipedia client and has no 3.2.3 release:
   ```sh
-  /opt/homebrew/bin/python3.12 -m venv /Users/m1/Desktop/securi/tools/wapiti-venv
-  /Users/m1/Desktop/securi/tools/wapiti-venv/bin/pip install 'wapiti3==3.2.3'
-  /Users/m1/Desktop/securi/tools/wapiti-venv/bin/pip install greenlet
+  /opt/homebrew/bin/python3.12 -m venv <home>/Desktop/securi/tools/wapiti-venv
+  <home>/Desktop/securi/tools/wapiti-venv/bin/pip install 'wapiti3==3.2.3'
+  <home>/Desktop/securi/tools/wapiti-venv/bin/pip install greenlet
   ```
-  The separate `greenlet` install is required: without it SQLAlchemy async init crashes at startup (verified 2026-12-13 detail run). This venv satisfies `modes.mjs` directly (already present and verified; the commands above recreate it if lost). For the lab runner (PATH lookup for `wapiti`), either put the venv on PATH, symlink `wapiti` into `~/.local/bin`, or pass `--wapiti-bin /Users/m1/Desktop/securi/tools/wapiti-venv/bin/wapiti` (`run-lab.mjs` option `wapiti.bin`). `pipx install wapiti3` (provides the `wapiti` binary) is an equivalent PATH-only alternative but does not satisfy the modes.mjs venv path.
+  The separate `greenlet` install is required: without it SQLAlchemy async init crashes at startup (verified 2026-12-13 detail run). This venv satisfies `modes.mjs` directly (already present and verified; the commands above recreate it if lost). For the lab runner (PATH lookup for `wapiti`), either put the venv on PATH, symlink `wapiti` into `~/.local/bin`, or pass `--wapiti-bin <home>/Desktop/securi/tools/wapiti-venv/bin/wapiti` (`run-lab.mjs` option `wapiti.bin`). `pipx install wapiti3` (provides the `wapiti` binary) is an equivalent PATH-only alternative but does not satisfy the modes.mjs venv path.
 - **Size / resource note:** Medium — Python venv with dependencies, roughly 100–200 MB class (estimate until installed). RAM light-to-moderate; cost is wall-clock (poc timeouts 20 min modes / bounded lab), already capped. Disk ample.
 - **Poc path:** **Both.** `modes.mjs` (venv path, active modules `WAPITI_MODULES`) and `poc/tools/lab/wapiti-runner.mjs` (`DEFAULT_BIN = 'wapiti'`, read-only module subsets only). Note the two paths intentionally allow different module sets; restoring the binary does not unify them.
 
@@ -68,7 +68,7 @@ Headline: **every PATH binary is currently missing**, so both poc paths still de
 - **Version if present:** Nikto **2.6.1** (vendored), Perl **5.34.1**.
 - **Restore command (would, only if the vendored dir were lost):**
   ```sh
-  /Users/m1/Desktop/securi/tools/fetch-vendored.sh
+  <home>/Desktop/securi/tools/fetch-vendored.sh
   ```
   This re-clones `sullo/nikto` at the pinned commit `312645d` into `tools/nikto/`. Do **not** use `brew install nikto` as the restore for poc purposes: it installs a `nikto` binary on PATH (same version 2.6.1) that `modes.mjs` never calls — modes.mjs execs `perl` with the vendored `nikto.pl` path as argv[0]. Perl needs no install (system Perl suffices for the syntax check; if a future scan hits a missing-module error, `brew install perl` is the fallback).
 - **Size / resource note:** Negligible disk (2.9 MB). Cost is scan duration only (modes timeout 20 min, tuning `49b`, `-nocheck` so no update-check egress).
@@ -195,11 +195,11 @@ There is **no `semgrep` binary on PATH** (verified above); nothing is installed 
 Semgrep is now installed on this host, superseding §7 and the "Semgrep via run-lab (no binary today)" note above where they conflict. The earlier sections are kept as the pre-install record.
 
 - **Install:** Semgrep **1.189.0** pinned in a dedicated venv at `poc/tools/semgrep-venv/` (Python **3.11.14**, uv-managed CPython via `~/.local/bin/python3.11`; ~330 MB on disk). The venv is **gitignored** (`.gitignore:32`: `poc/tools/semgrep-venv/`), so nothing is committed or bundled. It is not on PATH by default, and neither the brew nor pipx routes in §7 were used.
-- **Runner resolution (no code change):** prepend the venv bin dir to PATH before invoking the lab, e.g. `PATH="/Users/m1/Desktop/securi/poc/tools/semgrep-venv/bin:$PATH" node poc/tools/lab/run-lab.mjs …`. `semgrep-runner.mjs` `findSemgrepExecutable()` PATH scan then resolves `poc/tools/semgrep-venv/bin/semgrep` directly (confirmed in the scan result's `semgrepPath` field); an explicit `--semgrep-path` still wins when given. Without the prepend the runner still degrades cleanly to `status: 'not-installed'`.
+- **Runner resolution (no code change):** prepend the venv bin dir to PATH before invoking the lab, e.g. `PATH="<home>/Desktop/securi/poc/tools/semgrep-venv/bin:$PATH" node poc/tools/lab/run-lab.mjs …`. `semgrep-runner.mjs` `findSemgrepExecutable()` PATH scan then resolves `poc/tools/semgrep-venv/bin/semgrep` directly (confirmed in the scan result's `semgrepPath` field); an explicit `--semgrep-path` still wins when given. Without the prepend the runner still degrades cleanly to `status: 'not-installed'`.
 - **Verified:** `poc/tools/semgrep-venv/bin/semgrep --version` → `1.189.0`. A real lab scan of the eval fixture (`eval($_GET[…])` against a local no-eval rule) returned `status: 'ok'` with **1 finding**, 0 scan errors. `poc/test/lab-semgrep-runner.test.mjs` passes **25/25**.
 - **Recreate if lost:**
   ```sh
-  ~/.local/bin/python3.11 -m venv /Users/m1/Desktop/securi/poc/tools/semgrep-venv
-  /Users/m1/Desktop/securi/poc/tools/semgrep-venv/bin/pip install 'semgrep==1.189.0'
+  ~/.local/bin/python3.11 -m venv <home>/Desktop/securi/poc/tools/semgrep-venv
+  <home>/Desktop/securi/poc/tools/semgrep-venv/bin/pip install 'semgrep==1.189.0'
   ```
 - **Unchanged caveats:** lab-only, local user-supplied rules inside allowed roots (no external rulesets, no `--config auto`); engine/Registry licensing and production-use approval remain open per `poc/tools/lab/README-semgrep.md` §2 — installing the binary does not approve production SAST use.

@@ -151,14 +151,14 @@ hard-coded host. Everywhere else revocation correctly degrades to unverified.
   but its normalize bridge reaches only the generic findings; lab runs never
   produce the six production verdicts, so lab coverage ≠ production coverage.
 
-Key files: [web-tls.mjs](/Users/m1/Desktop/securi/poc/src/web-tls.mjs:112),
-[web-tls-checks.mjs](/Users/m1/Desktop/securi/poc/src/web-tls-checks.mjs:5),
-[modes.mjs](/Users/m1/Desktop/securi/poc/src/modes.mjs:201),
-[normalize/testssl.mjs](/Users/m1/Desktop/securi/poc/src/normalize/testssl.mjs:99),
-[web-passive.mjs](/Users/m1/Desktop/securi/poc/src/web-passive.mjs:149),
-[web-revocation.mjs](/Users/m1/Desktop/securi/poc/src/web-revocation.mjs:331),
-[tls-reference.mjs](/Users/m1/Desktop/securi/poc/src/tls-reference.mjs:15),
-[testssl-runner.mjs](/Users/m1/Desktop/securi/poc/tools/lab/testssl-runner.mjs:95).
+Key files: [web-tls.mjs](<home>/Desktop/securi/poc/src/web-tls.mjs:112),
+[web-tls-checks.mjs](<home>/Desktop/securi/poc/src/web-tls-checks.mjs:5),
+[modes.mjs](<home>/Desktop/securi/poc/src/modes.mjs:201),
+[normalize/testssl.mjs](<home>/Desktop/securi/poc/src/normalize/testssl.mjs:99),
+[web-passive.mjs](<home>/Desktop/securi/poc/src/web-passive.mjs:149),
+[web-revocation.mjs](<home>/Desktop/securi/poc/src/web-revocation.mjs:331),
+[tls-reference.mjs](<home>/Desktop/securi/poc/src/tls-reference.mjs:15),
+[testssl-runner.mjs](<home>/Desktop/securi/poc/tools/lab/testssl-runner.mjs:95).
 
 ## Wording audit — "not revoked" / safe claims vs verified evidence
 

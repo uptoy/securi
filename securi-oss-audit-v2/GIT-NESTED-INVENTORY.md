@@ -1,13 +1,13 @@
 # Nested git inventory — securi workspace (read-only)
 
 - Date: 2026-12-13
-- Scope: `/Users/m1/Desktop/securi` (the whole workspace tree).
+- Scope: `<home>/Desktop/securi` (the whole workspace tree).
 - Method: read-only only — `find -name .git`, `git -C <dir> remote -v`,
   `branch --show-current`, `rev-parse HEAD`, `log -1`, `status --porcelain`,
   `ls-files`, `config --get remote.origin.url`, `du -sh`, file reads.
   No `git init`, no fetch/pull/checkout, no edits to any nested repo.
 - Purpose: decision input for owner approval (a) in
-  [APPROVALS-PENDING.md](/Users/m1/Desktop/securi/securi-oss-audit-v2/APPROVALS-PENDING.md)
+  [APPROVALS-PENDING.md](<home>/Desktop/securi/securi-oss-audit-v2/APPROVALS-PENDING.md)
   §1 (vendor vs submodule vs exclude+fetch). This file decides nothing;
   the disposition still needs the owner's explicit approval line.
 
@@ -29,7 +29,7 @@ repos are not covered by that script.
 | Whole tree, `find -name .git` | 8 |
 | Under any `node_modules/` | 0 |
 | `.git` files (worktrees/submodule pointers) | 0 |
-| Root `/Users/m1/Desktop/securi/.git` | absent (no repo) |
+| Root `<home>/Desktop/securi/.git` | absent (no repo) |
 | `poc/` subtree | 0 |
 | `securi-oss-audit-v2/` subtree | 0 |
 | Python venvs (`tools/httpobs-venv/`, `tools/wapiti-venv/`) | 0 |
@@ -86,7 +86,7 @@ All of these were checked read-only on 2026-12-13:
 - `.git/info/exclude` exists but is only the stock commented template
   (no active patterns). `git check-ignore` therefore has nothing to
   apply; the checkout is clean simply because it has no generated junk.
-- The root [.gitignore](/Users/m1/Desktop/securi/.gitignore) comment
+- The root [.gitignore](<home>/Desktop/securi/.gitignore) comment
   already records this ("except tools/nuclei-templates, which has no
   .gitignore"). That comment is accurate; one adjacent claim is not —
   see `tools/httpobs/` below.
@@ -248,17 +248,17 @@ Aggregate trade-offs, for the approval discussion:
 ## Reproduction (read-only)
 
 ```bash
-find /Users/m1/Desktop/securi -name .git | sort   # 8 lines, listed above
-git -C /Users/m1/Desktop/securi/tools/nuclei-templates remote -v
-git -C /Users/m1/Desktop/securi/tools/nuclei-templates branch --show-current  # main
-ls /Users/m1/Desktop/securi/tools/nuclei-templates/.gitignore  # No such file
-git -C /Users/m1/Desktop/securi rev-parse --is-inside-work-tree  # fatal: not a git repository
+find <home>/Desktop/securi -name .git | sort   # 8 lines, listed above
+git -C <home>/Desktop/securi/tools/nuclei-templates remote -v
+git -C <home>/Desktop/securi/tools/nuclei-templates branch --show-current  # main
+ls <home>/Desktop/securi/tools/nuclei-templates/.gitignore  # No such file
+git -C <home>/Desktop/securi rev-parse --is-inside-work-tree  # fatal: not a git repository
 ```
 
 ## Fetch-extension plan: `tools/fetch-vendored.sh` 4→8 (plan only)
 
 Status: **plan only — not implemented.** This section changes no
-script. [tools/fetch-vendored.sh](/Users/m1/Desktop/securi/tools/fetch-vendored.sh)
+script. [tools/fetch-vendored.sh](<home>/Desktop/securi/tools/fetch-vendored.sh)
 is untouched (4 pins). Implementing any of this requires the owner's
 explicit `(a)` approval line (exclude+fetch for the four below, plus
 the per-repo hooks) before the script is edited.

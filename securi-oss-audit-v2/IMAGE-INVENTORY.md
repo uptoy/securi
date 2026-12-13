@@ -7,7 +7,7 @@ was performed. No `docker rmi`, `docker prune`, `docker system prune`, or
 ## Snapshot
 
 - Snapshot time (final): 2026-12-13 21:10:29 JST (+0900), 2026-12-13T12:10:29Z
-- Docker host: `DOCKER_HOST=unix:///Users/m1/.colima/securi/docker.sock`
+- Docker host: `DOCKER_HOST=unix://<home>/.colima/securi/docker.sock`
 - Server / client: 29.5.2 / 29.10.1
 - Scope: `docker images 'securi-*'`, `docker system df`, `docker system df -v`,
   `docker ps -a`, `docker volume ls`
@@ -22,7 +22,7 @@ All tables below use the final snapshot unless marked transient.
 Commands used (read-only):
 
 ```bash
-export DOCKER_HOST=unix:///Users/m1/.colima/securi/docker.sock
+export DOCKER_HOST=unix://<home>/.colima/securi/docker.sock
 docker images 'securi-*' --format '{{.Repository}}:{{.Tag}}|{{.ID}}|{{.Size}}|{{.CreatedAt}}'
 docker system df
 docker system df -v
@@ -93,7 +93,7 @@ Caveats:
 - Proposed commands for a future approved cleanup (NOT run):
 
   ```bash
-  export DOCKER_HOST=unix:///Users/m1/.colima/securi/docker.sock
+  export DOCKER_HOST=unix://<home>/.colima/securi/docker.sock
   docker rmi securi-poc-basic:rebuild-20261213-amd64
   docker rmi securi-poc-basic:rebuild2-20261213-amd64 securi-poc-basic:rebuild3-20261213-amd64
   docker rmi securi-engine:staged-20261213-amd64 securi-engine:staged2-20261213-amd64 securi-engine:staged3-20261213-amd64
@@ -176,7 +176,7 @@ was performed. No `docker rmi`, `docker prune`, `docker system prune`, or
 approval-gated, exactly as in the snapshot above.
 
 - Snapshot time: 2026-12-13 21:20:11 JST (+0900)
-- Docker host: `DOCKER_HOST=unix:///Users/m1/.colima/securi/docker.sock`
+- Docker host: `DOCKER_HOST=unix://<home>/.colima/securi/docker.sock`
   (Colima `securi` profile)
 - Scope: `docker images 'securi-*'`, `docker system df`,
   `docker system df -v`, `docker ps -a`, `docker image inspect` (read-only)

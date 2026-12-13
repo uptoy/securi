@@ -38,7 +38,7 @@ app 512m, replay worker 512m, Web-Check sidecar 512m — enabling everything at
 once puts 1.5GiB of container caps under a 2GB-class host plus OS, Docker,
 Caddy, egress and the replay broker. That fits only because observed peaks
 sit well below caps; it is not a sum-of-caps guarantee. See
-[VPS-RESOURCES.md](/Users/m1/Desktop/securi/securi-oss-audit-v2/VPS-RESOURCES.md)
+[VPS-RESOURCES.md](<home>/Desktop/securi/securi-oss-audit-v2/VPS-RESOURCES.md)
 §1.3/§5.
 
 ## 1. PORTFOLIO_WEB_CHECK bridge (`web-check-bridge` / `web-check-adapter`)
@@ -48,67 +48,67 @@ sit well below caps; it is not a sum-of-caps guarantee. See
 - Code: `inspectWebCheck` is true only for the exact string `1`;
   `webCheckFetchJson` and `webCheckBaseUrl` are passed to the audit only in
   that case — the base-URL env var alone enables nothing
-  ([portfolio.mjs](/Users/m1/Desktop/securi/poc/bin/portfolio.mjs:289)).
+  ([portfolio.mjs](<home>/Desktop/securi/poc/bin/portfolio.mjs:289)).
   Pinned by test: "Web-Check stays off unless `PORTFOLIO_WEB_CHECK=1` and the
   base URL env alone enables nothing"
-  ([portfolio.test.mjs](/Users/m1/Desktop/securi/poc/test/portfolio.test.mjs:521)).
+  ([portfolio.test.mjs](<home>/Desktop/securi/poc/test/portfolio.test.mjs:521)).
 - Images: `PORTFOLIO_WEB_CHECK=0` and empty `PORTFOLIO_WEB_CHECK_BASE_URL`
   are baked into `Dockerfile`, `Dockerfile.basic`, `Dockerfile.engine` and
   `Dockerfile.dnssec` (DEPLOY-CONSISTENCY item M3), and both Sakura installers
   pass `-e PORTFOLIO_WEB_CHECK=0` explicitly
-  ([install-public-replay.sh](/Users/m1/Desktop/securi/poc/deploy/sakura/install-public-replay.sh:75),
-  [install-public-egress.sh](/Users/m1/Desktop/securi/poc/deploy/sakura/install-public-egress.sh:43)).
+  ([install-public-replay.sh](<home>/Desktop/securi/poc/deploy/sakura/install-public-replay.sh:75),
+  [install-public-egress.sh](<home>/Desktop/securi/poc/deploy/sakura/install-public-egress.sh:43)).
 - The bridge and adapter **are** in the basic/engine allowlists
   (`web-check-bridge.mjs`, `web-check-adapter.mjs` in the
-  [Dockerfile.basic](/Users/m1/Desktop/securi/poc/deploy/cloud-run/Dockerfile.basic:16)
+  [Dockerfile.basic](<home>/Desktop/securi/poc/deploy/cloud-run/Dockerfile.basic:16)
   COPY list; verified present in `securi-engine:staged9-20261213-amd64` and
   `securi-poc-basic:rebuild10-20261213-amd64`). Enabling therefore needs **no
   app-image rebuild** — it needs a running sidecar plus the env flip.
 - Audit-side gating: `createWebAudit` defaults `inspectWebCheck = false`
-  ([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:221));
+  ([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:221));
   `webCheckBudgetForMode` returns zero handlers outside the detailed tier —
   public detailed = 7 handlers (3s/check, 15s deadline), own-host detailed =
   all 13 handlers (8s/check, 30s deadline)
-  ([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:86)).
+  ([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:86)).
   Adapter rows are `scoreable: false`, so Web-Check results can never move
-  the score ([web-check-adapter.mts](/Users/m1/Desktop/securi/poc/src/web-check-adapter.mts:157));
+  the score ([web-check-adapter.mts](<home>/Desktop/securi/poc/src/web-check-adapter.mts:157));
   stage failures synthesize per-handler `unconfirmed` rows instead of
-  shrinking the denominator ([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:408)).
+  shrinking the denominator ([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:408)).
 
 ### 1.2 Safety (SSRF / loopback / permission)
 
 - Loopback is enforced in code, not by convention: `normalizeBaseUrl`
   accepts only `http:`/`https:`, rejects credentials in the URL, and requires
   the host to be exactly `127.0.0.1`, `localhost` or `::1`
-  ([web-check-bridge.mts](/Users/m1/Desktop/securi/poc/src/web-check-bridge.mts:143)).
+  ([web-check-bridge.mts](<home>/Desktop/securi/poc/src/web-check-bridge.mts:143)).
   A non-loopback base URL fails startup (bridge construction is validated
-  once in `createWebAudit`, [web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:246)),
+  once in `createWebAudit`, [web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:246)),
   never silently degrades.
 - Only the 13 allowlisted A-grade passive handlers exist in the bridge
-  ([web-check-bridge.mts](/Users/m1/Desktop/securi/poc/src/web-check-bridge.mts:31));
+  ([web-check-bridge.mts](<home>/Desktop/securi/poc/src/web-check-bridge.mts:31));
   the aggregate `GET /api` endpoint is never called; each check is one
   sequential request with the bridge's own timeout/abort race. Unknown
   handlers and empty targets are `TypeError` before any fetch.
 - The production fetch is credential-free:
   `fetch(url, { credentials: 'omit', Accept: application/json })`, non-2xx
   throws and becomes an `unverified` row
-  ([portfolio.mjs](/Users/m1/Desktop/securi/poc/bin/portfolio.mjs:254)).
+  ([portfolio.mjs](<home>/Desktop/securi/poc/bin/portfolio.mjs:254)).
 - The target string sent to the sidecar is the audit target, which has
   already passed `validatePassiveTarget` against the host allowlist, and
   detailed mode for non-own hosts is rejected before the bridge stage
-  ([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:260)).
+  ([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:260)).
   Residual SSRF surface sits in the **sidecar**, not the bridge: Web-Check
   itself fetches the target URL and resolves DNS. If the sidecar is ever
   bound beyond loopback on the host, it becomes an open fetching proxy. The
   in-tree compose binds `127.0.0.1:3000` by default and only widens via an
   explicit `WEB_CHECK_PORT_BIND` override
-  ([web-check/docker-compose.yml](/Users/m1/Desktop/securi/web-check/docker-compose.yml:10));
+  ([web-check/docker-compose.yml](<home>/Desktop/securi/web-check/docker-compose.yml:10));
   inside the container `WEB_CHECK_BIND=0.0.0.0` with the comment "container
-  netns is the boundary" ([web-check/Dockerfile](/Users/m1/Desktop/securi/web-check/Dockerfile)).
+  netns is the boundary" ([web-check/Dockerfile](<home>/Desktop/securi/web-check/Dockerfile)).
   Keep the host bind loopback-only; that bind is the whole control.
 - Failure mode is fail-closed for findings: `skipped` / `error` /
   bot-check-shaped / timed-out / malformed payloads map to `unverified`,
-  never to pass (bridge header, [web-check-bridge.mts](/Users/m1/Desktop/securi/poc/src/web-check-bridge.mts:8)).
+  never to pass (bridge header, [web-check-bridge.mts](<home>/Desktop/securi/poc/src/web-check-bridge.mts:8)).
   One nuance: with the sidecar absent but the env on, every detailed run
   still pays the stage (connection-refused is fast, but a hung sidecar costs
   up to the 15s/30s deadline race) and emits `unconfirmed` rows.
@@ -117,14 +117,14 @@ sit well below caps; it is not a sum-of-caps guarantee. See
 
 Web-Check 2.4.7 is MIT (`web-check/LICENSE`, Copyright (c) 2023 Alicia Sykes;
 `web-check/package.json` version 2.4.7) — record in
-[LICENSE-AUDIT.md](/Users/m1/Desktop/securi/securi-oss-audit-v2/LICENSE-AUDIT.md)
+[LICENSE-AUDIT.md](<home>/Desktop/securi/securi-oss-audit-v2/LICENSE-AUDIT.md)
 row 12. The MIT grant covers the code; it does not settle third-party data
 terms. Several upstream features need API keys (PageSpeed, Safe Browsing,
 Shodan, Cloudmersive, Tranco, CertSpotter) — none of those handlers are in
 the bridge allowlist. The one allowed handler to scrutinize before Tier-2
 enablement is `breaches-local-filter`: the bridge calls `/api/breaches` and
 re-filters the returned corpus to the target domain locally
-([web-check-bridge.mts](/Users/m1/Desktop/securi/poc/src/web-check-bridge.mts:12)),
+([web-check-bridge.mts](<home>/Desktop/securi/poc/src/web-check-bridge.mts:12)),
 so the sidecar's breach-data source and its terms must be confirmed in
 `web-check/api/breaches.js` as part of enablement. The Tier-1 public handler
 set excludes breaches, so Tier-1 enablement does not carry that question.
@@ -138,7 +138,7 @@ set excludes breaches, so Tier-1 enablement does not carry that question.
   need, but the Stock image carries anyway). On the recorded host sample
   (84 GiB free) disk is not the constraint.
 - Memory: compose sets `mem_limit: 512m`
-  ([web-check/docker-compose.yml](/Users/m1/Desktop/securi/web-check/docker-compose.yml:11)).
+  ([web-check/docker-compose.yml](<home>/Desktop/securi/web-check/docker-compose.yml:11)).
   Idle/active RSS of the sidecar on the VPS is `UNKNOWN` (never measured
   there). The app container already runs a 512m cap; adding a 512m sidecar
   (plus the 512m replay worker when replay is on) leaves host headroom
@@ -161,16 +161,16 @@ set excludes breaches, so Tier-1 enablement does not carry that question.
    assemblies that never execute amd64 code. Rosetta translation files are
    present on this host but Rosetta is **not functional** (`arch -x86_64`
    fails; `rosetta: false` in the Colima profile). Full analysis:
-   [WEBCHECK-WIRING.md §12](/Users/m1/Desktop/securi/securi-oss-audit-v2/WEBCHECK-WIRING.md:857).
+   [WEBCHECK-WIRING.md §12](<home>/Desktop/securi/securi-oss-audit-v2/WEBCHECK-WIRING.md:857).
    The exact faulting binary is inferred, not captured in a log artifact.
 2. **No deploy path runs the sidecar.** Basic/engine images are
    single-container ("No Web-Check sidecar runs in this single-container
-   image" — [Dockerfile.basic](/Users/m1/Desktop/securi/poc/deploy/cloud-run/Dockerfile.basic:8));
+   image" — [Dockerfile.basic](<home>/Desktop/securi/poc/deploy/cloud-run/Dockerfile.basic:8));
    Cloud Run cannot add a loopback sidecar to the current single-container
    service shape, and pointing the base URL at the app itself only yields
    `unconfirmed` rows.
 3. **Approvals:** a production reflection needs approval (b) (G0→G3) per
-   [APPROVALS-PENDING.md](/Users/m1/Desktop/securi/securi-oss-audit-v2/APPROVALS-PENDING.md);
+   [APPROVALS-PENDING.md](<home>/Desktop/securi/securi-oss-audit-v2/APPROVALS-PENDING.md);
    §12.4 path 1 (build on a native amd64 host/CI) needs its own approval.
    Rebuilding on the production VPS itself is explicitly not recommended
    (heavy yarn/Astro steps on a 512m/1-CPU box).
@@ -212,22 +212,22 @@ Two different mechanisms must not be conflated (see also §4):
 
 - `runTls` accepts `offlineRevocation` optionally; when `undefined` the
   manifest is `null` and the offline stage never runs
-  ([modes.mjs](/Users/m1/Desktop/securi/poc/src/modes.mjs:636)). Malformed
+  ([modes.mjs](<home>/Desktop/securi/poc/src/modes.mjs:636)). Malformed
   manifests throw `TypeError` **before** testssl runs; missing/mismatched
   evidence files degrade to an `unknown` result and never fail the TLS
-  diagnosis ([modes.mjs](/Users/m1/Desktop/securi/poc/src/modes.mjs:639)).
+  diagnosis ([modes.mjs](<home>/Desktop/securi/poc/src/modes.mjs:639)).
 - **No caller passes it.** The only `runTls` call site is
   `diagnose.mjs` tls mode with `{ target, runDir }` only
-  ([diagnose.mjs](/Users/m1/Desktop/securi/poc/bin/diagnose.mjs:221)). The
+  ([diagnose.mjs](<home>/Desktop/securi/poc/bin/diagnose.mjs:221)). The
   portfolio web audit (`web-audit.mjs` / `web-passive.mjs`) never imports
   `modes.mjs`, and `loadPortfolioAuditSettings` has no revocation setting
-  at all ([portfolio.mjs](/Users/m1/Desktop/securi/poc/bin/portfolio.mjs:277)).
+  at all ([portfolio.mjs](<home>/Desktop/securi/poc/bin/portfolio.mjs:277)).
 - **The staged images exclude the whole chain deliberately.**
   `Dockerfile.basic`'s COPY allowlist contains `web-check-bridge.mjs` but
   **not** `web-revocation.mjs`, `modes.mjs`, or `revocation-process.mjs`.
   The engine stager goes further and *forbids* `src/modes.mjs`,
   `src/exec.mjs`, `src/probe.mjs` in staged images
-  ([stage-engine.mjs](/Users/m1/Desktop/securi/poc/bin/stage-engine.mjs:21)).
+  ([stage-engine.mjs](<home>/Desktop/securi/poc/bin/stage-engine.mjs:21)).
   Verified by inspecting image contents: `securi-poc-basic:rebuild6-20261213-amd64`,
   `securi-engine:staged6-20261213-amd64`, and the current newest
   `rebuild10`/`staged9` all lack `/app/src/web-revocation.mjs` and
@@ -237,35 +237,35 @@ Two different mechanisms must not be conflated (see also §4):
 - **The verifier binary is absent.** `revocation-process.mjs` pins the
   fixed paths `/usr/local/bin/verify-crl-offline` and
   `/usr/local/bin/verify-ocsp-offline`
-  ([revocation-process.mjs](/Users/m1/Desktop/securi/poc/bin/revocation-process.mjs:5));
+  ([revocation-process.mjs](<home>/Desktop/securi/poc/bin/revocation-process.mjs:5));
   `modes.mjs` labels the default verifier with the CRL path
-  ([modes.mjs](/Users/m1/Desktop/securi/poc/src/modes.mjs:614)). Verified on
+  ([modes.mjs](<home>/Desktop/securi/poc/src/modes.mjs:614)). Verified on
   this host: `/usr/local/bin/verify-*` does not exist. The
   `portfolio-crypto-tools` image that builds both binaries from
   `poc/bin/verify-*-offline.c`
-  ([crypto-tools/Dockerfile](/Users/m1/Desktop/securi/poc/deploy/cloud-run/crypto-tools/Dockerfile:19))
+  ([crypto-tools/Dockerfile](<home>/Desktop/securi/poc/deploy/cloud-run/crypto-tools/Dockerfile:19))
   is **not present locally** (`docker images` shows no crypto-tools image)
   and is not layered into basic/engine. Consequence today: even a local
   caller supplying a perfect manifest gets `signatureVerified: false` →
   `unknown` for every certificate, because the verifier subprocess cannot
-  start ([modes.mjs](/Users/m1/Desktop/securi/poc/src/modes.mjs:565)).
+  start ([modes.mjs](<home>/Desktop/securi/poc/src/modes.mjs:565)).
 
 ### 2.2 Safety (SSRF / loopback / permission)
 
 - **No network at all.** The manifest names local files only (leaf, issuer,
   roots, CRL DER, optional chain); "CA への照会は一切しない" (no CA queries
-  ever) ([modes.mjs](/Users/m1/Desktop/securi/poc/src/modes.mjs:204)).
+  ever) ([modes.mjs](<home>/Desktop/securi/poc/src/modes.mjs:204)).
   `web-revocation.mjs` itself performs no DER parsing, signature checking,
   chain building, or network I/O — it consumes already-parsed evidence and
   requires the caller-side verifier to attest `signatureVerified` /
-  `completeScope` ([web-revocation.mjs](/Users/m1/Desktop/securi/poc/src/web-revocation.mts:5)).
+  `completeScope` ([web-revocation.mjs](<home>/Desktop/securi/poc/src/web-revocation.mts:5)).
   The optional fetcher interface (`fetchCrl`/`fetchOcsp`) is unwired in the
   modes path; there is no SSRF surface to audit until someone wires a
   fetcher, at which point URL allowlisting becomes a new requirement.
 - File discipline mirrors `tls-archive.mjs`: `O_NOFOLLOW | O_NONBLOCK`
   bounded reads with size caps (leaf 64KiB, roots 512KiB/≤256 certs, chain
   128KiB/≤8 certs, CRL 8MiB), change-during-read detection
-  ([modes.mjs](/Users/m1/Desktop/securi/poc/src/modes.mjs:211)). Every file
+  ([modes.mjs](<home>/Desktop/securi/poc/src/modes.mjs:211)). Every file
   is SHA-256-pinned in the manifest (leaf/issuer = DER hash, roots/chain =
   normalized PEM hash, CRL = DER hash); any mismatch is `unknown`, never a
   pass. Leaf must match the target host (`checkHost`, no partial
@@ -274,8 +274,8 @@ Two different mechanisms must not be conflated (see also §4):
 - Signature/scope attestation comes **only** from the pinned verifier's
   exit word (0/1/2 → `verified-not-listed`/`verified-revoked`/`unverified`),
   parsed strictly against an 8KiB stdout bound; anything else throws and is
-  treated as unverified ([revocation-process.mjs](/Users/m1/Desktop/securi/poc/bin/revocation-process.mjs:27),
-  [modes.mjs](/Users/m1/Desktop/securi/poc/src/modes.mjs:551)). The verifier
+  treated as unverified ([revocation-process.mjs](<home>/Desktop/securi/poc/bin/revocation-process.mjs:27),
+  [modes.mjs](<home>/Desktop/securi/poc/src/modes.mjs:551)). The verifier
   runs with fixed argv (no shell), a 15s `SIGKILL` timeout, in a `mkdtemp`
   directory with `0400`/`wx` evidence files, removed afterwards. CRL text
   for the JS-side parse comes from `openssl crl -text` with stdin input and
@@ -284,7 +284,7 @@ Two different mechanisms must not be conflated (see also §4):
   nextUpdate` and age ≤ 7 days (default `DEFAULT_REVOCATION_MAX_AGE_MS`),
   `nextUpdate` mandatory, issuer/serial exact match — every failure is
   `unknown`, never `good`
-  ([web-revocation.mts](/Users/m1/Desktop/securi/poc/src/web-revocation.mts:33)).
+  ([web-revocation.mts](<home>/Desktop/securi/poc/src/web-revocation.mts:33)).
 - Permission/supply-chain note: the risk concentrates in the verifier
   binary itself because its fixed path is trusted unconditionally. That is
   why install requires a hash-pinned approval (below) rather than a plain
@@ -292,7 +292,7 @@ Two different mechanisms must not be conflated (see also §4):
 - Provenance is preserved end-to-end: results carry leaf/issuer/CRL/roots
   SHA-256s, verifier label, and `verifiedAt`, and the diagnose-offline
   binder refuses to drop a revocation section silently
-  ([diagnose-offline.mjs](/Users/m1/Desktop/securi/poc/bin/diagnose-offline.mjs:98)).
+  ([diagnose-offline.mjs](<home>/Desktop/securi/poc/bin/diagnose-offline.mjs:98)).
 
 ### 2.3 License
 
@@ -300,7 +300,7 @@ Verifier sources are first-party (`poc/bin/verify-crl-offline.c`,
 `verify-ocsp-offline.c`) built against OpenSSL 3.0.22 (crypto-tools
 Dockerfile pins `libssl-dev=3.0.22-1~deb12u2`); OpenSSL is Apache-2.0. The
 `runTls` path also runs testssl.sh (GPL-2.0-only), which per
-[LICENSE-AUDIT.md](/Users/m1/Desktop/securi/securi-oss-audit-v2/LICENSE-AUDIT.md)
+[LICENSE-AUDIT.md](<home>/Desktop/securi/securi-oss-audit-v2/LICENSE-AUDIT.md)
 row 6 must stay out of distributed images — consistent with `modes.mjs`
 being a local-CLI-only module. CRL/cert evidence files are public CA
 documents; no license blocker is recorded in-tree (per-CA redistribution
@@ -329,7 +329,7 @@ no fetcher, so there is no automation story today.
 2. **No production caller.** Approval (m) installs a binary only; the
    approvals doc states wiring item (k)(ii) and production reflection (b)
    are separate approvals, and "placement alone connects nothing to the
-   production path" ([APPROVALS-PENDING.md §13](/Users/m1/Desktop/securi/securi-oss-audit-v2/APPROVALS-PENDING.md:393)).
+   production path" ([APPROVALS-PENDING.md §13](<home>/Desktop/securi/securi-oss-audit-v2/APPROVALS-PENDING.md:393)).
    Note: that doc's §2-era text saying `web-revocation.mjs` has no importer
    is now stale — `modes.mjs:20` imports `verifyCrlRevocation`; it remains
    true that no *production web-audit* path reaches it.
@@ -363,49 +363,49 @@ no fetcher, so there is no automation story today.
 ### 3.1 Current default: OFF (env unset in every deploy)
 
 - `inspectCrawl` is true only for `PORTFOLIO_AUDIT_CRAWL=1`
-  ([portfolio.mjs](/Users/m1/Desktop/securi/poc/bin/portfolio.mjs:288));
+  ([portfolio.mjs](<home>/Desktop/securi/poc/bin/portfolio.mjs:288));
   `createWebAudit` defaults `inspectCrawl = false`
-  ([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:220)).
+  ([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:220)).
   No Dockerfile and no Sakura installer sets the variable (grep over
   `poc/deploy/` finds no other reference).
 - The crawler **is shipped**: `web-crawl.mjs` is in the basic allowlist and
   present in staged9/rebuild10. The stage runs only when a pinned address
   and markup exist, and only with a non-zero mode budget
-  ([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:524)).
+  ([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:524)).
   Budgets (`crawlBudgetForMode`): detailed+public 6 pages/depth 2;
   detailed own-host (and legacy no-mode own-host) 10 pages/depth 2;
-  everything else 0 ([web-crawl.mts](/Users/m1/Desktop/securi/poc/src/web-crawl.mts:47)).
+  everything else 0 ([web-crawl.mts](<home>/Desktop/securi/poc/src/web-crawl.mts:47)).
   On failure the three crawl rows are still emitted as `unconfirmed` — the
-  denominator does not shrink ([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:536)).
+  denominator does not shrink ([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:536)).
 
 ### 3.2 Safety (SSRF / loopback / permission) — strongest of the five
 
 - **Same-origin only, structurally:** link extraction accepts a URL only if
   `url.origin` equals the target origin exactly, with no credentials, path
   length ≤2048, and asset extensions skipped
-  ([web-crawl.mts](/Users/m1/Desktop/securi/poc/src/web-crawl.mts:54)). A
+  ([web-crawl.mts](<home>/Desktop/securi/poc/src/web-crawl.mts:54)). A
   hostile `<base href>` cannot escape the origin (it is re-validated through
   the same normalizer).
 - **Robots honored, fail-closed:** `User-agent: *` Disallow rules are parsed
   and enforced per path; if `robots.txt` returns 200 but its body cannot be
-  read, the crawl aborts instead of guessing ([web-crawl.mts](/Users/m1/Desktop/securi/poc/src/web-crawl.mts:164)).
+  read, the crawl aborts instead of guessing ([web-crawl.mts](<home>/Desktop/securi/poc/src/web-crawl.mts:164)).
 - **Pinned-IP transport (the SSRF control):** all page/text fetches go
   through `createPinnedPageReader`, which requires the caller-supplied
   public IPv4 from the root pass (`NONPUBLIC` rejected), connects to that
   IP on 443 with `servername` = host, `rejectUnauthorized: true` plus an
   explicit `checkServerIdentity`, IPv4-only, no redirects followed (a
   redirect is returned as its status, not chased), Host header = host
-  ([web-passive.mjs](/Users/m1/Desktop/securi/poc/src/web-passive.mjs:472)).
+  ([web-passive.mjs](<home>/Desktop/securi/poc/src/web-passive.mjs:472)).
   DNS-rebinding/TOCTOU between the root pass and the crawl is closed by the
   pin. Hard caps: 40 requests total, 90s total deadline, 3s per request,
   HTML ≤512KiB, text ≤1MiB (`PAGE_*`/`TEXT_BYTES`,
-  [web-passive.mjs](/Users/m1/Desktop/securi/poc/src/web-passive.mjs:445)).
+  [web-passive.mjs](<home>/Desktop/securi/poc/src/web-passive.mjs:445)).
 - The target itself is allowlist-bound upstream (`validatePassiveTarget`,
   detailed mode restricted to `[自社ドメイン]` for non-public calls).
 - Residual, accepted-by-design costs: up to 10 extra sequential GETs against
   the target server per detailed diagnosis (robots-respecting, no
   parallelism), and crawl rows are `scoreable: false`
-  ([web-crawl.mts](/Users/m1/Desktop/securi/poc/src/web-crawl.mts:210)), so
+  ([web-crawl.mts](<home>/Desktop/securi/poc/src/web-crawl.mts:210)), so
   the feature can only add `observed`/`missing`/`unconfirmed` evidence
   rows, never inflate the score.
 
@@ -453,15 +453,15 @@ assuming env-only enablement there.
 - `loadPortfolioAuditSettings` builds `tlsReference` only when
   `PORTFOLIO_AUDIT_TLS_REFERENCE` is set, reading at most 8KiB via the
   bounded `O_NOFOLLOW` reader and requiring the `_SHA256` companion
-  ([portfolio.mjs](/Users/m1/Desktop/securi/poc/bin/portfolio.mjs:297)).
+  ([portfolio.mjs](<home>/Desktop/securi/poc/bin/portfolio.mjs:297)).
   Neither variable is set in `Dockerfile*`. The Sakura replay installer sets
   the pair only on its `--modes <reference_sha>` path, pointing at
   `/app/data/tls-reference.json` baked into the `sakura-modes` image
-  ([install-public-replay.sh](/Users/m1/Desktop/securi/poc/deploy/sakura/install-public-replay.sh:63)).
+  ([install-public-replay.sh](<home>/Desktop/securi/poc/deploy/sakura/install-public-replay.sh:63)).
 - Code is shipped (`tls-reference.mjs` in the basic allowlist, present in
   staged images); the **data file is not**: verified `/app/data` in
   staged9/rebuild10 has no `tls-reference.json`. The engine stager supports
-  it as optional data ≤8KiB ([stage-engine.mjs](/Users/m1/Desktop/securi/poc/bin/stage-engine.mjs:18)),
+  it as optional data ≤8KiB ([stage-engine.mjs](<home>/Desktop/securi/poc/bin/stage-engine.mjs:18)),
   so absence in current stagings means no file was supplied, not that the
   mechanism is excluded.
 
@@ -472,7 +472,7 @@ assuming env-only enablement there.
   exactly `[自社ドメイン]`, leaf fingerprint is a SHA-256 hex, all six
   protocol states present from the closed vocabulary, CRL evidence status
   in {`verified-not-listed`, `verified-revoked`} with verified<expiry
-  ([tls-reference.mts](/Users/m1/Desktop/securi/poc/src/tls-reference.mts:79)).
+  ([tls-reference.mts](<home>/Desktop/securi/poc/src/tls-reference.mts:79)).
   Output is frozen. An optional intermediate-CRL entry must carry its own
   certificate fingerprint distinct from the leaf.
 - At audit time, `matchingTlsReference` additionally requires the reference
@@ -480,12 +480,12 @@ assuming env-only enablement there.
   reference leaf fingerprint to equal the **observed** certificate
   fingerprint, and both `observedAt` and CRL `verifiedAt` to be ≤7 days old
   with `now < expiresAt`; any failure silently drops the reference (no row,
-  no error) ([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:130)).
-  It is attached only in the detailed tier ([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:591)).
+  no error) ([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:130)).
+  It is attached only in the detailed tier ([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:591)).
 - **No network, no fetch, no SSRF surface.** The only input is an
   operator-pinned local file read once at startup. Failure modes split
   cleanly: bad digest/shape = loud startup failure (generic message,
-  [portfolio.mjs](/Users/m1/Desktop/securi/poc/bin/portfolio.mjs:388));
+  [portfolio.mjs](<home>/Desktop/securi/poc/bin/portfolio.mjs:388));
   stale/mismatched evidence = silent drop at audit time. The loud-at-startup
   half means a botched stage blocks the app — stage carefully.
 - **Single-host hard-coding is the sharp edge:** `host !== '[自社ドメイン]'`
@@ -543,14 +543,14 @@ itself off (reference dropped) — safe, but easy to lose track of.
 
 - Code default off: `replayOwnPage` is wired only for the exact string `1`;
   otherwise `undefined` and the audit's replay stage is inert
-  ([portfolio.mjs](/Users/m1/Desktop/securi/poc/bin/portfolio.mjs:283)).
+  ([portfolio.mjs](<home>/Desktop/securi/poc/bin/portfolio.mjs:283)).
   No `Dockerfile*` sets the variable, and Cloud Run cannot satisfy it (no
   Docker socket, no broker).
 - **Deliberate exception:** the Sakura replay installer sets
   `PORTFOLIO_REPLAY_SOCKET=1` unconditionally in `make_app`, bind-mounts
   `/run/securi-replay` read-only into the app container, and asserts the
   broker socket is `1000:600` before proceeding
-  ([install-public-replay.sh](/Users/m1/Desktop/securi/poc/deploy/sakura/install-public-replay.sh:48)).
+  ([install-public-replay.sh](<home>/Desktop/securi/poc/deploy/sakura/install-public-replay.sh:48)).
   The egress-only installer does not set it. So "default-off" is true for
   the tree and base images; on the VPS replay deployment this feature is
   the intended-on path. Whether the *live* host currently runs that
@@ -562,26 +562,26 @@ itself off (reference dropped) — safe, but easy to lose track of.
   the fixed Unix socket `/run/securi-replay/worker.sock` (`/replay`, or
   `/lease`+`/release` when `PORTFOLIO_DIAGNOSTIC_LEASE=1`); input ≤2MiB,
   output ≤64KiB, lease IDs are 64-hex, timeouts 2.5s/18s/20s
-  ([web-passive.mjs](/Users/m1/Desktop/securi/poc/src/web-passive.mjs:826)).
+  ([web-passive.mjs](<home>/Desktop/securi/poc/src/web-passive.mjs:826)).
 - Audit gating: replay runs only when `detailed` is true, the callback
   exists, the root response is 2xx and markup is present and within the
-  HTML cap ([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:458));
+  HTML cap ([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:458));
   a result is accepted only with `schemaVersion 1`,
   `mode offline-fixture-replay`, `status observed`, **and** both capability
   attestations (`networkGuard: loopback-only-at-start`,
   `processGuard: non-root-capabilities-empty-no-new-privileges-seccomp-filter`)
-  ([web-passive.mjs](/Users/m1/Desktop/securi/poc/src/web-passive.mjs:868),
-  [web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:581)).
+  ([web-passive.mjs](<home>/Desktop/securi/poc/src/web-passive.mjs:868),
+  [web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:581)).
   Any failure degrades to a non-scoreable `unverified` row; the passive
-  assessment is never failed by replay ([web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:583)).
+  assessment is never failed by replay ([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:583)).
 - Worker isolation (the actual security boundary): the broker spawns the
   pinned worker image per job with network `none`, read-only rootfs,
   `--cap-drop ALL`, `no-new-privileges`, seccomp, tmpfs, user 1001
-  (caps in [VPS-RESOURCES.md §1.3](/Users/m1/Desktop/securi/securi-oss-audit-v2/VPS-RESOURCES.md:73));
+  (caps in [VPS-RESOURCES.md §1.3](<home>/Desktop/securi/securi-oss-audit-v2/VPS-RESOURCES.md:73));
   the worker itself refuses to run unless `/proc/self/status` shows
   NoNewPrivs=1, Seccomp=2, all capabilities zero, non-root, and the network
   namespace is loopback-only by sysfs/interface audit
-  ([browser-replay/worker.mjs](/Users/m1/Desktop/securi/poc/deploy/cloud-run/browser-replay/worker.mjs:20)).
+  ([browser-replay/worker.mjs](<home>/Desktop/securi/poc/deploy/cloud-run/browser-replay/worker.mjs:20)).
   Inside Chromium, only the supplied fixture (`replay.invalid` mapping) is
   served; external requests are blocked and counted, WebSocket closed,
   service workers blocked. SSRF surface is therefore nil by construction —
@@ -601,8 +601,8 @@ itself off (reference dropped) — safe, but easy to lose track of.
 ### 5.3 License
 
 Worker code is first-party. The runtime is Playwright 1.57.0 / Chromium
-(pinned by digest in [browser-replay/Dockerfile](/Users/m1/Desktop/securi/poc/deploy/cloud-run/browser-replay/Dockerfile:1)):
-per [LICENSE-AUDIT.md](/Users/m1/Desktop/securi/securi-oss-audit-v2/LICENSE-AUDIT.md)
+(pinned by digest in [browser-replay/Dockerfile](<home>/Desktop/securi/poc/deploy/cloud-run/browser-replay/Dockerfile:1)):
+per [LICENSE-AUDIT.md](<home>/Desktop/securi/securi-oss-audit-v2/LICENSE-AUDIT.md)
 row 16, the Playwright/Chromium LICENSE texts were **not found in this
 workspace** and the license is recorded as unconfirmed there. The worker
 already runs as a separate pinned image in the Sakura path (pre-existing),
@@ -675,21 +675,21 @@ Do not assert a license from memory.
   both generations and are identical.
 - Nothing in this audit changes a default. Every enable path above ends at
   an approval gate already recorded in
-  [APPROVALS-PENDING.md](/Users/m1/Desktop/securi/securi-oss-audit-v2/APPROVALS-PENDING.md)
+  [APPROVALS-PENDING.md](<home>/Desktop/securi/securi-oss-audit-v2/APPROVALS-PENDING.md)
   ((b) production reflection, (m) verifier install, WEBCHECK-WIRING §12.4
   amd64 build) — no new approval items are introduced here.
 
-Key files: [portfolio.mjs](/Users/m1/Desktop/securi/poc/bin/portfolio.mjs:283),
-[web-check-bridge.mts](/Users/m1/Desktop/securi/poc/src/web-check-bridge.mts:31),
-[web-check-adapter.mts](/Users/m1/Desktop/securi/poc/src/web-check-adapter.mts:150),
-[web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:86),
-[modes.mjs](/Users/m1/Desktop/securi/poc/src/modes.mjs:636),
-[revocation-process.mjs](/Users/m1/Desktop/securi/poc/bin/revocation-process.mjs:5),
-[web-crawl.mts](/Users/m1/Desktop/securi/poc/src/web-crawl.mts:47),
-[web-passive.mjs](/Users/m1/Desktop/securi/poc/src/web-passive.mjs:472),
-[tls-reference.mts](/Users/m1/Desktop/securi/poc/src/tls-reference.mts:79),
-[Dockerfile.basic](/Users/m1/Desktop/securi/poc/deploy/cloud-run/Dockerfile.basic:16),
-[crypto-tools/Dockerfile](/Users/m1/Desktop/securi/poc/deploy/cloud-run/crypto-tools/Dockerfile:19),
-[install-public-replay.sh](/Users/m1/Desktop/securi/poc/deploy/sakura/install-public-replay.sh:63).
+Key files: [portfolio.mjs](<home>/Desktop/securi/poc/bin/portfolio.mjs:283),
+[web-check-bridge.mts](<home>/Desktop/securi/poc/src/web-check-bridge.mts:31),
+[web-check-adapter.mts](<home>/Desktop/securi/poc/src/web-check-adapter.mts:150),
+[web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:86),
+[modes.mjs](<home>/Desktop/securi/poc/src/modes.mjs:636),
+[revocation-process.mjs](<home>/Desktop/securi/poc/bin/revocation-process.mjs:5),
+[web-crawl.mts](<home>/Desktop/securi/poc/src/web-crawl.mts:47),
+[web-passive.mjs](<home>/Desktop/securi/poc/src/web-passive.mjs:472),
+[tls-reference.mts](<home>/Desktop/securi/poc/src/tls-reference.mts:79),
+[Dockerfile.basic](<home>/Desktop/securi/poc/deploy/cloud-run/Dockerfile.basic:16),
+[crypto-tools/Dockerfile](<home>/Desktop/securi/poc/deploy/cloud-run/crypto-tools/Dockerfile:19),
+[install-public-replay.sh](<home>/Desktop/securi/poc/deploy/sakura/install-public-replay.sh:63).
 
 

@@ -1,5 +1,5 @@
 # 現状監査
-M1 /Users/m1/Desktop/securi の実ファイル、REMAINING-2026-12-13.md、RESUME、README、TYPESCRIPT、隔離worktreeを照合。親テーマは変更禁止。
+M1 <home>/Desktop/securi の実ファイル、REMAINING-2026-12-13.md、RESUME、README、TYPESCRIPT、隔離worktreeを照合。親テーマは変更禁止。
 - 依存関係、lockfile、実行版、OS/arm64、Linux amd64との差を記録。
 - Phase2資産配線、Q6、Lab残件、型移行率、テスト結果を実コードで確認。
 - 本番は承認済み読取経路でイメージ・サービス・CPU・メモリを照合。SSH鍵は信頼済み経路で確認。

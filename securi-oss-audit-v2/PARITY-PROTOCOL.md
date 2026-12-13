@@ -3,7 +3,7 @@
 - Status: DESIGN ONLY. This protocol defines how parity *would* be measured.
   No competitor submission was performed or approved to write it. No scan was run.
   No code was edited. Nothing in this file is a measurement result.
-- Date of evidence base: 2026-12-13, workspace `/Users/m1/Desktop/securi`.
+- Date of evidence base: 2026-12-13, workspace `<home>/Desktop/securi`.
 - Companions: `BENCHMARK.md` (what ground truth and binaries exist locally today),
   `21-COMPETITOR-BENCHMARK.md` (competitor comparison plan), `00-GOAL.md`
   (parity must never be declared without measurement), `22-TEST-ACCEPTANCE.md`

@@ -100,7 +100,7 @@ node --test test/lab-semgrep-runner.test.mjs
 ランナーはコード変更なく、この venv を PATH に前置することで解決します（`findSemgrepExecutable()` の PATH 探索。明示指定の `--semgrep-path` が最優先）。
 
 ```sh
-PATH="/Users/m1/Desktop/securi/poc/tools/semgrep-venv/bin:$PATH" \
+PATH="<home>/Desktop/securi/poc/tools/semgrep-venv/bin:$PATH" \
   node poc/tools/lab/semgrep-runner.mjs \
   --target poc/tools/lab/samples/sample.php \
   --config poc/tools/lab/rules/local.yaml
@@ -109,8 +109,8 @@ PATH="/Users/m1/Desktop/securi/poc/tools/semgrep-venv/bin:$PATH" \
 venv が無い環境では従来どおり `status: "not-installed"` となります。再作成手順:
 
 ```sh
-~/.local/bin/python3.11 -m venv /Users/m1/Desktop/securi/poc/tools/semgrep-venv
-/Users/m1/Desktop/securi/poc/tools/semgrep-venv/bin/pip install 'semgrep==1.189.0'
+~/.local/bin/python3.11 -m venv <home>/Desktop/securi/poc/tools/semgrep-venv
+<home>/Desktop/securi/poc/tools/semgrep-venv/bin/pip install 'semgrep==1.189.0'
 ```
 
 検証済み（2026-12-13）: `eval` フィクスチャへの実スキャンで検出 1 件（`status: "ok"`）、`test/lab-semgrep-runner.test.mjs` は 25/25 合格。第 2 節のライセンス上の未確定事項は導入後も不変です。

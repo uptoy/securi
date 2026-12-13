@@ -1,6 +1,6 @@
 # Securi OSS unused-feature re-audit (read-only)
 
-Date: 2026-12-13. Workspace: `/Users/m1/Desktop/securi/` (M1).
+Date: 2026-12-13. Workspace: `<home>/Desktop/securi/` (M1).
 Method: read `securi-oss-audit-v2/OSS-INVENTORY.md` (327 lines) and
 `securi-oss-audit-v2/LAB-BINARIES.md`; read the current argv construction in
 every `poc/tools/lab/*-runner.mjs` plus the second Lab call path in

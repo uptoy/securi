@@ -1,6 +1,6 @@
 # Securi integration gaps — DRAFT
 
-- Status: DRAFT. Evidence date: 2026-12-13. Workspace: `/Users/m1/Desktop/securi` (Apple M1, `arm64`).
+- Status: DRAFT. Evidence date: 2026-12-13. Workspace: `<home>/Desktop/securi` (Apple M1, `arm64`).
 - Method: read-only workspace inspection only. No code was edited for this draft.
 - Scope: seven named integration gaps. Each gap lists severity, owner file, next step, and blocked-by.
 - Gap count: **7**.

@@ -68,3 +68,14 @@ tools/nuclei-templates/
 tools/retire/
 tools/testssl.sh/
 tools/*.log
+
+# Operational records: server details, approvals, deploy state. Kept locally, not published.
+securi-oss-audit-v2/VPS-RESOURCES.md
+securi-oss-audit-v2/DEPLOY-GATES.md
+securi-oss-audit-v2/APPROVALS-PENDING.md
+securi-oss-audit-v2/APPROVAL-DECISION-SHEET.md
+securi-oss-audit-v2/DOCS-INDEX-AUDIT.md
+securi-oss-audit-v2/REMAINING-ROUND6-DRAFT.md
+securi-oss-audit-v2/WAVE1-DELTA.md
+RESUME.md
+REMAINING-2026-12-13.md

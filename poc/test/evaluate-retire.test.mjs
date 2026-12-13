@@ -19,7 +19,7 @@ test('Retire.js の結果がない（null）は、理由を書いて未確認に
 });
 
 test('Retire.js を実行できなかった理由（scan.error）は、絶対パスを除いて状態に書く', () => {
-  const r = evaluateJsLibraries(null, { error: "Error: ENOENT: no such file or directory, mkdir '/Users/admin/Desktop/x/cache/retire'" });
+  const r = evaluateJsLibraries(null, { error: "Error: ENOENT: no such file or directory, mkdir '/opt/securi/x/cache/retire'" });
   assert.equal(r.grade, UNCONFIRMED);
   assert.match(r.status, /Retire\.js を実行できなかった/);
   assert.match(r.status, /…\/retire/);

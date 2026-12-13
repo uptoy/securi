@@ -1,6 +1,6 @@
 # REMAINING delta — against REMAINING-2026-12-13.md
 
-Base file (not edited): `/Users/m1/Desktop/securi/REMAINING-2026-12-13.md`
+Base file (not edited): `<home>/Desktop/securi/REMAINING-2026-12-13.md`
 Method: read base file, then spot-checked the current tree (`poc/src`, `poc/test`, `poc/TYPESCRIPT.md`, `web-check/`, `.gitignore`, `tools/fetch-vendored.sh`, `poc/deploy/cloud-run/Dockerfile.basic`). Test results below are only what the tree itself records; no test suite was re-run for this delta.
 Date: 2026-12-13 (tree state at writing).
 

@@ -20,7 +20,7 @@
   **not in the workspace tree** (`VPS-RESOURCES.md` section 1.1); every
   statement below about the production Caddy setup is therefore a
   freeze-time verification item, not a fact this design asserts.
-- Date of evidence base: 2026-12-13, workspace `/Users/m1/Desktop/securi`.
+- Date of evidence base: 2026-12-13, workspace `<home>/Desktop/securi`.
 
 ## 0. Verdict in one paragraph
 

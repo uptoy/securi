@@ -1,6 +1,6 @@
 # KEV / EOL / vulnerability-intel inventory — Securi (`poc/` pipeline)
 
-- Date: 2026-12-13 JST. Read-only inventory: no downloads, no edits except this file. All paths under `/Users/m1/Desktop/securi/` unless noted.
+- Date: 2026-12-13 JST. Read-only inventory: no downloads, no edits except this file. All paths under `<home>/Desktop/securi/` unless noted.
 - Verdict: the projection/verification/staging code is complete, and the raw KEV cache plus the repo EOL projection are fresh today (age about 2 days). But **no runtime-named projection exists anywhere in the workspace** (`retire-projection.json`, `kev-projection.json`, `eol-projection.json`), `LICENSE-CISA-KEV.txt` is absent everywhere, and the S2 staging directory was in `/private/tmp` and is gone. `stage-engine` and the `feeds`/`engine` images cannot be built from the repo as-is. The root has no LICENSE.
 
 ## 1. What exists — scripts and libraries
@@ -47,7 +47,7 @@ EOL digest conflict to know before regenerating: `S2-data-provenance-20261213.md
 Assemble one flat staging/assets directory first (both tools expect flat names). `STAGE` must be new/empty — projectors use `flag:'wx'`.
 
 ```sh
-cd /Users/m1/Desktop/securi/poc
+cd <home>/Desktop/securi/poc
 STAGE=$(mktemp -d /tmp/securi-feeds.XXXXXX)   # keep path printed by mktemp; do not reuse /private/tmp blindly (purged)
 echo "$STAGE"
 ```
@@ -125,7 +125,7 @@ EOL — `poc/data/eol/SOURCE.json:4-6` claims **MIT** with the full text vendore
 
 Retire — Apache-2.0 upstream (`retire.js/LICENSE.md`, NOTICE Copyright 2018 Erlend Oftedal). Distribution ships the CVE-only projection with `LICENSE-Retire.md`+`NOTICE-Retire.md` copies — those staged copies do not exist yet (§3 creates them). No standing Retire SOURCE/provenance file in repo.
 
-Root license — **missing**: no `LICENSE`/`COPYING`/`NOTICE` at `/Users/m1/Desktop/securi/` and none in `poc/`; `poc/package.json` is `"private": true` with no `license` field. Nested vendored checkouts carry their own licenses (`retire.js/LICENSE.md`, `web-check/LICENSE`, `WhatWeb/LICENSE`, `http-observatory/LICENSE`, `tools/*/LICENSE|COPYING`) but none covers Securi's own `poc/src`/`poc/bin` code, so redistribution rights for the pipeline code itself are unstated (all-rights-reserved by default). `securi-oss-audit-v2/LICENSE-AUDIT.md` is a draft audit, not a license grant.
+Root license — **missing**: no `LICENSE`/`COPYING`/`NOTICE` at `<home>/Desktop/securi/` and none in `poc/`; `poc/package.json` is `"private": true` with no `license` field. Nested vendored checkouts carry their own licenses (`retire.js/LICENSE.md`, `web-check/LICENSE`, `WhatWeb/LICENSE`, `http-observatory/LICENSE`, `tools/*/LICENSE|COPYING`) but none covers Securi's own `poc/src`/`poc/bin` code, so redistribution rights for the pipeline code itself are unstated (all-rights-reserved by default). `securi-oss-audit-v2/LICENSE-AUDIT.md` is a draft audit, not a license grant.
 
 Stale docs (superseded 2026-12-13 by SOURCE.json/S2/A4, not yet updated): root `README.md:102-103` ("endoflife LICENSE unconfirmed; KEV terms not found"), `poc/DESIGN.md:83,112,162` and `poc/README.md:222` ("KEV terms unconfirmed"). Parent should update these when regenerating, or readers will treat cleared CC0/MIT data as unconfirmed.
 

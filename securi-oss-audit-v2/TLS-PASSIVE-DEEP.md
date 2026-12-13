@@ -271,13 +271,13 @@ and should be preserved.
 
 ## Key files
 
-[web-passive.mjs](/Users/m1/Desktop/securi/poc/src/web-passive.mjs:149),
-[web-tls-checks.mjs](/Users/m1/Desktop/securi/poc/src/web-tls-checks.mjs:123),
-[web-tls.mjs](/Users/m1/Desktop/securi/poc/src/web-tls.mjs:112),
-[tls-reference.mjs](/Users/m1/Desktop/securi/poc/src/tls-reference.mjs:23),
-[web-revocation.mjs](/Users/m1/Desktop/securi/poc/src/web-revocation.mjs:550),
-[web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:545),
-[TLS-GAP.md](/Users/m1/Desktop/securi/securi-oss-audit-v2/TLS-GAP.md:1),
-[testssl.json artifact](/Users/m1/Desktop/securi/poc/out/tls-[自社ドメイン]_-20261212-184814/tool-outputs/testssl.json)
+[web-passive.mjs](<home>/Desktop/securi/poc/src/web-passive.mjs:149),
+[web-tls-checks.mjs](<home>/Desktop/securi/poc/src/web-tls-checks.mjs:123),
+[web-tls.mjs](<home>/Desktop/securi/poc/src/web-tls.mjs:112),
+[tls-reference.mjs](<home>/Desktop/securi/poc/src/tls-reference.mjs:23),
+[web-revocation.mjs](<home>/Desktop/securi/poc/src/web-revocation.mjs:550),
+[web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:545),
+[TLS-GAP.md](<home>/Desktop/securi/securi-oss-audit-v2/TLS-GAP.md:1),
+[testssl.json artifact](<home>/Desktop/securi/poc/out/tls-[自社ドメイン]_-20261212-184814/tool-outputs/testssl.json)
 
 

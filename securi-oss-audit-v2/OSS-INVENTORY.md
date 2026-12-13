@@ -1,6 +1,6 @@
 # DRAFT — Securi OSS Inventory (workspace evidence only)
 
-Status: DRAFT. Date: 2026-12-13. Workspace: `/Users/m1/Desktop/securi/` (M1).
+Status: DRAFT. Date: 2026-12-13. Workspace: `<home>/Desktop/securi/` (M1).
 
 Update (2026-12-13, later same day): Nuclei v3.11.1, Trivy 0.77.0 and
 Wapiti 3.2.3 (`tools/wapiti-venv`) were installed on this M1 (brew + venv,

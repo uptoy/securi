@@ -1153,7 +1153,7 @@ way and adds a repeatable, logged build. It is **approval-gated**
 and blocked on a precondition that does not hold today:
 
 - Verified 2026-12-13: the securi root
-  (`/Users/m1/Desktop/securi`) is not a git repository and has
+  (`<home>/Desktop/securi`) is not a git repository and has
   no `.github/workflows/` directory. The only workflow in the
   tree is upstream's (`web-check/.github/workflows/docker.yml`),
   and `web-check`'s origin is `github.com/Lissy93/web-check`.

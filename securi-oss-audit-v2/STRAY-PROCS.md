@@ -4,7 +4,7 @@ Audit time: 2026-12-13 21:01–21:03 JST (host `date` Sun Dec 13 21:03:09 JST 20
 Mode: read-only only (`docker ps/inspect/logs/events/top/stats`, `lsof`, `ps`, `pgrep`, passive `curl GET /`).
 No process or container was stopped, killed, removed, or signalled by this audit.
 
-Environment: Docker context `colima-securi` (`unix:///Users/m1/.colima/securi/docker.sock`).
+Environment: Docker context `colima-securi` (`unix://<home>/.colima/securi/docker.sock`).
 Colima profile `securi` is Running (aarch64, 4 CPU, 8 GiB, 60 GiB, runtime docker, virtiofs).
 Note: bare `colima status` prints "colima is not running" because the default profile does not exist; the live profile is `securi` (`colima status -p securi`).
 
@@ -51,7 +51,7 @@ No container matching `securi-basic-smoke*` exists. Smoke-style containers seen 
 
 | Port | Listener | Evidence |
 | --- | --- | --- |
-| 3000 | `ssh` PID 9659 (`127.0.0.1:3000`) | Colima/Lima SSH mux forwarder (`/Users/m1/.colima/_lima/colima-securi/ssh.sock [mux]`, started 19:58:05 JST, PPID 1) → VM → `securi-juice-lab:3000`. `curl http://127.0.0.1:3000/` → HTTP 200 in ~3 ms. |
+| 3000 | `ssh` PID 9659 (`127.0.0.1:3000`) | Colima/Lima SSH mux forwarder (`<home>/.colima/_lima/colima-securi/ssh.sock [mux]`, started 19:58:05 JST, PPID 1) → VM → `securi-juice-lab:3000`. `curl http://127.0.0.1:3000/` → HTTP 200 in ~3 ms. |
 | 18787 | — none — | `lsof` empty; curl: connection refused. No reference in `securi-oss-audit-v2/` docs. |
 | 18080 | — none — | `lsof` empty; curl: connection refused. No reference in `securi-oss-audit-v2/` docs. |
 | 18099 | — none — | `lsof` empty; curl: connection refused. No reference in `securi-oss-audit-v2/` docs. |
@@ -75,9 +75,9 @@ Post-report correction (21:03:51 JST): a parallel run started `node --test …` 
 | --- | --- | --- | --- | --- |
 | 9282 | 19:57:58 | ~1:04 | `limactl usernet … colima-securi …` | Colima VM infrastructure — ACTIVE, do not kill |
 | 9284 | 19:57:58 | ~1:04 | `limactl hostagent … colima-securi` | Colima VM infrastructure — ACTIVE, do not kill |
-| 9659 | 19:58:05 | ~1:04 | `ssh: /Users/m1/.colima/_lima/colima-securi/ssh.sock [mux]` | Forwards host :3000 into the VM — ACTIVE, do not kill (killing it drops :3000) |
+| 9659 | 19:58:05 | ~1:04 | `ssh: <home>/.colima/_lima/colima-securi/ssh.sock [mux]` | Forwards host :3000 into the VM — ACTIVE, do not kill (killing it drops :3000) |
 | 66348 | 20:57:44 | ~0:05 | `node /tmp/securi-bridge-e2e/driver.mjs` (parent PID 5415, the `muse … --yolo` session started 19:50:28) | ACTIVE parallel-run process — do not kill |
-| 66352 | 20:57:45 | ~0:05 | `/opt/homebrew/Cellar/node/26.11.1/bin/node server.js`, cwd `/Users/m1/Desktop/securi/web-check`, LISTEN `127.0.0.1:63969` (curl → 302) | Child of 66348 — ACTIVE parallel-run process — do not kill |
+| 66352 | 20:57:45 | ~0:05 | `/opt/homebrew/Cellar/node/26.11.1/bin/node server.js`, cwd `<home>/Desktop/securi/web-check`, LISTEN `127.0.0.1:63969` (curl → 302) | Child of 66348 — ACTIVE parallel-run process — do not kill |
 
 PID 962 (`node`, Raycast Backend, :7265) is a system application, unrelated to Securi.
 
