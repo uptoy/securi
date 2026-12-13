@@ -1,3 +1,4 @@
+import { getOwnHost } from '../src/own-host.mjs';
 // 所有：S4。src/web-tls.mjs（testssl の JSON から TLS の詳細判定）を確かめる。通信しない。testssl も実行しない。
 // 実データ形の見本（REAL_ROWS）は、承認済みの自社サイトに対する testssl.sh 3.3dev の実行（2026-12-12 18:48）の出力から、
 // TLS の判定に使う項目の ID・重大度・判定文だけを写した。ホスト名・IP・CRL の URL は合成の値に置き換えた。PEM と応答ヘッダーは含めない。
@@ -27,7 +28,7 @@ test('詳細CRLはサーバー証明書と中間証明書を独立に指紋と�
     expiresAt: new Date(NOW.getTime() + DAY_MS).toISOString(), sha256: 'c'.repeat(64),
   };
   const raw = {
-    host: 'aigent-ace.com', observedAt: NOW.toISOString(), leafSha256, crl: evidence,
+    host: getOwnHost(), observedAt: NOW.toISOString(), leafSha256, crl: evidence,
     protocols: { SSLv2: 'unverified', SSLv3: 'unverified', TLS1: 'not-offered', TLS1_1: 'not-offered', TLS1_2: 'offered', TLS1_3: 'offered' },
     intermediateCrl: { ...evidence, status: 'verified-revoked', certificateSha256: issuerSha256 },
   };
@@ -84,6 +85,42 @@ test('接続時の OCSP 観測は証明書ごとに識別でき、失効判定�
   assert.match(revocation.observedValue, /中間証明書 1 件：OCSPによる失効状態は未確認/);
   assert.match(revocation.evidence, /署名・対象証明書との対応・有効期限は未検証/);
   for (const digest of [leafSha256, issuerSha256, ocspStapleSha256]) assert.ok(revocation.evidence.includes(digest));
+});
+
+test('通常接続のリーフ証明書は有効期間の開始と DNS SAN の一覧を証跡に含め、名前でない値は落とす', () => {
+  const validFrom = new Date('2026-12-02T00:09:00Z');
+  const validTo = new Date('2027-03-02T00:09:00Z');
+  const checks = passiveTlsChecks({
+    host: HOST, authorized: true, validFrom, validTo, observedAt: NOW,
+    dnsSanVerified: true, matchedDnsSan: HOST,
+    dnsSans: [HOST, 'www.owner.example', '*.owner.example', HOST, '8.8.8.8', 'bad name', 'a'.repeat(254), 42, null],
+  });
+  const expiry = checks.find(check => check.id === 'tls-cert-expiry');
+  assert.equal(expiry.status, 'observed');
+  assert.ok(expiry.observedValue.startsWith(`有効期間 ${validFrom.toISOString()} 〜 ${validTo.toISOString()}（`), expiry.observedValue);
+  const hostname = checks.find(check => check.id === 'tls-cert-hostname');
+  assert.equal(hostname.status, 'observed');
+  assert.match(hostname.observedValue, /DNS SAN: owner\.example、www\.owner\.example、\*\.owner\.example$/);
+  assert.match(hostname.evidence, /DNS SAN 3 件を一覧にしました/);
+  assert.doesNotMatch(hostname.observedValue, /8\.8\.8\.8|bad name/);
+
+  // 有効期間の開始・SAN 一覧がない場合は従来の表示のまま（開始の一覧も付けない）。
+  const plain = passiveTlsChecks({
+    host: HOST, authorized: true, validTo, observedAt: NOW, dnsSanVerified: true, matchedDnsSan: HOST,
+  });
+  assert.ok(plain.find(check => check.id === 'tls-cert-expiry').observedValue.startsWith(`${validTo.toISOString()}（`));
+  assert.doesNotMatch(plain.find(check => check.id === 'tls-cert-hostname').observedValue, /DNS SAN: /);
+  // 期限を判定できない場合でも、観測できた開始だけは示す。
+  const noExpiry = passiveTlsChecks({ host: HOST, authorized: true, validFrom, observedAt: NOW });
+  assert.match(noExpiry.find(check => check.id === 'tls-cert-expiry').observedValue, new RegExp(`開始 ${validFrom.toISOString().replaceAll('.', '\\.')}`));
+  // SAN が多い場合は先頭 50 件だけを一覧にし、残り件数を付ける。
+  const many = passiveTlsChecks({
+    host: HOST, authorized: true, validTo, observedAt: NOW, dnsSanVerified: true, matchedDnsSan: HOST,
+    dnsSans: Array.from({ length: 52 }, (_value, index) => `h${index}.owner.example`),
+  });
+  const manyHostname = many.find(check => check.id === 'tls-cert-hostname');
+  assert.match(manyHostname.observedValue, /ほか 2 件$/);
+  assert.match(manyHostname.evidence, /DNS SAN 52 件を一覧にしました/);
 });
 
 test('通常接続の証明書の署名方式は検証済みの接続で識別したときだけ表示する', () => {
@@ -816,7 +853,9 @@ test('Web 簡易診断のチェックに足しても、総合等級・採点の�
     { id: 'tls-certificate', category: 'tls', title: 'TLS 証明書', status: 'observed' },
     { id: 'tls-negotiated', category: 'tls', title: '選択された TLS', status: 'observed' },
     { id: 'https-redirect', category: 'https', title: 'HTTPS 転送', status: 'observed' },
-    ...['hsts', 'csp', 'nosniff', 'referrer'].map((id) => ({ id, category: 'headers', title: id, status: 'observed' })),
+    ...['hsts', 'csp', 'nosniff', 'referrer', 'frame'].map((id) => ({ id, category: 'headers', title: id, status: 'observed' })),
+    // v3（R12-03）：混在コンテンツは必須分野のため、等級が出る形にそろえる。
+    { id: 'mixed-content', category: 'mixed', title: '混在コンテンツ', status: 'observed' },
   ];
   const detail = evaluate(entries(REAL_ROWS));
   const report = { target: `https://${HOST}/`, observedAt: NOW.toISOString(), checks: [...base, ...detail] };
@@ -830,7 +869,8 @@ test('Web 簡易診断のチェックに足しても、総合等級・採点の�
   assert.equal(tls.planned, 2);
   assert.equal(tls.complete, true);
   assert.equal(after.counts.unconfirmed, 1, '失効確認の未確認は件数に表れる');
-  assert.equal(after.priorityCounts.P3, 1, '暗号の要確認は改善優先度に表れる');
+  assert.equal(after.counts.review, 1, '暗号の要確認は件数に表れる');
+  assert.equal(after.priorityCounts.P3, 1, '詳細項目は採点に入れないが、要確認（暗号）の明示優先度P3は改善推奨に数える');
 
   const html = renderAuditHtml(report);
   for (const check of detail) assert.ok(html.includes(check.title), check.title);
