@@ -1353,7 +1353,7 @@ function redirectCheck(response: RootResult | null, host: string, target: string
   if (!response) {
     return { ...details, status: 'unverified', observedValue: '応答なし、取得失敗、または転送確認が無効です。', evidence: 'HTTP の転送設定を判定できません。' };
   }
-  const location: unknown = response.headers.location;
+  const location: unknown = response.headers['location'];
   let sameSecureDestination = false;
   if (typeof location === 'string' && location.length <= 2048 && /^https:\/\//i.test(location)
       && !/[\x00-\x20\x7f\\]/.test(location)) {

@@ -214,8 +214,8 @@ function priorityOf(check) {
         return null;
     if (check.scoreable === false && check.status === 'missing')
         return null;
-    if (PRIORITIES.includes(check.priority))
-        return check.priority;
+    if (PRIORITIES.includes(check['priority']))
+        return check['priority'];
     if (check.status === 'missing' && ['tls', 'https'].includes(check.category))
         return 'P1';
     return check.status === 'missing' ? 'P2' : 'P3';
@@ -454,14 +454,14 @@ function sourceEntry(source) {
     return display ? { text: display, label: label || url, href: linkable ? parsed.href : null } : null;
 }
 function sourcesOf(check) {
-    return [check.source, check.sourceUrl].flat().map(sourceEntry).filter(Boolean);
+    return [check['source'], check.sourceUrl].flat().map(sourceEntry).filter(Boolean);
 }
 function findingGroup(check) {
     if (check.status === 'not-applicable')
         return 'not-applicable';
-    if (!['observed', 'missing', 'review'].includes(check.status) || check.evidenceLevel === 'unknown')
+    if (!['observed', 'missing', 'review'].includes(check.status) || check['evidenceLevel'] === 'unknown')
         return 'unknown';
-    if (check.evidenceLevel === 'inferred' || (!check.evidenceLevel && INFERRED_CATEGORIES.has(check.category)))
+    if (check['evidenceLevel'] === 'inferred' || (!check['evidenceLevel'] && INFERRED_CATEGORIES.has(check.category)))
         return 'inferred';
     return 'verified';
 }
@@ -541,7 +541,7 @@ export function describeSummary(summary, { publicLookup = false } = {}) {
         headline: shownGraded ? `総合評価：${summary.grade}`
             : publicLookup ? '項目ごとの点検結果' : '総合評価：判定不能',
         statusLabel: { withheld: '判定不能', capped: '上限あり', final: '確定' }[status] ?? '判定不能',
-        note: notes[status] ?? notes.withheld,
+        note: notes[status] ?? notes['withheld'],
         reasons: publicLookup ? []
             : (Array.isArray(summary?.gradeReasons) ? summary.gradeReasons : []).map(text).filter(Boolean),
         // 公開情報の点検では採点の内訳（対象・済み・総合に含む）も出さない（仕様08）。
@@ -1150,16 +1150,16 @@ export function buildAuditReportModel(report, { audience = 'internal' } = {}) {
     // モードの無い旧形式（verified 等）は詳細側の実行になるため詳細診断に寄せ、未実装ティアの名称は出さない。
     // mode 自体は従来どおり明示モードだけにし、カバー率の分母とレイアウトの判定は変えない。
     const modeLabel = report?.auditMode === 'simple' || report?.auditMode === 'public-simple'
-        ? AUDIT_MODE_LABELS.simple
-        : AUDIT_MODE_LABELS.detailed;
+        ? AUDIT_MODE_LABELS['simple']
+        : AUDIT_MODE_LABELS['detailed'];
     const modeProjection = modeProjectionView(report?.modeProjection);
     const checks = Array.isArray(report?.checks) ? report.checks : [];
     // 外部提示用は CISA KEV の結果を入力の段階で除く（KEV は採点外のため、点数と等級は変わらない）。
     const visible = internal ? checks : checks.filter((check) => check?.category !== 'kev' && check?.id !== 'kev-correlation');
     // 外部提示用は伏せた KEV の未実施件数もカバー率の分母に残さない（表示項目と同じ範囲に揃える）。
-    const summaryProjection = !internal && modeProjection?.withheldCounts?.kev
+    const summaryProjection = !internal && modeProjection?.withheldCounts?.['kev']
         ? {
-            total: modeProjection.total - modeProjection.withheldCounts.kev,
+            total: modeProjection.total - modeProjection.withheldCounts['kev'],
             displayedCount: modeProjection.displayedCount,
             withheldCounts: Object.fromEntries(Object.entries(modeProjection.withheldCounts).filter(([name]) => name !== 'kev')),
         } : modeProjection;
@@ -1219,7 +1219,7 @@ export function buildAuditReportModel(report, { audience = 'internal' } = {}) {
     // 投影データは件数だけを持つため、非表示項目の個別 NOT_RUN は特定できない（推測しない）。
     // 件数として確定できる場合だけ NOT_RUN を集計に含める。
     if (modeProjection) {
-        specStatusCounts.NOT_RUN = Object.values(modeProjection.withheldCounts).reduce((sum, value) => sum + value, 0);
+        specStatusCounts['NOT_RUN'] = Object.values(modeProjection.withheldCounts).reduce((sum, value) => sum + value, 0);
     }
     const model = {
         title: REPORT_TITLE,
@@ -1280,7 +1280,7 @@ export function buildAuditReportModel(report, { audience = 'internal' } = {}) {
             id: category.id, label: category.label, absent: category.absent,
             rows: summary.checks.filter((check) => check.category === category.id && ['scored', 'unconfirmed'].includes(check.scoreKind))
                 .map((check) => ({
-                id: check.id, anchor: anchors.get(check.id), title: text(check.title) || check.id,
+                id: check.id, anchor: anchors.get(check.id), title: text(check['title']) || check.id,
                 points: null, status: WEB_STATUS_LABELS[check.status],
                 specStatus: specStatusOf(check).specStatus, specStatusLabel: specStatusOf(check).specStatusLabel,
                 note: check.scoreNote,

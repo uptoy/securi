@@ -170,8 +170,11 @@ export async function openModesConsentGate({ consentRecord, host, diagnosisKind 
     }
     const watch = createConsentWatch({
         // 明示的な null は同意ソースとしてそのまま渡し、失敗側に倒す（冒頭コメントの従来どおり）。
-        record: consentRecord, host: host, diagnosisKind, intervalMs: consentIntervalMs,
-        nowFn: consentNowFn, setTimeoutFn: consentSetTimeoutFn, clearTimeoutFn: consentClearTimeoutFn,
+        record: consentRecord, host: host, diagnosisKind,
+        ...(consentIntervalMs !== undefined ? { intervalMs: consentIntervalMs } : {}),
+        ...(consentNowFn !== undefined ? { nowFn: consentNowFn } : {}),
+        ...(consentSetTimeoutFn !== undefined ? { setTimeoutFn: consentSetTimeoutFn } : {}),
+        ...(consentClearTimeoutFn !== undefined ? { clearTimeoutFn: consentClearTimeoutFn } : {}),
     });
     await watch.start();
     try {
@@ -305,7 +308,7 @@ async function runRetireOn(jsDir, runDir, { signal } = {}) {
         args: ['--path', jsDir, '--jsrepo', TOOLS.retireRepository, '-v', '--outputformat', 'json', '--outputpath', outputFile, '--cachedir', cacheDir, '--exitwith', '0'],
         cwd: POC_ROOT,
         timeoutMs: 300000,
-        signal,
+        ...(signal !== undefined ? { signal } : {}),
         stdoutFile: join(runDir, 'tool-logs/retire.stdout'),
         stderrFile: join(runDir, 'tool-logs/retire.stderr'),
     }).catch((error) => ({ label: 'retire', error: errorMessage(error), exitCode: null, timedOut: false, egress: [], durationMs: 0 }));
@@ -885,7 +888,7 @@ export async function runTls({ target, runDir, offlineRevocation, consentStore, 
             stdoutFile: join(runDir, 'tool-logs/testssl.stdout'),
             stderrFile: join(runDir, 'tool-logs/testssl.stderr'),
             sampleEveryMs: 1000,
-            signal: gate.signal,
+            ...(gate.signal !== undefined ? { signal: gate.signal } : {}),
         });
         gate.assertConsent();
         const { value: entries, error: outputError } = await readJsonDetailed(outputFile);
@@ -1107,7 +1110,7 @@ async function runLabTool(tool, { target, runDir, signal, zapScript, zapPlanTemp
             args: labToolArgs('nuclei', { target, file }),
             cwd: POC_ROOT,
             timeoutMs: 1800000,
-            signal,
+            ...(signal !== undefined ? { signal } : {}),
             ...logs('nuclei'),
         });
         const text = await readText(file);
@@ -1126,7 +1129,7 @@ async function runLabTool(tool, { target, runDir, signal, zapScript, zapPlanTemp
             args: labToolArgs('wapiti', { target, file, sessionDir }),
             cwd: POC_ROOT,
             timeoutMs: 1200000,
-            signal,
+            ...(signal !== undefined ? { signal } : {}),
             ...logs('wapiti'),
         });
         const report = await readJsonOrNull(file);
@@ -1190,7 +1193,7 @@ async function runLabTool(tool, { target, runDir, signal, zapScript, zapPlanTemp
             cwd: POC_ROOT,
             env: { JAVA_HOME: TOOLS.javaHome },
             timeoutMs: 1800000,
-            signal,
+            ...(signal !== undefined ? { signal } : {}),
             ...logs('zap'),
         });
         const report = await readJsonOrNull(join(reportDir, 'zap-report.json'));
@@ -1212,7 +1215,7 @@ async function runLabTool(tool, { target, runDir, signal, zapScript, zapPlanTemp
             args: labToolArgs('nikto', { target, file }),
             cwd: join(SECURI_ROOT, 'tools/nikto/program'),
             timeoutMs: 1200000,
-            signal,
+            ...(signal !== undefined ? { signal } : {}),
             ...logs('nikto'),
         });
         const reports = await readJsonOrNull(file);

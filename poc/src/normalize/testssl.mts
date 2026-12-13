@@ -68,9 +68,9 @@ interface ValidTestsslEntry {
 
 function validEntry(entry: unknown): ValidTestsslEntry | null {
   if (!isRecord(entry)) return null;
-  const id: unknown = entry.id;
+  const id: unknown = entry['id'];
   if (typeof id !== 'string' || id === '') return null;
-  return { id, severity: entry.severity, finding: entry.finding, cve: entry.cve };
+  return { id, severity: entry['severity'], finding: entry['finding'], cve: entry['cve'] };
 }
 
 function isSeverityKey(value: string): value is TestsslSeverityKey {

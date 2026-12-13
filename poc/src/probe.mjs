@@ -294,7 +294,7 @@ export async function fetchPage(url, { log, allowKinds = ['own'], timeoutMs = 15
             httpsRequest,
             signal,
         });
-        const location = response.headers.location;
+        const location = response.headers['location'];
         if (response.statusCode >= 300 && response.statusCode < 400 && typeof location === 'string') {
             log.push(logEntry('http', 'GET', current, response.statusCode, 0, started));
             response.destroy?.();
@@ -327,7 +327,7 @@ export async function probeHttpRedirect(url, { log, allowKinds = ['own'], timeou
         httpsRequest,
         signal,
     });
-    const location = response.headers.location;
+    const location = response.headers['location'];
     response.destroy?.();
     log.push(logEntry('http', 'GET', url, response.statusCode, 0, started));
     return { status: response.statusCode, location: typeof location === 'string' ? new URL(location, url).href : null };

@@ -238,11 +238,11 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         throw new Error('An exact tagged Cloud Run verification origin is required.');
     }
     const acceptsFormOrigin = (request) => {
-        if (request.headersDistinct.origin?.length !== 1)
+        if (request.headersDistinct['origin']?.length !== 1)
             return false;
-        const supplied = request.headers.origin;
+        const supplied = request.headers['origin'];
         return supplied === origin || Boolean(verification && supplied === verification.origin
-            && request.headers.host === verification.host);
+            && request.headers['host'] === verification.host);
     };
     if (!Array.isArray(allowedHosts) || !allowedHosts.length || allowedHosts.length > 20
         || allowedHosts.some(host => validatePassiveTarget('https://' + host + '/', [host]) !== 'https://' + host + '/')) {

@@ -2,483 +2,481 @@
 // 入力は、取得済みの値と文面の材料だけ。内部の等級・点数・CVSS・KEV を含む入力は受け付けず、出力にも含めない。
 // 生成時に HTML 全体を検査し、禁止語・点数・CVSS・等級の記号が含まれていれば例外にする。
 import { esc, DISCLAIMER } from './render.mjs';
-import { BANNED_PHRASES, OWN_HOSTS, lintProspectText } from './policy.mjs';
-
+import { BANNED_PHRASES, getOwnHosts, lintProspectText } from './policy.mjs';
 // 一次資料の確認日（URL の応答を確かめた日。本文の内容は各資料で確かめる）。
 export const SALES_SOURCE_CHECKED = '2026-12-12';
-
 // 一次資料（公式の仕様・公式ドキュメントの静的な URL）。指摘と区分は、このキーで参照する。
 // 移転による転送は確かめ済みで、転送後の最終 URL（末尾の / を含む）を載せている。
 export const SALES_SOURCES = Object.freeze({
-  rfc5280: { label: 'RFC 5280（証明書の仕様）', url: 'https://www.rfc-editor.org/info/rfc5280/' },
-  rfc6376: { label: 'RFC 6376（DKIM）', url: 'https://www.rfc-editor.org/info/rfc6376/' },
-  rfc6797: { label: 'RFC 6797（HSTS）', url: 'https://www.rfc-editor.org/info/rfc6797/' },
-  rfc7208: { label: 'RFC 7208（SPF）', url: 'https://www.rfc-editor.org/info/rfc7208/' },
-  rfc7489: { label: 'RFC 7489（DMARC）', url: 'https://www.rfc-editor.org/info/rfc7489/' },
-  rfc8659: { label: 'RFC 8659（CAA）', url: 'https://www.rfc-editor.org/info/rfc8659/' },
-  rfc9110: { label: 'RFC 9110（HTTP セマンティクス。転送の意味）', url: 'https://www.rfc-editor.org/info/rfc9110/' },
-  mdnCsp: { label: 'MDN：Content-Security-Policy', url: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy' },
-  mdnPermissionsPolicy: { label: 'MDN：Permissions-Policy', url: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy' },
-  mdnReferrerPolicy: { label: 'MDN：Referrer-Policy', url: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy' },
-  mdnSetCookie: { label: 'MDN：Set-Cookie', url: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie' },
-  mdnMixedContent: { label: 'MDN：混在コンテンツ', url: 'https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Mixed_content' },
-  mdnHeaders: { label: 'MDN：HTTP ヘッダの一覧', url: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers' },
-  cwe79: { label: 'CWE-79（クロスサイトスクリプティング）', url: 'https://cwe.mitre.org/data/definitions/79.html' },
-  cwe89: { label: 'CWE-89（SQL インジェクション）', url: 'https://cwe.mitre.org/data/definitions/89.html' },
-  cwe200: { label: 'CWE-200（機微な情報の露出）', url: 'https://cwe.mitre.org/data/definitions/200.html' },
-  owaspWstg: { label: 'OWASP Web Security Testing Guide', url: 'https://owasp.org/projects/web-security-testing-guide' },
-  retireJs: { label: 'Retire.js（公式リポジトリ）', url: 'https://github.com/RetireJS/retire.js' },
+    rfc5280: { label: 'RFC 5280（証明書の仕様）', url: 'https://www.rfc-editor.org/info/rfc5280/' },
+    rfc6376: { label: 'RFC 6376（DKIM）', url: 'https://www.rfc-editor.org/info/rfc6376/' },
+    rfc6797: { label: 'RFC 6797（HSTS）', url: 'https://www.rfc-editor.org/info/rfc6797/' },
+    rfc7208: { label: 'RFC 7208（SPF）', url: 'https://www.rfc-editor.org/info/rfc7208/' },
+    rfc7489: { label: 'RFC 7489（DMARC）', url: 'https://www.rfc-editor.org/info/rfc7489/' },
+    rfc8659: { label: 'RFC 8659（CAA）', url: 'https://www.rfc-editor.org/info/rfc8659/' },
+    rfc9110: { label: 'RFC 9110（HTTP セマンティクス。転送の意味）', url: 'https://www.rfc-editor.org/info/rfc9110/' },
+    mdnCsp: { label: 'MDN：Content-Security-Policy', url: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy' },
+    mdnPermissionsPolicy: { label: 'MDN：Permissions-Policy', url: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Permissions-Policy' },
+    mdnReferrerPolicy: { label: 'MDN：Referrer-Policy', url: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy' },
+    mdnSetCookie: { label: 'MDN：Set-Cookie', url: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie' },
+    mdnMixedContent: { label: 'MDN：混在コンテンツ', url: 'https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Mixed_content' },
+    mdnHeaders: { label: 'MDN：HTTP ヘッダの一覧', url: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers' },
+    cwe79: { label: 'CWE-79（クロスサイトスクリプティング）', url: 'https://cwe.mitre.org/data/definitions/79.html' },
+    cwe89: { label: 'CWE-89（SQL インジェクション）', url: 'https://cwe.mitre.org/data/definitions/89.html' },
+    cwe200: { label: 'CWE-200（機微な情報の露出）', url: 'https://cwe.mitre.org/data/definitions/200.html' },
+    owaspWstg: { label: 'OWASP Web Security Testing Guide', url: 'https://owasp.org/projects/web-security-testing-guide' },
+    retireJs: { label: 'Retire.js（公式リポジトリ）', url: 'https://github.com/RetireJS/retire.js' },
 });
-
 // 簡易診断の項目 id ごとの一次資料（その項目の根拠として参照する資料）。Cookie など、指摘にしない項目も含める。
 export const SALES_ID_SOURCES = Object.freeze({
-  spf: Object.freeze(['rfc7208']),
-  dmarc: Object.freeze(['rfc7489']),
-  dkim: Object.freeze(['rfc6376']),
-  https: Object.freeze(['rfc9110']),
-  cert: Object.freeze(['rfc5280']),
-  mixed: Object.freeze(['mdnMixedContent']),
-  hsts: Object.freeze(['rfc6797']),
-  csp: Object.freeze(['mdnCsp']),
-  frame: Object.freeze(['mdnHeaders']),
-  nosniff: Object.freeze(['mdnHeaders']),
-  referrer: Object.freeze(['mdnReferrerPolicy']),
-  js: Object.freeze(['retireJs']),
-  cookie: Object.freeze(['mdnSetCookie']),
-  'permissions-policy': Object.freeze(['mdnPermissionsPolicy']),
-  caa: Object.freeze(['rfc8659']),
+    spf: Object.freeze(['rfc7208']),
+    dmarc: Object.freeze(['rfc7489']),
+    dkim: Object.freeze(['rfc6376']),
+    https: Object.freeze(['rfc9110']),
+    cert: Object.freeze(['rfc5280']),
+    mixed: Object.freeze(['mdnMixedContent']),
+    hsts: Object.freeze(['rfc6797']),
+    csp: Object.freeze(['mdnCsp']),
+    frame: Object.freeze(['mdnHeaders']),
+    nosniff: Object.freeze(['mdnHeaders']),
+    referrer: Object.freeze(['mdnReferrerPolicy']),
+    js: Object.freeze(['retireJs']),
+    cookie: Object.freeze(['mdnSetCookie']),
+    'permissions-policy': Object.freeze(['mdnPermissionsPolicy']),
+    caa: Object.freeze(['rfc8659']),
 });
-
 // 改善の優先度は、words で示す（数字や S〜D の記号は使わない）。決め方は SALES_TEXT.priorityRule。
 export const SALES_PRIORITY = Object.freeze({ first: '先に検討', planned: '計画的に', optional: '任意' });
 const PRIORITY_VALUES = Object.freeze(Object.values(SALES_PRIORITY));
-
 // 営業向けの文面に使わない語。政策の禁止語（BANNED_PHRASES）に加えて、不安を煽る語と、内部の評価を示す語。
 export const SALES_EXTRA_BANNED = Object.freeze([
-  '放置すると', '攻撃されやすい', '狙われ', '乗っ取', '悪用', '被害', '深刻', '重大', '致命', '緊急', '今すぐ', '至急',
-  '必ず防', '完全に防', '確実に防', '効果を保証', '脆弱', '危険', '総合', '等級', '点数', 'スコア', 'KEV', 'CVSS',
+    '放置すると', '攻撃されやすい', '狙われ', '乗っ取', '悪用', '被害', '深刻', '重大', '致命', '緊急', '今すぐ', '至急',
+    '必ず防', '完全に防', '確実に防', '効果を保証', '脆弱', '危険', '総合', '等級', '点数', 'スコア', 'KEV', 'CVSS',
 ]);
-
 // 文面の定数。lintSalesText で検査されるため、禁止語や等級の記号を含めない。
 export const SALES_TEXT = Object.freeze({
-  lead: 'この報告書は、公開されている情報を読み取って確認した結果です。確認できた項目と、見直しを検討する項目を分けて示します。数値による評価や段階の表示は付けていません。',
-  legend: Object.freeze([
-    '事実（確認できた値）：確認できた値そのもの。確認済み。',
-    '推測（スキャナの警告・照合）：規則や照合による警告。手動の検証で確かめる必要がある。',
-    '未確認（確認しなかったこと）：確認しなかったこと。',
-  ]),
-  priorityRule: '優先の目安は、受信側の判断や通信の守りに直接関わるものを「先に検討」、設定の見直しで済むものを「計画的に」、整理にとどまるものを「任意」としました。順番は、社内の状況（送信サービスの一覧、証明書の更新の手順など）によって入れ替わります。',
-  scopeMethod: '読み取りのみ（能動的な検査はしていない）',
-  scopeNote: '読み取りのみ。攻撃に当たる入力の送信や、管理画面・非公開ファイルの探索はしていない。',
-  nextSteps: Object.freeze([
-    '見直しを検討する項目について、社内で確認が必要な事項（送信サービスの一覧、証明書の更新の方法、利用中の認証局など）を整理します。',
-    '変更は一つずつ行い、変更ごとに表示や受信の結果を確かめます。一度に複数を変えると、原因の切り分けが難しくなります。',
-    '変更後に、同じ範囲で再度確認します。未確認の項目（DKIM のセレクタなど）は、確認に必要な情報をいただいたうえで、確認の範囲に加えます。',
-  ]),
-  labTitle: '参考：検証環境での能動的診断の例（見込み先の結果ではない）',
-  labNote: '検証環境は、意図的に問題を含めた学習用の Web アプリケーション（OWASP Juice Shop）です。ここに載せた件数は、見込み先の実際のサイトの結果ではなく、報告の書き方の見本です。能動的な検査は、この検証環境だけで行いました。見込み先の実際のサイトで同じ検査を行うには、別途の承認と手順の確認が必要です。',
-  labInference: '推定（スキャナの警告。手動の検証は行っていない）',
-  unknownDkim: 'メール署名（DKIM）：確認に使うセレクタ（鍵の名前）を指定していないため、公開鍵は確認していない。送信サービスが使うセレクタが分かれば、確認の範囲に加えられる（仕様は RFC 6376）。',
-  unknownJs: 'JavaScript ライブラリの版：版を取得できず、既知の問題の照合データとは比べていない（照合には Retire.js を使う）。',
-  unknownDnssec: 'DNSSEC（ドメイン名の署名）：この確認では確認していない。',
-  unknownBlacklist: '外部のブラックリストへの登録：外部への照会をしていないため、確認していない。',
-  unknownMail: '実際のメールの送信結果と、受信側での認証の判定：確認していない。',
-  unknownLogin: 'ログイン後の画面、入力フォームの動作、攻撃への耐性：読み取りのみの確認のため、確認していない。',
-  unknownTls: '暗号スイートなど TLS の詳細は、今回は詳細診断を実施していない。',
+    lead: 'この報告書は、公開されている情報を読み取って確認した結果です。確認できた項目と、見直しを検討する項目を分けて示します。数値による評価や段階の表示は付けていません。',
+    legend: Object.freeze([
+        '事実（確認できた値）：確認できた値そのもの。確認済み。',
+        '推測（スキャナの警告・照合）：規則や照合による警告。手動の検証で確かめる必要がある。',
+        '未確認（確認しなかったこと）：確認しなかったこと。',
+    ]),
+    priorityRule: '優先の目安は、受信側の判断や通信の守りに直接関わるものを「先に検討」、設定の見直しで済むものを「計画的に」、整理にとどまるものを「任意」としました。順番は、社内の状況（送信サービスの一覧、証明書の更新の手順など）によって入れ替わります。',
+    scopeMethod: '読み取りのみ（能動的な検査はしていない）',
+    scopeNote: '読み取りのみ。攻撃に当たる入力の送信や、管理画面・非公開ファイルの探索はしていない。',
+    nextSteps: Object.freeze([
+        '見直しを検討する項目について、社内で確認が必要な事項（送信サービスの一覧、証明書の更新の方法、利用中の認証局など）を整理します。',
+        '変更は一つずつ行い、変更ごとに表示や受信の結果を確かめます。一度に複数を変えると、原因の切り分けが難しくなります。',
+        '変更後に、同じ範囲で再度確認します。未確認の項目（DKIM のセレクタなど）は、確認に必要な情報をいただいたうえで、確認の範囲に加えます。',
+    ]),
+    labTitle: '参考：検証環境での能動的診断の例（見込み先の結果ではない）',
+    labNote: '検証環境は、意図的に問題を含めた学習用の Web アプリケーション（OWASP Juice Shop）です。ここに載せた件数は、見込み先の実際のサイトの結果ではなく、報告の書き方の見本です。能動的な検査は、この検証環境だけで行いました。見込み先の実際のサイトで同じ検査を行うには、別途の承認と手順の確認が必要です。',
+    labInference: '推定（スキャナの警告。手動の検証は行っていない）',
+    unknownDkim: 'メール署名（DKIM）：確認に使うセレクタ（鍵の名前）を指定していないため、公開鍵は確認していない。送信サービスが使うセレクタが分かれば、確認の範囲に加えられる（仕様は RFC 6376）。',
+    unknownJs: 'JavaScript ライブラリの版：版を取得できず、既知の問題の照合データとは比べていない（照合には Retire.js を使う）。',
+    unknownDnssec: 'DNSSEC（ドメイン名の署名）：この確認では確認していない。',
+    unknownBlacklist: '外部のブラックリストへの登録：外部への照会をしていないため、確認していない。',
+    unknownMail: '実際のメールの送信結果と、受信側での認証の判定：確認していない。',
+    unknownLogin: 'ログイン後の画面、入力フォームの動作、攻撃への耐性：読み取りのみの確認のため、確認していない。',
+    unknownTls: '暗号スイートなど TLS の詳細は、今回は詳細診断を実施していない。',
 });
-
 // 検証環境（詳細診断）の区分ごとの文面。区分が無いものは例外にする（件名の英語をそのまま出さない）。
 export const SALES_LAB_CATEGORIES = Object.freeze({
-  'info-leak': Object.freeze({
-    title: '技術情報の露出（使っているソフトウェアの種類などが外から見える）',
-    improvement: '不要な情報を応答に出さない設定を確かめます。',
-    sourceKeys: Object.freeze(['cwe200']),
-  }),
-  xss: Object.freeze({
-    title: '入力内容の表示時の扱い（クロスサイトスクリプティング）',
-    improvement: '表示時の自動エスケープを確かめ、読み込み元の指定（CSP）と組み合わせます。',
-    sourceKeys: Object.freeze(['cwe79']),
-  }),
-  sqli: Object.freeze({
-    title: 'データベースへの問い合わせの組み立て（SQL インジェクション）',
-    improvement: '問い合わせを、値を分けて渡す形（プレースホルダ）に統一します。',
-    sourceKeys: Object.freeze(['cwe89']),
-  }),
-  'header:hsts': Object.freeze({
-    title: '通信の固定（HSTS）の設定',
-    improvement: '期間と適用範囲を確かめて設定します。',
-    sourceKeys: Object.freeze(['rfc6797']),
-  }),
-  'header:csp': Object.freeze({
-    title: '読み込み許可（CSP）の設定',
-    improvement: '許可する読み込み元を、使っている提供元だけに絞ります。',
-    sourceKeys: Object.freeze(['mdnCsp']),
-  }),
-  'header:referrer': Object.freeze({
-    title: 'リファラーの送信範囲の設定',
-    improvement: '送信範囲を、必要な水準に絞ります。',
-    sourceKeys: Object.freeze(['mdnReferrerPolicy']),
-  }),
-  'header:other': Object.freeze({
-    title: 'その他のセキュリティ関連ヘッダの設定',
-    improvement: '必要なヘッダを、ページの種類ごとに確かめて付けます。',
-    sourceKeys: Object.freeze(['mdnHeaders']),
-  }),
-  'web-other': Object.freeze({
-    title: 'Web サーバーの一般的な設定（件数が多い区分）',
-    improvement: '検出の一覧を一つずつ確かめ、公開する必要のないものを止めます。',
-    sourceKeys: Object.freeze(['owaspWstg']),
-  }),
+    'info-leak': Object.freeze({
+        title: '技術情報の露出（使っているソフトウェアの種類などが外から見える）',
+        improvement: '不要な情報を応答に出さない設定を確かめます。',
+        sourceKeys: Object.freeze(['cwe200']),
+    }),
+    xss: Object.freeze({
+        title: '入力内容の表示時の扱い（クロスサイトスクリプティング）',
+        improvement: '表示時の自動エスケープを確かめ、読み込み元の指定（CSP）と組み合わせます。',
+        sourceKeys: Object.freeze(['cwe79']),
+    }),
+    sqli: Object.freeze({
+        title: 'データベースへの問い合わせの組み立て（SQL インジェクション）',
+        improvement: '問い合わせを、値を分けて渡す形（プレースホルダ）に統一します。',
+        sourceKeys: Object.freeze(['cwe89']),
+    }),
+    'header:hsts': Object.freeze({
+        title: '通信の固定（HSTS）の設定',
+        improvement: '期間と適用範囲を確かめて設定します。',
+        sourceKeys: Object.freeze(['rfc6797']),
+    }),
+    'header:csp': Object.freeze({
+        title: '読み込み許可（CSP）の設定',
+        improvement: '許可する読み込み元を、使っている提供元だけに絞ります。',
+        sourceKeys: Object.freeze(['mdnCsp']),
+    }),
+    'header:referrer': Object.freeze({
+        title: 'リファラーの送信範囲の設定',
+        improvement: '送信範囲を、必要な水準に絞ります。',
+        sourceKeys: Object.freeze(['mdnReferrerPolicy']),
+    }),
+    'header:other': Object.freeze({
+        title: 'その他のセキュリティ関連ヘッダの設定',
+        improvement: '必要なヘッダを、ページの種類ごとに確かめて付けます。',
+        sourceKeys: Object.freeze(['mdnHeaders']),
+    }),
+    'web-other': Object.freeze({
+        title: 'Web サーバーの一般的な設定（件数が多い区分）',
+        improvement: '検出の一覧を一つずつ確かめ、公開する必要のないものを止めます。',
+        sourceKeys: Object.freeze(['owaspWstg']),
+    }),
 });
-
 // 入力に、内部の評価を示す項目（等級・点数・CVSS・KEV など）が含まれていれば例外にする。
 const FORBIDDEN_KEYS = new Set(['grade', 'score', 'cvss', 'kev', 'severity', 'cve', 'overall', 'areas', 'items', 'rank', 'counts']);
-
 export function assertNoInternalFields(value, path = 'input') {
-  if (Array.isArray(value)) {
-    value.forEach((v, i) => assertNoInternalFields(v, `${path}[${i}]`));
-    return;
-  }
-  if (value && typeof value === 'object') {
-    for (const [key, v] of Object.entries(value)) {
-      if (FORBIDDEN_KEYS.has(key.toLowerCase())) {
-        throw new Error(`内部項目を含む入力は受け付けません: ${path}.${key}`);
-      }
-      assertNoInternalFields(v, `${path}.${key}`);
+    if (Array.isArray(value)) {
+        value.forEach((v, i) => assertNoInternalFields(v, `${path}[${i}]`));
+        return;
     }
-  }
+    if (value && typeof value === 'object') {
+        for (const [key, v] of Object.entries(value)) {
+            if (FORBIDDEN_KEYS.has(key.toLowerCase())) {
+                throw new Error(`内部項目を含む入力は受け付けません: ${path}.${key}`);
+            }
+            assertNoInternalFields(v, `${path}.${key}`);
+        }
+    }
 }
-
 // 営業向けの文面を検査する。政策の禁止語、点数・CVSS、等級の記号に加えて、見本の禁止語を見る。
 export function lintSalesText(text) {
-  const issues = lintProspectText(text);
-  for (const phrase of [...BANNED_PHRASES, ...SALES_EXTRA_BANNED]) {
-    if (text.includes(phrase)) issues.push(`禁止語: ${phrase}`);
-  }
-  return [...new Set(issues)];
+    const issues = lintProspectText(text);
+    for (const phrase of [...BANNED_PHRASES, ...SALES_EXTRA_BANNED]) {
+        if (text.includes(phrase))
+            issues.push(`禁止語: ${phrase}`);
+    }
+    return [...new Set(issues)];
 }
-
 const READ_METHODS = Object.freeze({ http: ['GET'], tls: ['CONNECT'], dns: ['resolveTxt', 'resolveMx', 'resolveCaa'] });
-
 function hostOf(entry) {
-  if (entry.kind === 'http') return new URL(entry.target).hostname;
-  if (entry.kind === 'tls') return entry.target.split(':')[0];
-  return entry.target;
+    if (entry.kind === 'http')
+        return new URL(entry.target).hostname;
+    if (entry.kind === 'tls')
+        return entry.target.split(':')[0];
+    return entry.target;
 }
-
 function isOwnHost(host) {
-  return OWN_HOSTS.some((own) => host === own || host.endsWith(`.${own}`));
+    return getOwnHosts().some((own) => host === own || host.endsWith(`.${own}`));
 }
-
 // 記録が読み取りだけで、自社のホストに限られていることを確かめる（証拠の一つ）。
 export function assertReadOnlyLog(requestLog) {
-  if (!Array.isArray(requestLog)) throw new Error('request-log.json の形式が不正です');
-  for (const entry of requestLog) {
-    const allowed = READ_METHODS[entry.kind];
-    if (!allowed || !allowed.includes(entry.method)) {
-      throw new Error(`読み取り以外の操作です: ${entry.kind} ${entry.method}`);
+    if (!Array.isArray(requestLog))
+        throw new Error('request-log.json の形式が不正です');
+    for (const entry of requestLog) {
+        const allowed = READ_METHODS[entry.kind];
+        if (!allowed || !allowed.includes(entry.method)) {
+            throw new Error(`読み取り以外の操作です: ${entry.kind} ${entry.method}`);
+        }
+        const host = hostOf(entry);
+        if (!isOwnHost(host))
+            throw new Error(`対象外のホストへの記録です: ${host}`);
     }
-    const host = hostOf(entry);
-    if (!isOwnHost(host)) throw new Error(`対象外のホストへの記録です: ${host}`);
-  }
 }
-
 function assertTarget(target) {
-  let url;
-  try {
-    url = new URL(target);
-  } catch {
-    throw new Error('対象の URL を解釈できません');
-  }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('対象は http か https の URL です');
-  // 見本は自社のドメインだけ。別のドメイン名で自社の結果を出さない（R7-27）。
-  if (!isOwnHost(url.hostname.toLowerCase())) throw new Error('見本は自社のドメインだけ扱います');
+    let url;
+    try {
+        url = new URL(target);
+    }
+    catch {
+        throw new Error('対象の URL を解釈できません');
+    }
+    if (url.protocol !== 'https:' && url.protocol !== 'http:')
+        throw new Error('対象は http か https の URL です');
+    // 見本は自社のドメインだけ。別のドメイン名で自社の結果を出さない（R7-27）。
+    if (!isOwnHost(url.hostname.toLowerCase()))
+        throw new Error('見本は自社のドメインだけ扱います');
 }
-
 function assertDate(date) {
-  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('確認日は YYYY-MM-DD の形式です');
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date))
+        throw new Error('確認日は YYYY-MM-DD の形式です');
 }
-
 function assertSourceKey(key, owner) {
-  if (!Object.hasOwn(SALES_SOURCES, key)) throw new Error(`未知の一次資料キーです（${owner}）: ${key}`);
+    if (!Object.hasOwn(SALES_SOURCES, key))
+        throw new Error(`未知の一次資料キーです（${owner}）: ${key}`);
 }
-
 function assertText(value, label) {
-  if (typeof value !== 'string' || value.trim() === '') throw new Error(`${label} が空です`);
+    if (typeof value !== 'string' || value.trim() === '')
+        throw new Error(`${label} が空です`);
 }
-
 function assertFinding(f) {
-  const owner = f.id ?? '(id なし)';
-  for (const key of ['id', 'title', 'basis', 'fact', 'inference', 'unknown', 'improvement', 'impact']) {
-    assertText(f[key], `指摘 ${owner} の ${key}`);
-  }
-  if (!PRIORITY_VALUES.includes(f.priority)) throw new Error(`指摘 ${owner} の優先の目安が不正です`);
-  if (!Array.isArray(f.sourceKeys) || f.sourceKeys.length === 0) throw new Error(`指摘 ${owner} に一次資料がありません`);
-  f.sourceKeys.forEach((key) => assertSourceKey(key, owner));
+    const owner = f.id ?? '(id なし)';
+    for (const key of ['id', 'title', 'basis', 'fact', 'inference', 'unknown', 'improvement', 'impact']) {
+        assertText(f[key], `指摘 ${owner} の ${key}`);
+    }
+    if (!PRIORITY_VALUES.includes(f.priority))
+        throw new Error(`指摘 ${owner} の優先の目安が不正です`);
+    if (!Array.isArray(f.sourceKeys) || f.sourceKeys.length === 0)
+        throw new Error(`指摘 ${owner} に一次資料がありません`);
+    f.sourceKeys.forEach((key) => assertSourceKey(key, owner));
 }
-
 function assertFact(f) {
-  if (f.group === 'scope') {
-    assertText(f.label, '診断の範囲の項目名');
-    assertText(f.value, `診断の範囲（${f.label}）`);
-  } else if (f.group === 'result') {
-    for (const key of ['label', 'value', 'scope', 'unknown']) assertText(f[key], `確認できた項目（${f.label}）の ${key}`);
-  } else {
-    throw new Error('facts の group は scope か result です');
-  }
+    if (f.group === 'scope') {
+        assertText(f.label, '診断の範囲の項目名');
+        assertText(f.value, `診断の範囲（${f.label}）`);
+    }
+    else if (f.group === 'result') {
+        for (const key of ['label', 'value', 'scope', 'unknown'])
+            assertText(f[key], `確認できた項目（${f.label}）の ${key}`);
+    }
+    else {
+        throw new Error('facts の group は scope か result です');
+    }
 }
-
 const SPF_MECHANISM = /^[+\-~?]?(a|mx|include|ip4|ip6|ptr|exists|redirect)(?=[:=\s（(]|$)/;
-
 function spfFinding(item) {
-  const qualifier = /(?:^|\s)([+\-~?]?)all(?=[\s（(]|$)/.exec(item.status)?.[1];
-  if (qualifier !== '~') throw new Error('SPF の末尾の指定が見本の想定と違う');
-  const mechanisms = item.status.split(/\s+/).filter((t) => SPF_MECHANISM.test(t)).length;
-  const senders = mechanisms > 0
-    ? `送信元を指定する仕組み（a、mx、include など）が ${mechanisms} 件ある（ホスト名は省略）。`
-    : '送信元を指定する仕組み（a、mx、include など）は見つからなかった。';
-  return {
-    id: 'spf',
-    title: 'メール送信元の認証（SPF）の指定',
-    basis: 'DNS の公開 TXT レコード（SPF）の末尾の指定と、送信元を指定する仕組みの数を確かめ、判定に使った。',
-    fact: `SPF の末尾は ~all（softfail）。${senders}`,
-    inference: '~all は、認証に失敗したメールの扱いを受信側の判断に任せる指定です（RFC 7208）。拒否の指定（-all）と比べると、なりすましメールの判断は受信側の実装に左右されます（推定。実際の受信結果は確認していません）。',
-    unknown: '実際の送信の認証結果（受信側での判定）と、SPF の参照数の上限（10 回）を超えていないか。',
-    improvement: '利用している送信サービス（社内のメール、委託先の配信、フォームの通知など）をすべて洗い出し、SPF の記録に過不足がないかを確かめます。そのうえで、必要な場合に末尾を -all（拒否）へ変えます。洗い出しが不十分なまま変えると、正当なメールが認証に失敗するおそれがあるため、順番を守ります。',
-    impact: '送信元が明確になるほど、受信側が偽装されたメールを判断しやすくなります。効果の大きさは受信側の対応に依存するため、この報告書では効果を約束しません。',
-    priority: SALES_PRIORITY.planned,
-    sourceKeys: ['rfc7208'],
-  };
+    const qualifier = /(?:^|\s)([+\-~?]?)all(?=[\s（(]|$)/.exec(item.status)?.[1];
+    if (qualifier !== '~')
+        throw new Error('SPF の末尾の指定が見本の想定と違う');
+    const mechanisms = item.status.split(/\s+/).filter((t) => SPF_MECHANISM.test(t)).length;
+    const senders = mechanisms > 0
+        ? `送信元を指定する仕組み（a、mx、include など）が ${mechanisms} 件ある（ホスト名は省略）。`
+        : '送信元を指定する仕組み（a、mx、include など）は見つからなかった。';
+    return {
+        id: 'spf',
+        title: 'メール送信元の認証（SPF）の指定',
+        basis: 'DNS の公開 TXT レコード（SPF）の末尾の指定と、送信元を指定する仕組みの数を確かめ、判定に使った。',
+        fact: `SPF の末尾は ~all（softfail）。${senders}`,
+        inference: '~all は、認証に失敗したメールの扱いを受信側の判断に任せる指定です（RFC 7208）。拒否の指定（-all）と比べると、なりすましメールの判断は受信側の実装に左右されます（推定。実際の受信結果は確認していません）。',
+        unknown: '実際の送信の認証結果（受信側での判定）と、SPF の参照数の上限（10 回）を超えていないか。',
+        improvement: '利用している送信サービス（社内のメール、委託先の配信、フォームの通知など）をすべて洗い出し、SPF の記録に過不足がないかを確かめます。そのうえで、必要な場合に末尾を -all（拒否）へ変えます。洗い出しが不十分なまま変えると、正当なメールが認証に失敗するおそれがあるため、順番を守ります。',
+        impact: '送信元が明確になるほど、受信側が偽装されたメールを判断しやすくなります。効果の大きさは受信側の対応に依存するため、この報告書では効果を約束しません。',
+        priority: SALES_PRIORITY['planned'],
+        sourceKeys: ['rfc7208'],
+    };
 }
-
 function dmarcFinding(item) {
-  if (item.status !== 'p=none') throw new Error('DMARC の状態が見本の想定と違う');
-  return {
-    id: 'dmarc',
-    title: 'なりすましメール対策（DMARC）の指定',
-    basis: 'DNS の公開 TXT レコード（_dmarc）の p の値を確かめ、判定に使った。',
-    fact: 'p=none（監視のみ）。DNS の公開 TXT レコード（_dmarc）の値です。',
-    inference: 'p=none は、認証に失敗したメールを受信側で隔離や拒否しない指定です（RFC 7489）。なりすましメールへの受信側の対応は、この指定だけでは行われません（推定。受信結果は確認していません）。',
-    unknown: '集計レポートの送信先（rua）の設定、正当な送信元がすべて SPF か DKIM で認証されているか、実際の受信結果。',
-    improvement: 'まず集計レポート（rua）を受け取る設定にし、正当な送信元がすべて認証されていることを確かめます。そのうえで quarantine（隔離）へ移し、問題がなければ reject（拒否）へ段階的に移します。最初から reject にすると、正当なメールが届かなくなるおそれがあるため、段階的な移行を勧めます。',
-    impact: '取引先や社員になりすました送信に対して、受信側が判断する材料が増えます。効果は受信側の対応に依存し、この報告書では効果を約束しません。',
-    priority: SALES_PRIORITY.first,
-    sourceKeys: ['rfc7489', 'rfc7208'],
-  };
+    if (item.status !== 'p=none')
+        throw new Error('DMARC の状態が見本の想定と違う');
+    return {
+        id: 'dmarc',
+        title: 'なりすましメール対策（DMARC）の指定',
+        basis: 'DNS の公開 TXT レコード（_dmarc）の p の値を確かめ、判定に使った。',
+        fact: 'p=none（監視のみ）。DNS の公開 TXT レコード（_dmarc）の値です。',
+        inference: 'p=none は、認証に失敗したメールを受信側で隔離や拒否しない指定です（RFC 7489）。なりすましメールへの受信側の対応は、この指定だけでは行われません（推定。受信結果は確認していません）。',
+        unknown: '集計レポートの送信先（rua）の設定、正当な送信元がすべて SPF か DKIM で認証されているか、実際の受信結果。',
+        improvement: 'まず集計レポート（rua）を受け取る設定にし、正当な送信元がすべて認証されていることを確かめます。そのうえで quarantine（隔離）へ移し、問題がなければ reject（拒否）へ段階的に移します。最初から reject にすると、正当なメールが届かなくなるおそれがあるため、段階的な移行を勧めます。',
+        impact: '取引先や社員になりすました送信に対して、受信側が判断する材料が増えます。効果は受信側の対応に依存し、この報告書では効果を約束しません。',
+        priority: SALES_PRIORITY['first'],
+        sourceKeys: ['rfc7489', 'rfc7208'],
+    };
 }
-
 function cspFinding(item) {
-  const unsafe = /unsafe 指定: ([^。]+)/.exec(item.status)?.[1];
-  if (!unsafe || /script-src/.test(unsafe)) throw new Error('CSP の状態が見本の想定と違う');
-  const wildcards = Number(/ワイルドカード: (\d+) 件/.exec(item.status)?.[1] ?? 0);
-  const wildcardText = wildcards > 0 ? `広い読み込み元の指定（ワイルドカードや scheme だけの指定）が ${wildcards} 件ある。` : '';
-  return {
-    id: 'csp',
-    title: 'ブラウザの読み込み許可（CSP）の指定',
-    basis: "レスポンスヘッダ（Content-Security-Policy）の指定を読み、スタイルの 'unsafe-inline' と、広い読み込み元の指定の数を判定に使った。",
-    fact: `スタイルの指定に 'unsafe-inline' がある（${unsafe}）。${wildcardText}script-src（無ければ default-src）には、'unsafe-inline' や広い読み込み元の指定は見つからなかった。`,
-    inference: "スタイル側の 'unsafe-inline' と、広い読み込み元の指定を検出しました（推定。規則の判定による）。",
-    unknown: '広い読み込み元の指定が、どのディレクティブにあるか（件数だけ確認）。ブラウザで表示した後に起きる実際の違反。',
-    improvement: "インラインのスタイルを外部のスタイルシートへ移すか、nonce や hash で許可する形へ段階的に移し、style-src から 'unsafe-inline' を外すことを検討します。広い読み込み元の指定は、実際に使っている提供元だけに絞ります。変更のたびに、表示の崩れがないかを確かめます。",
-    impact: 'CSP は、ブラウザ側で読み込みを制限する追加の防御です。スタイル側の許可が広いと、この防御の範囲が狭まります。スクリプト側の指定は今回の範囲では広くないため、影響は限定的と考えられます。',
-    priority: SALES_PRIORITY.planned,
-    sourceKeys: ['mdnCsp'],
-  };
+    const unsafe = /unsafe 指定: ([^。]+)/.exec(item.status)?.[1];
+    if (!unsafe || /script-src/.test(unsafe))
+        throw new Error('CSP の状態が見本の想定と違う');
+    const wildcards = Number(/ワイルドカード: (\d+) 件/.exec(item.status)?.[1] ?? 0);
+    const wildcardText = wildcards > 0 ? `広い読み込み元の指定（ワイルドカードや scheme だけの指定）が ${wildcards} 件ある。` : '';
+    return {
+        id: 'csp',
+        title: 'ブラウザの読み込み許可（CSP）の指定',
+        basis: "レスポンスヘッダ（Content-Security-Policy）の指定を読み、スタイルの 'unsafe-inline' と、広い読み込み元の指定の数を判定に使った。",
+        fact: `スタイルの指定に 'unsafe-inline' がある（${unsafe}）。${wildcardText}script-src（無ければ default-src）には、'unsafe-inline' や広い読み込み元の指定は見つからなかった。`,
+        inference: "スタイル側の 'unsafe-inline' と、広い読み込み元の指定を検出しました（推定。規則の判定による）。",
+        unknown: '広い読み込み元の指定が、どのディレクティブにあるか（件数だけ確認）。ブラウザで表示した後に起きる実際の違反。',
+        improvement: "インラインのスタイルを外部のスタイルシートへ移すか、nonce や hash で許可する形へ段階的に移し、style-src から 'unsafe-inline' を外すことを検討します。広い読み込み元の指定は、実際に使っている提供元だけに絞ります。変更のたびに、表示の崩れがないかを確かめます。",
+        impact: 'CSP は、ブラウザ側で読み込みを制限する追加の防御です。スタイル側の許可が広いと、この防御の範囲が狭まります。スクリプト側の指定は今回の範囲では広くないため、影響は限定的と考えられます。',
+        priority: SALES_PRIORITY['planned'],
+        sourceKeys: ['mdnCsp'],
+    };
 }
-
 // Permissions-Policy の値に同じ指定が二度現れていれば指摘にする。値は、取得時の連結で二回分になっている。
 function permissionsPolicyFinding(value) {
-  if (value === undefined || value.startsWith('なし')) return null;
-  const names = value.split(',').map((part) => part.trim().split('=')[0]);
-  const duplicated = [...new Set(names.filter((n, i) => names.indexOf(n) !== i))];
-  if (duplicated.length === 0) return null;
-  if (!duplicated.every((n) => names.filter((m) => m === n).length === 2)) {
-    throw new Error('Permissions-Policy の重複が見本の想定（2 回）と違う');
-  }
-  return {
-    id: 'permissions-policy',
-    title: 'ブラウザ機能の指定（Permissions-Policy）の重複',
-    basis: 'レスポンスヘッダ（Permissions-Policy）の値に、同じ指定が二度現れていないかを確かめ、判定に使った。',
-    fact: `記録された値に、同じ指定（${duplicated.join('、')}）の組が 2 回含まれていた。`,
-    inference: '送信元が二つあるか、取得時に値がつながったことが考えられます（推定）。この記録だけでは、どちらかは特定できません。',
-    unknown: 'ヘッダが実際に何行送られているか（送信の回数）、どの仕組み（サーバーの設定、テーマ、プラグイン）が出しているか、ブラウザごとの解釈への影響。',
-    improvement: 'どの仕組みが出しているかを確かめ、出力元を一か所に統一します。',
-    impact: '同じ指定が重なっても、直接の不具合になるとは限りません。設定の管理を分かりやすくするための確認です。',
-    priority: SALES_PRIORITY.optional,
-    sourceKeys: ['mdnPermissionsPolicy'],
-  };
+    if (value === undefined || value.startsWith('なし'))
+        return null;
+    const names = value.split(',').map((part) => part.trim().split('=')[0]);
+    const duplicated = [...new Set(names.filter((n, i) => names.indexOf(n) !== i))];
+    if (duplicated.length === 0)
+        return null;
+    if (!duplicated.every((n) => names.filter((m) => m === n).length === 2)) {
+        throw new Error('Permissions-Policy の重複が見本の想定（2 回）と違う');
+    }
+    return {
+        id: 'permissions-policy',
+        title: 'ブラウザ機能の指定（Permissions-Policy）の重複',
+        basis: 'レスポンスヘッダ（Permissions-Policy）の値に、同じ指定が二度現れていないかを確かめ、判定に使った。',
+        fact: `記録された値に、同じ指定（${duplicated.join('、')}）の組が 2 回含まれていた。`,
+        inference: '送信元が二つあるか、取得時に値がつながったことが考えられます（推定）。この記録だけでは、どちらかは特定できません。',
+        unknown: 'ヘッダが実際に何行送られているか（送信の回数）、どの仕組み（サーバーの設定、テーマ、プラグイン）が出しているか、ブラウザごとの解釈への影響。',
+        improvement: 'どの仕組みが出しているかを確かめ、出力元を一か所に統一します。',
+        impact: '同じ指定が重なっても、直接の不具合になるとは限りません。設定の管理を分かりやすくするための確認です。',
+        priority: SALES_PRIORITY['optional'],
+        sourceKeys: ['mdnPermissionsPolicy'],
+    };
 }
-
 function caaFinding(value) {
-  if (value !== 'なし（参考）') throw new Error('CAA の記録が見本の想定と違う（記録あり）');
-  return {
-    id: 'caa',
-    title: '証明書を発行できる認証局の指定（CAA）',
-    basis: '公開 DNS の CAA レコードの問い合わせ結果を確かめ、判定に使った。',
-    fact: '公開 DNS に CAA レコードは見つからなかった（問い合わせの応答は空）。',
-    inference: 'CAA レコードが無い場合、仕様の上では、どの認証局でも証明書を発行できる状態になります（RFC 8659）。これは設定の状態であり、実際に不要な発行があったかどうかは確認していません。',
-    unknown: '利用中の認証局と、証明書の更新の方法。',
-    improvement: '利用中の認証局を確かめ、その認証局だけを許可する CAA レコードを設定します。更新の手順を確かめてから設定します。',
-    impact: '許可していない認証局による証明書の発行を、仕組みの上で止められるようになります。設定を誤ると証明書の更新が止まることがあるため、事前の確認が前提です。',
-    priority: SALES_PRIORITY.optional,
-    sourceKeys: ['rfc8659'],
-  };
+    if (value !== 'なし（参考）')
+        throw new Error('CAA の記録が見本の想定と違う（記録あり）');
+    return {
+        id: 'caa',
+        title: '証明書を発行できる認証局の指定（CAA）',
+        basis: '公開 DNS の CAA レコードの問い合わせ結果を確かめ、判定に使った。',
+        fact: '公開 DNS に CAA レコードは見つからなかった（問い合わせの応答は空）。',
+        inference: 'CAA レコードが無い場合、仕様の上では、どの認証局でも証明書を発行できる状態になります（RFC 8659）。これは設定の状態であり、実際に不要な発行があったかどうかは確認していません。',
+        unknown: '利用中の認証局と、証明書の更新の方法。',
+        improvement: '利用中の認証局を確かめ、その認証局だけを許可する CAA レコードを設定します。更新の手順を確かめてから設定します。',
+        impact: '許可していない認証局による証明書の発行を、仕組みの上で止められるようになります。設定を誤ると証明書の更新が止まることがあるため、事前の確認が前提です。',
+        priority: SALES_PRIORITY['optional'],
+        sourceKeys: ['rfc8659'],
+    };
 }
-
 function unknownOf(item) {
-  return item.notChecked
-    ? `${item.notChecked}は確認していない。`
-    : `${item.scope}の範囲に限る。他のページは確認していない。`;
+    return item.notChecked
+        ? `${item.notChecked}は確認していない。`
+        : `${item.scope}の範囲に限る。他のページは確認していない。`;
 }
-
 // 簡易診断の出力（items.json、findings.json、request-log.json）から、報告書の入力を作る。
 // 文面は、見本の状態（SPF ~all、DMARC p=none、CSP A など）に対応する分だけ。他の状態は例外にする。
 export function salesInputFromSimpleRun({ items, findings, requestLog, target, date }) {
-  assertTarget(target);
-  assertDate(date);
-  assertReadOnlyLog(requestLog);
-  // 証跡の無い見本は作らない（対象の記録が空のままでは、読み取りの範囲を示せない。R7-27）。
-  if (requestLog.length === 0) throw new Error('request-log.json に記録がありません。見本の証跡が無いため作りません');
-  if (!Array.isArray(items?.items)) throw new Error('items.json の項目の一覧がありません');
-  if ((findings?.findings ?? []).length > 0) {
-    throw new Error('簡易診断の指摘があります。見本の文面は、指摘 0 件の結果にだけ対応しています');
-  }
-  const known = new Set(['spf', 'dmarc', 'dkim', 'https', 'cert', 'mixed', 'hsts', 'csp', 'frame', 'nosniff', 'referrer', 'js', 'cookie']);
-  const unexpected = items.items.map((it) => it.id).filter((id) => !known.has(id));
-  if (unexpected.length > 0) throw new Error(`未対応の項目です: ${unexpected.join(', ')}`);
-  // Cookie は Set-Cookie が無いとき「対象外」で、文面は不要。対象外以外の Cookie の状態は、文面が無いので止める。
-  const cookie = items.items.find((it) => it.id === 'cookie');
-  if (cookie && cookie.grade !== '対象外') throw new Error('Cookie の項目は見本の文面に未対応です');
-
-  const byId = new Map(items.items.map((it) => [it.id, it]));
-  const refs = new Map((items.references ?? []).map((r) => [r.label, r.value]));
-  const need = (id) => {
-    const item = byId.get(id);
-    if (!item) throw new Error(`項目がありません: ${id}`);
-    return item;
-  };
-  const gradeOf = (item, allowed) => {
-    if (!allowed.includes(item.grade)) throw new Error(`未対応の状態です（${item.id}）。見本の文面を作成してから対応します`);
-    return item;
-  };
-
-  const outFindings = [
-    spfFinding(gradeOf(need('spf'), ['B'])),
-    dmarcFinding(gradeOf(need('dmarc'), ['B'])),
-    cspFinding(gradeOf(need('csp'), ['A'])),
-  ];
-  const pp = permissionsPolicyFinding(refs.get('Permissions-Policy'));
-  if (pp) outFindings.push(pp);
-  if (refs.get('CAA') === undefined) throw new Error('CAA の項目がありません');
-  outFindings.push(caaFinding(refs.get('CAA')));
-
-  const resultSpecs = [
-    ['https', 'HTTP から HTTPS への転送', ['S', 'A'], (it) => `${it.status}（http の応答 1 件）`],
-    ['cert', '証明書の有効期限', ['S'], (it) => `${it.status}（${date} 時点）`],
-    ['mixed', '混在コンテンツ（http の読み込み）', ['S'], (it) => {
-      if (it.status !== 'http の読み込みなし') throw new Error('混在コンテンツの状態が見本の想定と違う');
-      return 'トップページの HTML に、http で読み込むものは見つからなかった';
-    }],
-    ['hsts', 'HSTS（https への固定）', ['S', 'A'], (it) => it.status],
-    ['frame', '他サイトの枠への埋め込み', ['S', 'A'], (it) => it.status],
-    ['nosniff', 'nosniff（内容の型の推測の抑止）', ['S'], (it) => `X-Content-Type-Options: ${it.status}`],
-    ['referrer', 'Referrer-Policy（リファラーの送信範囲）', ['S', 'A'], (it) => it.status],
-  ];
-  const facts = resultSpecs.map(([id, label, grades, valueOf]) => {
-    const item = gradeOf(need(id), grades);
-    const unknown = id === 'cert' ? SALES_TEXT.unknownTls : unknownOf(item);
-    return { group: 'result', label, value: valueOf(item), scope: item.scope, unknown };
-  });
-  if (!byId.has('cookie')) {
-    facts.push({
-      group: 'result',
-      label: 'Cookie',
-      value: 'トップページの応答に Set-Cookie は無かった',
-      scope: 'トップページの応答',
-      unknown: 'ログイン後や入力の後に発行される Cookie は確認していない。',
+    assertTarget(target);
+    assertDate(date);
+    assertReadOnlyLog(requestLog);
+    // 証跡の無い見本は作らない（対象の記録が空のままでは、読み取りの範囲を示せない。R7-27）。
+    if (requestLog.length === 0)
+        throw new Error('request-log.json に記録がありません。見本の証跡が無いため作りません');
+    if (!Array.isArray(items?.items))
+        throw new Error('items.json の項目の一覧がありません');
+    if ((findings?.findings ?? []).length > 0) {
+        throw new Error('簡易診断の指摘があります。見本の文面は、指摘 0 件の結果にだけ対応しています');
+    }
+    const known = new Set(['spf', 'dmarc', 'dkim', 'https', 'cert', 'mixed', 'hsts', 'csp', 'frame', 'nosniff', 'referrer', 'js', 'cookie']);
+    const unexpected = items.items.map((it) => it.id).filter((id) => !known.has(id));
+    if (unexpected.length > 0)
+        throw new Error(`未対応の項目です: ${unexpected.join(', ')}`);
+    // Cookie は Set-Cookie が無いとき「対象外」で、文面は不要。対象外以外の Cookie の状態は、文面が無いので止める。
+    const cookie = items.items.find((it) => it.id === 'cookie');
+    if (cookie && cookie.grade !== '対象外')
+        throw new Error('Cookie の項目は見本の文面に未対応です');
+    const byId = new Map(items.items.map((it) => [it.id, it]));
+    const refs = new Map((items.references ?? []).map((r) => [r.label, r.value]));
+    const need = (id) => {
+        const item = byId.get(id);
+        if (!item)
+            throw new Error(`項目がありません: ${id}`);
+        return item;
+    };
+    const gradeOf = (item, allowed) => {
+        if (!allowed.includes(item.grade))
+            throw new Error(`未対応の状態です（${item.id}）。見本の文面を作成してから対応します`);
+        return item;
+    };
+    const outFindings = [
+        spfFinding(gradeOf(need('spf'), ['B'])),
+        dmarcFinding(gradeOf(need('dmarc'), ['B'])),
+        cspFinding(gradeOf(need('csp'), ['A'])),
+    ];
+    const pp = permissionsPolicyFinding(refs.get('Permissions-Policy'));
+    if (pp)
+        outFindings.push(pp);
+    if (refs.get('CAA') === undefined)
+        throw new Error('CAA の項目がありません');
+    outFindings.push(caaFinding(refs.get('CAA')));
+    const resultSpecs = [
+        ['https', 'HTTP から HTTPS への転送', ['S', 'A'], (it) => `${it.status}（http の応答 1 件）`],
+        ['cert', '証明書の有効期限', ['S'], (it) => `${it.status}（${date} 時点）`],
+        ['mixed', '混在コンテンツ（http の読み込み）', ['S'], (it) => {
+                if (it.status !== 'http の読み込みなし')
+                    throw new Error('混在コンテンツの状態が見本の想定と違う');
+                return 'トップページの HTML に、http で読み込むものは見つからなかった';
+            }],
+        ['hsts', 'HSTS（https への固定）', ['S', 'A'], (it) => it.status],
+        ['frame', '他サイトの枠への埋め込み', ['S', 'A'], (it) => it.status],
+        ['nosniff', 'nosniff（内容の型の推測の抑止）', ['S'], (it) => `X-Content-Type-Options: ${it.status}`],
+        ['referrer', 'Referrer-Policy（リファラーの送信範囲）', ['S', 'A'], (it) => it.status],
+    ];
+    const facts = resultSpecs.map(([id, label, grades, valueOf]) => {
+        const item = gradeOf(need(id), grades);
+        const unknown = id === 'cert' ? SALES_TEXT.unknownTls : unknownOf(item);
+        return { group: 'result', label, value: valueOf(item), scope: item.scope, unknown };
     });
-  }
-
-  const isJs = (entry) => /\.js(\?|$)/.test(entry.target);
-  const httpEntries = requestLog.filter((e) => e.kind === 'http');
-  const pageEntries = httpEntries.filter((e) => !isJs(e));
-  const countStatus = (entries, status) => entries.filter((e) => e.status === status).length;
-  const scopeFacts = [
-    { group: 'scope', label: '確認方法', value: SALES_TEXT.scopeNote },
-    {
-      group: 'scope',
-      label: 'HTTP の応答',
-      value: `トップページ ${countStatus(pageEntries, 200)} 件、http から https への転送の確認 ${countStatus(pageEntries, 301)} 件、同一オリジンの JavaScript ${httpEntries.filter(isJs).length} 件（ライブラリの版の照合に使用）`,
-    },
-    {
-      group: 'scope',
-      label: 'DNS の公開レコード',
-      value: `TXT（ドメイン本体と _dmarc）、MX、CAA の問い合わせ ${requestLog.filter((e) => e.kind === 'dns').length} 件`,
-    },
-    { group: 'scope', label: 'TLS の証明書', value: `接続 ${requestLog.filter((e) => e.kind === 'tls').length} 件（有効期限と検証結果）` },
-    { group: 'scope', label: '確認日', value: date },
-  ];
-
-  gradeOf(need('dkim'), ['未確認']);
-  // JavaScript ライブラリの検査は、同一オリジンの JS が無い場合は対象外（確認の対象がない）。
-  const js = need('js');
-  if (js.grade !== '未確認' && js.grade !== '対象外') throw new Error('JavaScript ライブラリの状態が見本の想定と違う');
-  for (const label of ['DNSSEC', 'ブラックリスト']) {
-    if (!String(refs.get(label) ?? '').startsWith('未確認')) throw new Error(`${label} の状態が見本の想定と違う`);
-  }
-
-  const unknowns = [SALES_TEXT.unknownDkim];
-  if (js.grade === '未確認') unknowns.push(SALES_TEXT.unknownJs);
-  unknowns.push(SALES_TEXT.unknownDnssec, SALES_TEXT.unknownBlacklist, SALES_TEXT.unknownMail, SALES_TEXT.unknownLogin);
-
-  return {
-    target,
-    date,
-    findings: outFindings,
-    facts: [...scopeFacts, ...facts],
-    unknowns,
-    sources: ['rfc6376', 'retireJs'],
-  };
+    if (!byId.has('cookie')) {
+        facts.push({
+            group: 'result',
+            label: 'Cookie',
+            value: 'トップページの応答に Set-Cookie は無かった',
+            scope: 'トップページの応答',
+            unknown: 'ログイン後や入力の後に発行される Cookie は確認していない。',
+        });
+    }
+    const isJs = (entry) => /\.js(\?|$)/.test(entry.target);
+    const httpEntries = requestLog.filter((e) => e.kind === 'http');
+    const pageEntries = httpEntries.filter((e) => !isJs(e));
+    const countStatus = (entries, status) => entries.filter((e) => e.status === status).length;
+    const scopeFacts = [
+        { group: 'scope', label: '確認方法', value: SALES_TEXT.scopeNote },
+        {
+            group: 'scope',
+            label: 'HTTP の応答',
+            value: `トップページ ${countStatus(pageEntries, 200)} 件、http から https への転送の確認 ${countStatus(pageEntries, 301)} 件、同一オリジンの JavaScript ${httpEntries.filter(isJs).length} 件（ライブラリの版の照合に使用）`,
+        },
+        {
+            group: 'scope',
+            label: 'DNS の公開レコード',
+            value: `TXT（ドメイン本体と _dmarc）、MX、CAA の問い合わせ ${requestLog.filter((e) => e.kind === 'dns').length} 件`,
+        },
+        { group: 'scope', label: 'TLS の証明書', value: `接続 ${requestLog.filter((e) => e.kind === 'tls').length} 件（有効期限と検証結果）` },
+        { group: 'scope', label: '確認日', value: date },
+    ];
+    gradeOf(need('dkim'), ['未確認']);
+    // JavaScript ライブラリの検査は、同一オリジンの JS が無い場合は対象外（確認の対象がない）。
+    const js = need('js');
+    if (js.grade !== '未確認' && js.grade !== '対象外')
+        throw new Error('JavaScript ライブラリの状態が見本の想定と違う');
+    for (const label of ['DNSSEC', 'ブラックリスト']) {
+        if (!String(refs.get(label) ?? '').startsWith('未確認'))
+            throw new Error(`${label} の状態が見本の想定と違う`);
+    }
+    const unknowns = [SALES_TEXT.unknownDkim];
+    if (js.grade === '未確認')
+        unknowns.push(SALES_TEXT.unknownJs);
+    unknowns.push(SALES_TEXT.unknownDnssec, SALES_TEXT.unknownBlacklist, SALES_TEXT.unknownMail, SALES_TEXT.unknownLogin);
+    return {
+        target,
+        date,
+        findings: outFindings,
+        facts: [...scopeFacts, ...facts],
+        unknowns,
+        sources: ['rfc6376', 'retireJs'],
+    };
 }
-
 // 検証環境の詳細診断の指摘を、区分ごとの件数に直す。件名の英語や深刻度は出さない。
 export function salesLabFromDetail({ findings }) {
-  if (!Array.isArray(findings) || findings.length === 0) throw new Error('検証環境の指摘がありません');
-  const fromNikto = findings.filter((finding) => finding?.tool === 'nikto'
-    || (Array.isArray(finding?.sources) && finding.sources.includes('nikto')));
-  if (fromNikto.length) {
-    throw new Error(`Nikto 由来の指摘 ${fromNikto.length} 件は営業資料に使えません。`);
-  }
-  const counts = new Map();
-  for (const f of findings) {
-    if (!Object.hasOwn(SALES_LAB_CATEGORIES, f.category)) throw new Error(`未対応の区分です: ${f.category}`);
-    counts.set(f.category, (counts.get(f.category) ?? 0) + 1);
-  }
-  const rows = Object.keys(SALES_LAB_CATEGORIES)
-    .filter((category) => counts.has(category))
-    .map((category) => ({
-      title: SALES_LAB_CATEGORIES[category].title,
-      count: counts.get(category),
-      inference: SALES_TEXT.labInference,
-      improvement: SALES_LAB_CATEGORIES[category].improvement,
-      sourceKeys: [...SALES_LAB_CATEGORIES[category].sourceKeys],
+    if (!Array.isArray(findings) || findings.length === 0)
+        throw new Error('検証環境の指摘がありません');
+    const fromNikto = findings.filter((finding) => finding?.tool === 'nikto'
+        || (Array.isArray(finding?.sources) && finding.sources.includes('nikto')));
+    if (fromNikto.length) {
+        throw new Error(`Nikto 由来の指摘 ${fromNikto.length} 件は営業資料に使えません。`);
+    }
+    const counts = new Map();
+    for (const f of findings) {
+        if (!Object.hasOwn(SALES_LAB_CATEGORIES, f.category))
+            throw new Error(`未対応の区分です: ${f.category}`);
+        counts.set(f.category, (counts.get(f.category) ?? 0) + 1);
+    }
+    const rows = Object.keys(SALES_LAB_CATEGORIES)
+        .filter((category) => counts.has(category))
+        .map((category) => ({
+        title: SALES_LAB_CATEGORIES[category].title,
+        count: counts.get(category),
+        inference: SALES_TEXT.labInference,
+        improvement: SALES_LAB_CATEGORIES[category].improvement,
+        sourceKeys: [...SALES_LAB_CATEGORIES[category].sourceKeys],
     }));
-  return {
-    title: SALES_TEXT.labTitle,
-    note: SALES_TEXT.labNote,
-    summary: `検出 ${findings.length} 件（統合後）。区分ごとの件数は次のとおりです。`,
-    rows,
-  };
+    return {
+        title: SALES_TEXT.labTitle,
+        note: SALES_TEXT.labNote,
+        summary: `検出 ${findings.length} 件（統合後）。区分ごとの件数は次のとおりです。`,
+        rows,
+    };
 }
-
 function linkList(keys) {
-  return keys
-    .map((key) => `<a href="${esc(SALES_SOURCES[key].url)}">${esc(SALES_SOURCES[key].label)}</a>`)
-    .join('<br>');
+    return keys
+        .map((key) => `<a href="${esc(SALES_SOURCES[key].url)}">${esc(SALES_SOURCES[key].label)}</a>`)
+        .join('<br>');
 }
-
 function findingSection(f, index) {
-  return `<section class="finding">
+    return `<section class="finding">
 <h3>3-${index + 1}　${esc(f.title)}<span class="prio">優先の目安：${esc(f.priority)}</span></h3>
 <table>
 <tr><th>検出の根拠</th><td>${esc(f.basis)}</td></tr>
@@ -491,31 +489,28 @@ function findingSection(f, index) {
 </table>
 </section>`;
 }
-
 function labSection(lab) {
-  const rows = lab.rows
-    .map((r) => `<tr><td>${esc(r.title)}</td><td>${esc(r.count)}</td><td>${esc(r.inference)}</td><td>${esc(r.improvement)}</td><td>${linkList(r.sourceKeys)}</td></tr>`)
-    .join('');
-  return `<section class="lab">
+    const rows = lab.rows
+        .map((r) => `<tr><td>${esc(r.title)}</td><td>${esc(r.count)}</td><td>${esc(r.inference)}</td><td>${esc(r.improvement)}</td><td>${linkList(r.sourceKeys)}</td></tr>`)
+        .join('');
+    return `<section class="lab">
 <h2>6. ${esc(lab.title)}</h2>
 <p class="note">${esc(lab.note)}</p>
 <p>${esc(lab.summary)}</p>
 <table><tr><th style="width:27%">区分</th><th style="width:9%">件数</th><th style="width:24%">推測（スキャナの警告）</th><th style="width:24%">改善の方法</th><th style="width:16%">一次資料</th></tr>${rows}</table>
 </section>`;
 }
-
 function bibliographySection(keys, number) {
-  const rows = [...keys]
-    .sort()
-    .map((key) => `<tr><td>${esc(SALES_SOURCES[key].label)}</td><td><a href="${esc(SALES_SOURCES[key].url)}">${esc(SALES_SOURCES[key].url)}</a></td></tr>`)
-    .join('');
-  return `<section class="biblio">
+    const rows = [...keys]
+        .sort()
+        .map((key) => `<tr><td>${esc(SALES_SOURCES[key].label)}</td><td><a href="${esc(SALES_SOURCES[key].url)}">${esc(SALES_SOURCES[key].url)}</a></td></tr>`)
+        .join('');
+    return `<section class="biblio">
 <h2>${number}. 一次資料</h2>
 <table><tr><th>資料</th><th>URL</th></tr>${rows}</table>
 <p class="note">確認日：${SALES_SOURCE_CHECKED}（URL の応答を確かめた日。本文の内容は各資料で確かめてください）</p>
 </section>`;
 }
-
 const SALES_CSS = `
   @page { size: 210mm 297mm; margin: 14mm 13mm; }
   body { font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif; color: #1d232b; font-size: 12px; line-height: 1.65; margin: 0; }
@@ -544,53 +539,50 @@ const SALES_CSS = `
   .disclaimer { border: 1px solid #b07a00; background: #fff7e0; padding: 8px 10px; margin: 14px 0 0; }
   @media print { main { max-width: none; margin: 0; padding: 0; } }
 `;
-
 // 営業向けの報告書（HTML）。入力に内部項目があれば、出力の前に例外にする。
 export function renderSalesReport({ target, date, findings, facts = [], unknowns = [], sources = [], lab = null }) {
-  assertNoInternalFields({ target, date, findings, facts, unknowns, sources, lab });
-  assertTarget(target);
-  assertDate(date);
-  if (!Array.isArray(findings)) throw new Error('指摘は配列で渡してください');
-  findings.forEach(assertFinding);
-  facts.forEach(assertFact);
-  unknowns.forEach((u) => assertText(u, '確認できなかったこと'));
-  sources.forEach((key) => assertSourceKey(key, '一次資料の指定'));
-  const keys = new Set([
-    ...sources,
-    ...findings.flatMap((f) => f.sourceKeys),
-    ...(lab?.rows ?? []).flatMap((r) => r.sourceKeys),
-  ]);
-
-  const scopeFacts = facts.filter((f) => f.group === 'scope');
-  const resultFacts = facts.filter((f) => f.group === 'result');
-  const scopeTable = `<table class="meta">${scopeFacts.map((f) => `<tr><th>${esc(f.label)}</th><td>${esc(f.value)}</td></tr>`).join('')}</table>`;
-  const resultTable = `<table><tr><th>項目</th><th>確認できた値</th><th>確認の範囲</th><th>確認できなかったこと</th></tr>${resultFacts
-    .map((f) => `<tr><td>${esc(f.label)}</td><td>${esc(f.value)}</td><td>${esc(f.scope)}</td><td>${esc(f.unknown)}</td></tr>`)
-    .join('')}</table>`;
-
-  const cover = `<header>
+    assertNoInternalFields({ target, date, findings, facts, unknowns, sources, lab });
+    assertTarget(target);
+    assertDate(date);
+    if (!Array.isArray(findings))
+        throw new Error('指摘は配列で渡してください');
+    findings.forEach(assertFinding);
+    facts.forEach(assertFact);
+    unknowns.forEach((u) => assertText(u, '確認できなかったこと'));
+    sources.forEach((key) => assertSourceKey(key, '一次資料の指定'));
+    const keys = new Set([
+        ...sources,
+        ...findings.flatMap((f) => f.sourceKeys),
+        ...(lab?.rows ?? []).flatMap((r) => r.sourceKeys),
+    ]);
+    const scopeFacts = facts.filter((f) => f.group === 'scope');
+    const resultFacts = facts.filter((f) => f.group === 'result');
+    const scopeTable = `<table class="meta">${scopeFacts.map((f) => `<tr><th>${esc(f.label)}</th><td>${esc(f.value)}</td></tr>`).join('')}</table>`;
+    const resultTable = `<table><tr><th>項目</th><th>確認できた値</th><th>確認の範囲</th><th>確認できなかったこと</th></tr>${resultFacts
+        .map((f) => `<tr><td>${esc(f.label)}</td><td>${esc(f.value)}</td><td>${esc(f.scope)}</td><td>${esc(f.unknown)}</td></tr>`)
+        .join('')}</table>`;
+    const cover = `<header>
 <p class="kicker">サイト設定の確認結果（見本）</p>
 <h1>公開情報の読み取りによる設定の確認</h1>
 <table class="meta"><tr><th>対象</th><td>${esc(target)}</td></tr><tr><th>確認日</th><td>${esc(date)}</td></tr><tr><th>確認の方法</th><td>${esc(SALES_TEXT.scopeMethod)}</td></tr></table>
 <p class="lead">${esc(SALES_TEXT.lead)}</p>
 <div class="legend"><ul>${SALES_TEXT.legend.map((l) => `<li>${esc(l)}</li>`).join('')}</ul><p>${esc(SALES_TEXT.priorityRule)}</p></div>
 </header>`;
-
-  const parts = [
-    cover,
-    `<section><h2>1. 診断の範囲と方法</h2>${scopeTable}</section>`,
-    `<section><h2>2. 確認できた項目</h2><p class="note">見直しの指摘がなかった項目の、確認できた値です。</p>${resultTable}</section>`,
-    `<section><h2>3. 見直しを検討する項目</h2>${findings.length
-      ? findings.map(findingSection).join('')
-      : '<p>見直しを検討する項目はありませんでした。</p>'}</section>`,
-    `<section><h2>4. 確認できなかったこと</h2><ul>${unknowns.map((u) => `<li>${esc(u)}</li>`).join('')}</ul></section>`,
-    `<section><h2>5. 次の一手（再診断の案内）</h2><ol>${SALES_TEXT.nextSteps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol></section>`,
-  ];
-  if (lab) parts.push(labSection(lab));
-  parts.push(bibliographySection(keys, lab ? 7 : 6));
-  parts.push(`<p class="disclaimer">${esc(DISCLAIMER)}　読み取りのみの確認です。</p>`);
-
-  const html = `<!DOCTYPE html>
+    const parts = [
+        cover,
+        `<section><h2>1. 診断の範囲と方法</h2>${scopeTable}</section>`,
+        `<section><h2>2. 確認できた項目</h2><p class="note">見直しの指摘がなかった項目の、確認できた値です。</p>${resultTable}</section>`,
+        `<section><h2>3. 見直しを検討する項目</h2>${findings.length
+            ? findings.map(findingSection).join('')
+            : '<p>見直しを検討する項目はありませんでした。</p>'}</section>`,
+        `<section><h2>4. 確認できなかったこと</h2><ul>${unknowns.map((u) => `<li>${esc(u)}</li>`).join('')}</ul></section>`,
+        `<section><h2>5. 次の一手（再診断の案内）</h2><ol>${SALES_TEXT.nextSteps.map((s) => `<li>${esc(s)}</li>`).join('')}</ol></section>`,
+    ];
+    if (lab)
+        parts.push(labSection(lab));
+    parts.push(bibliographySection(keys, lab ? 7 : 6));
+    parts.push(`<p class="disclaimer">${esc(DISCLAIMER)}　読み取りのみの確認です。</p>`);
+    const html = `<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
@@ -605,8 +597,8 @@ ${parts.join('\n')}
 </body>
 </html>
 `;
-
-  const issues = lintSalesText(html);
-  if (issues.length > 0) throw new Error(`営業向けの報告書に問題があります: ${issues.join(', ')}`);
-  return html;
+    const issues = lintSalesText(html);
+    if (issues.length > 0)
+        throw new Error(`営業向けの報告書に問題があります: ${issues.join(', ')}`);
+    return html;
 }

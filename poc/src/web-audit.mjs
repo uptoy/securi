@@ -242,8 +242,8 @@ function expandUnavailableModeChecks(checks, selectors) {
         if (!rows)
             return [check];
         return rows.filter(([id]) => !ids.has(id)).map(([id, title, scoreable = true, category = check.category]) => ({
-            id, title, category, scoreable, status: 'unverified', evidence: check.evidence,
-            recommendation: check.recommendation, observedValue: check.observedValue,
+            id, title, ...(category !== undefined ? { category } : {}), scoreable, status: 'unverified', evidence: check['evidence'],
+            recommendation: check['recommendation'], observedValue: check['observedValue'],
         }));
     });
 }
@@ -315,7 +315,9 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
     }
     if (webCheckFetchJson !== undefined) {
         createWebCheckBridge({
-            fetchJson: webCheckFetchJson, baseUrl: webCheckBaseUrl, timeoutMs: webCheckTimeoutMs,
+            fetchJson: webCheckFetchJson,
+            ...(webCheckBaseUrl !== undefined ? { baseUrl: webCheckBaseUrl } : {}),
+            ...(webCheckTimeoutMs !== undefined ? { timeoutMs: webCheckTimeoutMs } : {}),
         });
     }
     if (webCheckDeadlineMs !== undefined
@@ -391,8 +393,10 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
             if (effectiveConsentRecord !== undefined) {
                 consentWatch = createConsentWatch({
                     record: effectiveConsentRecord, host, diagnosisKind: 'passive-check',
-                    intervalMs: consentIntervalMs, nowFn: consentNowFn,
-                    setTimeoutFn: consentSetTimeoutFn, clearTimeoutFn: consentClearTimeoutFn,
+                    ...(consentIntervalMs !== undefined ? { intervalMs: consentIntervalMs } : {}),
+                    ...(consentNowFn !== undefined ? { nowFn: consentNowFn } : {}),
+                    ...(consentSetTimeoutFn !== undefined ? { setTimeoutFn: consentSetTimeoutFn } : {}),
+                    ...(consentClearTimeoutFn !== undefined ? { clearTimeoutFn: consentClearTimeoutFn } : {}),
                 });
                 await consentWatch.start();
                 consentWatch.assertValid();
@@ -412,14 +416,14 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
             let certificateEvidence;
             let resolved = false;
             const readDns = () => auxiliaryDns(() => raceWithAbort(dns(host, {
-                validateDnssec: !publicOnly && host === getOwnHost() && allowedHosts.includes(host) ? validateDnssec : undefined,
-                signal: effectiveSignal,
+                ...(!publicOnly && host === getOwnHost() && allowedHosts.includes(host) && validateDnssec !== undefined ? { validateDnssec } : {}),
+                ...(effectiveSignal !== undefined ? { signal: effectiveSignal } : {}),
             }), effectiveSignal), { id: 'public-dns-unavailable', category: 'dns', title: '公開DNS情報' });
             let result;
             try {
                 result = await raceWithAbort(transport(canonical, {
                     allowedHosts: targetHosts, includeHtml: !publicOnly || publicHtml, detailedHeaders: auditMode === 'detailed',
-                    signal: effectiveSignal,
+                    ...(effectiveSignal !== undefined ? { signal: effectiveSignal } : {}),
                     onProgress(phase) {
                         if (phase === 'requesting')
                             resolved = true;
@@ -489,7 +493,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
                     ...dnsChecks, ...errorResponseChecks,
                 ], result.httpStatus);
             const configuredSelectors = publicHtml ? [] : selectors.get(host) ?? [];
-            const mailChecks = inspectDns ? await auxiliaryDns(() => raceWithAbort(mail(host, { selectors: configuredSelectors, signal: effectiveSignal }), effectiveSignal), { id: 'mail-dns-unavailable', category: 'mail', title: 'メール認証の公開DNS' })
+            const mailChecks = inspectDns ? await auxiliaryDns(() => raceWithAbort(mail(host, { selectors: configuredSelectors, ...(effectiveSignal !== undefined ? { signal: effectiveSignal } : {}) }), effectiveSignal), { id: 'mail-dns-unavailable', category: 'mail', title: 'メール認証の公開DNS' })
                 : [];
             // Web-Check runs below the limited-scope early return, so only the
             // detailed tier reaches it. Failure becomes unconfirmed rows (never a
@@ -508,11 +512,12 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
             const webCheckBudget = webCheckBudgetForMode(auditMode, publicOnly);
             if (inspectWebCheck && webCheckBudget.handlers.length) {
                 const bridge = webCheck ?? (webCheckFetchJson ? createWebCheckBridge({
-                    fetchJson: webCheckFetchJson, baseUrl: webCheckBaseUrl,
+                    fetchJson: webCheckFetchJson,
+                    ...(webCheckBaseUrl !== undefined ? { baseUrl: webCheckBaseUrl } : {}),
                     timeoutMs: webCheckTimeoutMs === undefined
                         ? webCheckBudget.timeoutMs
                         : Math.min(Math.floor(webCheckTimeoutMs), webCheckBudget.timeoutMs),
-                    mode: auditMode,
+                    ...(auditMode !== undefined ? { mode: auditMode } : {}),
                 }) : null);
                 if (bridge) {
                     const deadlineMs = webCheckDeadlineMs !== undefined
@@ -532,12 +537,12 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
                             : deadlineController.signal;
                         const findings = await raceWithAbort(withWebCheckDeadline(bridge.fetchChecks(canonical, webCheckBudget.handlers, bridgeSignal), deadlineMs), effectiveSignal);
                         webCheckChecks = adaptWebCheckFindings(findings, {
-                            handlers: webCheckBudget.handlers, mode: auditMode,
+                            handlers: webCheckBudget.handlers, ...(auditMode !== undefined ? { mode: auditMode } : {}),
                         });
                         const present = new Set(webCheckChecks.map(row => row.webCheckHandler));
                         const missing = webCheckBudget.handlers.filter(handler => !present.has(handler));
                         if (missing.length) {
-                            webCheckChecks = [...webCheckChecks, ...unconfirmedWebCheckChecks(missing, 'Web-Check stage returned no result for this handler', { mode: auditMode })];
+                            webCheckChecks = [...webCheckChecks, ...unconfirmedWebCheckChecks(missing, 'Web-Check stage returned no result for this handler', { ...(auditMode !== undefined ? { mode: auditMode } : {}) })];
                         }
                     }
                     catch (error) {
@@ -546,7 +551,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
                         // An abort is not a flaky bridge: leave the rows out and let the
                         // boundary below return the partial report.
                         if (!abortError(error)) {
-                            webCheckChecks = unconfirmedWebCheckChecks(webCheckBudget.handlers, error instanceof Error && error.message ? error.message : 'Web-Check stage failed', { mode: auditMode });
+                            webCheckChecks = unconfirmedWebCheckChecks(webCheckBudget.handlers, error instanceof Error && error.message ? error.message : 'Web-Check stage failed', { ...(auditMode !== undefined ? { mode: auditMode } : {}) });
                         }
                     }
                     finally {
@@ -554,7 +559,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
                     }
                 }
                 else {
-                    webCheckChecks = unconfirmedWebCheckChecks(webCheckBudget.handlers, 'Web-Check bridge is not configured', { mode: auditMode });
+                    webCheckChecks = unconfirmedWebCheckChecks(webCheckBudget.handlers, 'Web-Check bridge is not configured', { ...(auditMode !== undefined ? { mode: auditMode } : {}) });
                 }
             }
             await assertConsent();
@@ -594,7 +599,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
             const replayAssets = [];
             if (inspectOwnScripts && detailed && address && retire?.format) {
                 const origin = new URL(canonical).origin;
-                const readBase = createPinnedScriptReader(host, address, { signal: effectiveSignal });
+                const readBase = createPinnedScriptReader(host, address, { ...(effectiveSignal !== undefined ? { signal: effectiveSignal } : {}) });
                 // R16-02: never start a new script fetch after abort/deadline;
                 // the evidence loop counts the thrown abort as a failed fetch.
                 const read = async (url) => { await assertConsent(); throwIfAborted(effectiveSignal); return readBase(url); };
@@ -626,8 +631,8 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
                     const found = versions.length ? `本文で確認した版: ${versions.slice(0, 10).join('、')}` : '本文から版を確認できたライブラリなし';
                     signals[signals.indexOf(js)] = {
                         ...js,
-                        status: versions.length ? 'observed' : js.status,
-                        observedValue: [source, found, js.observedValue].filter(Boolean).join(' ／ '),
+                        ...(versions.length ? { status: 'observed' } : js.status !== undefined ? { status: js.status } : {}),
+                        observedValue: [source, found, js['observedValue']].filter(Boolean).join(' ／ '),
                         evidence: '取得済み本文を Retire.js の版・ハッシュ規則とライセンスヘッダーの版表記に照らしました。未取得・外部・動的資産は未確認です。',
                     };
                 }
@@ -636,7 +641,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
             const assetBudget = assetBudgetForMode(auditMode, publicOnly);
             if (assetBudget.maxScripts > 0 && address && markup) {
                 try {
-                    const baseReader = pinnedAssetReader(host, address, { signal: effectiveSignal });
+                    const baseReader = pinnedAssetReader(host, address, { ...(effectiveSignal !== undefined ? { signal: effectiveSignal } : {}) });
                     // R16-02: no new asset fetch after abort/deadline.
                     const reader = async (request) => { await assertConsent(); throwIfAborted(effectiveSignal); return baseReader(request); };
                     const fetchResult = await raceWithAbort(fetchSameOriginAssets({
@@ -646,7 +651,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
                             ...styleReferences.map((url) => ({ url, kind: 'stylesheet' })),
                         ],
                         reader,
-                        signal: effectiveSignal,
+                        ...(effectiveSignal !== undefined ? { signal: effectiveSignal } : {}),
                         timeoutMs: assetBudget.timeoutMs,
                         limits: {
                             maxScripts: assetBudget.maxScripts,
@@ -709,7 +714,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
                     }
                     else {
                         try {
-                            const baseReader = pinnedPageReader(host, address, { signal: effectiveSignal });
+                            const baseReader = pinnedPageReader(host, address, { ...(effectiveSignal !== undefined ? { signal: effectiveSignal } : {}) });
                             const reader = {
                                 // R16-02: no new crawl fetch after abort/deadline.
                                 fetchPage: async (raw) => { await assertConsent(); throwIfAborted(effectiveSignal); return baseReader.fetchPage(raw); },
@@ -787,7 +792,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
             const advisoryIds = new Set(advisoryChecks.map(check => check.id));
             if (!publicHtml && refreshCarpathian && !carpathianFeed) {
                 carpathianFeed ??= import('./web-carpathian-feed.mjs')
-                    .then(({ createCarpathianFeed }) => createCarpathianFeed({ initial: carpathian }));
+                    .then(({ createCarpathianFeed }) => createCarpathianFeed({ ...(carpathian !== undefined ? { initial: carpathian } : {}) }));
             }
             let snapshot = carpathian;
             if (!publicHtml && carpathianFeed) {

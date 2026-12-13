@@ -199,7 +199,7 @@ const extractCaaRecords = (payload, target) => {
     const records = arrField(payload, 'records');
     if (records === null)
         return null;
-    const valid = records.filter((item) => isRecord(item) && typeof item.tag === 'string' && typeof item.value === 'string');
+    const valid = records.filter((item) => isRecord(item) && typeof item['tag'] === 'string' && typeof item['value'] === 'string');
     if (records.length > 0 && valid.length === 0)
         return null;
     const domain = strField(payload, 'domain') ?? target;
@@ -237,7 +237,7 @@ const extractHsts = (payload) => {
     if (message === undefined)
         return null;
     const header = strField(payload, 'hstsHeader');
-    if (payload.compatible === true) {
+    if (payload['compatible'] === true) {
         return mapped('HSTS preload compatible', 'info', message, '');
     }
     if (header === undefined) {
@@ -304,7 +304,7 @@ const extractMixedContent = (payload) => {
     if (active === null && passive === null && forms === null && thirdParty === undefined) {
         return null;
     }
-    const missingIntegrity = isRecord(payload.missingIntegrity) ? payload.missingIntegrity : null;
+    const missingIntegrity = isRecord(payload['missingIntegrity']) ? payload['missingIntegrity'] : null;
     const missingVersioned = missingIntegrity === null
         ? 0
         : (strArrayField(missingIntegrity, 'versioned')?.length ?? 0);
@@ -329,7 +329,7 @@ const extractMixedContent = (payload) => {
 };
 const extractSsl = (payload) => {
     const isValid = boolField(payload, 'isValid');
-    const subject = isRecord(payload.subject) ? payload.subject : null;
+    const subject = isRecord(payload['subject']) ? payload['subject'] : null;
     if (isValid === undefined || subject === null)
         return null;
     const cn = strField(subject, 'CN') ?? strField(subject, 'O') ?? '';
@@ -351,7 +351,7 @@ const extractRobotsTxt = (payload) => {
         .filter((label) => label !== undefined);
     if (robots.length > 0 && labels.length === 0)
         return null;
-    return mapped(robots.length > 0 ? 'robots.txt rules observed' : 'robots.txt has no rules', 'info', `rules=${robots.length} llmsTxt=${payload.llmsTxt === true}`, '');
+    return mapped(robots.length > 0 ? 'robots.txt rules observed' : 'robots.txt has no rules', 'info', `rules=${robots.length} llmsTxt=${payload['llmsTxt'] === true}`, '');
 };
 const extractSecurityTxt = (payload) => {
     const isPresent = boolField(payload, 'isPresent');
@@ -360,13 +360,13 @@ const extractSecurityTxt = (payload) => {
     if (!isPresent) {
         return mapped('security.txt not present', 'low', 'isPresent=false checked /.well-known/security.txt and /security.txt', 'Publish security.txt at /.well-known/security.txt (RFC 9116).');
     }
-    const fields = isRecord(payload.fields) ? Object.keys(payload.fields).sort() : [];
+    const fields = isRecord(payload['fields']) ? Object.keys(payload['fields']).sort() : [];
     const foundIn = strField(payload, 'foundIn') ?? '';
-    return mapped('security.txt present', 'info', `foundIn=${foundIn} fields=${fields.join(', ') || 'none'} pgpSigned=${payload.isPgpSigned === true}`, '');
+    return mapped('security.txt present', 'info', `foundIn=${foundIn} fields=${fields.join(', ') || 'none'} pgpSigned=${payload['isPgpSigned'] === true}`, '');
 };
 const extractSitemap = (payload) => {
-    const urlset = isRecord(payload.urlset) ? payload.urlset : null;
-    const index = isRecord(payload.sitemapindex) ? payload.sitemapindex : null;
+    const urlset = isRecord(payload['urlset']) ? payload['urlset'] : null;
+    const index = isRecord(payload['sitemapindex']) ? payload['sitemapindex'] : null;
     if (urlset === null && index === null)
         return null;
     const urls = urlset === null ? 0 : (arrField(urlset, 'url')?.length ?? 0);
@@ -387,9 +387,9 @@ const extractBreachesLocalFilter = (payload) => {
         return null;
     // ローカル再フィルタ: 対象ドメイン自身とそのサブドメインだけを残す（大文字小文字は無視する）。
     const filtered = breaches.filter((item) => {
-        if (!isRecord(item) || typeof item.domain !== 'string')
+        if (!isRecord(item) || typeof item['domain'] !== 'string')
             return false;
-        const candidate = normalizeDomain(item.domain);
+        const candidate = normalizeDomain(item['domain']);
         return candidate !== ''
             && (candidate === normalizedDomain || candidate.endsWith(`.${normalizedDomain}`));
     });

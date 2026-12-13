@@ -29,10 +29,10 @@ function rawField(entry, field) {
 function validEntry(entry) {
     if (!isRecord(entry))
         return null;
-    const id = entry.id;
+    const id = entry['id'];
     if (typeof id !== 'string' || id === '')
         return null;
-    return { id, severity: entry.severity, finding: entry.finding, cve: entry.cve };
+    return { id, severity: entry['severity'], finding: entry['finding'], cve: entry['cve'] };
 }
 function isSeverityKey(value) {
     return Object.hasOwn(SEVERITY_MAP, value);

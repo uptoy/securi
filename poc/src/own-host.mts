@@ -13,7 +13,7 @@ export function getOwnHost(): string {
     // No @types/node in this project; read process via globalThis (same
     // pattern as web-reputation-feodo.mts) instead of a bare node global.
     const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
-    const raw: string | undefined = proc?.env?.SECURI_OWN_HOST;
+    const raw: string | undefined = proc?.env?.['SECURI_OWN_HOST'];
     if (!raw || !raw.trim()) {
       throw new Error('SECURI_OWN_HOST is not set. Set it in the host-local environment (for example /etc/securi/egress.env).');
     }

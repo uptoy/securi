@@ -305,7 +305,7 @@ const extractCaaRecords: PayloadExtractor = (payload, target) => {
   if (records === null) return null;
   const valid = records.filter(
     (item: unknown): item is { tag: string; value: string } =>
-      isRecord(item) && typeof item.tag === 'string' && typeof item.value === 'string',
+      isRecord(item) && typeof item['tag'] === 'string' && typeof item['value'] === 'string',
   );
   if (records.length > 0 && valid.length === 0) return null;
   const domain = strField(payload, 'domain') ?? target;
@@ -354,7 +354,7 @@ const extractHsts: PayloadExtractor = (payload) => {
   const message = strField(payload, 'message');
   if (message === undefined) return null;
   const header = strField(payload, 'hstsHeader');
-  if (payload.compatible === true) {
+  if (payload['compatible'] === true) {
     return mapped('HSTS preload compatible', 'info', message, '');
   }
   if (header === undefined) {
@@ -453,7 +453,7 @@ const extractMixedContent: PayloadExtractor = (payload) => {
   if (active === null && passive === null && forms === null && thirdParty === undefined) {
     return null;
   }
-  const missingIntegrity = isRecord(payload.missingIntegrity) ? payload.missingIntegrity : null;
+  const missingIntegrity = isRecord(payload['missingIntegrity']) ? payload['missingIntegrity'] : null;
   const missingVersioned = missingIntegrity === null
     ? 0
     : (strArrayField(missingIntegrity, 'versioned')?.length ?? 0);
@@ -495,7 +495,7 @@ const extractMixedContent: PayloadExtractor = (payload) => {
 
 const extractSsl: PayloadExtractor = (payload) => {
   const isValid = boolField(payload, 'isValid');
-  const subject = isRecord(payload.subject) ? payload.subject : null;
+  const subject = isRecord(payload['subject']) ? payload['subject'] : null;
   if (isValid === undefined || subject === null) return null;
   const cn = strField(subject, 'CN') ?? strField(subject, 'O') ?? '';
   const validTo = strField(payload, 'valid_to') ?? strField(payload, 'validTo') ?? '';
@@ -523,7 +523,7 @@ const extractRobotsTxt: PayloadExtractor = (payload) => {
   return mapped(
     robots.length > 0 ? 'robots.txt rules observed' : 'robots.txt has no rules',
     'info',
-    `rules=${robots.length} llmsTxt=${payload.llmsTxt === true}`,
+    `rules=${robots.length} llmsTxt=${payload['llmsTxt'] === true}`,
     '',
   );
 };
@@ -539,19 +539,19 @@ const extractSecurityTxt: PayloadExtractor = (payload) => {
       'Publish security.txt at /.well-known/security.txt (RFC 9116).',
     );
   }
-  const fields = isRecord(payload.fields) ? Object.keys(payload.fields).sort() : [];
+  const fields = isRecord(payload['fields']) ? Object.keys(payload['fields']).sort() : [];
   const foundIn = strField(payload, 'foundIn') ?? '';
   return mapped(
     'security.txt present',
     'info',
-    `foundIn=${foundIn} fields=${fields.join(', ') || 'none'} pgpSigned=${payload.isPgpSigned === true}`,
+    `foundIn=${foundIn} fields=${fields.join(', ') || 'none'} pgpSigned=${payload['isPgpSigned'] === true}`,
     '',
   );
 };
 
 const extractSitemap: PayloadExtractor = (payload) => {
-  const urlset = isRecord(payload.urlset) ? payload.urlset : null;
-  const index = isRecord(payload.sitemapindex) ? payload.sitemapindex : null;
+  const urlset = isRecord(payload['urlset']) ? payload['urlset'] : null;
+  const index = isRecord(payload['sitemapindex']) ? payload['sitemapindex'] : null;
   if (urlset === null && index === null) return null;
   const urls = urlset === null ? 0 : (arrField(urlset, 'url')?.length ?? 0);
   const children = index === null ? 0 : (arrField(index, 'sitemap')?.length ?? 0);
@@ -577,8 +577,8 @@ const extractBreachesLocalFilter: PayloadExtractor = (payload) => {
   // ローカル再フィルタ: 対象ドメイン自身とそのサブドメインだけを残す（大文字小文字は無視する）。
   const filtered = breaches.filter(
     (item: unknown): item is Record<string, unknown> => {
-      if (!isRecord(item) || typeof item.domain !== 'string') return false;
-      const candidate = normalizeDomain(item.domain);
+      if (!isRecord(item) || typeof item['domain'] !== 'string') return false;
+      const candidate = normalizeDomain(item['domain']);
       return candidate !== ''
         && (candidate === normalizedDomain || candidate.endsWith(`.${normalizedDomain}`));
     },
