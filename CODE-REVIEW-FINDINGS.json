@@ -1457,7 +1457,7 @@
     "poc/src/web-consent-store.mts"
    ],
    "track": "code",
-   "status": "open",
+   "status": "fixed-external: AL11-F3 intentional-red tests now pass in full suite (external consent fixes); verified by full run 2026-12-14 (2437 tests, only AL11-F4 failing). Not committed by this audit.",
    "review": "open"
   },
   {
@@ -1585,7 +1585,7 @@
     "poc/src/web-check-bridge.mjs"
    ],
    "track": "code",
-   "status": "open",
+   "status": "fixed: webCheckFetchJson redirect:'error' + /redir regression case; portfolio suite 37/37; commit 1dcfc226",
    "review": "open"
   },
   {
@@ -2002,7 +2002,7 @@
     "poc/test/evaluate.test.mjs"
    ],
    "track": "code",
-   "status": "open",
+   "status": "fixed: unknown/missing grade stays unconfirmed in evaluate.mts (3 sites) + evaluate.mjs regenerated; regression test added; evaluate suite 49/49; commit 1dcfc226",
    "review": "open"
   },
   {
@@ -3960,7 +3960,7 @@
     "poc/README.md"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "fixed: root AGENTS.md created (commit 8eed7860); docs/ hierarchy added. Re-audit pending.",
    "review": "open"
   },
   {
@@ -3973,7 +3973,7 @@
     "poc/README.md"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "fixed: AGENTS.md precedence + docs/INDEX.md reference hierarchy (commit 8eed7860). Re-audit pending.",
    "review": "open"
   },
   {
