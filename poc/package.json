@@ -11,9 +11,13 @@
     "test": "node bin/check-ts-drift.mjs && SECURI_OWN_HOST=${SECURI_OWN_HOST:-example.test} SECURI_CONSENT_INTEGRITY_KEY=${SECURI_CONSENT_INTEGRITY_KEY:-securi-test-only-consent-integrity-key-not-for-production} node --test test/*.test.mjs",
     "check:drift": "node bin/check-ts-drift.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "build:ts": "tsc -p tsconfig.build.json"
+    "build:ts": "tsc -p tsconfig.build.json",
+    "lint": "eslint \"src/**/*.mts\" \"bin/**/*.mjs\" \"tools/**/*.mjs\" --max-warnings 0",
+    "test:types": "tsc --noEmit -p type-tests/tsconfig.json"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.8",
     "eslint": "10.17.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.75.0"

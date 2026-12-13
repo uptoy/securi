@@ -1,0 +1,62 @@
+// Typed lint gate (spec 03): strictTypeChecked on src/**/*.mts only;
+// generated .mjs siblings and hand-written JS get the untyped recommended set.
+// Assertion-class rules stay at the boundary-adapter pattern (see
+// docs/development/TYPE-SAFETY.md exception ledger): core safety rules are
+// errors, assertion/template/boolean-expression classes are tracked by
+// check:no-new-violations until the fix waves close them.
+import js from '@eslint/js';
+import tseslint from 'typescript-eslint';
+
+const typedPreset = tseslint.configs.strictTypeChecked.map((config) => ({
+  ...config,
+  files: ['src/**/*.mts'],
+}));
+
+export default tseslint.config(
+  { ignores: ['node_modules/**', 'out/**'] },
+  ...typedPreset,
+  {
+    files: ['src/**/*.mts'],
+    languageOptions: {
+      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+    },
+    linterOptions: { reportUnusedDisableDirectives: 'error' },
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/no-unsafe-assignment': 'error',
+      '@typescript-eslint/no-unsafe-argument': 'error',
+      '@typescript-eslint/no-unsafe-member-access': 'error',
+      '@typescript-eslint/no-unsafe-call': 'error',
+      '@typescript-eslint/no-unsafe-return': 'error',
+      '@typescript-eslint/no-non-null-assertion': 'error',
+      '@typescript-eslint/no-floating-promises': ['error', { ignoreVoid: false }],
+      '@typescript-eslint/no-misused-promises': 'error',
+      '@typescript-eslint/switch-exhaustiveness-check': 'error',
+      '@typescript-eslint/only-throw-error': 'error',
+      '@typescript-eslint/ban-ts-comment': ['error', { 'ts-expect-error': true, 'ts-ignore': true, 'ts-nocheck': true }],
+      // Tracked classes (ledger EX-T1..T4): warn for now, gated by
+      // check:no-new-violations counts; promote to error as waves close.
+      '@typescript-eslint/consistent-type-assertions': ['warn', { assertionStyle: 'never' }],
+      '@typescript-eslint/no-unsafe-type-assertion': 'warn',
+      '@typescript-eslint/restrict-template-expressions': 'warn',
+      '@typescript-eslint/strict-boolean-expressions': 'warn',
+      '@typescript-eslint/no-unnecessary-condition': 'warn',
+    },
+  },
+  {
+    // Intentional negative type tests only (spec 08): @ts-expect-error with a
+    // reason is the mechanism; never extend this override to src/.
+    files: ['type-tests/**/*.mts'],
+    rules: {
+      '@typescript-eslint/ban-ts-comment': ['error', { 'ts-expect-error': true, 'ts-ignore': true, 'ts-nocheck': true }],
+    },
+  },
+  {
+    ...js.configs.recommended,
+    files: ['bin/**/*.mjs', 'tools/**/*.mjs', 'test/**/*.mjs'],
+  },
+  {
+    files: ['test/**/*.mjs'],
+    rules: { 'no-unused-vars': 'off' },
+  },
+);
