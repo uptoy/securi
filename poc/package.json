@@ -13,11 +13,15 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build:ts": "tsc -p tsconfig.build.json",
     "lint": "eslint \"src/**/*.mts\" \"bin/**/*.mjs\" \"tools/**/*.mjs\" --max-warnings 0",
-    "test:types": "tsc --noEmit -p type-tests/tsconfig.json"
+    "test:types": "tsc --noEmit -p type-tests/tsconfig.json",
+    "check:deps": "depcruise --config .dependency-cruiser.mjs src bin",
+    "check:imports": "node bin/check-computed-imports.mjs",
+    "check:no-new-violations": "node tools/check-no-new-violations.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "22.20.8",
+    "dependency-cruiser": "18.9.1",
     "eslint": "10.17.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.75.0"
