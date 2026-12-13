@@ -518,7 +518,7 @@
     "poc/package.json"
    ],
    "track": "code",
-   "status": "partial: same as R01-10",
+   "status": "duplicate of R01-10 (triage 2026-12-14; see canonical finding)",
    "review": "pending-independent-review"
   },
   {
@@ -919,7 +919,7 @@
     "poc/tsconfig.build.json"
    ],
    "track": "code",
-   "status": "open",
+   "status": "duplicate of R01-10 (triage 2026-12-14; see canonical finding)",
    "review": "open"
   },
   {
@@ -1501,7 +1501,7 @@
     "poc/src/web-consent-store.mts"
    ],
    "track": "code",
-   "status": "open",
+   "status": "fixed: portfolio buildConsentStore wires robust ledger IO (perms validation, fsync+rename); confirmed by triage re-read 2026-12-14",
    "review": "open"
   },
   {
@@ -1926,7 +1926,7 @@
     "poc/test/web-passive.test.mjs"
    ],
    "track": "code",
-   "status": "fixed: evaluateCsp requires at least one source token on a resource directive; name-only CSP grades C; regression asserts added; evaluate 49/49; commit f492a48. web-passive parity tracked under R12-03.",
+   "status": "partially fixed: evaluate.mts fixed (f492a48); web-passive.mts name-only CSP grading remains, tracked under R12-03 parity fix",
    "review": "open"
   },
   {
@@ -2718,7 +2718,7 @@
     "poc/src/web-audit.mjs"
    ],
    "track": "code",
-   "status": "open",
+   "status": "duplicate of R09-05 (triage 2026-12-14; see canonical finding)",
    "review": "open"
   },
   {
@@ -4123,7 +4123,7 @@
     "poc/src/modes.mts"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "duplicate of D06-01 (triage 2026-12-14; see canonical finding)",
    "review": "open"
   },
   {
@@ -4367,7 +4367,7 @@
     "poc/TYPESCRIPT.md"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "fixed: TYPESCRIPT.md counts match measured 74 pairs / 75 files / skip-list 1; triage-confirmed",
    "review": "open"
   },
   {
@@ -4381,7 +4381,7 @@
     "poc/test/ts-skiplist-equivalence.test.mjs"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "duplicate of D06-01 (triage 2026-12-14; see canonical finding)",
    "review": "open"
   },
   {
@@ -4576,7 +4576,7 @@
     "poc/src/web-audit-routes.mts"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "fixed: poc README route table + docs API.md cover routes incl. static reports; triage-confirmed",
    "review": "open"
   },
   {
@@ -4603,7 +4603,7 @@
     "poc/src/web-audit-routes.mts"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "fixed: API.md states 2048-byte body and exactly-one-url constraints; triage-confirmed",
    "review": "open"
   },
   {
@@ -4629,7 +4629,7 @@
     "poc/src/web-audit-routes.mts"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "duplicate of R09-01 (triage 2026-12-14; see canonical finding)",
    "review": "open"
   },
   {
@@ -5393,7 +5393,7 @@
     "poc/src/modes.mts"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "duplicate of R09-02 (triage 2026-12-14; see canonical finding)",
    "review": "open"
   },
   {
@@ -5733,7 +5733,7 @@
     "poc/src/web-report.mts"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "duplicate of D04-05 (triage 2026-12-14; see canonical finding)",
    "review": "open"
   },
   {
@@ -5888,7 +5888,7 @@
     "poc/test/web-report.test.mjs"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "duplicate of R19-02 (triage 2026-12-14; see canonical finding)",
    "review": "open"
   },
   {
@@ -5919,7 +5919,7 @@
     "poc/src/web-score.mts"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "duplicate of R05-01 (triage 2026-12-14; see canonical finding)",
    "review": "open"
   },
   {
@@ -6085,7 +6085,7 @@
     "poc/test/precision-guard.test.mjs"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "fixed: MODULE-MAP carries tests_direct; TEST-MATRIX documents no-direct-test handling; triage-confirmed",
    "review": "open"
   },
   {
@@ -6187,7 +6187,7 @@
     "poc/package.json"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "duplicate of R01-10 (triage 2026-12-14; see canonical finding)",
    "review": "open"
   },
   {
@@ -6511,7 +6511,7 @@
     "poc/TYPESCRIPT.md"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "duplicate of D02-04 (triage 2026-12-14; see canonical finding)",
    "review": "open"
   },
   {
@@ -6679,7 +6679,7 @@
     "poc/TYPESCRIPT.md"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "fixed: TASK-ROUTING.md task-reference table exists; triage-confirmed",
    "review": "open"
   },
   {
@@ -6803,7 +6803,7 @@
     "poc/src/web-score.mjs"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "duplicate of D09-03 (triage 2026-12-14; see canonical finding)",
    "review": "open"
   },
   {
@@ -6865,7 +6865,7 @@
     "poc/src/evaluate.mjs"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "duplicate of D04-05 (triage 2026-12-14; see canonical finding)",
    "review": "open"
   },
   {
@@ -6878,7 +6878,7 @@
     "poc/TYPESCRIPT.md"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "duplicate of D17-08 (triage 2026-12-14; see canonical finding)",
    "review": "open"
   },
   {
@@ -6948,7 +6948,7 @@
     "poc/README.md"
    ],
    "track": "documentation",
-   "status": "open",
+   "status": "duplicate of D19-06 (triage 2026-12-14; see canonical finding)",
    "review": "open"
   },
   {
