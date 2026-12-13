@@ -697,18 +697,31 @@ function mergeDuplicates(report: ScoreReportInput | null | undefined): { checks:
     }
     byId.set(check.id, [...(byId.get(check.id) ?? []), check as MergedCheck]);
   }
-  const checks: MergedCheck[] = [...byId.values()].map(([first, ...rest]): MergedCheck => {
-    if (!rest.length) return first as MergedCheck;
-    if (rest.every((check) => comparable(check) === comparable(first as MergedCheck))) return { ...first, duplicateCount: rest.length };
-    return {
+  const checks: MergedCheck[] = [];
+  for (const group of byId.values()) {
+    const first: MergedCheck | undefined = group[0];
+    if (first === undefined) {
+      invalid += 1;
+      continue;
+    }
+    const rest: MergedCheck[] = group.slice(1);
+    if (!rest.length) {
+      checks.push(first);
+      continue;
+    }
+    if (rest.every((check) => comparable(check) === comparable(first))) {
+      checks.push({ ...first, duplicateCount: rest.length });
+      continue;
+    }
+    checks.push({
       ...first, status: 'unconfirmed', observedValue: undefined, recommendation: undefined, verify: undefined,
       priority: undefined, duplicateCount: rest.length,
       evidence: '同じ診断項目に異なる結果が複数あり、判定を保留しました。',
       conflicts: [first, ...rest].map((check) => ({
         status: normalizeWebStatus(check.status), observedValue: check.observedValue, evidence: check.evidence, source: check.source,
       })),
-    } as MergedCheck;
-  });
+    } as MergedCheck);
+  }
   return { checks, invalid };
 }
 
@@ -732,7 +745,7 @@ function summarizeCategory(spec: GroupSpec, checks: readonly NormalizedCheck[]):
     : 0;
   const planned = spec.scored ? Math.max(spec.minimum as number, scoreable.length + headerShortfall) : 0;
   const complete = planned > 0 && evaluated.length === planned;
-  const sum = evaluated.reduce((total, check) => total + WEB_SCORE_METHOD.points[check.status], 0);
+  const sum = evaluated.reduce((total, check) => total + (WEB_SCORE_METHOD.points[check.status] ?? 0), 0);
   const score = evaluated.length ? Math.round(sum / evaluated.length) : null;
   return {
     id: spec.id,
@@ -923,15 +936,15 @@ export const REPORT_AUDIENCES: Readonly<Record<string, string>> = Object.freeze(
 });
 const AUDIT_MODE_LABELS: Readonly<Record<string, string>> = Object.freeze({ simple: '簡易診断', detailed: '詳細診断' });
 const PRIORITY_CARDS = Object.freeze([
-  ['P1', '優先対応', '通信の暗号化（SSL・TLS、HTTPS転送）の設定なし、証明書検証の拒否、平文の成功応答'],
-  ['P2', '改善推奨', 'その他の項目で、設定なしまたは管理者による確認が必要なもの'],
-  ['P3', '確認推奨', '設定はあるが、値の見直しや管理側の確認が必要な項目'],
+  ['P1', '優先対応', '通信の暗号化（SSL・TLS、HTTPS転送）の設定なし、証明書検証の拒否、平文の成功応答'] as const,
+  ['P2', '改善推奨', 'その他の項目で、設定なしまたは管理者による確認が必要なもの'] as const,
+  ['P3', '確認推奨', '設定はあるが、値の見直しや管理側の確認が必要な項目'] as const,
 ]);
 const FINDING_GROUPS = Object.freeze([
-  ['verified', '観測できた項目', '公開応答、証明書、公開 DNS などで設定の有無を確認できた所見です。安全性を保証するものではありません。'],
-  ['inferred', '観測情報・参考情報（公開情報から推定）', '公開情報と照合データに基づく手がかりです。対象の構成や影響は管理側で確認してください。'],
-  ['unknown', '未確認', '得られた情報だけでは判定できなかった項目です。安全とも設定なしとも判定していません。'],
-  ['not-applicable', '対象外', '今回の公開応答では判定条件に該当しなかった項目です。'],
+  ['verified', '観測できた項目', '公開応答、証明書、公開 DNS などで設定の有無を確認できた所見です。安全性を保証するものではありません。'] as const,
+  ['inferred', '観測情報・参考情報（公開情報から推定）', '公開情報と照合データに基づく手がかりです。対象の構成や影響は管理側で確認してください。'] as const,
+  ['unknown', '未確認', '得られた情報だけでは判定できなかった項目です。安全とも設定なしとも判定していません。'] as const,
+  ['not-applicable', '対象外', '今回の公開応答では判定条件に該当しなかった項目です。'] as const,
 ]);
 const EVIDENCE_LABELS = Object.freeze({
   verified: '観測（直接確認）', inferred: '推定（公開情報・照合データ）', unknown: '未確認', 'not-applicable': '対象外',
@@ -1052,7 +1065,7 @@ export function describeSummary(summary: ScoreSummaryInput | null | undefined, {
   // 公開情報の点検（publicLookup）では総合点・等級を表示しない（仕様08）。算出自体は変えず、表示だけ伏せる。
   const shownGraded = graded && !publicLookup;
   const status: GradeStatus = shownGraded ? ((summary.gradeStatus ?? 'final') as GradeStatus) : 'withheld';
-  const notes: Record<string, string> = {
+  const notes: Record<GradeStatus, string> = {
     withheld: publicLookup
       ? 'この点検は公開情報の範囲です。総合等級を付けず、確認できた設定と見直し方を項目ごとに示します。'
       : '必須分野に確認できた項目がないため、総合等級を付けていません。',
@@ -1094,7 +1107,7 @@ export function describeSummary(summary: ScoreSummaryInput | null | undefined, {
     headline: shownGraded ? `総合評価：${summary.grade}`
       : publicLookup ? '項目ごとの点検結果' : '総合評価：判定不能',
     statusLabel: ({ withheld: '判定不能', capped: '上限あり', final: '確定' } as Record<string, string>)[status] ?? '判定不能',
-    note: notes[status] ?? notes['withheld'],
+    note: notes[status] ?? notes.withheld,
     reasons: publicLookup ? []
       : (Array.isArray(summary?.gradeReasons) ? summary.gradeReasons : []).map(text).filter(Boolean),
     // 公開情報の点検では採点の内訳（対象・済み・総合に含む）も出さない（仕様08）。
@@ -1151,14 +1164,19 @@ function productRows(checks: readonly FindingCheck[]): ProductRow[] {
   const js = checks.find((check) => check.id === 'js-inventory');
   const unique = new Set((Array.isArray(js?.components) ? (js.components as { readonly name?: unknown; readonly version?: unknown }[]) : [])
     .map((component) => `${text(component?.name)} ${text(component?.version)}`));
-  const observed = text(js?.observedValue).split('。')[0];
+  const observed: string = text(js?.observedValue).split('。')[0] ?? '';
   for (const entry of /確認できませんでした/.test(observed) ? [] : listEntries(observed)) {
     const match = /^(.+?) (\S+)$/.exec(entry);
     if (!match) {
       rows.push({ kind: 'JavaScript', name: entry, version: '未確定', confidence: '推定（形式を解釈できず原文を表示）', id: 'js-inventory', basis: '公開 HTML の script src のファイル名' });
       continue;
     }
-    const [, name, version] = match;
+    const name: string | undefined = match[1];
+    const version: string | undefined = match[2];
+    if (name === undefined || version === undefined) {
+      rows.push({ kind: 'JavaScript', name: entry, version: '未確定', confidence: '推定（形式を解釈できず原文を表示）', id: 'js-inventory', basis: '公開 HTML の script src のファイル名' });
+      continue;
+    }
     rows.push({
       kind: 'JavaScript', name, version, id: 'js-inventory', basis: '公開 HTML の script src のファイル名',
       confidence: unique.has(entry) ? '推定（版の候補が一つ）' : version === '版不明' ? '推定（名称のみ）' : '推定（版の候補が複数）',
@@ -1177,7 +1195,7 @@ function productRows(checks: readonly FindingCheck[]): ProductRow[] {
     for (const entry of listEntries(body)) {
       const match = /^([a-z0-9_-]+)（(?:資産の版候補 (\d{1,3}(?:\.\d{1,3}){1,2})|版未確認)）$/.exec(entry);
       rows.push({
-        kind: 'WordPress プラグイン', name: match ? match[1] : entry, version: match?.[2] ?? '版未確認', id: 'wp-plugins',
+        kind: 'WordPress プラグイン', name: match?.[1] ?? entry, version: match?.[2] ?? '版未確認', id: 'wp-plugins',
         confidence: match ? '推定' : '推定（形式を解釈できず原文を表示）', basis: '同一オリジンの静的資産の参照',
       });
     }
@@ -1198,7 +1216,11 @@ function cveCandidates(check: FindingCheck | null | undefined): { rows: CveCandi
   const truncated = /（全\d+件中\d+件表示）$/.test(value);
   const rows = listEntries(value.replace(/（全\d+件中\d+件表示）$/, '')).flatMap((entry) => {
     const match = /^([a-z][a-z0-9-]*) (\d+\.\d+\.\d+) → (CVE-\d{4}-\d{4,10})$/.exec(entry);
-    return match ? [{ component: match[1], version: match[2], cve: match[3] }] : [];
+    const component: string | undefined = match?.[1];
+    const matchedVersion: string | undefined = match?.[2];
+    const cve: string | undefined = match?.[3];
+    return component !== undefined && matchedVersion !== undefined && cve !== undefined
+      ? [{ component, version: matchedVersion, cve }] : [];
   });
   return { rows, truncated };
 }
@@ -1219,7 +1241,11 @@ function eolRows(check: FindingCheck | null | undefined): EolRow[] {
   }
   return listEntries(check.observedValue, '／').map((entry) => {
     const match = /^([a-z][a-z0-9-]*) (\d+\.\d+\.\d+)：(.+)$/.exec(entry);
-    return match ? { product: match[1], version: match[2], state: match[3] } : { product: entry, version: '', state: '原文を表示' };
+    const product: string | undefined = match?.[1];
+    const matchedVersion: string | undefined = match?.[2];
+    const state: string | undefined = match?.[3];
+    return product !== undefined && matchedVersion !== undefined && state !== undefined
+      ? { product, version: matchedVersion, state } : { product: entry, version: '', state: '原文を表示' };
   });
 }
 
@@ -1269,8 +1295,9 @@ const PUBLIC_ACTION_TITLES: Readonly<Record<string, string>> = Object.freeze({
 });
 
 function impactOf(check: { readonly id: string; readonly category: string }): string {
-  if (Object.hasOwn(PUBLIC_HEADER_IMPACT, check.id)) return PUBLIC_HEADER_IMPACT[check.id];
-  return Object.hasOwn(BUSINESS_IMPACT, check.category) ? BUSINESS_IMPACT[check.category] : '';
+  const headerImpact: string | undefined = PUBLIC_HEADER_IMPACT[check.id];
+  if (headerImpact !== undefined) return headerImpact;
+  return BUSINESS_IMPACT[check.category] ?? '';
 }
 
 // 仕様04の判定状態（表示モデル専用。内部の status 値は変えない。HTML・PDF・結果画面の表示名は従来どおり）。
@@ -1443,8 +1470,8 @@ function offlineRevocationView(evidence: OfflineRevocationInput | null | undefin
 }
 
 const TLS_REFERENCE_PROTOCOLS = [
-  ['SSLv2', 'SSL 2.0'], ['SSLv3', 'SSL 3.0'], ['TLS1', 'TLS 1.0'],
-  ['TLS1_1', 'TLS 1.1'], ['TLS1_2', 'TLS 1.2'], ['TLS1_3', 'TLS 1.3'],
+  ['SSLv2', 'SSL 2.0'] as const, ['SSLv3', 'SSL 3.0'] as const, ['TLS1', 'TLS 1.0'] as const,
+  ['TLS1_1', 'TLS 1.1'] as const, ['TLS1_2', 'TLS 1.2'] as const, ['TLS1_3', 'TLS 1.3'] as const,
 ];
 const TLS_REFERENCE_LABELS: ReadonlyMap<string, string> = new Map([
   ['offered', '提供あり'], ['not-offered', '提供なし'], ['unverified', '未確認'],
@@ -1468,7 +1495,10 @@ function tlsReferenceView(reference: TlsReferenceInput | null | undefined, targe
   if (target !== getOwnTarget() || host !== getOwnHost()
       || !protocols || typeof protocols !== 'object' || Array.isArray(protocols)
       || Object.keys(protocols).length !== TLS_REFERENCE_PROTOCOLS.length
-      || !TLS_REFERENCE_PROTOCOLS.every(([key]) => Object.hasOwn(protocols, key) && TLS_REFERENCE_LABELS.has(proto[key]))
+      || !TLS_REFERENCE_PROTOCOLS.every(([key]) => {
+        const protoValue: string | undefined = proto[key];
+        return Object.hasOwn(protocols, key) && protoValue !== undefined && TLS_REFERENCE_LABELS.has(protoValue);
+      })
       || !TLS_REFERENCE_CRL_LABELS.has(crl?.status as string)
       || ![leafSha256, crlSafe.sha256].every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value))) return null;
   const measured = tlsReferenceTime(observedAt);
@@ -1481,7 +1511,7 @@ function tlsReferenceView(reference: TlsReferenceInput | null | undefined, targe
     details: [
       ['対象ホスト', host as string],
       ['プロトコル観測日時', observedAt as string],
-      ...TLS_REFERENCE_PROTOCOLS.map(([key, label]) => [label, TLS_REFERENCE_LABELS.get(proto[key]) as string] as [string, string]),
+      ...TLS_REFERENCE_PROTOCOLS.map(([key, label]) => [label, TLS_REFERENCE_LABELS.get(proto[key] ?? '') ?? ''] as [string, string]),
       ['サーバー証明書 SHA-256', leafSha256 as string],
       ['保存済み CRL の判定', TLS_REFERENCE_CRL_LABELS.get(crlSafe.status) as string],
       ['CRL の検証日時', crlSafe.verifiedAt],
@@ -1694,19 +1724,19 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
   if (!Object.hasOwn(REPORT_AUDIENCES, audience)) throw new Error('Unknown report audience.');
   const internal = audience === 'internal';
   const publicLookup = report?.publicLookup === true;
-  const audienceLabel = publicLookup && internal ? '公開情報の点検結果（ログイン利用者向け）' : REPORT_AUDIENCES[audience];
+  const audienceLabel = publicLookup && internal ? '公開情報の点検結果（ログイン利用者向け）' : REPORT_AUDIENCES[audience] ?? audience;
   const mode: string | null = ['simple', 'detailed'].includes(report?.auditMode as string) ? (report?.auditMode as string) : null;
   // ラベルは実行された監査モードから決める（フォームの選択値は使わない）。
   // public-simple/public-detailed は実行系で simple/detailed と記録されるが、素の値でも同じティアに寄せる。
   // モードの無い旧形式（verified 等）は詳細側の実行になるため詳細診断に寄せ、未実装ティアの名称は出さない。
   // mode 自体は従来どおり明示モードだけにし、カバー率の分母とレイアウトの判定は変えない。
   const modeLabel = report?.auditMode === 'simple' || report?.auditMode === 'public-simple'
-    ? AUDIT_MODE_LABELS['simple']
-    : AUDIT_MODE_LABELS['detailed'];
+    ? AUDIT_MODE_LABELS['simple'] ?? '簡易診断'
+    : AUDIT_MODE_LABELS['detailed'] ?? '詳細診断';
   const modeProjection = modeProjectionView(report?.modeProjection);
   const checks: ScoreCheckInput[] = Array.isArray(report?.checks) ? (report.checks as ScoreCheckInput[]) : [];
   // 外部提示用は CISA KEV の結果を入力の段階で除く（KEV は採点外のため、点数と等級は変わらない）。
-  const visible = internal ? checks : checks.filter((check) => check?.category !== 'kev' && check?.id !== 'kev-correlation');
+  const visible = internal ? checks : checks.filter((check) => check?.['category'] !== 'kev' && check?.['id'] !== 'kev-correlation');
   // 外部提示用は伏せた KEV の未実施件数もカバー率の分母に残さない（表示項目と同じ範囲に揃える）。
   const summaryProjection = !internal && modeProjection?.withheldCounts?.['kev']
     ? {
@@ -1769,7 +1799,7 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
       ? '既知の脆弱性情報との照合が完了し、一致する候補はありませんでした' : '',
   ].filter(Boolean).join(' ／ ');
   const specStatusCounts: Record<string, number> = { OBSERVED_OK: 0, REVIEW: 0, CONFIRMED: 0, UNKNOWN: 0, NOT_APPLICABLE: 0 };
-  for (const finding of findings) specStatusCounts[finding.specStatus] += 1;
+  for (const finding of findings) specStatusCounts[finding.specStatus] = (specStatusCounts[finding.specStatus] ?? 0) + 1;
   // 投影データは件数だけを持つため、非表示項目の個別 NOT_RUN は特定できない（推測しない）。
   // 件数として確定できる場合だけ NOT_RUN を集計に含める。
   if (modeProjection) {
@@ -1808,7 +1838,7 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
     executive: {
       actions: findings.filter((finding) => finding.priority).slice(0, 3).map((finding) => ({
         ...finding,
-        title: publicLookup && Object.hasOwn(PUBLIC_ACTION_TITLES, finding.id) ? PUBLIC_ACTION_TITLES[finding.id] : finding.title,
+        title: publicLookup && Object.hasOwn(PUBLIC_ACTION_TITLES, finding.id) ? PUBLIC_ACTION_TITLES[finding.id] ?? finding.title : finding.title,
         impact: impactOf(finding),
         recommendation: finding.recommendation || '担当者が判定根拠を確認し、必要な対応を決めてください。',
       })),
