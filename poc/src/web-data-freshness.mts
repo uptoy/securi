@@ -365,3 +365,25 @@ export function evaluateMergedFreshness(
     metas.map((meta) => evaluateFreshness(meta, now, options)),
   );
 }
+
+/**
+ * 診断経路の「発行・取得日時から上限期間内か」判定を一本化する薄いラッパー。
+ * 従来の各所再実装（age >= 0 かつ age <= 上限、KEV は未来1日の誤差許容）と
+ * 同じ包含境界を保つため、evaluateFreshness の期限は上限+1ms に置く
+ * （evaluateFreshness 自体は age == expiredAfterMs で expired とする約束）。
+ * 許容誤差を超える未来日時・不正日時は unknown となり false（未確認側）に倒れる。
+ */
+export function isFreshSnapshot(
+  source: string,
+  version: string,
+  fetchedAt: SnapshotTimeInput,
+  now: SnapshotTimeInput,
+  maxAgeMs: number,
+  clockSkewToleranceMs = 0,
+): boolean {
+  return evaluateFreshness(
+    { source, version, fetchedAt },
+    now,
+    { expiredAfterMs: maxAgeMs + 1, clockSkewToleranceMs },
+  ).isSafeToRelyOn;
+}

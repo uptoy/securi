@@ -5,6 +5,7 @@
 // 文字列指定子の動的読込で最小型に絞る（同期 API のため top-level await で初期化時に読む。
 // web-feodo-cache.mts / web-carpathian-feed.mts と同じ作法）。
 import { isRecord } from './web-types.mjs';
+import { isFreshSnapshot } from './web-data-freshness.mjs';
 
 /** classifyVersion の戻り値（web-advisories.mjs）。invalid のときは version を持たない。 */
 type ClassifiedVersion = {
@@ -168,20 +169,21 @@ interface LifecycleEntry {
   confirmed: boolean;
 }
 
-function lifecycleEntries(components: unknown): LifecycleEntry[] {
+function lifecycleEntries(components: unknown): { entries: LifecycleEntry[]; invalid: number } {
   const entries = new Map<string, LifecycleEntry>();
   const list: readonly unknown[] = Array.isArray(components) ? components : [];
+  let invalid = 0;
   for (const component of list) {
     const { name, version, method } = (component ?? {}) as ComponentView;
     if (!isLifecycleProduct(name)) continue;
     const info = classifyVersion(version);
-    if (info.kind === 'invalid') continue;
+    if (info.kind === 'invalid') { invalid += 1; continue; }
     const key = `${name}\u0000${info.version}`;
     const entry = entries.get(key) ?? { name, info, confirmed: false };
     entry.confirmed ||= isContentMethod(method);
     entries.set(key, entry);
   }
-  return [...entries.values()];
+  return { entries: [...entries.values()], invalid };
 }
 
 export interface LifecycleMatch {
@@ -219,7 +221,14 @@ export function inspectLifecycle(components: unknown, snapshots: unknown, now: D
   const indeterminate: LifecycleIndeterminate[] = [];
   const missing: string[] = [];
   const relevantSources = new Map<LifecycleProduct, LifecycleSnapshot>();
-  const entries = lifecycleEntries(components);
+  const { entries: collectedEntries, invalid } = lifecycleEntries(components);
+  // Deterministic order before the cap, so overflow does not depend on input order (R14-05).
+  const entries = [...collectedEntries].sort((a, b) => {
+    const ka = `${a.name}\u0000${a.info.version}`;
+    const kb = `${b.name}\u0000${b.info.version}`;
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+  });
+  const overflowEntries = entries.slice(MAX_ENTRIES);
   const snapshotList: readonly unknown[] = Array.isArray(snapshots) ? snapshots : [];
   for (const { name, info, confirmed } of entries.slice(0, MAX_ENTRIES)) {
     // A distributor build (e.g. 1.12.4-wp) may carry extended support or backports, so upstream EOL is not decisive.
@@ -237,7 +246,10 @@ export function inspectLifecycle(components: unknown, snapshots: unknown, now: D
     }) as LifecycleSnapshot | undefined;
     const age = now.getTime() - Date.parse(snapshot?.generatedAt ?? '');
     if (snapshot && Number.isFinite(age)) relevantSources.set(name, snapshot);
-    if (!(age >= 0 && age <= MAX_DATA_AGE_DAYS * DAY)) {
+    // Freshness goes through the shared web-data-freshness module (R14-04).
+    const fresh = snapshot !== undefined
+      && isFreshSnapshot('endoflife-date', snapshot.digest ?? name, snapshot.generatedAt, now, MAX_DATA_AGE_DAYS * DAY);
+    if (!fresh) {
       missing.push(`${name} ${info.version}：${MAX_DATA_AGE_DAYS}日以内のサポート情報なし（未確認）`);
       continue;
     }
@@ -255,7 +267,8 @@ export function inspectLifecycle(components: unknown, snapshots: unknown, now: D
       `${name} ${version}：${supportState(cycle)}（${confirmed ? '実ファイルの版' : 'ファイル名・URL からの推定版'}）`),
     ...indeterminate.map(({ name, version }) => `${name} ${version}：配布元独自の版表記のため判定不能（未確認）`),
     ...missing,
-    ...(entries.length > MAX_ENTRIES ? [`照合上限を超えた ${entries.length - MAX_ENTRIES} 件（未確認）`] : []),
+    ...(invalid ? [`解釈できない版 ${invalid}件（未確認）`] : []),
+    ...(overflowEntries.length ? [`照合上限を超えた ${overflowEntries.length} 件（未確認）：${overflowEntries.map(entry => `${entry.name} ${entry.info.version}`).join('、')}`] : []),
   ];
   return {
     id: 'eol', category: 'eol', title: 'JavaScript のサポート終了', scoreable: false,

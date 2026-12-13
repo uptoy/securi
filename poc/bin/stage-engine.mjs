@@ -4,6 +4,7 @@ import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isKevCatalogFresh, MAX_DATA_AGE_DAYS, prepareKevCatalog, prepareRetireCatalog, RETIRE_FORMAT } from '../src/web-advisories.mjs';
+import { isFreshSnapshot } from '../src/web-data-freshness.mjs';
 import { prepareLifecycle } from '../src/web-eol.mjs';
 
 const COMPONENTS = ['bin/portfolio.mjs', 'bin/diagnose-shared.mjs'];
@@ -111,11 +112,11 @@ export function validateReleaseFeeds(files, now) {
   }
 
   function isFresh(date) {
+    // Shipping keeps the stricter canonical-ISO requirement; the window itself comes from web-data-freshness (R14-04).
     if (typeof date !== 'string') return false;
     const timestamp = Date.parse(date);
     if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== date) return false;
-    const age = now.getTime() - timestamp;
-    return age >= 0 && age <= FEED_MAX_AGE_MS;
+    return isFreshSnapshot('stage-engine-feed', date, date, now, FEED_MAX_AGE_MS);
   }
 
   const retire = readProjection('retire-projection.json', (projection) => {

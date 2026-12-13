@@ -12,13 +12,14 @@ ENV PORT=8080 \
     PORTFOLIO_AUDIT_ADVISORIES=/app/data/retire-projection.json \
     PORTFOLIO_WEB_CHECK=0 \
     PORTFOLIO_WEB_CHECK_BASE_URL=
-RUN mkdir -m 0755 /app/demo /app/bin /app/src /app/src/detect /app/src/normalize /app/data
+RUN mkdir -m 0755 /app/demo /app/bin /app/src /app/src/detect /app/src/normalize /app/data /app/data/fonts
 COPY --chmod=0444 portfolio.mjs diagnose-shared.mjs /app/bin/
-COPY --chmod=0444 web-audit-routes.mjs web-abort.mjs web-passive.mjs web-ui.mjs web-report.mjs web-score.mjs web-audit.mjs web-advisories.mjs web-product-advisories.mjs web-eol.mjs web-dns.mjs web-dnssec-unbound.mjs web-reputation.mjs web-mail.mjs web-signals.mjs web-dynamic.mjs web-feodo-cache.mjs web-tls-checks.mjs evaluate.mjs html.mjs carpathian-projection.mjs tls-reference.mjs web-asset-checks.mjs web-asset-reader.mjs web-assets.mjs web-carpathian-feed.mjs web-crawl.mjs web-detailed-response.mjs web-js-analysis.mjs web-mode-comparison.mjs web-mode-policy.mjs web-mode-projection.mjs web-check-bridge.mjs web-check-adapter.mjs web-types.mjs web-consent-watch.mjs web-consent.mjs /app/src/
+COPY --chmod=0444 own-host.mjs web-audit-routes.mjs web-abort.mjs web-passive.mjs web-ui.mjs web-report.mjs web-score.mjs web-audit.mjs web-advisories.mjs web-product-advisories.mjs web-eol.mjs web-dns.mjs web-dnssec-unbound.mjs web-reputation.mjs web-mail.mjs web-signals.mjs web-dynamic.mjs web-feodo-cache.mjs web-tls-checks.mjs evaluate.mjs html.mjs carpathian-projection.mjs tls-reference.mjs web-asset-checks.mjs web-asset-reader.mjs web-assets.mjs web-carpathian-feed.mjs web-crawl.mjs web-detailed-response.mjs web-js-analysis.mjs web-mode-comparison.mjs web-mode-policy.mjs web-mode-projection.mjs web-check-bridge.mjs web-check-adapter.mjs web-types.mjs web-consent-watch.mjs web-consent.mjs web-consent-store.mjs web-ocsp-staple.mjs web-revocation.mjs web-data-freshness.mjs /app/src/
 COPY --chmod=0444 detect/fingerprints.mjs /app/src/detect/
 COPY --chmod=0444 normalize/common.mjs /app/src/normalize/
 COPY --chmod=0444 retire-projection.json LICENSE-Retire.md NOTICE-Retire.md /app/data/
 COPY --chmod=0444 report.html report.pdf /app/demo/
+COPY --chmod=0444 fonts/NotoSansJP-Regular-subset.ttf fonts/cidmap.json fonts/OFL.txt /app/data/fonts/
 USER node
 # The slim base image includes no HTTP fetch command (verified), so the probe
 # uses node itself against the unauthenticated /healthz route.
@@ -30,7 +31,10 @@ CMD ["node", "/app/bin/portfolio.mjs"]
 FROM base AS feeds
 ENV PORTFOLIO_AUDIT_KEV=/app/data/kev-projection.json \
     PORTFOLIO_AUDIT_EOL=/app/data/eol-projection.json
-COPY --chmod=0444 kev-projection.json LICENSE-CISA-KEV.txt eol-projection.json LICENSE-endoflife.date.txt /app/data/
+# product-advisories.json (AF8 stable curated data) ships beside KEV/EOL
+# here, but its loader env (PORTFOLIO_AUDIT_PRODUCT_ADVISORIES/_SHA256, see
+# bin/portfolio.mjs) is deliberately not set: file present, feature opt-in.
+COPY --chmod=0444 kev-projection.json LICENSE-CISA-KEV.txt eol-projection.json LICENSE-endoflife.date.txt product-advisories.json /app/data/
 
 FROM feeds AS full
 ARG CARPATHIAN_SHA256
