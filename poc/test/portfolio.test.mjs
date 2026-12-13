@@ -1027,11 +1027,9 @@ test('consent ledger persists 0600 via rename, re-reads external revocations, an
   });
   assert.equal((await stat(file)).mode & 0o777, 0o600);
   assert.equal((await settings.consentStore.getById(record.id))?.id, record.id);
-  // External revocation written straight to the file is seen on the next read.
-  const ledger = JSON.parse(await readFile(file, 'utf8'));
-  ledger.records[0].status = 'revoked';
-  ledger.records[0].revokedAt = new Date().toISOString();
-  await writeFile(file, JSON.stringify(ledger));
+  // Revocation goes through the store so integrity is restamped (AL11-F4);
+  // a direct file edit would now fail integrity as invalid-ledger.
+  await settings.consentStore.revoke(record.id, { revokedAt: new Date().toISOString() });
   assert.equal((await settings.consentStore.getById(record.id))?.status, 'revoked');
   // Corrupt ledger fails startup loudly instead of denying every job.
   await writeFile(file, '{not json');

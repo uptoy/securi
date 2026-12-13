@@ -224,8 +224,9 @@ describe("serialize / deserialize", () => {
     assertValidationError(() => deserializeConsentRecord(JSON.stringify(tampered)));
     const tamperedHost = JSON.parse(serializeConsentRecord(validRecord()));
     tamperedHost.targetHosts = [{ host: "example.com.evil.com", includeSubdomains: false }];
-    // 範囲外ホストの記載自体は台帳として妥当だが、判定では拒否されることを後続で確認する。
-    assert.equal(deserializeConsentRecord(JSON.stringify(tamperedHost)).id, "consent-001");
+    // AL11-F4: 形式妥当でも対象ホストの書き換えは完全性検証で拒否する
+    // (従来は「台帳として妥当」と受理していた)。
+    assertValidationError(() => deserializeConsentRecord(JSON.stringify(tamperedHost)));
   });
 
   test("壊れたレコードはシリアライズできない", () => {

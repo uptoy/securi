@@ -12,9 +12,16 @@
  * - 書き込みは台帳全体を 1 つの JSON 文字列として検証してから
  *   注入された `write` を 1 回だけ呼ぶ。壊れた入力では書き込み自体を
  *   行わず、既存データはそのまま残る (原子性)。
+ * - 掃除 (prune) は自動では行わない。期限切れ・失効から既定 30 日以上
+ *   経過したレコードの除去は、運用者が `pruneExpired` を明示的に呼んだ
+ *   ときだけ行う (後述の掃除節。AL33 / AL11-F5)。
  * - 保存済み台帳が壊れている場合は `invalid-ledger` を投げ、
  *   上書きで握りつぶさない。診断経路の呼び出し側はこの例外を
  *   「同意なし」として拒否すること (設計書 §2.2)。
+ * - 完全性 (AL11-F4): 保存レコードの integrity (HMAC-SHA256) を
+ *   読み込み時に検証する。形式妥当な改竄・integrity 欠落・鍵なしは
+ *   すべて `invalid-ledger` として拒否する。鍵は deps.integrityKey
+ *   または環境変数 SECURI_CONSENT_INTEGRITY_KEY から読む。
  *
  * 台帳の保存形式は `{ schemaVersion: 1, records: ConsentRecord[] }` の
  * 単一 JSON とする。診断実行履歴と拒否ログは追記専用シンクへの
@@ -25,6 +32,7 @@ import {
   checkConsent,
   createConsentRecord,
   createDiagnosisAuditEntry,
+  ensureConsentRecordIntegrity,
   isHostInConsentScope,
   normalizeHostName,
   parseConsentRecord,
@@ -33,6 +41,7 @@ import {
   serializeDiagnosisAuditEntry,
   ConsentValidationError,
   type ConsentCheckReason,
+  type ConsentIntegrityKeyInput,
   type ConsentRecord,
   type ConsentTimeInput,
   type CreateConsentRecordInput,
@@ -47,6 +56,7 @@ import {
 
 export type ConsentStoreErrorCode =
   | "invalid-ledger"
+  | "invalid-permissions"
   | "duplicate-id"
   | "not-found"
   | "sink-not-configured";
@@ -65,7 +75,18 @@ export class ConsentStoreError extends Error {
 /* 注入 I/O                                                            */
 /* ------------------------------------------------------------------ */
 
-/** 台帳全体の読み書き。write は全体を差し替えること (追記ではない)。 */
+/**
+ * 台帳全体の読み書き。write は全体を差し替えること (追記ではない)。
+ * 実装は原子性と耐久性を満たすこと: 同一ディレクトリの `0600` 一時ファイルへ
+ * 検証済み全体を書き、fsync してから rename し、ディレクトリも fsync する
+ * (`createFileConsentLedgerIO` がこの契約を実装する)。同一プロセスで同じ
+ * 台帳を共有するストア同士は直列化するが (ファイル I/O は台帳パス単位、
+ * 注入 I/O は ledger オブジェクトの同一性単位、AL22)、プロセスを跨ぐ
+ * 排他は持たない。台帳ファイル 1 つに書き込むプロセスは 1 つだけとする。
+ * 台帳パスは絶対パスで生成し、IO 生成後に cwd を変えないこと。
+ * ハードリンク別名・ケース違い別名は直列化されない
+ * (AL71。CONSENT_LEDGER_ALIAS_POLICY 参照)。
+ */
 export interface ConsentLedgerIO {
   read(): Promise<string | null>;
   write(text: string): Promise<void>;
@@ -82,6 +103,13 @@ export interface ConsentStoreDeps {
   readonly auditHistory?: ConsentAppendSinkIO;
   /** 未指定の場合、拒否ログの追記メソッドは例外になる。 */
   readonly denialLog?: ConsentAppendSinkIO;
+  /**
+   * 台帳レコードの完全性鍵 (AL11-F4)。未指定の場合は操作ごとに
+   * 環境変数 SECURI_CONSENT_INTEGRITY_KEY から読む。鍵が得られない
+   * 場合は fail-closed (読み取りは invalid-ledger、書き込みは
+   * 検証エラーで拒否する)。
+   */
+  readonly integrityKey?: ConsentIntegrityKeyInput;
 }
 
 /* ------------------------------------------------------------------ */
@@ -309,10 +337,13 @@ const LEDGER_KEYS = ["schemaVersion", "records"] as const;
  * 保存済み台帳テキストを検証してレコード列を返す。
  * null および空白のみのテキストは空台帳として扱う。それ以外で
  * 壊れている場合 (不正な JSON / 未知フィールド / schemaVersion 不一致 /
- * レコード検証失敗 / id 重複) は `invalid-ledger` を投げる。
+ * レコード検証失敗 / 完全性不一致・欠落 / id 重複) はいずれも
+ * `invalid-ledger` を投げる。空台帳の検証に鍵は不要だが、レコードが
+ * 1 件でもある場合は検証鍵が必須 (無い場合は fail-closed)。
  */
 export function parseConsentLedgerText(
   text: string | null,
+  integrityKey?: ConsentIntegrityKeyInput,
 ): readonly ConsentRecord[] {
   if (text === null || text.trim() === "") {
     return Object.freeze([] as ConsentRecord[]);
@@ -355,7 +386,7 @@ export function parseConsentLedgerText(
   for (let index = 0; index < rawRecords.length; index += 1) {
     let record: ConsentRecord;
     try {
-      record = parseConsentRecord(rawRecords[index]);
+      record = parseConsentRecord(rawRecords[index], integrityKey);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
       throw new ConsentStoreError(
@@ -383,11 +414,13 @@ export function parseConsentLedgerText(
  */
 export function serializeConsentLedger(
   records: readonly ConsentRecord[],
+  integrityKey?: ConsentIntegrityKeyInput,
 ): string {
   const canonical: ConsentRecord[] = [];
   const seen = new Set<string>();
   for (const record of records) {
-    const validated = parseConsentRecord(record);
+    // 信頼できる書き込み経路: integrity 付きは検証し、無ければ付与する。
+    const validated = ensureConsentRecordIntegrity(record, integrityKey);
     if (seen.has(validated.id)) {
       throw new ConsentStoreError(
         "duplicate-id",
@@ -401,8 +434,633 @@ export function serializeConsentLedger(
     schemaVersion: LEDGER_SCHEMA_VERSION,
     records: canonical,
   });
-  parseConsentLedgerText(text);
+  parseConsentLedgerText(text, integrityKey);
   return text;
+}
+
+/* ------------------------------------------------------------------ */
+/* ファイル I/O アダプタ                                               */
+/*                                                                     */
+/* 前提 (運用側が事前に用意する。アダプタは mkdir しない):              */
+/* - 台帳ディレクトリは mode 0700 で存在する。                          */
+/* - 台帳ファイルと拒否ログは mode 0600、または不在 (空台帳として扱う)。 */
+/* 前提を満たさない既存ファイル / ディレクトリは                      */
+/* `invalid-permissions` で拒否し、緩い権限のまま診断を進めない        */
+/* (fail-closed)。書き込みは同一ディレクトリの一時ファイル            */
+/* (`wx`, 0600) への書込み + fsync + rename + ディレクトリ fsync で   */
+/* 行い、失敗時は一時ファイルを除去して既存台帳を壊さない。             */
+/* 同一プロセス内の複数ストアは台帳パス単位に直列化する (AL22)。       */
+/* ハードリンク別名・ケース違い別名は別キーであり直列化されない       */
+/* (AL71。CONSENT_LEDGER_ALIAS_POLICY 参照)。相対パスは生成時点の     */
+/* cwd でキーが固定されるため、絶対パスで生成すること。               */
+/* 書き込み者は台帳ファイルにつき 1 プロセスのみとする (プロセス間     */
+/* ロックは持たないため、複数プロセスでの共有は前提にしない)。          */
+/* ------------------------------------------------------------------ */
+
+const FILE_LEDGER_MAX_BYTES = 1024 * 1024;
+/** group/other のビット。ファイルは 0600、ディレクトリは 0700 が前提。 */
+const GROUP_OTHER_MASK = 0o077;
+
+/* node:* は文字列指定子で動的読込し、unknown から最小構造型へ絞る
+   (@types/node 不在のため。exec.mts / carpathian-projection.mts の作法)。 */
+interface ConsentFileStatLike {
+  isFile(): boolean;
+  isDirectory(): boolean;
+  readonly size: number;
+  readonly mode: number;
+}
+interface ConsentFileHandleLike {
+  stat(): Promise<ConsentFileStatLike>;
+  read(
+    buffer: Uint8Array,
+    offset: number,
+    length: number,
+    position: number,
+  ): Promise<{ bytesRead: number }>;
+  writeFile(data: string, encoding: string): Promise<void>;
+  appendFile(data: string, encoding: string): Promise<void>;
+  sync(): Promise<void>;
+  close(): Promise<void>;
+}
+type ConsentFsOpenFn = (
+  path: string,
+  flags: number | string,
+  mode?: number,
+) => Promise<ConsentFileHandleLike>;
+type ConsentFsStatFn = (path: string) => Promise<ConsentFileStatLike>;
+type ConsentFsRenameFn = (oldPath: string, newPath: string) => Promise<void>;
+type ConsentFsUnlinkFn = (path: string) => Promise<void>;
+type ConsentBufferAllocFn = (
+  size: number,
+) => Uint8Array & { toString(encoding: string): string };
+type ConsentBufferByteLengthFn = (value: string, encoding: string) => number;
+type ConsentRandomUUIDFn = () => string;
+type ConsentDirnameFn = (path: string) => string;
+type ConsentBasenameFn = (path: string) => string;
+type ConsentResolveFn = (path: string) => string;
+type ConsentRealpathSyncFn = (path: string) => string;
+
+function isRecordLike(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function requireModuleFunction(
+  moduleValue: unknown,
+  key: string,
+  moduleName: string,
+): (...args: never[]) => unknown {
+  const value: unknown = isRecordLike(moduleValue) ? moduleValue[key] : undefined;
+  if (typeof value !== "function") {
+    throw new TypeError(`${moduleName} の ${key} を取得できませんでした`);
+  }
+  return value as (...args: never[]) => unknown;
+}
+function requireModuleNumber(
+  moduleValue: unknown,
+  key: string,
+  moduleName: string,
+): number {
+  const value: unknown = isRecordLike(moduleValue) ? moduleValue[key] : undefined;
+  if (typeof value !== "number") {
+    throw new TypeError(`${moduleName} の ${key} を取得できませんでした`);
+  }
+  return value;
+}
+
+
+const fsPromisesSpecifier: string = "node:fs/promises";
+const fsPromisesModule: unknown = await import(fsPromisesSpecifier);
+const fsOpen = requireModuleFunction(
+  fsPromisesModule,
+  "open",
+  "node:fs/promises",
+) as unknown as ConsentFsOpenFn;
+const fsStatFn = requireModuleFunction(
+  fsPromisesModule,
+  "stat",
+  "node:fs/promises",
+) as unknown as ConsentFsStatFn;
+const fsRename = requireModuleFunction(
+  fsPromisesModule,
+  "rename",
+  "node:fs/promises",
+) as unknown as ConsentFsRenameFn;
+const fsUnlink = requireModuleFunction(
+  fsPromisesModule,
+  "unlink",
+  "node:fs/promises",
+) as unknown as ConsentFsUnlinkFn;
+
+const fsSpecifier: string = "node:fs";
+const fsModuleValue: unknown = await import(fsSpecifier);
+const fsConstantsValue: unknown = isRecordLike(fsModuleValue)
+  ? fsModuleValue["constants"]
+  : undefined;
+if (!isRecordLike(fsConstantsValue)) {
+  throw new TypeError("node:fs の constants を取得できませんでした");
+}
+/** 台帳パスをキューキーへ正規化するため (AL22)。存在しない場合は例外。 */
+const consentRealpathSync = requireModuleFunction(
+  fsModuleValue,
+  "realpathSync",
+  "node:fs",
+) as unknown as ConsentRealpathSyncFn;
+const LEDGER_O_RDONLY = requireModuleNumber(fsConstantsValue, "O_RDONLY", "node:fs");
+const LEDGER_O_WRONLY = requireModuleNumber(fsConstantsValue, "O_WRONLY", "node:fs");
+const LEDGER_O_APPEND = requireModuleNumber(fsConstantsValue, "O_APPEND", "node:fs");
+const LEDGER_O_CREAT = requireModuleNumber(fsConstantsValue, "O_CREAT", "node:fs");
+// O_NOFOLLOW / O_NONBLOCK が欠ければ fail-open で無効化せず、読込時 (モ
+// ジュール評価時) に失敗させる (AL52)。symlink 追従や FIFO でのハングを
+// 防ぐ要の定数のため、欠落した環境では同意台帳を扱わない。
+const LEDGER_O_NOFOLLOW = requireModuleNumber(
+  fsConstantsValue,
+  "O_NOFOLLOW",
+  "node:fs",
+);
+const LEDGER_O_NONBLOCK = requireModuleNumber(
+  fsConstantsValue,
+  "O_NONBLOCK",
+  "node:fs",
+);
+
+const cryptoSpecifier: string = "node:crypto";
+const cryptoModule: unknown = await import(cryptoSpecifier);
+const consentRandomUUID = requireModuleFunction(
+  cryptoModule,
+  "randomUUID",
+  "node:crypto",
+) as unknown as ConsentRandomUUIDFn;
+
+const pathSpecifier: string = "node:path";
+const pathModule: unknown = await import(pathSpecifier);
+const consentDirname = requireModuleFunction(
+  pathModule,
+  "dirname",
+  "node:path",
+) as unknown as ConsentDirnameFn;
+const consentBasename = requireModuleFunction(
+  pathModule,
+  "basename",
+  "node:path",
+) as unknown as ConsentBasenameFn;
+const consentResolvePath = requireModuleFunction(
+  pathModule,
+  "resolve",
+  "node:path",
+) as unknown as ConsentResolveFn;
+
+const bufferSpecifier: string = "node:buffer";
+const bufferModule: unknown = await import(bufferSpecifier);
+const bufferCtorValue: unknown = isRecordLike(bufferModule)
+  ? bufferModule["Buffer"]
+  : undefined;
+const bufferAllocValue: unknown =
+  typeof bufferCtorValue === "function"
+    ? (bufferCtorValue as unknown as Record<string, unknown>)["alloc"]
+    : undefined;
+if (typeof bufferAllocValue !== "function") {
+  throw new TypeError("node:buffer の Buffer.alloc を取得できませんでした");
+}
+const consentBufferAlloc = bufferAllocValue as unknown as ConsentBufferAllocFn;
+const bufferByteLengthValue: unknown =
+  typeof bufferCtorValue === "function"
+    ? (bufferCtorValue as unknown as Record<string, unknown>)["byteLength"]
+    : undefined;
+if (typeof bufferByteLengthValue !== "function") {
+  throw new TypeError("node:buffer の Buffer.byteLength を取得できませんでした");
+}
+const consentBufferByteLength =
+  bufferByteLengthValue as unknown as ConsentBufferByteLengthFn;
+
+async function assertConsentDirHardened(
+  dirPath: string,
+  kindLabel: string = "同意台帳",
+): Promise<void> {
+  // ENOENT (ディレクトリ不在) はそのまま伝播する: 自動作成しない。
+  const stat = await fsStatFn(dirPath);
+  if (!stat.isDirectory()) {
+    throw new ConsentStoreError(
+      "invalid-ledger",
+      `${kindLabel}ディレクトリ "${dirPath}" がディレクトリではありません`,
+    );
+  }
+  if ((stat.mode & GROUP_OTHER_MASK) !== 0) {
+    throw new ConsentStoreError(
+      "invalid-permissions",
+      `${kindLabel}ディレクトリ "${dirPath}" の権限が緩すぎます (0700 が必要)`,
+    );
+  }
+}
+
+async function syncDirectory(dirPath: string): Promise<void> {
+  const handle = await fsOpen(dirPath, LEDGER_O_RDONLY);
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 台帳パス別名ポリシー (AL71)                                         */
+/*                                                                     */
+/* 直列化キーは正規化パス文字列であり inode では同一視しないため、   */
+/* ハードリンク別名とケース違い別名は別キューになる。AL49 実測では  */
+/* 同一パス直列化は 230 回競合で完全保持だった一方、両別名は        */
+/* 12/12 回で一方が消失した。対策は (c) 非対応の明記を採る。         */
+/* (a) inode キー併用は、rename 差替えで書込みごとに inode が       */
+/* 変わる現行書式 (AL71 実測でも変化を確認) では不安定であり、     */
+/* しかも片パスの rename がハードリンクを切り離して他パスが旧       */
+/* inode のまま残るため、直列化だけでは正しさを取り戻せない。      */
+/* (b) ケース正規化はファイルシステムの大文字小文字の扱いへの依存   */
+/* が避けられず (大文字小文字を区別しない APFS でも realpath は     */
+/* 入力の綴りを保ち別キーになることを実測)、感度の実行時判定は     */
+/* 副作用と競合を伴うため採らない。本番前提 (単一書込みプロセス +  */
+/* 単一ファイル IO、AL54) では別名は生じないため実害はなく、      */
+/* 別名を作らない運用を前提とする。検知は下記定数で行い、実行時     */
+/* 警告は追加しない (生成時の検知は inode 比較を要するロジック       */
+/* 変更となり、本節の範囲を超えるため)。                           */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 台帳パス別名への対応範囲 (AL71)。"unsupported" は直列化されず、
+ * 同時書込みで一方が消失しうることを示す (検知はこの定数で行う)。
+ */
+export const CONSENT_LEDGER_ALIAS_POLICY = Object.freeze({
+  sameResolvedPath: "supported",
+  sameLedgerObjectIdentity: "supported",
+  spreadInheritedPathKey: "supported",
+  hardlinkAlias: "unsupported",
+  caseVariantAlias: "unsupported",
+  spreadlessDelegationWrapper: "unsupported",
+  relativePathAcrossCwdChange: "unsupported",
+  crossProcess: "unsupported",
+} as const);
+
+/** CONSENT_LEDGER_ALIAS_POLICY の型。 */
+export type ConsentLedgerAliasPolicy = typeof CONSENT_LEDGER_ALIAS_POLICY;
+
+/* ------------------------------------------------------------------ */
+/* 同一プロセス内の台帳単位直列化 (AL22)                               */
+/*                                                                     */
+/* 従来の変更キューはストア生成ごとだったため、同じ台帳を共有する 2 つの */
+/* ストアが読み-書込みで競合し、一方の追記や失効が他方の古いスナップ   */
+/* ショットで上書きされ消失した。ここではモジュールレベルのキューを   */
+/* 台帳ごとに共有する: ファイル I/O は正規化した台帳パスをキーとし、   */
+/* パスを持たない注入 I/O は ledger オブジェクト自体の同一性をキーと  */
+/* する (同じ ledger を共有するストア同士が直列化される)。別々の注入  */
+/* オブジェクトへ委譲するラッパー同士は同一キューにならない。         */
+/* プロセスを跨ぐ排他は持たない (台帳ファイルにつき書き込みは 1 プロ  */
+/* セスを前提とする)。                                                */
+/* スプレッドなし委譲ラッパー ({ read: (...a) => io.read(...a), ... }) */
+/* は enumerable な記号キーを継承しないため同一性キーに落ち、別々の   */
+/* ラッパー同士は直列化されない (AL71 実測 0/6、同一オブジェクト       */
+/* 共有時は 3/3 で保持)。スプレッドで包むか同一オブジェクトを共有する */
+/* こと。相対パスは生成時点で絶対化してキーを固定するが、実ファイル   */
+/* 操作は操作時の cwd で解決されるため、生成後に cwd を変えるとキー   */
+/* の台帳とは別のファイルを読み書きしうる (AL71 実測で確認)。絶対     */
+/* パスで生成し、生成後に cwd を変えないこと。ハードリンク別名・       */
+/* ケース違い別名も別キューであり直列化されない (上記ポリシー)。      */
+/* ------------------------------------------------------------------ */
+
+/** ファイル I/O が付与する台帳パスキー用の記号 (スプレッドで継承される)。 */
+const CONSENT_LEDGER_PATH_KEY: unique symbol = Symbol("securi.consentLedgerPath");
+
+const ledgerPathMutationTails = new Map<string, Promise<void>>();
+const ledgerObjectMutationTails = new WeakMap<object, Promise<void>>();
+
+/**
+ * 台帳パスをキューキーへ正規化する (絶対パス化し、可能なら実パスへ寄せる)。
+ * realpath は大文字小文字を寄せないためケース違い別名は別キーになる
+ * (AL71。CONSENT_LEDGER_ALIAS_POLICY)。キーは IO 生成時に固定される。
+ */
+function consentLedgerQueuePath(ledgerPath: string): string {
+  const resolved = consentResolvePath(ledgerPath);
+  try {
+    return consentRealpathSync(resolved);
+  } catch {
+    // 台帳ファイルは未作成の場合がある。親ディレクトリで寄せ直す。
+  }
+  try {
+    return `${consentRealpathSync(consentDirname(resolved))}/${consentBasename(resolved)}`;
+  } catch {
+    return resolved;
+  }
+}
+
+/** 同じ台帳を共有するストア間で変更処理を直列化する。 */
+function enqueueLedgerMutation<T>(
+  ledger: ConsentLedgerIO,
+  task: () => Promise<T>,
+): Promise<T> {
+  const rawPathKey: unknown = (
+    ledger as unknown as Record<symbol, unknown>
+  )[CONSENT_LEDGER_PATH_KEY];
+  const pathKey =
+    typeof rawPathKey === "string" && rawPathKey !== "" ? rawPathKey : null;
+  const previous =
+    pathKey !== null
+      ? (ledgerPathMutationTails.get(pathKey) ?? Promise.resolve())
+      : (ledgerObjectMutationTails.get(ledger) ?? Promise.resolve());
+  const result = previous.then(task);
+  const tail: Promise<void> = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  if (pathKey !== null) {
+    ledgerPathMutationTails.set(pathKey, tail);
+    void tail.then(() => {
+      if (ledgerPathMutationTails.get(pathKey) === tail) {
+        ledgerPathMutationTails.delete(pathKey);
+      }
+    });
+  } else {
+    ledgerObjectMutationTails.set(ledger, tail);
+  }
+  return result;
+}
+
+/**
+ * ファイル上の台帳に対する ConsentLedgerIO を作る。読み取りは
+ * O_NOFOLLOW で通常ファイルのみをサイズ上限内で読み、既存ファイルと
+ * ディレクトリの権限 (0600 / 0700 前提) を検証する。ファイルが無ければ
+ * 空台帳 (null) を返す。書き込みは上記の一時ファイル + fsync + rename
+ * + ディレクトリ fsync の手順で行う。1 MiB を超える書き込みは rename
+ * 前に拒否し (AL52)、既存台帳を壊さない。
+ *
+ * 台帳ファイルが ENOENT の場合も、ディレクトリが存在する場合は
+ * ディレクトリ権限を検証する (AL74): 権限の緩い (0755 等の) ディレクトリ
+ * に台帳が欠落しているだけの状態で空台帳として起動が通る非対称を解消し、
+ * 書込み時と同じ `invalid-permissions` で拒否する。ディレクトリ自体が
+ * 存在しない場合は従来どおり空台帳 (起動可・書込み時 ENOENT) とする。
+ *
+ * パスは絶対パスで渡すことを前提とする。相対パスは生成時点の cwd で
+ * キーが固定される一方、実操作は操作時点の cwd で解決されるため、
+ * 生成後の cwd 変更でキーと実ファイルがずれうる (AL71)。
+ * ハードリンク別名・ケース違い別名では直列化されない点は
+ * CONSENT_LEDGER_ALIAS_POLICY を参照。
+ */
+export function createFileConsentLedgerIO(ledgerPath: string): ConsentLedgerIO {
+  const dirPath = consentDirname(ledgerPath);
+  const io: ConsentLedgerIO = {
+    async read(): Promise<string | null> {
+      let file: ConsentFileHandleLike;
+      try {
+        file = await fsOpen(
+          ledgerPath,
+          LEDGER_O_RDONLY | LEDGER_O_NOFOLLOW | LEDGER_O_NONBLOCK,
+        );
+      } catch (err) {
+        if ((err as { code?: unknown })?.code === "ENOENT") {
+          // 台帳ファイル欠落時も、ディレクトリが存在する場合は権限を
+          // 検証する (AL74)。ディレクトリ自体が無い場合は従来どおり
+          // 空台帳とする (起動可・書込み時は ENOENT で失敗)。
+          try {
+            await assertConsentDirHardened(dirPath);
+          } catch (dirErr) {
+            if ((dirErr as { code?: unknown })?.code === "ENOENT") {
+              return null;
+            }
+            throw dirErr;
+          }
+          return null;
+        }
+        throw err;
+      }
+      try {
+        const stat = await file.stat();
+        if (!stat.isFile() || stat.size > FILE_LEDGER_MAX_BYTES) {
+          throw new ConsentStoreError(
+            "invalid-ledger",
+            "同意台帳はサイズ上限内の通常ファイルでなければなりません",
+          );
+        }
+        if ((stat.mode & GROUP_OTHER_MASK) !== 0) {
+          throw new ConsentStoreError(
+            "invalid-permissions",
+            `同意台帳ファイル "${ledgerPath}" の権限が緩すぎます (0600 が必要)`,
+          );
+        }
+        await assertConsentDirHardened(dirPath);
+        if (stat.size === 0) return "";
+        const content = consentBufferAlloc(stat.size);
+        let offset = 0;
+        while (offset < content.length) {
+          const { bytesRead } = await file.read(
+            content,
+            offset,
+            content.length - offset,
+            offset,
+          );
+          if (!bytesRead) {
+            throw new ConsentStoreError(
+              "invalid-ledger",
+              "同意台帳が読み取り中に変化しました",
+            );
+          }
+          offset += bytesRead;
+        }
+        return content.toString("utf8");
+      } finally {
+        await file.close();
+      }
+    },
+    async write(text: string): Promise<void> {
+      // 上限超えは一時ファイルを作る前に拒否する (rename 前拒否:
+      // 既存台帳はそのまま残り、tmp 残骸も残らない)。読込み側の
+      // FILE_LEDGER_MAX_BYTES と同じ UTF-8 バイト数で数える (AL52)。
+      if (consentBufferByteLength(text, "utf8") > FILE_LEDGER_MAX_BYTES) {
+        throw new ConsentStoreError(
+          "invalid-ledger",
+          "同意台帳がサイズ上限を超えるため書き込みを拒否しました",
+        );
+      }
+      await assertConsentDirHardened(dirPath);
+      const tempPath = `${ledgerPath}.tmp-${consentRandomUUID()}`;
+      let handle: ConsentFileHandleLike | undefined;
+      try {
+        handle = await fsOpen(tempPath, "wx", 0o600);
+        await handle.writeFile(text, "utf8");
+        await handle.sync();
+        await handle.close();
+        handle = undefined;
+        await fsRename(tempPath, ledgerPath);
+        await syncDirectory(dirPath);
+      } catch (err) {
+        if (handle !== undefined) await handle.close().catch(() => undefined);
+        await fsUnlink(tempPath).catch(() => undefined);
+        throw err;
+      }
+    },
+  };
+  // 台帳パスをキーに同一プロセス内の別ストアと直列化する (AL22)。
+  // enumerable な記号プロパティとし、スプレッドで包むラッパーにも継承される。
+  Object.defineProperty(io, CONSENT_LEDGER_PATH_KEY, {
+    value: consentLedgerQueuePath(ledgerPath),
+    enumerable: true,
+  });
+  return io;
+}
+
+/**
+ * ファイルへの追記シンクを作る。新規作成時は 0600 とし、追記後に fsync
+ * する。既存ファイルの権限が緩い場合 (0600 前提を満たさない場合) は
+ * 追記せず `invalid-permissions` を投げる。symlink は追記しない。
+ * O_NONBLOCK で開くため、FIFO は読者がいなければ即時に失敗し、読者が
+ * いても通常ファイルでないとして拒否する (AL52: FIFO ハング解消)。
+ *
+ * 台帳側と同様に親ディレクトリの 0700 を検証する (AL74)。検査は
+ * 既存ファイルへの追記時も新規作成時も行い、ファイルを開く前に済ませる
+ * ため、権限の緩いディレクトリではログファイルを作らない。新規作成した
+ * 直後は台帳側と揃えてディレクトリも fsync し、ディレクトリエントリの
+ * 耐久性を確保する。ディレクトリが存在しない場合は ENOENT のまま失敗し、
+ * 自動作成しない。
+ */
+export function createFileConsentAppendSinkIO(path: string): ConsentAppendSinkIO {
+  const dirPath = consentDirname(path);
+  return {
+    async appendLine(line: string): Promise<void> {
+      await assertConsentDirHardened(dirPath, "同意ログ");
+      // 既存ファイルなら O_CREAT なしで開き、新規作成時のみ
+      // ディレクトリ fsync を行う (AL74: 台帳側と揃える)。
+      let handle: ConsentFileHandleLike;
+      let created = false;
+      try {
+        handle = await fsOpen(
+          path,
+          LEDGER_O_WRONLY |
+            LEDGER_O_APPEND |
+            LEDGER_O_NOFOLLOW |
+            LEDGER_O_NONBLOCK,
+        );
+      } catch (err) {
+        if ((err as { code?: unknown })?.code !== "ENOENT") throw err;
+        handle = await fsOpen(
+          path,
+          LEDGER_O_WRONLY |
+            LEDGER_O_APPEND |
+            LEDGER_O_CREAT |
+            LEDGER_O_NOFOLLOW |
+            LEDGER_O_NONBLOCK,
+          0o600,
+        );
+        created = true;
+      }
+      try {
+        const stat = await handle.stat();
+        if (!stat.isFile()) {
+          throw new ConsentStoreError(
+            "invalid-ledger",
+            `同意ログ "${path}" は通常ファイルでなければなりません`,
+          );
+        }
+        if ((stat.mode & GROUP_OTHER_MASK) !== 0) {
+          throw new ConsentStoreError(
+            "invalid-permissions",
+            `同意ログファイル "${path}" の権限が緩すぎます (0600 が必要)`,
+          );
+        }
+        await handle.appendFile(line, "utf8");
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      if (created) {
+        await syncDirectory(dirPath);
+      }
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 掃除 (prune, AL33 / AL11-F5)                                        */
+/*                                                                     */
+/* 期限切れ・失効レコードが残り続けると台帳が 1 MiB 上限               */
+/* (FILE_LEDGER_MAX_BYTES) に達し、全書込みが停止する。掃除は自動       */
+/* 実行せず、運用者が pruneExpired を明示的に呼んだときだけ行う       */
+/* (追加・失効・読取りでは掃除しない)。対象は基準時刻から             */
+/* retentionDays (既定 30 日) 以上経過したレコードのみとし、有効       */
+/* レコード・未発効レコード・経過の浅い期限切れ / 失効は消さない。     */
+/* 失効レコードは失効からの経過で判定する (期限切れが先に来て     */
+/* いても、最近失効したレコードは retentionDays 経つまで残す)。    */
+/* ------------------------------------------------------------------ */
+
+/** 掃除の既定保持日数。これより古い期限切れ・失効のみを掃除する。 */
+export const CONSENT_PRUNE_DEFAULT_RETENTION_DAYS = 30;
+
+const PRUNE_DAY_MS = 24 * 60 * 60 * 1000;
+
+/** pruneExpired の任意設定。 */
+export interface PruneExpiredOptions {
+  /**
+   * 期限切れ・失効から何日経過したレコードまで掃除するか (0 以上の整数)。
+   * 既定は CONSENT_PRUNE_DEFAULT_RETENTION_DAYS (30 日)。
+   */
+  readonly retentionDays?: number;
+}
+
+/** pruneExpired の結果。prunedIds は台帳順。 */
+export interface PruneExpiredResult {
+  readonly prunedIds: readonly string[];
+  readonly prunedCount: number;
+  readonly keptCount: number;
+}
+
+/** 掃除の基準時刻を epoch ms へ変換する。不正なら null。 */
+function parsePruneTimeMs(value: unknown): number | null {
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) return null;
+    const ms = Math.trunc(value);
+    return Number.isFinite(new Date(ms).getTime()) ? ms : null;
+  }
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return parseDenialTimestampMs(value);
+}
+
+function parsePruneRetentionDays(
+  options: PruneExpiredOptions | undefined,
+): number {
+  if (options === undefined) return CONSENT_PRUNE_DEFAULT_RETENTION_DAYS;
+  const obj = requirePlainObject(options, "pruneExpiredOptions");
+  for (const key of Object.keys(obj)) {
+    if (key !== "retentionDays") {
+      throw new ConsentValidationError(
+        "unknown-field",
+        `pruneExpiredOptions に未知のフィールド "${key}" があります`,
+      );
+    }
+  }
+  const raw: unknown = obj["retentionDays"];
+  if (raw === undefined) return CONSENT_PRUNE_DEFAULT_RETENTION_DAYS;
+  if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0) {
+    throw new ConsentValidationError(
+      "invalid-input",
+      "pruneExpiredOptions.retentionDays は 0 以上の整数でなければなりません",
+    );
+  }
+  return raw;
+}
+
+/**
+ * レコードが掃除対象か。active は期限切れからの経過で、revoked は
+ * 失効からの経過で判定する (期限切れが先に来ていても最近失効した
+ * ものは残す)。日付が解釈できない場合は対象にしない (fail-closed)。
+ */
+function isPrunableConsentRecord(
+  record: ConsentRecord,
+  cutoffMs: number,
+): boolean {
+  if (record.status === "revoked") {
+    const revokedMs =
+      record.revokedAt === undefined
+        ? Number.NaN
+        : Date.parse(record.revokedAt);
+    return Number.isFinite(revokedMs) && revokedMs <= cutoffMs;
+  }
+  const expiresMs = Date.parse(record.expiresAt);
+  return Number.isFinite(expiresMs) && expiresMs <= cutoffMs;
 }
 
 /* ------------------------------------------------------------------ */
@@ -416,6 +1074,17 @@ export interface ConsentStore {
   addInput(input: CreateConsentRecordInput): Promise<ConsentRecord>;
   /** id のレコードを失効させる。見つからない場合は not-found。 */
   revoke(id: string, input: RevokeConsentInput): Promise<ConsentRecord>;
+  /**
+   * 期限切れ・失効から retentionDays (既定 30 日) 以上経過した
+   * レコードだけを除去する。自動実行はされない (運用者が明示的に
+   * 呼んだときだけ台帳を書き換える)。有効・未発効・経過の浅い
+   * レコードは消さない。不正な now / 設定は ConsentValidationError
+   * で拒否し、台帳は変更しない。
+   */
+  pruneExpired(
+    now: ConsentTimeInput,
+    options?: PruneExpiredOptions,
+  ): Promise<PruneExpiredResult>;
   getById(id: string): Promise<ConsentRecord | null>;
   /** 台帳順の全レコード (失効・期限切れを含む)。 */
   listAll(): Promise<readonly ConsentRecord[]>;
@@ -450,29 +1119,30 @@ export interface ConsentStore {
 
 /**
  * 注入 I/O から ConsentStore を作る。ストアは状態を持たず、操作ごとに
- * 台帳を読み直して検証する。変更系 (add / revoke) は同一ストア内で
- * 直列化し、全体を検証した JSON 文字列を 1 回だけ write へ渡す。
- * プロセスを跨ぐ排他は呼び出し側 (ファイルロック等) の責務とする。
+ * 台帳を読み直して検証する。変更系 (add / revoke / pruneExpired) は、
+ * 同一台帳を共有する別ストアともモジュールレベルのキューで直列化し (AL22: ファイル
+ * I/O は台帳パス、注入 I/O は ledger オブジェクトの同一性がキー)、
+ * 全体を検証した JSON 文字列を 1 回だけ write へ渡す。プロセスを跨ぐ
+ * 排他は対象外とし、台帳ファイルにつき書き込みプロセスは 1 つとする。
+ * スプレッドなしで委譲するラッパーは直列化されないため、ファイル
+ * I/O のラッパーはスプレッドで包むこと (AL71)。
  */
 export function createConsentStore(deps: ConsentStoreDeps): ConsentStore {
-  let mutationTail: Promise<void> = Promise.resolve();
-
   function enqueue<T>(task: () => Promise<T>): Promise<T> {
-    const result = mutationTail.then(task);
-    mutationTail = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return result;
+    return enqueueLedgerMutation(deps.ledger, task);
   }
 
+  const integrityKey: ConsentIntegrityKeyInput | undefined =
+    deps.integrityKey;
+
   async function readAll(): Promise<readonly ConsentRecord[]> {
-    return parseConsentLedgerText(await deps.ledger.read());
+    return parseConsentLedgerText(await deps.ledger.read(), integrityKey);
   }
 
   async function addRecord(record: unknown): Promise<ConsentRecord> {
     // 検証に失敗した入力は読み書きの前に拒否し、既存データを壊さない。
-    const canonical = parseConsentRecord(record);
+    // integrity 付きは検証し、無ければこの信頼できる経路で付与する。
+    const canonical = ensureConsentRecordIntegrity(record, integrityKey);
     return enqueue(async () => {
       const current = await readAll();
       if (current.some((existing) => existing.id === canonical.id)) {
@@ -481,7 +1151,7 @@ export function createConsentStore(deps: ConsentStoreDeps): ConsentStore {
           `同意レコード "${canonical.id}" は既に存在します`,
         );
       }
-      const text = serializeConsentLedger([...current, canonical]);
+      const text = serializeConsentLedger([...current, canonical], integrityKey);
       await deps.ledger.write(text);
       return canonical;
     });
@@ -502,12 +1172,56 @@ export function createConsentStore(deps: ConsentStoreDeps): ConsentStore {
         );
       }
       // 失効検証 (再失効・不正な日時) は web-consent に委ね、失敗時は書かない。
-      const revoked = revokeConsent(existing, input);
+      const revoked = revokeConsent(existing, input, integrityKey);
       const next = current.slice();
       next[index] = revoked;
-      const text = serializeConsentLedger(next);
+      const text = serializeConsentLedger(next, integrityKey);
       await deps.ledger.write(text);
       return revoked;
+    });
+  }
+
+  async function pruneExpiredRecords(
+    now: ConsentTimeInput,
+    options?: PruneExpiredOptions,
+  ): Promise<PruneExpiredResult> {
+    // 不正な基準時刻・設定は読み書きの前に拒否し、既存データを壊さない。
+    const nowMs = parsePruneTimeMs(now);
+    if (nowMs === null) {
+      throw new ConsentValidationError(
+        "invalid-timestamp",
+        "pruneExpired の now は有効な時刻でなければなりません",
+      );
+    }
+    const retentionDays = parsePruneRetentionDays(options);
+    const cutoffMs = nowMs - retentionDays * PRUNE_DAY_MS;
+    if (!Number.isFinite(cutoffMs)) {
+      throw new ConsentValidationError(
+        "invalid-input",
+        "pruneExpiredOptions.retentionDays が大きすぎます",
+      );
+    }
+    return enqueue(async () => {
+      const current = await readAll();
+      const kept: ConsentRecord[] = [];
+      const prunedIds: string[] = [];
+      for (const record of current) {
+        if (isPrunableConsentRecord(record, cutoffMs)) {
+          prunedIds.push(record.id);
+        } else {
+          kept.push(record);
+        }
+      }
+      // 対象が無ければ書き込み自体を行わない (台帳を書き換えない)。
+      if (prunedIds.length > 0) {
+        const text = serializeConsentLedger(kept, integrityKey);
+        await deps.ledger.write(text);
+      }
+      return Object.freeze({
+        prunedIds: Object.freeze(prunedIds),
+        prunedCount: prunedIds.length,
+        keptCount: kept.length,
+      });
     });
   }
 
@@ -516,7 +1230,7 @@ export function createConsentStore(deps: ConsentStoreDeps): ConsentStore {
     now: ConsentTimeInput,
   ): Promise<readonly ConsentRecord[]> {
     const all = await readAll();
-    const valid = all.filter((record) => checkConsent(record, host, now).ok);
+    const valid = all.filter((record) => checkConsent(record, host, now, integrityKey).ok);
     valid.sort((a, b) => {
       const byTime = Date.parse(b.consentedAt) - Date.parse(a.consentedAt);
       if (byTime !== 0) return byTime;
@@ -557,8 +1271,10 @@ export function createConsentStore(deps: ConsentStoreDeps): ConsentStore {
   const store: ConsentStore = {
     add: (record: unknown) => addRecord(record),
     addInput: async (input: CreateConsentRecordInput) =>
-      addRecord(createConsentRecord(input)),
+      addRecord(createConsentRecord(input, integrityKey)),
     revoke: (id: string, input: RevokeConsentInput) => revokeRecord(id, input),
+    pruneExpired: (now: ConsentTimeInput, options?: PruneExpiredOptions) =>
+      pruneExpiredRecords(now, options),
     getById: async (id: string) => {
       const all = await readAll();
       return all.find((record) => record.id === id) ?? null;
@@ -567,7 +1283,7 @@ export function createConsentStore(deps: ConsentStoreDeps): ConsentStore {
     listInScopeByHost: async (host: string) => {
       const all = await readAll();
       return Object.freeze(
-        all.filter((record) => isHostInConsentScope(record, host)),
+        all.filter((record) => isHostInConsentScope(record, host, integrityKey)),
       );
     },
     loadByHost: (host: string, now: ConsentTimeInput) =>

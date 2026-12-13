@@ -8,7 +8,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node bin/check-ts-drift.mjs && SECURI_OWN_HOST=${SECURI_OWN_HOST:-example.test} node --test test/*.test.mjs",
+    "test": "node bin/check-ts-drift.mjs && SECURI_OWN_HOST=${SECURI_OWN_HOST:-example.test} SECURI_CONSENT_INTEGRITY_KEY=${SECURI_CONSENT_INTEGRITY_KEY:-securi-test-only-consent-integrity-key-not-for-production} node --test test/*.test.mjs",
     "check:drift": "node bin/check-ts-drift.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build:ts": "tsc -p tsconfig.build.json"

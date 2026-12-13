@@ -3,7 +3,8 @@
  *
  * 本格診断モードで診断対象ホストへ検査を実施する前に、「誰の同意で、
  * どの範囲を、いつまで診断してよいか」を記録・検証する純粋モジュール。
- * I/O は一切行わず、時刻は呼び出し側から受け取る (現在時刻を直呼びしない)。
+ * ファイル I/O は行わず、時刻は呼び出し側から受け取る (現在時刻を
+ * 直呼びしない)。完全性鍵の解決だけ環境変数を怠惰に読む。
  * 保存 (DB / ファイル等) は呼び出し側の責務である。
  *
  * セキュリティ方針は fail-closed とする:
@@ -14,7 +15,53 @@
  * - 除外ホストは対象ホストより優先して拒否する。
  * - 壊れたレコード / 壊れた JSON / 不正な時刻はすべて検証エラー
  *   (ConsentValidationError) か、判定関数の拒否結果になる。
+ * - 完全性 (AL11-F4): レコードには全フィールド (integrity 自身を除く)
+ *   の正規表現に対する HMAC-SHA256 を integrity として付与する。
+ *   作成・失効時に付与し、parse / checkConsent の経路で検証する。
+ *   形式妥当な改竄 (期限延長・対象追加・integrity 削除) は検証で
+ *   拒否される。鍵は環境変数 SECURI_CONSENT_INTEGRITY_KEY
+ *   (hex / base64 / UTF-8 のいずれか、32 バイト以上) から読み、
+ *   引数で明示的に渡すこともできる。鍵が無い・短い場合は
+ *   fail-closed (新規作成不可・検証不可) とする。
  */
+/* ------------------------------------------------------------------ */
+/* 実行時読込: node:crypto / node:buffer (完全性検証用)                */
+/*                                                                     */
+/* @types/node が無いため、tls-reference.mts 等と同じく文字列指定子の  */
+/* 動的読込で最小型に絞る (初期化時に top-level await)。              */
+/* ------------------------------------------------------------------ */
+function isRecordLike(value) {
+    return typeof value === "object" && value !== null;
+}
+const consentCryptoSpecifier = "node:crypto";
+const consentCryptoModule = await import(consentCryptoSpecifier);
+const consentCreateHmacValue = isRecordLike(consentCryptoModule)
+    ? consentCryptoModule["createHmac"]
+    : undefined;
+if (typeof consentCreateHmacValue !== "function") {
+    throw new TypeError("node:crypto の createHmac を取得できませんでした");
+}
+const consentCreateHmac = consentCreateHmacValue;
+const consentTimingSafeEqualValue = isRecordLike(consentCryptoModule)
+    ? consentCryptoModule["timingSafeEqual"]
+    : undefined;
+if (typeof consentTimingSafeEqualValue !== "function") {
+    throw new TypeError("node:crypto の timingSafeEqual を取得できませんでした");
+}
+const consentTimingSafeEqual = consentTimingSafeEqualValue;
+const consentBufferSpecifier = "node:buffer";
+const consentBufferModule = await import(consentBufferSpecifier);
+const consentBufferCtorValue = isRecordLike(consentBufferModule)
+    ? consentBufferModule["Buffer"]
+    : undefined;
+if (typeof consentBufferCtorValue !== "function") {
+    throw new TypeError("node:buffer の Buffer を取得できませんでした");
+}
+const consentBufferFromValue = consentBufferCtorValue["from"];
+if (typeof consentBufferFromValue !== "function") {
+    throw new TypeError("node:buffer の Buffer.from を取得できませんでした");
+}
+const consentBufferFrom = consentBufferFromValue;
 /* ------------------------------------------------------------------ */
 /* 列挙 (実行時検証にも使うため const 配列で定義する)                  */
 /* ------------------------------------------------------------------ */
@@ -25,6 +72,9 @@ export const DIAGNOSIS_KINDS = [
     "content-check",
     "link-check",
     "performance-check",
+    // 語彙のみの追加 (監査 G2): 能動検査の種別名を記録・検証できるようにする。
+    // Web 経路はこの種別を発行も要求もしない (能動スキャナは Lab 専用)。。
+    "active-check",
 ];
 /** 同意者の種別。 */
 export const CONSENT_ACTOR_KINDS = [
@@ -44,6 +94,8 @@ export const OWNERSHIP_VERIFICATION_METHODS = [
 export const CONSENT_STATUSES = ["active", "revoked"];
 /** 現在の台帳スキーマ版。将来の移行用にレコードへ埋め込む。 */
 export const CONSENT_RECORD_SCHEMA_VERSION = 1;
+/** 完全性鍵の環境変数名。 */
+export const CONSENT_INTEGRITY_KEY_ENV = "SECURI_CONSENT_INTEGRITY_KEY";
 export class ConsentValidationError extends Error {
     code;
     constructor(code, message) {
@@ -303,6 +355,113 @@ function parseStringList(value, field, maxItemLength) {
     return Object.freeze(items);
 }
 /* ------------------------------------------------------------------ */
+/* 完全性 (integrity): 鍵解決・正規表現・付与・検証 (AL11-F4)           */
+/* ------------------------------------------------------------------ */
+/** 完全性鍵の最小長 (バイト)。これ未満は fail-closed で拒否する。 */
+const CONSENT_INTEGRITY_MIN_KEY_BYTES = 32;
+const CONSENT_INTEGRITY_RE = /^[0-9a-f]{64}$/;
+// ドメイン分離用の接頭辞。正規表現の版を上げる場合はここを変える。
+const CONSENT_INTEGRITY_DOMAIN = "securi-consent-record-v1:";
+function consentIntegrityEnvValue() {
+    const proc = globalThis.process;
+    return proc?.env?.[CONSENT_INTEGRITY_KEY_ENV];
+}
+/**
+ * 鍵文字列をバイト列へ解釈する。hex (偶数長) → hex、base64 /
+ * base64url として妥当 → base64、それ以外 → UTF-8 の順に試す。
+ * 32 バイト未満しか得られない場合は null。
+ */
+function decodeConsentIntegrityKeyString(raw) {
+    const value = raw.trim();
+    if (value === "")
+        return null;
+    if (/^[0-9a-fA-F]+$/.test(value) && value.length % 2 === 0) {
+        const bytes = consentBufferFrom(value, "hex");
+        return bytes.length >= CONSENT_INTEGRITY_MIN_KEY_BYTES ? bytes : null;
+    }
+    if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(value)) {
+        const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+        const bytes = consentBufferFrom(normalized, "base64");
+        if (bytes.length >= CONSENT_INTEGRITY_MIN_KEY_BYTES)
+            return bytes;
+    }
+    const bytes = consentBufferFrom(value, "utf8");
+    return bytes.length >= CONSENT_INTEGRITY_MIN_KEY_BYTES ? bytes : null;
+}
+/**
+ * 完全性鍵を解決する。明示指定があればそれを、無ければ環境変数
+ * SECURI_CONSENT_INTEGRITY_KEY を使う。どちらも得られない・
+ * 短すぎる場合は integrity-key-missing で拒否する (fail-closed)。
+ */
+export function resolveConsentIntegrityKey(explicit) {
+    if (explicit !== undefined) {
+        const bytes = typeof explicit === "string"
+            ? decodeConsentIntegrityKeyString(explicit)
+            : explicit.length >= CONSENT_INTEGRITY_MIN_KEY_BYTES
+                ? consentBufferFrom(explicit)
+                : null;
+        if (bytes === null) {
+            fail("integrity-key-missing", `同意台帳の完全性鍵が不正です (デコード後 ${CONSENT_INTEGRITY_MIN_KEY_BYTES} バイト以上が必要です)`);
+        }
+        return bytes;
+    }
+    const envValue = consentIntegrityEnvValue();
+    if (envValue === undefined || envValue.trim() === "") {
+        fail("integrity-key-missing", `同意台帳の完全性鍵が未設定です (環境変数 ${CONSENT_INTEGRITY_KEY_ENV} を設定してください)`);
+    }
+    const bytes = decodeConsentIntegrityKeyString(envValue);
+    if (bytes === null) {
+        fail("integrity-key-missing", `同意台帳の完全性鍵が不正です (環境変数 ${CONSENT_INTEGRITY_KEY_ENV} はデコード後 ${CONSENT_INTEGRITY_MIN_KEY_BYTES} バイト以上が必要です)`);
+    }
+    return bytes;
+}
+/**
+ * レコード本体 (integrity を除く) の正規表現を返す。
+ * フィールド順は parseConsentRecordBase の構築順で決定的になる。
+ */
+function consentRecordCanonicalText(base) {
+    return `${CONSENT_INTEGRITY_DOMAIN}${JSON.stringify(base)}`;
+}
+/** 本体に対する HMAC-SHA256 (16 進小文字) を鍵で計算する。 */
+function computeIntegrityForBase(base, keyBytes) {
+    return consentCreateHmac("sha256", keyBytes)
+        .update(consentRecordCanonicalText(base))
+        .digest("hex");
+}
+/** 本体へ integrity を付与した凍結レコードを返す。 */
+function withIntegrity(base, integrityKey) {
+    const keyBytes = resolveConsentIntegrityKey(integrityKey);
+    return Object.freeze({
+        ...base,
+        integrity: computeIntegrityForBase(base, keyBytes),
+    });
+}
+/**
+ * レコード (integrity の有無を問わない) の本体を正規化し、
+ * その完全性値 (HMAC-SHA256 の 16 進小文字) を返す。
+ * 本体の検証に失敗した場合は ConsentValidationError。
+ */
+export function computeConsentRecordIntegrity(record, integrityKey) {
+    const base = parseConsentRecordBase(record);
+    const keyBytes = resolveConsentIntegrityKey(integrityKey);
+    return computeIntegrityForBase(base, keyBytes);
+}
+/**
+ * レコードに integrity が付いている場合は検証して正規化し、
+ * 付いていない場合は検証済み本体へ integrity を付与して返す。
+ * 信頼できる書き込み経路 (ストアの add / serialize) 専用であり、
+ * 保存済み・外部由来のレコードには strict な parseConsentRecord を
+ * 使うこと (欠落を改竄と区別できない側で握りつぶさないため)。
+ */
+export function ensureConsentRecordIntegrity(value, integrityKey) {
+    if (isPlainObject(value) &&
+        Object.prototype.hasOwnProperty.call(value, "integrity") &&
+        value["integrity"] !== undefined) {
+        return parseConsentRecord(value, integrityKey);
+    }
+    return withIntegrity(parseConsentRecordBase(value), integrityKey);
+}
+/* ------------------------------------------------------------------ */
 /* 同意レコード: パース / 作成 / 失効                                  */
 /* ------------------------------------------------------------------ */
 const CONSENT_RECORD_KEYS = [
@@ -319,13 +478,16 @@ const CONSENT_RECORD_KEYS = [
     "status",
     "revokedAt",
     "revocationReason",
+    "integrity",
 ];
 /**
- * unknown 入力を検証し、正規化済みの ConsentRecord を返す。
+ * unknown 入力を検証し、正規化済みのレコード本体 (integrity を除く)
+ * を返す。integrity フィールドの有無・正しさは問わない
+ * (strict な検証は parseConsentRecord が行う)。
  * 厳密に検証する: 未知フィールド、重複エントリ、期限の逆転、
  * revoked 状態と revokedAt の不整合はすべて拒否する。
  */
-export function parseConsentRecord(value) {
+export function parseConsentRecordBase(value) {
     const obj = requirePlainObject(value, "consentRecord");
     assertNoUnknownKeys(obj, CONSENT_RECORD_KEYS, "consentRecord");
     if (obj["schemaVersion"] !== CONSENT_RECORD_SCHEMA_VERSION) {
@@ -385,10 +547,35 @@ export function parseConsentRecord(value) {
     };
     return Object.freeze(record);
 }
-/** 値が有効な ConsentRecord かどうか (例外を投げない)。 */
-export function isConsentRecord(value) {
+/**
+ * unknown 入力を検証し、完全性 (integrity) まで検証済みの
+ * ConsentRecord を返す (strict)。本体の検証に加えて:
+ * - integrity が無い・形式が違う・本体と一致しない場合は
+ *   invalid-integrity で拒否する (形式妥当な改竄を含む)。
+ * - 検証鍵が得られない場合は integrity-key-missing で拒否する。
+ * 保存済み台帳・外部由来レコードの検証はすべてこの経路を通る。
+ */
+export function parseConsentRecord(value, integrityKey) {
+    const base = parseConsentRecordBase(value);
+    const obj = requirePlainObject(value, "consentRecord");
+    const rawIntegrity = obj["integrity"];
+    if (typeof rawIntegrity !== "string" || !CONSENT_INTEGRITY_RE.test(rawIntegrity)) {
+        fail("invalid-integrity", "integrity が欠落しているか不正な形式です (改竄台帳の可能性があります)");
+    }
+    const keyBytes = resolveConsentIntegrityKey(integrityKey);
+    const expected = computeIntegrityForBase(base, keyBytes);
+    const actualBytes = consentBufferFrom(rawIntegrity, "hex");
+    const expectedBytes = consentBufferFrom(expected, "hex");
+    if (actualBytes.length !== expectedBytes.length ||
+        !consentTimingSafeEqual(actualBytes, expectedBytes)) {
+        fail("invalid-integrity", "integrity がレコード内容と一致しません (改竄された可能性があります)");
+    }
+    return Object.freeze({ ...base, integrity: rawIntegrity });
+}
+/** 値が有効な ConsentRecord かどうか (例外を投げない)。完全性も検証する。 */
+export function isConsentRecord(value, integrityKey) {
     try {
-        parseConsentRecord(value);
+        parseConsentRecord(value, integrityKey);
         return true;
     }
     catch {
@@ -398,10 +585,12 @@ export function isConsentRecord(value) {
 /**
  * 同意入力を検証して ConsentRecord (active) を作成する。
  * 入力配列はコピーされ、返却レコードとその配列は凍結される。
+ * 完全性鍵が得られない場合は integrity-key-missing で作成できない
+ * (fail-closed)。
  */
-export function createConsentRecord(input) {
+export function createConsentRecord(input, integrityKey) {
     const obj = requirePlainObject(input, "input");
-    return parseConsentRecord({
+    const base = parseConsentRecordBase({
         schemaVersion: CONSENT_RECORD_SCHEMA_VERSION,
         id: obj["id"],
         targetHosts: obj["targetHosts"],
@@ -414,13 +603,14 @@ export function createConsentRecord(input) {
         allowedDiagnosisKinds: obj["allowedDiagnosisKinds"],
         status: "active",
     });
+    return withIntegrity(base, integrityKey);
 }
 /**
  * レコードを失効状態にした新しいレコードを返す (元のレコードは変更しない)。
  * 既に失効済みのレコードへの再失効は検証エラーになる。
  */
-export function revokeConsent(record, input) {
-    const canonical = parseConsentRecord(record);
+export function revokeConsent(record, input, integrityKey) {
+    const canonical = parseConsentRecord(record, integrityKey);
     if (canonical.status === "revoked") {
         fail("already-revoked", `同意レコード "${canonical.id}" は既に失効しています`);
     }
@@ -433,12 +623,14 @@ export function revokeConsent(record, input) {
     const revocationReason = inputObj["revocationReason"] === undefined
         ? undefined
         : requireString(inputObj["revocationReason"], "revocationReason", 500);
-    return parseConsentRecord({
-        ...canonical,
+    const { integrity: _previousIntegrity, ...canonicalBase } = canonical;
+    const revokedBase = parseConsentRecordBase({
+        ...canonicalBase,
         status: "revoked",
         revokedAt: toCanonicalIso(revokedMs),
         ...(revocationReason !== undefined ? { revocationReason } : {}),
     });
+    return withIntegrity(revokedBase, integrityKey);
 }
 /* ------------------------------------------------------------------ */
 /* ホスト範囲マッチと有効性判定                                       */
@@ -459,10 +651,10 @@ function anyEntryMatches(host, entries) {
  * レコードのホスト範囲に一致するかだけを判定する (期限・失効は見ない)。
  * 除外ホストを優先する。レコードやホストが不正な場合は false (fail-closed)。
  */
-export function isHostInConsentScope(record, host) {
+export function isHostInConsentScope(record, host, integrityKey) {
     let canonical;
     try {
-        canonical = parseConsentRecord(record);
+        canonical = parseConsentRecord(record, integrityKey);
     }
     catch {
         return false;
@@ -479,10 +671,11 @@ export function isHostInConsentScope(record, host) {
  * invalid-record > invalid-now > revoked > not-yet-valid > expired >
  * host-excluded > host-not-in-scope とする。
  */
-export function checkConsent(record, host, now) {
+export function checkConsent(record, host, now, integrityKey) {
     let canonical;
     try {
-        canonical = parseConsentRecord(record);
+        // 完全性検証込みで検証する。改竄・鍵なし・鍵違いは invalid-record。
+        canonical = parseConsentRecord(record, integrityKey);
     }
     catch {
         return { ok: false, reason: "invalid-record" };
@@ -516,13 +709,13 @@ export function checkConsent(record, host, now) {
  * 診断種別まで含めて判定する。同意自体が無効な場合はその理由を返し、
  * 同意が有効で診断種別が許可範囲外の場合のみ diagnosis-kind-not-allowed を返す。
  */
-export function checkConsentForDiagnosis(record, host, diagnosisKind, now) {
-    const base = checkConsent(record, host, now);
+export function checkConsentForDiagnosis(record, host, diagnosisKind, now, integrityKey) {
+    const base = checkConsent(record, host, now, integrityKey);
     if (!base.ok)
         return base;
     let canonical;
     try {
-        canonical = parseConsentRecord(record);
+        canonical = parseConsentRecord(record, integrityKey);
     }
     catch {
         return { ok: false, reason: "invalid-record" };
@@ -533,12 +726,12 @@ export function checkConsentForDiagnosis(record, host, diagnosisKind, now) {
     return base;
 }
 /** checkConsent の真偽値版。 */
-export function isConsentValidFor(record, host, now) {
-    return checkConsent(record, host, now).ok;
+export function isConsentValidFor(record, host, now, integrityKey) {
+    return checkConsent(record, host, now, integrityKey).ok;
 }
 /** checkConsentForDiagnosis の真偽値版。 */
-export function isConsentValidForDiagnosis(record, host, diagnosisKind, now) {
-    return checkConsentForDiagnosis(record, host, diagnosisKind, now).ok;
+export function isConsentValidForDiagnosis(record, host, diagnosisKind, now, integrityKey) {
+    return checkConsentForDiagnosis(record, host, diagnosisKind, now, integrityKey).ok;
 }
 /* ------------------------------------------------------------------ */
 /* シリアライズ                                                        */
@@ -561,15 +754,16 @@ function parseJsonText(json, field) {
  * 壊れたレコードはシリアライズできない (fail-closed)。
  * フィールド順は parseConsentRecord の構築順で決定的になる。
  */
-export function serializeConsentRecord(record) {
-    return JSON.stringify(parseConsentRecord(record));
+export function serializeConsentRecord(record, integrityKey) {
+    return JSON.stringify(parseConsentRecord(record, integrityKey));
 }
 /**
  * JSON 文字列からレコードを復元する。壊れた JSON も、
- * JSON として妥当でも台帳として不正な内容もすべて拒否する。
+ * JSON として妥当でも台帳として不正な内容 (完全性不一致を含む) も
+ * すべて拒否する。
  */
-export function deserializeConsentRecord(json) {
-    return parseConsentRecord(parseJsonText(json, "json"));
+export function deserializeConsentRecord(json, integrityKey) {
+    return parseConsentRecord(parseJsonText(json, "json"), integrityKey);
 }
 /* ------------------------------------------------------------------ */
 /* 診断実行時の監査ログ行                                              */
