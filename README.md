@@ -2,14 +2,23 @@
 
 既存のOSSセキュリティツールをローカルで動かし、その結果を比較・検証するためのワークスペースです。独自の診断エンジン（`poc/`）と、各OSSの導入記録・検証結果をまとめています。
 
-- **対象（検証の範囲）**：自社サイト `[自社ドメイン]` と、ローカルの検証環境（Juice Shop など）だけ。第三者のサイトは、同意を得てから対象にします。
+- **対象（検証の範囲）**：自社サイトと、ローカルの検証環境（Juice Shop など）だけ。第三者のサイトは、同意を得てから対象にします。
 - **外部の有料APIは使いません。** 能動的な検査（ZAP、ポートスキャン）は検証環境だけで実行します。
+
+## サイトURL
+
+| 用途 | URL |
+|---|---|
+| 本番（現行の公開先、Caddy と Basic 認証） | https://securi.aigent-works.com/ |
+
+- 本番は限定公開で、入口は Basic 認証です。トップの診断対象は登録済みホスト（自社サイトなど）が基本ですが、公開設定チェックを有効にした環境では登録されていない公開ドメインも対象にできます（[poc/README.md](poc/README.md) の経路表を参照）。
+- 旧 Cloud Run 版（`*.run.app`）は履歴であり、現在の公開先ではありません。
 
 ## 構成
 
 | パス | 内容 |
 |---|---|
-| [`poc/`](poc/README.md) | 独自の診断エンジン（simple / tls / detail / internal の4モード）、HTML・PDF 生成、ローカル閲覧アプリ。設計は [DESIGN.md](poc/DESIGN.md) |
+| [`poc/`](poc/README.md) | 独自の診断エンジン（CLIの simple / tls / detail / internal の4モード。Web診断の入口は simple / detailed などで別経路）、HTML・PDF 生成、ローカル閲覧アプリ。設計は [DESIGN.md](poc/DESIGN.md) |
 | [`securi-oss-audit-v2/`](securi-oss-audit-v2/) | OSS の調査メモ（ツールごとの評価、ライセンス確認、承認記録、テスト計画） |
 | `results/` | 実行結果の保存先（日付ごと）。生データを含むため、公開しない前提で扱う |
 | `REPORT_DESIGN.md` | 判定ルールの設計と、交差検証の暫定決定 |
@@ -25,7 +34,7 @@
 | WhatWeb | `WhatWeb/` | `d279d930`（GPL-2.0）、版 0.6.4 | 実行確認済み（[自社ドメイン] に1回のリクエスト） |
 | Retire.js | `retire.js/`、`tools/retire/`（CLI） | `4325385`（Apache-2.0）、CLI 6.1.2 | 自社トップの同一オリジン JS 16 件を検査。既知の脆弱性なし（陽性対照で検出を確認） |
 | HTTP Observatory | `http-observatory/` | `8b59e6e`（MPL-2.0、アーカイブ済み） | 単発スキャン済み（[自社ドメイン]）。評価 A+（参考値）。OSS の `Dockerfile` は失敗するため、検証用の `tools/httpobs/Dockerfile.local` を使用 |
-| testssl.sh | `tools/testssl.sh`（vendored） | 3.3dev | 導入済み。自社ホストの TLS 詳細診断を1回実行 |
+| testssl.sh | `tools/testssl.sh`（vendored） | 3.3dev | 導入済み。自社ホストの TLS 詳細診断を1回実行。loopback lab の安定化コピーは `poc/out/lab-evidence-20261213/testssl-loopback.json`（[BENCHMARK.md §23](securi-oss-audit-v2/BENCHMARK.md)） |
 | webappanalyzer | 未導入 | — | 対象外 |
 
 環境：Mac（arm64）、Node 26.9.0、Ruby 3.3.5、Python 3.11.6、git 2.47.0、Docker Desktop 4.102.0。
@@ -123,13 +132,13 @@ npm run typecheck # tsc --noEmit
 
 - **NVD**：利用規約あり。NVD の名前は出典の表示に使えますが、推奨や承認を示す使い方はできません。API キーは共有しません。
 - **endoflife.date**：GitHub で MIT と表示。LICENSE 本文は未確認です。
-- **CISA KEV**：`poc/data/kev/SOURCE.json` は CC0 1.0 と記載。ライセンスファイル（`LICENSE-CISA-KEV.txt`）はまだリポジトリにないため、配布前に追加が必要です。
+- **CISA KEV**：`poc/data/kev/SOURCE.json` は CC0 1.0 と記載。ライセンス全文は `poc/data/kev/LICENSE-CISA-KEV.txt` に保持され、エンジン同梱時もステージされます（[THIRD-PARTY-COMPONENTS.md](THIRD-PARTY-COMPONENTS.md) 参照）。
 - **Docker Desktop**：従業員 250 人未満かつ年商 1,000 万ドル未満の事業者は無償とされています。適用条件は公式の全文で人が確認してください（出典：https://docs.docker.com/subscription/desktop-license/）。
 - **Wordfence Intelligence**：未確認（未使用）。
 
 ## ライセンス
 
-このリポジトリ全体のライセンスは未定です（LICENSE ファイルはありません）。同梱の各OSSは、それぞれのライセンス（GPL-2.0、Apache-2.0、MPL-2.0、MIT など）に従います。
+Securi が開発したコードはプロプライエタリです（[LICENSE](LICENSE)）。同梱の第三者コンポーネントは、それぞれのライセンス（GPL-2.0、Apache-2.0、MPL-2.0、MIT など）に従います。一覧は [THIRD-PARTY-COMPONENTS.md](THIRD-PARTY-COMPONENTS.md) です。
 
 ## 未確認・未決定
 
@@ -137,4 +146,4 @@ npm run typecheck # tsc --noEmit
 - 情報源（NVD・KEV・endoflife.date）の公式全文の確認。
 - ARM64 での各ツールの動作。実行を確認したのは、Web-Check の API、WhatWeb、Retire.js、HTTP Observatory（Docker）です。
 - Docker Desktop の商用ライセンスの適用、Homebrew の cask 記録（`sudo` が必要）。
-- リポジトリのライセンス。
+

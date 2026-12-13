@@ -1,0 +1,35 @@
+Securi — Proprietary License
+Securi プロプライエタリライセンス
+
+Copyright (C) AIGENT ACE株式会社. All rights reserved.
+Copyright (C) AIGENT ACE株式会社. すべての権利を留保します。
+
+Securi-developed code
+
+The code developed for Securi in this repository is proprietary and is not
+open source. It may not be redistributed without the prior written permission
+of AIGENT ACE株式会社.
+
+Securi 自身が開発したコード
+
+このリポジトリ内で Securi 向けに開発されたコードはプロプライエタリであり、
+オープンソースではありません。AIGENT ACE株式会社の事前の書面による許可なしに、
+再配布することはできません。
+
+Third-party components
+
+Third-party open-source components included in this repository remain under
+their respective licenses. Their copyright notices and license texts are
+preserved in this tree — for example in vendored copies, in the license files
+under node_modules, and in data license files under poc/data (such as the
+KEV CC0 text). This LICENSE file applies to Securi-developed code only and
+does not change the licenses governing those third-party components.
+
+第三者コンポーネント
+
+このリポジトリに含まれる第三者のオープンソースコンポーネントは、それぞれの
+ライセンスの下で提供されます。その著作権表示とライセンス全文はこのツリー内に
+保持されています（例：ベンダーコピー、`node_modules` 配下のライセンスファイル、
+`poc/data` 配下のデータライセンスファイル（KEV の CC0 テキストなど））。
+本 LICENSE ファイルは Securi が開発したコードにのみ適用され、それらの第三者
+コンポーネントに適用されるライセンスを変更するものではありません。
