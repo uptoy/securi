@@ -155,8 +155,12 @@ test('CSP：制限ディレクティブが無ければ S にしない（foo-src�
   assert.equal(evaluateCsp('report-uri https://example.com/r').grade, 'C');
   assert.equal(evaluateCsp('   ').grade, 'C');
   assert.equal(evaluateCsp('').grade, 'C');
-  // 対照: 既知の制限ディレクティブがあれば従来どおり。
-  assert.equal(evaluateCsp('default-src').grade, 'S');
+  // R12-01: 名前だけの制限ディレクティブ（ソースなし）は資源を制限しないため C。
+  assert.equal(evaluateCsp('default-src').grade, 'C');
+  assert.equal(evaluateCsp('default-src').status, '制限ディレクティブにソース指定なし');
+  assert.equal(evaluateCsp('script-src; default-src').grade, 'C');
+  // 対照: ソース付きの制限ディレクティブがあれば従来どおり S。
+  assert.equal(evaluateCsp("default-src 'self'; script-src").grade, 'S');
   assert.equal(evaluateCsp("default-src 'self'").grade, 'S');
 });
 

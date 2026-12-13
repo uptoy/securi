@@ -273,10 +273,15 @@ export function evaluateCsp(value: unknown): CspResult {
     && !frameAncestorsAllows;
   // 資源を制限する既知のディレクティブが無ければ、弱い指定が無くても S/A にしない
   // （未知ディレクティブのみ・report-uri のみ・upgrade-insecure-requests/sandbox のみは C。web-passive の csp と同じ）。
-  if (!Object.keys(directives).some((name) => CSP_RESOURCE_DIRECTIVES.has(name))) {
+  const namedResourceDirective = Object.keys(directives).some((name) => CSP_RESOURCE_DIRECTIVES.has(name));
+  const effectiveResourceDirective = Object.entries(directives).some(
+    ([name, sources]) => CSP_RESOURCE_DIRECTIVES.has(name) && sources.length > 0,
+  );
+  if (!effectiveResourceDirective) {
     return {
       grade: 'C',
-      status: '資源を制限するディレクティブなし',
+      // R12-01: 制限ディレクティブ名だけ（ソースなし）では資源を制限しないため S/A にしない。
+      status: namedResourceDirective ? '制限ディレクティブにソース指定なし' : '資源を制限するディレクティブなし',
       unsafeScript,
       wildcards: wildcards.map(({ source }) => source),
       hasFrameAncestors,
