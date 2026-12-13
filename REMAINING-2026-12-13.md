@@ -23,7 +23,7 @@
 - [ ] 保全コミットの文章検査エラー2,142件を解消する。内訳は監査文書が中心です（上位: `20-design-consistency-audit.md` 760件、`missing-info.md` 224件、`03-technical-audit.md` 147件）。自動修正するか、文書を対象から外すか決めます。
 - [ ] 保全コミットとwipブランチへのpushを行う（未実施。現在はステージ済みのみ）。
 - [ ] M1で再生成物を作り直す。転送から除外した物です（`node_modules`、Trivy DB約1.9GB、Python venv約195MB）。うちTrivyのキャッシュ解決先一本化は DONE-VERIFIED（`TRIVY_CACHE_DIR`、なければ `~/.cache/trivy`。根拠: REMAINING-DELTA.md 4）、生成物と秘密の扱いとvendored再取得は CONFIG-FIXED（`.gitignore` と `tools/fetch-vendored.sh`、根拠: 同7）です。Trivyバイナリは復旧済みです（Homebrew版0.77.0で版表示を確認。基準は `securi-oss-audit-v2/LAB-BINARIES.md` §8）。DBキャッシュは既存の1.9GBを使う前提です（同§8）。第3ラウンドで、PATH上のTrivy 0.77.0を使った端末間（e2e）の確認が完了したと報告されています。本番への投入や公開フォーム統合は引き続き承認ゲートの対象です（WAVE1-DELTA.md 22、`securi-oss-audit-v2/DEPLOY-GATES.md` (b)）。
-- [ ] VPSのSSHホスト鍵を固定値で照合できる状態にする。今回取得した指紋は `SHA256:nzfmwxw9r38vMDWkYphYuqmoyVwsWnLYRhpBVwZ312E` です。
+- [ ] VPSのSSHホスト鍵を固定値で照合できる状態にする。今回取得した指紋は `[ホスト鍵指紋]` です。
 
 ## B. securi Phase2（配線は概ね完了。作業中の項目と本番反映・残りの統合が中心）
 

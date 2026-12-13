@@ -284,7 +284,7 @@ containers that exist for exactly one job.
 ### Step 0 — Confirm the host identity (gate G0)
 
 Verify the pinned host key before any session. The fingerprint recorded in
-tree is `SHA256:nzfmwxw9r38vMDWkYphYuqmoyVwsWnLYRhpBVwZ312E`
+tree is `[ホスト鍵指紋]`
 (`REMAINING-2026-12-13.md:23`). Confirm the stored key matches this value
 with strict host-key checking enabled; if it does not match, stop.
 Do not disable host-key verification to make a session succeed.
@@ -697,7 +697,7 @@ diagnosis. G1-G6 remain closed until G0 passes.
 Execution rules for the parent session:
 
 1. Confirm the host key first (section 4, step 0): stored key must match
-   `SHA256:nzfmwxw9r38vMDWkYphYuqmoyVwsWnLYRhpBVwZ312E`
+   `[ホスト鍵指紋]`
    (`REMAINING-2026-12-13.md:23`). Use strict host-key checking. On any
    mismatch, stop and report; never disable verification to proceed.
 2. Run strictly serially: one command at a time in one SSH session, wait
@@ -941,9 +941,9 @@ jobs, diagnoses, pulls, or any production change.
 ## 10. Post-deploy live check — securi-works-candidate crawl4 (2026-12-13)
 
 Status: `MEASURED — READ-ONLY, SINGLE SSH SESSION`. One serial SSH
-session to `ubuntu@153.127.26.83:22` (key `~/.ssh/id_ed25519`,
+session to `ubuntu@[本番IP]:22` (key `~/.ssh/id_ed25519`,
 `StrictHostKeyChecking=yes`, `BatchMode=yes`) at
-`2026-12-13T13:35:37Z` (22:35 JST), hostname `ik1-411-37579`.
+`2026-12-13T13:35:37Z` (22:35 JST), hostname `[本番ホスト]`.
 No mutation, no diagnosis request, no `docker exec`, no restart.
 Commands, in order: `docker stats --no-stream
 securi-works-candidate`, `docker stats --no-stream` (all),

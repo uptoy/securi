@@ -28,10 +28,10 @@
    `securi-poc-basic:rebuild10-20261213-amd64` (`8667ab00…`); rebuild9/staged8 exist
    but carry their own staleness caveats. Any doc naming staged7/rebuild7 (or
    staged8/rebuild8, rebuild5/staged5) as latest/current candidate is stale.
-3. **Production host: `ik1-411-37579.vs.sakura.ne.jp` (153.127.26.83:22), ED25519
-   `SHA256:nzfmwxw9r38vMDWkYphYuqmoyVwsWnLYRhpBVwZ312E`.** `xs308733.xsrv.jp:10022`
-   (162.43.101.21) is a different server; do not use (`RESUME.md:352`). No audited
-   doc presents xs308733 as the prod host — the only mention is that correction.
+3. **Production host: `[本番ホスト]` ([本番IP]:22), ED25519
+   `[ホスト鍵指紋]`.** `[旧ホスト]:10022`
+   ([旧IP]) is a different server; do not use (`RESUME.md:352`). No audited
+   doc presents [旧ホスト] as the prod host — the only mention is that correction.
 4. **Full suite: 1600 tests, 1599 PASS / 0 FAIL / 1 SKIP** (latest recorded in
    `poc/TYPESCRIPT.md`, at `web-reputation`/`web-dns` migrations). Chain:
    1572 (1571 PASS) → 1576 (1575 PASS, quiet rerun2 clean) → 1582 (1581 PASS) →
@@ -50,7 +50,7 @@
    which will now fail against live prod.
 
 Flag codes used in the index: **TS** = TS count, **CAND** = staged7/rebuild7-as-current,
-**HOST** = xs308733-as-prod, **SUITE** = 1045/1572-era suite numbers, **WC64** =
+**HOST** = [旧ホスト]-as-prod, **SUITE** = 1045/1572-era suite numbers, **WC64** =
 web-check amd64 status, **DIG** = prod digest 220c2019-as-current. `—` = clean for
 these six facts (not a claim that the file is free of other drift).
 
@@ -151,8 +151,8 @@ is the TS/suite source of truth cited below.
 - `RESUME.md:330` [DIG, historical] crawl3 deploy record — accurate history; keep,
   but readers must not cite as current prod. `RESUME.md:353` G0 confirm of 220c2019
   was pre-switch and accurate then; now historical. P3 (banner only).
-- `RESUME.md:352` [HOST, correct] Names `ik1-411-37579…:22` as prod and
-  `xs308733.xsrv.jp:10022` as a different, never-use server. No fix.
+- `RESUME.md:352` [HOST, correct] Names `[本番ホスト]…:22` as prod and
+  `[旧ホスト]:10022` as a different, never-use server. No fix.
 
 ### `REMAINING-2026-12-13.md` (root, 267 lines) — TS, CAND, SUITE, DIG
 
@@ -211,7 +211,7 @@ is the TS/suite source of truth cited below.
 - `APPROVALS-PENDING.md:455` [SUITE] "quiet suite 1571/1572の完了メモで解消" —
   update closure evidence to rerun2 (1576) + latest 1600. P2.
 - Host refs (`:60,:72,:75,:420,:436` + fingerprint) use Sakura/`securi.aigent-works.com`
-  correctly; xs308733 never appears. No HOST fix.
+  correctly; [旧ホスト] never appears. No HOST fix.
 
 ### `securi-oss-audit-v2/VPS-RESOURCES.md` (924 lines) — DIG (P0, safety gates)
 
@@ -363,7 +363,7 @@ False positives explicitly cleared so fixers do not chase them: `TLS-GAP.md:283,
 `:73` (test file path); `REVIEW3.md:135`, `TLS-GAP.md:29`,
 `REVIEW3-LOW-TRIAGE.md:50,55` "547" (source line numbers, not suite counts);
 `WEBCHECK-WIRING.md:327,666,770` `:51-54` (code line refs); all `web-*.mts:NNN`
-citations. **HOST verdict: zero stale claims.** The string `xs308733` occurs
+citations. **HOST verdict: zero stale claims.** The string `[旧ホスト]` occurs
 exactly once in the indexed docs (`RESUME.md:352`, correctly negated). Grep any
 new runbook/deploy script for it before use — docs are clean, scripts were out
 of scope. **WC64 verdict: zero stale positive claims.** No doc asserts an amd64
@@ -422,7 +422,7 @@ Do these in order. P0 items gate any G0/deploy action taken from the docs.
   `RESUME.md:354-356` + pre-switch G0 `:353`. Re-run G0 (with fixed P0 text) before
   next deploy. Local docker/TS facts were re-observed directly at snapshot.
 - Line refs shift while siblings write. Re-grep (`220c2019`, `staged7`, `48/73`,
-  `1572`, `xs308733`) before applying fixes.
+  `1572`, `[旧ホスト]`) before applying fixes.
 - Post-snapshot arrivals (siblings still running): `PRECISION-GUARD.md` (280 lines,
   precision-guard design) appeared at 22:35 JST and is clean for the six facts;
   counts above do not include it. Re-run `wc -l securi-oss-audit-v2/*.md` for a
