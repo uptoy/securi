@@ -1,78 +1,78 @@
 {
- "generated_by": "curated mapping in gen-docs (verify against code before relying)",
- "note": "securi-spec-v3 is target spec; mapping below is area-level, not line-level proof.",
- "mappings": [
-  {
-   "spec": "securi-spec-v3/02-check-catalog.md",
-   "code_areas": [
-    "poc/src/web-passive.mts",
-    "poc/src/web-signals.mts",
-    "poc/src/evaluate.mts"
-   ],
-   "status": "partial (D01: ledger needs recount)"
-  },
-  {
-   "spec": "securi-spec-v3/03-permission-and-safety.md",
-   "code_areas": [
-    "poc/src/web-consent.mts",
-    "poc/src/policy.mts",
-    "poc/src/web-mode-policy.mts"
-   ],
-   "status": "partial; known P0 in consent default (R09-01)"
-  },
-  {
-   "spec": "securi-spec-v3/04-detection-and-evidence.md",
-   "code_areas": [
-    "poc/src/detect/fingerprints.mts",
-    "poc/src/web-advisories.mts",
-    "poc/src/normalize/common.mts"
-   ],
-   "status": "partial"
-  },
-  {
-   "spec": "securi-spec-v3/05-architecture-and-oss.md",
-   "code_areas": [
-    "poc/src/web-audit.mts",
-    "poc/src/normalize.mts",
-    "poc/bin/stage-engine.mjs"
-   ],
-   "status": "partial"
-  },
-  {
-   "spec": "securi-spec-v3/06-api-and-data.md",
-   "code_areas": [
-    "poc/src/web-audit-routes.mts",
-    "poc/bin/portfolio.mjs",
-    "poc/src/web-types.mts"
-   ],
-   "status": "implemented-differently (form POST only, D07)"
-  },
-  {
-   "spec": "securi-spec-v3/08-report-and-scoring.md",
-   "code_areas": [
-    "poc/src/web-score.mts",
-    "poc/src/web-report.mts",
-    "poc/src/evaluate.mts"
-   ],
-   "status": "v3 in code; docs still v2 in places (D09-01)"
-  },
-  {
-   "spec": "securi-spec-v3/09-privacy-and-operations.md",
-   "code_areas": [
-    "poc/src/web-assets.mts",
-    "poc/src/web-js-analysis.mts",
-    "poc/deploy/sakura/"
-   ],
-   "status": "partial; masking duplication R06-03"
-  },
-  {
-   "spec": "securi-spec-v3/10-testing-and-release.md",
-   "code_areas": [
-    "poc/test/",
-    "poc/package.json",
-    ".github/workflows/poc-checks.yml"
-   ],
-   "status": "partial; AL11 red outstanding (R20-01)"
-  }
- ]
+  "generated_by": "poc/bin/gen-codemap.mjs (curated mapping embedded in generator; verify against code before relying)",
+  "note": "securi-spec-v3/securi-spec-v3/ is the nested target-spec tree in this repo layout (target spec, not current implementation; may be untracked). Mapping below is area-level, not line-level proof. To change mappings, edit traceability in poc/bin/gen-codemap.mjs and regenerate (node poc/bin/gen-codemap.mjs from repo root); never hand-edit this JSON.",
+  "mappings": [
+    {
+      "spec": "securi-spec-v3/securi-spec-v3/02-check-catalog.md",
+      "code_areas": [
+        "poc/src/web-passive.mts",
+        "poc/src/web-signals.mts",
+        "poc/src/evaluate.mts"
+      ],
+      "status": "partial (D01: ledger needs recount)"
+    },
+    {
+      "spec": "securi-spec-v3/securi-spec-v3/03-permission-and-safety.md",
+      "code_areas": [
+        "poc/src/web-consent.mts",
+        "poc/src/policy.mts",
+        "poc/src/web-mode-policy.mts"
+      ],
+      "status": "partial; known P0 in consent default (R09-01)"
+    },
+    {
+      "spec": "securi-spec-v3/securi-spec-v3/04-detection-and-evidence.md",
+      "code_areas": [
+        "poc/src/detect/fingerprints.mts",
+        "poc/src/web-advisories.mts",
+        "poc/src/normalize/common.mts"
+      ],
+      "status": "partial"
+    },
+    {
+      "spec": "securi-spec-v3/securi-spec-v3/05-architecture-and-oss.md",
+      "code_areas": [
+        "poc/src/web-audit.mts",
+        "poc/src/normalize.mts",
+        "poc/bin/stage-engine.mjs"
+      ],
+      "status": "partial"
+    },
+    {
+      "spec": "securi-spec-v3/securi-spec-v3/06-api-and-data.md",
+      "code_areas": [
+        "poc/src/web-audit-routes.mts",
+        "poc/bin/portfolio.mjs",
+        "poc/src/web-types.mts"
+      ],
+      "status": "implemented-differently (form POST only, D07)"
+    },
+    {
+      "spec": "securi-spec-v3/securi-spec-v3/08-report-and-scoring.md",
+      "code_areas": [
+        "poc/src/web-score.mts",
+        "poc/src/web-report.mts",
+        "poc/src/evaluate.mts"
+      ],
+      "status": "v3 in code; docs still v2 in places (D09-01)"
+    },
+    {
+      "spec": "securi-spec-v3/securi-spec-v3/09-privacy-and-operations.md",
+      "code_areas": [
+        "poc/src/web-assets.mts",
+        "poc/src/web-js-analysis.mts",
+        "poc/deploy/sakura/"
+      ],
+      "status": "partial; masking duplication R06-03"
+    },
+    {
+      "spec": "securi-spec-v3/securi-spec-v3/10-testing-and-release.md",
+      "code_areas": [
+        "poc/test/",
+        "poc/package.json",
+        ".github/workflows/poc-checks.yml"
+      ],
+      "status": "partial; AL11 red outstanding (R20-01)"
+    }
+  ]
 }

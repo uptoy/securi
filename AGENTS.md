@@ -5,12 +5,12 @@
 2. docs/generated/ 実測JSON (自動生成。手で直さない)
 3. docs/specifications/ docs/security/ docs/development/ docs/operations/ docs/architecture/
 4. poc/README.md 運用節 / poc/DESIGN.md
-5. securi-spec-v3/ (目標仕様・現行実装ではない) / poc/research/ (時点記録)
+5. securi-spec-v3/securi-spec-v3/ (目標仕様・現行実装ではない。二重ネスト配置) / poc/research/ (時点記録)
 6. 履歴: RESUME.md / REMAINING-*.md / securi-oss-audit-v2/ (追記のみ。新規の現行主張を書かない)
 
 ## プロジェクト
 - Securi: 自社ドメイン向けセキュリティ診断PoC。既存OSSを現地実行し結果を統合 (poc/README.md)。
-- 対象ディレクトリ: poc/ が自社コード本体。http-observatory/ retire.js/ web-check/ WhatWeb/ tools/* はvendored OSS (本体変更禁止)。
+- 対象ディレクトリ: poc/ が自社コード本体。http-observatory/ retire.js/ web-check/ WhatWeb/ はvendored OSS (本体変更禁止)。tools/ 配下でvendoredなのは tools/fetch-vendored.sh の取得先サブディレクトリ (nuclei-templates、juice-shop、testssl.sh、nikto。取得先の除外範囲は .gitignore を参照) のみであり、tools/fetch-vendored.sh と tools/lab/loopback-only.cjs は自作 (vendoredではない)。
 - 技術: Node >=22 (poc/.nvmrc=22)、TypeScript 7 strict (.mts→build:ts→.mjs)、依存はtypescriptのみ (poc/package.json)。
 
 ## 変更禁止・凍結
@@ -37,7 +37,7 @@ cd poc && npm run build:ts && npm run typecheck && npm run check:drift && npm te
 - 本番 (crawl5系) への反映は直列・承認制。Lab実行も直列を既定
 
 ## 数値の扱い
-- テスト総数・移行率・行数は転記しない。実測コマンド出力か docs/generated/*.json を参照する (旧文書の数値は履歴)
+- テスト総数・移行率・行数は転記しない。実測コマンド出力か docs/generated/*.json を参照する (旧文書の数値は履歴)。generated JSON の再生成手順は docs/development/COMMANDS.md を参照し、JSONを手編集しない
 
 ## 詳細資料
 - 入口索引: docs/INDEX.md / タスク別参照: docs/ai/TASK-ROUTING.md / よくある誤り: docs/ai/COMMON-MISTAKES.md

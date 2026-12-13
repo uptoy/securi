@@ -1,6 +1,11 @@
 #!/usr/bin/env node
-// Generate docs/generated/{FILE-INVENTORY,MODULE-MAP,API-SCHEMA}.json from poc/src.
+// Generate docs/generated/{FILE-INVENTORY,MODULE-MAP,API-SCHEMA,REQUIREMENTS-TRACEABILITY}.json.
+// FILE-INVENTORY/MODULE-MAP are derived from poc/src. The API-SCHEMA route table and the
+// REQUIREMENTS-TRACEABILITY mappings below are curated: edit them here, never hand-edit the
+// JSON. Regeneration procedure: docs/development/COMMANDS.md (run from repo root, on a
+// committed tree, then review the git diff).
 // READ-ONLY w.r.t. poc/src: writes only under docs/generated/. Exit 1 on missing src.
+// Mapping paths missing in this tree warn on stderr (non-fatal; spec tree may be untracked).
 import { readdirSync, readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, relative, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -114,9 +119,70 @@ const apiSchema = {
   ],
 };
 
+// Curated area-level mapping from target-spec files to code areas.
+// Spec files live one level deeper than the repo-root folder name suggests:
+// securi-spec-v3/securi-spec-v3/<file>.md (nested target-spec tree; target spec,
+// not current implementation). Keep code_areas as canonical .mts source paths
+// for migrated areas and .mjs only for hand-written bin/tools code.
+const traceability = {
+  generated_by: 'poc/bin/gen-codemap.mjs (curated mapping embedded in generator; verify against code before relying)',
+  note: 'securi-spec-v3/securi-spec-v3/ is the nested target-spec tree in this repo layout (target spec, not current implementation; may be untracked). Mapping below is area-level, not line-level proof. To change mappings, edit traceability in poc/bin/gen-codemap.mjs and regenerate (node poc/bin/gen-codemap.mjs from repo root); never hand-edit this JSON.',
+  mappings: [
+    {
+      spec: 'securi-spec-v3/securi-spec-v3/02-check-catalog.md',
+      code_areas: ['poc/src/web-passive.mts', 'poc/src/web-signals.mts', 'poc/src/evaluate.mts'],
+      status: 'partial (D01: ledger needs recount)',
+    },
+    {
+      spec: 'securi-spec-v3/securi-spec-v3/03-permission-and-safety.md',
+      code_areas: ['poc/src/web-consent.mts', 'poc/src/policy.mts', 'poc/src/web-mode-policy.mts'],
+      status: 'partial; known P0 in consent default (R09-01)',
+    },
+    {
+      spec: 'securi-spec-v3/securi-spec-v3/04-detection-and-evidence.md',
+      code_areas: ['poc/src/detect/fingerprints.mts', 'poc/src/web-advisories.mts', 'poc/src/normalize/common.mts'],
+      status: 'partial',
+    },
+    {
+      spec: 'securi-spec-v3/securi-spec-v3/05-architecture-and-oss.md',
+      code_areas: ['poc/src/web-audit.mts', 'poc/src/normalize.mts', 'poc/bin/stage-engine.mjs'],
+      status: 'partial',
+    },
+    {
+      spec: 'securi-spec-v3/securi-spec-v3/06-api-and-data.md',
+      code_areas: ['poc/src/web-audit-routes.mts', 'poc/bin/portfolio.mjs', 'poc/src/web-types.mts'],
+      status: 'implemented-differently (form POST only, D07)',
+    },
+    {
+      spec: 'securi-spec-v3/securi-spec-v3/08-report-and-scoring.md',
+      code_areas: ['poc/src/web-score.mts', 'poc/src/web-report.mts', 'poc/src/evaluate.mts'],
+      status: 'v3 in code; docs still v2 in places (D09-01)',
+    },
+    {
+      spec: 'securi-spec-v3/securi-spec-v3/09-privacy-and-operations.md',
+      code_areas: ['poc/src/web-assets.mts', 'poc/src/web-js-analysis.mts', 'poc/deploy/sakura/'],
+      status: 'partial; masking duplication R06-03',
+    },
+    {
+      spec: 'securi-spec-v3/securi-spec-v3/10-testing-and-release.md',
+      code_areas: ['poc/test/', 'poc/package.json', '.github/workflows/poc-checks.yml'],
+      status: 'partial; AL11 red outstanding (R20-01)',
+    },
+  ],
+};
+
+for (const mapping of traceability.mappings) {
+  for (const p of [mapping.spec, ...mapping.code_areas]) {
+    if (!existsSync(join(repoRoot, p))) {
+      console.error(`gen-codemap: WARNING mapping path not found in this tree: ${p}`);
+    }
+  }
+}
+
 const outDir = join(repoRoot, 'docs', 'generated');
 mkdirSync(outDir, { recursive: true });
 writeFileSync(join(outDir, 'FILE-INVENTORY.json'), JSON.stringify(inventory, null, 2) + '\n');
 writeFileSync(join(outDir, 'MODULE-MAP.json'), JSON.stringify({ generated_by: inventory.generated_by, modules }, null, 2) + '\n');
 writeFileSync(join(outDir, 'API-SCHEMA.json'), JSON.stringify(apiSchema, null, 2) + '\n');
-console.log(`gen-codemap: mts=${mts.length} mjs=${mjs.length} paired=${inventory.counts.paired} unmigrated=${unmigrated.length} tests=${testFiles.length}`);
+writeFileSync(join(outDir, 'REQUIREMENTS-TRACEABILITY.json'), JSON.stringify(traceability, null, 2) + '\n');
+console.log(`gen-codemap: mts=${mts.length} mjs=${mjs.length} paired=${inventory.counts.paired} unmigrated=${unmigrated.length} tests=${testFiles.length} traceability=${traceability.mappings.length}`);

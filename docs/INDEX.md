@@ -1,12 +1,76 @@
 # docs 索引
 
-正本の階層は AGENTS.md の優先順位を参照。履歴文書 (RESUME.md等) はここでは扱わない。
+正本の階層は [AGENTS.md](../AGENTS.md) の優先順位を参照。履歴文書 (RESUME.md等) はここでは扱わない。各項目は実在ファイルへの Markdown リンクであり、単純な見出しを持つファイルは見出しアンカー付きで辿れる。
 
-- ai/: CONTEXT / CODING-RULES / IMPLEMENTATION-WORKFLOW / REVIEW-CHECKLIST / PARALLEL-DEVELOPMENT / SESSION-HANDOFF / COMMON-MISTAKES / TASK-ROUTING
-- architecture/: OVERVIEW / CODE-MAP / MODULE-RESPONSIBILITIES / DEPENDENCY-GRAPH / DATA-FLOW / STATE-MACHINE
-- specifications/: REQUIREMENTS / DIAGNOSTIC-MODES / DIAGNOSTIC-RULES / FINDING-STATES / API / DATA-SCHEMA / OSS-INTEGRATION / REPORT-SPEC
-- security/: SECURITY-POLICY / THREAT-MODEL / AUTHORIZATION / CONSENT-POLICY / NETWORK-SAFETY / SECRET-HANDLING
-- development/: SETUP / COMMANDS / TYPESCRIPT / TESTING / TEST-MATRIX / TROUBLESHOOTING
-- operations/: INFRASTRUCTURE / DEPLOYMENT / RESOURCE-LIMITS / DATA-UPDATE / MONITORING / RECOVERY
-- adr/: INDEX (設計判断)
-- generated/: FILE-INVENTORY.json / MODULE-MAP.json / API-SCHEMA.json / REQUIREMENTS-TRACEABILITY.json (自動生成、手編集禁止。再生成: node poc/bin/gen-codemap.mjs)
+目次: [ai](#ai) / [architecture](#architecture) / [specifications](#specifications) / [security](#security) / [development](#development) / [operations](#operations) / [adr](#adr) / [generated](#generated)
+
+## ai
+
+- [CONTEXT](ai/CONTEXT.md)
+- [CODING-RULES](ai/CODING-RULES.md#coding-rules)
+- [IMPLEMENTATION-WORKFLOW](ai/IMPLEMENTATION-WORKFLOW.md#implementation-workflow)
+- [REVIEW-CHECKLIST](ai/REVIEW-CHECKLIST.md)
+- [PARALLEL-DEVELOPMENT](ai/PARALLEL-DEVELOPMENT.md#parallel-development)
+- [SESSION-HANDOFF](ai/SESSION-HANDOFF.md)
+- [COMMON-MISTAKES](ai/COMMON-MISTAKES.md)
+- [TASK-ROUTING](ai/TASK-ROUTING.md)
+
+## architecture
+
+- [OVERVIEW](architecture/OVERVIEW.md#architecture-overview)
+- [CODE-MAP](architecture/CODE-MAP.md#code-map)
+- [MODULE-RESPONSIBILITIES](architecture/MODULE-RESPONSIBILITIES.md#module-responsibilities)
+- [DEPENDENCY-GRAPH](architecture/DEPENDENCY-GRAPH.md#dependency-graph)
+- [DATA-FLOW](architecture/DATA-FLOW.md#data-flow)
+- [STATE-MACHINE](architecture/STATE-MACHINE.md#state-machine)
+
+## specifications
+
+- [REQUIREMENTS](specifications/REQUIREMENTS.md#requirements)
+- [DIAGNOSTIC-MODES](specifications/DIAGNOSTIC-MODES.md#diagnostic-modes)
+- [DIAGNOSTIC-RULES](specifications/DIAGNOSTIC-RULES.md)
+- [FINDING-STATES](specifications/FINDING-STATES.md#finding-states)
+- [API](specifications/API.md)
+- [DATA-SCHEMA](specifications/DATA-SCHEMA.md#data-schema)
+- [OSS-INTEGRATION](specifications/OSS-INTEGRATION.md)
+- [REPORT-SPEC](specifications/REPORT-SPEC.md#report-spec)
+
+## security
+
+- [SECURITY-POLICY](security/SECURITY-POLICY.md#security-policy)
+- [THREAT-MODEL](security/THREAT-MODEL.md)
+- [AUTHORIZATION](security/AUTHORIZATION.md#authorization)
+- [CONSENT-POLICY](security/CONSENT-POLICY.md#consent-policy)
+- [NETWORK-SAFETY](security/NETWORK-SAFETY.md#network-safety)
+- [SECRET-HANDLING](security/SECRET-HANDLING.md#secret-handling)
+
+## development
+
+- [SETUP](development/SETUP.md#setup)
+- [COMMANDS](development/COMMANDS.md)
+- [TYPESCRIPT](development/TYPESCRIPT.md)
+- [TESTING](development/TESTING.md#testing)
+- [TEST-MATRIX](development/TEST-MATRIX.md#test-matrix)
+- [TROUBLESHOOTING](development/TROUBLESHOOTING.md)
+
+## operations
+
+- [INFRASTRUCTURE](operations/INFRASTRUCTURE.md#infrastructure)
+- [DEPLOYMENT](operations/DEPLOYMENT.md#deployment)
+- [RESOURCE-LIMITS](operations/RESOURCE-LIMITS.md#resource-limits)
+- [DATA-UPDATE](operations/DATA-UPDATE.md)
+- [MONITORING](operations/MONITORING.md#monitoring)
+- [RECOVERY](operations/RECOVERY.md#recovery)
+
+## adr
+
+- [INDEX](adr/INDEX.md#adr-index) (設計判断)
+
+## generated
+
+- [FILE-INVENTORY.json](generated/FILE-INVENTORY.json)
+- [MODULE-MAP.json](generated/MODULE-MAP.json)
+- [API-SCHEMA.json](generated/API-SCHEMA.json)
+- [REQUIREMENTS-TRACEABILITY.json](generated/REQUIREMENTS-TRACEABILITY.json)
+
+自動生成、手編集禁止。再生成: `node poc/bin/gen-codemap.mjs` (repo rootから)。生成器が上記4件すべてを書き出す (REQUIREMENTS-TRACEABILITY.json の写像も生成器内蔵の curated mapping が正本)。再生成手順と差分の確認方法は [COMMANDS.md](development/COMMANDS.md) を参照。
