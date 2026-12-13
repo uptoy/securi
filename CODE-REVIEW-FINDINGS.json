@@ -1926,7 +1926,7 @@
     "poc/test/web-passive.test.mjs"
    ],
    "track": "code",
-   "status": "open",
+   "status": "fixed: evaluateCsp requires at least one source token on a resource directive; name-only CSP grades C; regression asserts added; evaluate 49/49; commit f492a48. web-passive parity tracked under R12-03.",
    "review": "open"
   },
   {
@@ -2305,7 +2305,7 @@
     "poc/src/web-advisories.mts"
    ],
    "track": "code",
-   "status": "open",
+   "status": "fixed: project-web-advisories includeGhsa:true; stage-engine requires CVE+GHSA; retire-projection regenerated (750 rules, 87 GHSA-only, sha256 da295648...); SOURCE.json freshness record; regression tests pass (56/56 area). Committed on feature branch.",
    "review": "open"
   },
   {

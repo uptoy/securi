@@ -1,0 +1,35 @@
+{
+  "dataset": "Retire.js jsrepository-v6（投影。CVE と GHSA の公開識別子、影響範囲、抽出器だけを保持）",
+  "file": "../retire-projection.json",
+  "sourcePath": "../../../retire.js/repository/jsrepository-v6.json",
+  "sourceUrl": "https://github.com/RetireJS/retire.js/blob/432538543ac16b1ab3c1d22f89a103d50624a130/repository/jsrepository-v6.json",
+  "sourceCommit": "432538543ac16b1ab3c1d22f89a103d50624a130",
+  "sourceCommitAt": "2026-12-11T13:17:20.000Z",
+  "sourceSha256": "e7a2a7d05d35ecdb58571d3ecb811f0501dad35799a336859839a7de31dc119a",
+  "generatedAt": "2026-12-13T22:34:36Z",
+  "generationCommand": "cd poc && node bin/project-web-advisories.mjs ../retire.js/repository/jsrepository-v6.json 432538543ac16b1ab3c1d22f89a103d50624a130 data/retire-projection.json 2026-12-11T13:17:20.000Z",
+  "generationNote": "出力先が既存の場合は CLI が wx で失敗するため、一時ファイルへ生成してから置き換える。生成結果は決定的（2回の生成がバイト一致）。",
+  "sha256": "da2956481390d06131c015f4b00ad15b6113dc2f5fe055d09f83292ceed5ed38",
+  "bytes": 110399,
+  "identifiers": ["CVE", "GHSA"],
+  "counts": {
+    "components": 78,
+    "rules": 750,
+    "cveRules": 663,
+    "ghsaRules": 687,
+    "ghsaOnlyRules": 87,
+    "dropped": { "unidentified": 84, "ghsaOnly": 0, "invalidRange": 0 }
+  },
+  "beforeFix": {
+    "identifiers": ["CVE"],
+    "rules": 663,
+    "ghsaOnlyRules": 0,
+    "droppedGhsaOnly": 87,
+    "cause": "bin/project-web-advisories.mjs の includeGhsa: false と bin/stage-engine.mjs の CVE のみ同梱ゲート"
+  },
+  "fixedFinding": "R14-01（GHSA のみの脆弱性87件が配布データから欠落）",
+  "freshness": "publishedAt（元コミット日時 2026-12-11T13:17:20.000Z）から45日以内だけ照合と同梱に使う（MAX_DATA_AGE_DAYS）。この版は 2027-01-25T13:17:20.000Z まで",
+  "license": "元データは Apache-2.0（../LICENSE-Retire.md、../NOTICE-Retire.md）。GHSA 識別子は GitHub Advisory Database（CC BY 4.0、ID のみ抜粋。診断表示に出典とライセンス URL を記録）",
+  "update": "同梱元の retire.js を確認済みコミットへ更新したら、コミットと日時を合わせて再生成し、counts・sha256・bytes・generatedAt を更新する。CVE のみへの退行は stage-engine と web-advisories-ghsa-coverage テストが止める",
+  "verified": "2026-12-13 R14-01 修正時：ローカル同梱元のみから再生成し、prepareRetireCatalog の受理、stage-engine の同梱可、GHSA のみの規則が診断照合で候補になることを確認（外部送信なし）"
+}

@@ -110,8 +110,9 @@ function validateReleaseFeeds(files, now) {
 
   const retire = readProjection('retire-projection.json', (projection) => {
     if (projection?.format !== RETIRE_FORMAT || !Array.isArray(projection.identifiers)
-        || projection.identifiers.length !== 1 || projection.identifiers[0] !== 'CVE') {
-      throw new Error('Expected a CVE-only Retire v2 projection.');
+        || projection.identifiers.length !== 2 || projection.identifiers[0] !== 'CVE' || projection.identifiers[1] !== 'GHSA') {
+      // R14-01: 配布データは CVE+GHSA を含む。CVE のみへの退行はここで止める。
+      throw new Error('Expected a CVE+GHSA Retire v2 projection.');
     }
     const validated = prepareRetireCatalog(projection);
     if (projection.publishedAt !== validated.publishedAt || !validated.components.some(({ rules }) => rules.length)) {

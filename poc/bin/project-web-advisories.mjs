@@ -9,8 +9,9 @@ if (!snapshotPath || !/^[a-f0-9]{40}$/.test(revision ?? '') || !output || !Numbe
 const content = await readFile(snapshotPath);
 const source = `https://github.com/RetireJS/retire.js/blob/${revision}/repository/jsrepository-v6.json`;
 const result = projectRetireRepository(JSON.parse(content), source, createHash('sha256').update(content).digest('hex'), publishedAt, {
-  includeGhsa: false,
+  // R14-01: GHSA のみの脆弱性も配布データに含める。false だと GHSA のみ87件が落ちる。
+  includeGhsa: true,
 });
 await writeFile(output, JSON.stringify(result), { flag: 'wx' });
 const count = result.components.reduce((total, { rules }) => total + rules.length, 0);
-console.log(`Projected ${count} advisory ranges from Retire.js.`);
+console.log(`Projected ${count} advisory ranges from Retire.js (GHSA included; dropped ghsaOnly=${result.dropped?.ghsaOnly ?? '?'}).`);
