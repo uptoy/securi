@@ -48,9 +48,9 @@ const RECORD_WINDOW = {
   ownershipVerificationMethod: 'dns-txt',
 };
 
-async function addRecord(store, { id, host, kinds }) {
+async function addRecord(store, { id, host, kinds, consenterId = RECORD_WINDOW.consenterId }) {
   return store.addInput({
-    id, targetHosts: [{ host, includeSubdomains: false }], ...RECORD_WINDOW,
+    id, targetHosts: [{ host, includeSubdomains: false }], ...RECORD_WINDOW, consenterId,
     allowedDiagnosisKinds: kinds,
   });
 }
@@ -152,9 +152,10 @@ test('routes deny a detailed diagnosis without consent and never call the audit 
   assert.match(denials[0], /aigent-ace\.com/);
 });
 
-test('routes admit a detailed diagnosis with a content-check record and pass a consent getter (R09-01)', async () => {
+test('routes admit a detailed diagnosis with an owner-scoped passive+content-check record and pass a consent getter (R09-01)', async () => {
   const { store } = memoryStore();
-  const record = await addRecord(store, { id: 'own-content', host: 'aigent-ace.com', kinds: ['content-check'] });
+  // Owner-scoped (T11/T03) and both kinds: runtime watch requires passive-check (G2), detailed stages require content-check scope.
+  const record = await addRecord(store, { id: 'own-content', host: 'aigent-ace.com', kinds: ['passive-check', 'content-check'], consenterId: 'owner' });
   const auditCalls = [];
   const handler = routesHandler(countingStore(store), auditCalls);
 
@@ -177,7 +178,7 @@ test('routes admit a detailed diagnosis with a content-check record and pass a c
 
 test('routes deny detailed when the record only allows passive-check (kind mismatch)', async () => {
   const { store } = memoryStore();
-  await addRecord(store, { id: 'own-passive', host: 'aigent-ace.com', kinds: ['passive-check'] });
+  await addRecord(store, { id: 'own-passive', host: 'aigent-ace.com', kinds: ['passive-check'], consenterId: 'owner' });
   const auditCalls = [];
   const handler = routesHandler(countingStore(store), auditCalls);
   const denied = await postDiagnosis(handler, { url: 'https://aigent-ace.com/', mode: 'detailed' });

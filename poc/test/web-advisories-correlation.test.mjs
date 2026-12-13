@@ -49,19 +49,20 @@ test('confirmed versions, CVE candidates, backport-unknown and data-excluded bui
   const [cve, kev] = inspectAdvisoryChecks(components, snapshot, kevCatalog, { now: NOW });
   assert.equal(cve.status, 'review');
   assert.deepEqual(cve.counts, { confirmed: 3, candidate: 2, indeterminate: 3, excluded: 1 });
+  // Entry order is deterministic (component, then version) since R14-05, so handlebars precedes jquery.
   assert.deepEqual(cve.candidates.map(row => [row.component, row.version, row.cve ?? row.ghsa, row.basis]), [
     ['jquery', '1.6.1', 'CVE-2011-4969', 'confirmed'], ['jquery', '1.6.1', 'CVE-2012-6708', 'confirmed'],
-    ['jquery', '1.6.1', 'CVE-2019-11358', 'confirmed'], ['jquery', '3.3.1', 'CVE-2019-11358', 'candidate'],
-    ['handlebars', '4.0.0', 'GHSA-q42p-pg8m-cqh6', 'candidate'],
+    ['jquery', '1.6.1', 'CVE-2019-11358', 'confirmed'], ['handlebars', '4.0.0', 'GHSA-q42p-pg8m-cqh6', 'candidate'],
+    ['jquery', '3.3.1', 'CVE-2019-11358', 'candidate'],
   ]);
   assert.equal(cve.candidates[0].ghsa, 'GHSA-579v-mp3v-rrw5');
   assert.deepEqual(cve.indeterminate.map(row => [row.version, row.cve]), [
-    ['1.12.4-wp', 'CVE-2015-9251'], ['1.12.4-wp', 'CVE-2019-11358'], ['1.12.4-aem', 'CVE-2019-11358'],
+    ['1.12.4-aem', 'CVE-2019-11358'], ['1.12.4-wp', 'CVE-2015-9251'], ['1.12.4-wp', 'CVE-2019-11358'],
   ]);
   assert.deepEqual(cve.excluded.map(row => [row.version, row.cve]), [['1.12.4-aem', 'CVE-2015-9251']]);
   assert.match(cve.observedValue, /^版確認済みの照合候補 3件：jquery 1\.6\.1 → CVE-2011-4969、/);
-  assert.match(cve.observedValue, /推定版の照合候補 2件：jquery 3\.3\.1 → CVE-2019-11358、handlebars 4\.0\.0 → GHSA-q42p-pg8m-cqh6/);
-  assert.match(cve.observedValue, /バックポート判定不能（未確認） 3件：jquery 1\.12\.4-wp → CVE-2015-9251/);
+  assert.match(cve.observedValue, /推定版の照合候補 2件：handlebars 4\.0\.0 → GHSA-q42p-pg8m-cqh6、jquery 3\.3\.1 → CVE-2019-11358/);
+  assert.match(cve.observedValue, /バックポート判定不能（未確認） 3件：jquery 1\.12\.4-aem → CVE-2019-11358、jquery 1\.12\.4-wp → CVE-2015-9251/);
   assert.match(cve.observedValue, /修正版としてデータで除外 1件：jquery 1\.12\.4-aem → CVE-2015-9251/);
   assert.match(cve.evidence, /版確認済みの照合候補は同一オリジンの実ファイル.*推定版の照合候補はファイル名・URL が根拠/);
   assert.match(cve.evidence, /バックポートの有無を判定できない/);
@@ -118,9 +119,30 @@ test('repository data outside the freshness window or with invalid provenance is
   const noVersion = inspectAdvisories([], snapshot, { now: NOW });
   assert.equal(noVersion.observedValue, '未照合');
   assert.ok(noVersion.source.includes(PUBLISHED));
-  // Legacy projections without a date keep their previous behaviour (reported to the integrator as a contract gap).
+  // Undated legacy projections are stale (no bypass): they never match at any stamp.
   const legacy = projectRetireAdvisories(REPOSITORY, SOURCE, DIGEST);
-  assert.equal(inspectAdvisories([{ name: 'jquery', version: '1.6.1' }], legacy, { now: new Date('2030-01-01') }).status, 'review');
+  assert.equal(inspectAdvisories([{ name: 'jquery', version: '1.6.1' }], legacy, { now: new Date('2030-01-01') }).status, 'unverified');
+});
+
+test('undated legacy snapshot at a 2035 stamp is stale/unverified; dated fresh snapshot is unchanged', () => {
+  const undated = projectRetireAdvisories(REPOSITORY, SOURCE, DIGEST);
+  const stale = inspectAdvisories([{ name: 'jquery', version: '1.6.1' }], undated, { now: new Date('2035-01-01T00:00:00Z') });
+  assert.equal(stale.status, 'unverified');
+  assert.match(stale.evidence, /鮮度/);
+  assert.equal(stale.observedValue, '未照合');
+  assert.equal(stale.counts, undefined);
+
+  // An invalid date string on a legacy shape is stale too, not fresh.
+  const invalidDate = { ...undated, publishedAt: 'not-a-date' };
+  assert.equal(inspectAdvisories([{ name: 'jquery', version: '1.6.1' }], invalidDate, { now: NOW }).status, 'unverified');
+
+  // A dated legacy snapshot inside the freshness window behaves exactly as before.
+  const dated = projectRetireAdvisories(REPOSITORY, SOURCE, DIGEST, PUBLISHED);
+  const fresh = inspectAdvisories([{ name: 'jquery', version: '1.6.1' }], dated, { now: NOW });
+  assert.equal(fresh.status, 'review');
+  assert.match(fresh.observedValue, /CVE-2011-4969/);
+  // The same dated snapshot is stale once its age exceeds the window (and in the future).
+  assert.equal(inspectAdvisories([{ name: 'jquery', version: '1.6.1' }], dated, { now: new Date('2035-01-01T00:00:00Z') }).status, 'unverified');
 });
 
 test('the product report shows an explicit fix and does not invent one from an inclusive range', () => {
@@ -136,8 +158,10 @@ test('the product report shows an explicit fix and does not invent one from an i
     ],
   }));
   const productSnapshot = prepareProductAdvisories(content, createHash('sha256').update(content).digest('hex'));
+  // Explicit 'high': eligibleVersions is an allow-list (PG-12), so a fixture
+  // without confidence would now (correctly) supply no version.
   const detection = { kind: 'cms', product: 'wordpress', version: '6.2.2', versionBasis: 'declared',
-    basis: [{ code: 'generator' }] };
+    confidence: 'high', basis: [{ code: 'generator' }] };
   const result = inspectProductAdvisories([{ id: 'cms', detections: [detection] }], productSnapshot, { now: NOW });
   assert.equal(result.status, 'review');
   assert.deepEqual(result.candidates.map(({ fixedVersions }) => fixedVersions), [['6.2.3'], []]);

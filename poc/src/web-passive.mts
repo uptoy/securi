@@ -1527,7 +1527,8 @@ const HEADER_CHECKS: HeaderCheckSpec[] = [
   {
     id: 'referrer', title: '参照元情報の送信制限', field: 'referrer-policy',
     sourceUrl: 'https://w3c.github.io/webappsec-referrer-policy/#parse-referrer-policy-from-header',
-    assess: (value: string): string => evaluateReferrer(value).grade,
+    // evaluateReferrer の A（strict より緩い既知ポリシー）は詳細側の推奨範囲外のため B に落とす（凍結版の strict-only 判定を維持、PG-03）。
+    assess: (value: string): string => { const grade = evaluateReferrer(value).grade; return grade === 'A' ? 'B' : grade; },
     evidence: '参照元を制限する明示的なポリシーを確認しました。',
     review: 'ヘッダーはありますが、推奨するポリシーではありません。',
     criterion: '応答ヘッダーの最後の既知ポリシーを読み、no-referrer、same-origin、strict-origin、strict-origin-when-cross-origin を Securi の推奨範囲とします。',

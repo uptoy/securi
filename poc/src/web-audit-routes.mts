@@ -680,32 +680,26 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
       const proofVerified: ReadonlySet<string> = new Set(['dns-txt', 'well-known-file', 'html-meta-tag', 'email-confirmation']);
       const hasPassiveCheck = (record: ConsentRecord): boolean => Array.isArray(record.allowedDiagnosisKinds)
         && record.allowedDiagnosisKinds.includes('passive-check');
+      const hasContentCheck = (record: ConsentRecord): boolean => Array.isArray(record.allowedDiagnosisKinds)
+        && record.allowedDiagnosisKinds.includes('content-check');
       const allowsDetailed = (record: ConsentRecord): boolean => proofVerified.has(record.ownershipVerificationMethod)
         || (Array.isArray(record.allowedDiagnosisKinds)
           && record.allowedDiagnosisKinds.some(kind => kind !== 'passive-check'));
       const detailedConsentMessage = '詳細診断はチェックボックスの確認だけでは実行できません。DNS TXT によるドメイン所有権の確認（ドメイン認証）を行ってから、詳細診断をお試しください。簡易診断は確認チェックで実行できます。';
       const consentRequiredMessage = '診断するには、対象サイトを自分で管理しているか、点検の許可を得ていることを確認してください。';
-      // Consent gate (R09-01/R09-02): the same store also admits through
-      // the diagnosis-kind finder over every valid host record (detailed
-      // modes and the unspecified mode need content-check; other modes
-      // need passive-check), regardless of consenter. Admission passes
-      // when either the owner-scoped governing record above or the finder
-      // record exists; the chosen id binds the job and /run re-reads it
-      // through getById so revocation between admission and execution (and
-      // mid-run, via the audit watch) still stops the diagnosis. Store
-      // failures deny fail-closed as the 503 retry response.
-      const consentKind = detailedMode ? 'content-check' : 'passive-check';
-      let finderRecord: ConsentRecord | null = null;
-      try {
-        finderRecord = await findConsentRecordForDiagnosis(consentStore, consentHost, consentKind, now);
-      } catch {
-        dashboard(response, '同意台帳を確認できませんでした。少し時間をおいてお試しください。', 503);
-        return true;
-      }
+      // Consent gate (R09-01): admission requires an owner-scoped governing
+      // record (another owner's coverage admits neither detailed nor
+      // checkbox-free simple, T11/T03). The diagnosis-kind finder is not an
+      // admission path here; CLI modes use it directly. The chosen id binds
+      // the job and /run re-reads it through getById so revocation between
+      // admission and execution (and mid-run, via the audit watch) stops it.
+      // Detailed admission also requires content-check scope: a passive-only
+      // record (even proof-verified) does not reach content stages, and the
+      // runtime watch requires passive-check on the same record (G2), so a
+      // content-only record cannot govern either.
       let governing: ConsentRecord | undefined = detailedMode
-        ? covered.find(record => hasPassiveCheck(record) && allowsDetailed(record))
+        ? covered.find(record => hasPassiveCheck(record) && hasContentCheck(record) && allowsDetailed(record))
         : covered.find(hasPassiveCheck);
-      if (governing === undefined && finderRecord !== null) governing = finderRecord;
       if (governing !== undefined) {
         consentId = governing.id;
       } else if (!covered.length && consentValues.length === 1 && consentValues[0] === '1' && !detailedMode) {
