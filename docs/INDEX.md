@@ -50,6 +50,7 @@
 - [SETUP](development/SETUP.md#setup)
 - [COMMANDS](development/COMMANDS.md)
 - [TYPESCRIPT](development/TYPESCRIPT.md)
+- [TYPE-SAFETY](development/TYPE-SAFETY.md)
 - [TESTING](development/TESTING.md#testing)
 - [TEST-MATRIX](development/TEST-MATRIX.md#test-matrix)
 - [TROUBLESHOOTING](development/TROUBLESHOOTING.md)
