@@ -4,7 +4,8 @@
  * 入力は取り込み済み2モジュールの出力のみ:
  * - web-assets.mts の fetchSameOriginAssets 結果（マスク済み本文のみ保持）
  * - web-js-analysis.mts の analyzeJsBody / analyzeCssBody 結果
- * ネットワーク I/O は行わない。判定もしない（所見は候補の棚卸し）。
+ * ネットワーク I/O は行わない。所見自体は判定しない（候補の棚卸し）。
+ * 明示版候補は collectAssetLibraryCandidates 経由で CVE 候補照合へ渡せる（確認済みにしない）。
  *
  * 所見はすべて scoreable: false。category は既存分類（web-signals.mjs の
  * 'js' / 'external' / 'other'）に合わせ、形は WebCheck（web-types.mts）に揃える。
@@ -15,18 +16,44 @@
  * - ソースマップ候補: 取得済み本文中の sourceMappingURL コメントだけを候補として出す。
  *   マップ本体は取得しない（追加リクエストなし）。クエリと data: 中身は載せない。
  * - ディレクトリ一覧候補: 取得済み本文が一覧ページらしい場合だけ候補として出す。
+ * - 取得不足通知: 予算上限で取得・解析できなかった資産の件数と理由だけを
+ *   未確認行として出す（A1 D11 / A16 R6）。予算内なら行を出さない。
  * 本モジュールは web-audit.mjs から buildWebAssetChecksFromFetch 経由で使う。
  * 資産取得そのものが失敗した場合は buildUnverifiedAssetChecks で未確認行を出すこと。
  */
+import { maskSecrets } from "./web-assets.mjs";
 import { analyzeCssBody, analyzeJsBody, maskSecretValues, } from "./web-js-analysis.mjs";
+import { classifyVersion } from "./web-advisories.mjs";
 export const ASSET_LIBRARY_CHECK_ID = "js-library-versions";
 export const ASSET_EXTERNAL_CHECK_ID = "asset-external-references";
 export const ASSET_DANGEROUS_API_CHECK_ID = "js-dangerous-api-candidates";
 export const ASSET_MASKING_CHECK_ID = "asset-secret-masking";
 export const ASSET_SOURCE_MAP_CHECK_ID = "asset-source-map-candidates";
 export const ASSET_DIRECTORY_LISTING_CHECK_ID = "asset-directory-listing-candidates";
+export const ASSET_FETCH_COVERAGE_CHECK_ID = "asset-fetch-coverage";
 /** 1所見に載せる検出詳細の上限（超過分は件数だけを示す）。 */
 export const MAX_ASSET_DETECTIONS = 100;
+/**
+ * Path B（資産解析）の明示版候補を CVE 照合へ渡すときの検出方法。
+ * web-advisories の内容基準方法（filecontent 等）には含めないため、
+ * この候補だけで確認済みにはならず、常に候補区分になる。
+ */
+export const ASSET_LIBRARY_CANDIDATE_METHOD = "asset-body-candidate";
+/**
+ * 解析側の正規名から Retire.js 側の部品名への対応（実カタログ名に基づく）。
+ * 一致する部品名がない候補はそのまま渡し、照合側で対象外になる。
+ * AB3 precision review: common-word names three/moment/prototype are
+ * intentionally NOT aliased (three->threejs, moment->moment.js and
+ * prototype->prototypejs removed). Innocent first-party files such as
+ * three-0.42.0.js must not false-match Retire components; those names pass
+ * through unmapped and match nothing downstream.
+ */
+const RETIRE_COMPONENT_ALIASES = new Map([
+    ["angular", "angularjs"],
+    ["backbone", "backbone.js"],
+    ["chartjs", "chart.js"],
+    ["underscore", "underscore.js"],
+]);
 function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -119,6 +146,56 @@ function pairAssets(input) {
         analysis: byKey.get(analysisKey(fetched.url, fetched.kind)) ?? null,
     }));
 }
+/**
+ * 資産解析の明示版候補を CVE 照合用コンポーネントとして集める（純粋関数）。
+ * 方法は ASSET_LIBRARY_CANDIDATE_METHOD のみとし、確認済みにしない。
+ * 切り捨て本文・失敗した取得・版なし候補・低信頼度（汎用名）の候補は渡さない。
+ * Fail-closed: truncated は false の明示だけを通過させ、confidence は
+ * high/medium のホワイトリストだけを通過させ、js.libraries が配列でなければ
+ * その資産を丸ごと飛ばす（例外にしない）。
+ * 版の妥当性は web-advisories の classifyVersion で判定する。
+ */
+export function collectAssetLibraryCandidates(input) {
+    const raw = input;
+    if (!isRecord(raw) || !isRecord(raw["fetchResult"]) || !Array.isArray(raw["analyses"])) {
+        throw new TypeError("collectAssetLibraryCandidates: input must have fetchResult and analyses array");
+    }
+    const candidates = [];
+    const seen = new Set();
+    for (const pair of pairAssets(input)) {
+        if (!pair.fetched.ok || pair.fetched.truncated !== false || pair.fetched.maskedText === null)
+            continue;
+        const js = pair.analysis?.js ?? null;
+        if (js === null)
+            continue;
+        const rawLibraries = js.libraries;
+        if (!Array.isArray(rawLibraries))
+            continue;
+        for (const rawLib of rawLibraries) {
+            if (!isRecord(rawLib))
+                continue;
+            const libName = rawLib["name"];
+            const libVersion = rawLib["version"];
+            const libConfidence = rawLib["confidence"];
+            if (typeof libName !== "string" || libVersion === null)
+                continue;
+            if (libConfidence !== "high" && libConfidence !== "medium")
+                continue;
+            const classified = classifyVersion(libVersion);
+            if (classified.kind === "invalid")
+                continue;
+            const name = RETIRE_COMPONENT_ALIASES.get(libName) ?? libName;
+            const key = `${name}\n${classified.version}`;
+            if (seen.has(key))
+                continue;
+            seen.add(key);
+            candidates.push({ name, version: classified.version, method: ASSET_LIBRARY_CANDIDATE_METHOD });
+            if (candidates.length >= MAX_ASSET_DETECTIONS)
+                return candidates;
+        }
+    }
+    return candidates;
+}
 function libraryCheck(pairs) {
     const detections = [];
     let versionlessCount = 0;
@@ -180,7 +257,7 @@ function libraryCheck(pairs) {
             `版表記なしの候補 ${versionlessCount} 件は確定版として扱いません`,
         ].join("。"),
         evidence: "資産本体の明示表記からの推定です。稼働中の版・依存関係・脆弱性の有無は未確認であり、"
-            + "本所見は CVE 照合を行いません。",
+            + "本所見自体は CVE 照合を行いません。明示版候補は CVE 候補として照合されますが確認済みにはなりません。",
     };
 }
 function externalCheck(pairs, externalRefs) {
@@ -250,6 +327,14 @@ function externalCheck(pairs, externalRefs) {
         evidence: "静的な参照に限ります。実際の読み込み、転送、動的に追加された参照は未確認です。",
     };
 }
+/**
+ * 資産断片への合成マスク（maskSecretValues(maskSecrets(...)))。
+ * maskSecretValues 単独では取りこぼす Basic 資格情報・URL クエリの
+ * トークン等も含めて最も広く伏字化する（R11-07）。
+ */
+function maskSnippet(text) {
+    return maskSecretValues(maskSecrets(text).maskedText);
+}
 function dangerousApiCheck(pairs) {
     const detections = [];
     let jsAnalyzed = false;
@@ -267,7 +352,7 @@ function dangerousApiCheck(pairs) {
                 assetUrl: urlWithoutQuery(pair.fetched.url),
                 line: candidate.line,
                 column: candidate.column,
-                snippet: maskSecretValues(candidate.snippet),
+                snippet: maskSnippet(candidate.snippet),
                 confirmedVulnerability: false,
             });
         }
@@ -396,10 +481,7 @@ function findSourceMapDetections(pair) {
     const text = pair.fetched.maskedText;
     if (!pair.fetched.ok || text === null)
         return [];
-    const pattern = /(?:\/\/[#@]\s*sourceMappingURL=([^\s'"]+)|/;
-     * [#, ];
-    s * sourceMappingURL;
-    ([ ^ , s, '"]+?)\s*\*\/)/g;]);
+    const pattern = /(?:\/\/[#@]\s*sourceMappingURL=([^\s'"]+)|\/\*[#@]\s*sourceMappingURL=([^\s'"]+?)\s*\*\/)/g;
     const detections = [];
     let match;
     while ((match = pattern.exec(text)) !== null && detections.length < MAX_CANDIDATES_PER_ASSET) {
@@ -510,6 +592,69 @@ function directoryListingCheck(pairs) {
     };
 }
 /**
+ * 予算超過で取得・解析できなかった資産の未確認行（A1 D11 / A16 R6）。
+ * skipReason 付きの未試行資産に加え、合計上限で本文を捨てた試行済み資産
+ * （error "over-total-limit"）も数える。件数と理由コードだけを出し、
+ * 資産URLは載せない（A1 D9）。予算内であれば行自体を出さない。
+ */
+function budgetCoverageCheck(fetchResult) {
+    const fetched = Array.isArray(fetchResult?.fetched)
+        ? fetchResult.fetched
+        : [];
+    const externalCount = Array.isArray(fetchResult?.external) ? fetchResult.external.length : 0;
+    let okCount = 0;
+    let attemptedCount = 0;
+    const buckets = new Map();
+    const addBucket = (kind, reason) => {
+        const key = `${kind}\n${reason}`;
+        const existing = buckets.get(key);
+        if (existing)
+            existing.count += 1;
+        else
+            buckets.set(key, { kind, reason, count: 1 });
+    };
+    for (const asset of fetched) {
+        if (asset.attempted === true)
+            attemptedCount += 1;
+        if (asset.ok === true)
+            okCount += 1;
+        if (asset.attempted === false &&
+            typeof asset.skipReason === "string" &&
+            asset.skipReason.length > 0) {
+            addBucket(asset.kind, asset.skipReason);
+        }
+        else if (asset.attempted === true && asset.error === "over-total-limit") {
+            addBucket(asset.kind, "over-total-limit");
+        }
+    }
+    const skippedCount = [...buckets.values()].reduce((sum, bucket) => sum + bucket.count, 0);
+    if (skippedCount === 0)
+        return null;
+    const kindOrder = (kind) => (kind === "script" ? 0 : 1);
+    const reasonOrder = (reason) => reason === "over-count-limit" ? 0 : reason === "over-total-limit" ? 1 : 2;
+    const parts = [...buckets.values()]
+        .sort((a, b) => kindOrder(a.kind) - kindOrder(b.kind) ||
+        reasonOrder(a.reason) - reasonOrder(b.reason) ||
+        a.reason.localeCompare(b.reason))
+        .map((bucket) => `${bucket.kind === "script" ? "スクリプト" : "スタイルシート"} ${bucket.count} 件（${bucket.reason}）`);
+    return {
+        id: ASSET_FETCH_COVERAGE_CHECK_ID,
+        title: "予算超過で取得・解析できなかった資産",
+        category: "other",
+        status: "unverified",
+        scoreable: false,
+        source: "同一オリジン資産の取得結果（試行・成功・予算省略の集計）",
+        criterion: "資産取得の予算（件数・合計バイト数）を超えて取得・解析できなかった資産がある場合は、件数と理由を未確認として記録します。"
+            + "未取得の資産を問題なしとして扱うことはありません。",
+        recommendation: "省略された資産を含め、公開資産の一覧と予算の範囲を確認してください。",
+        verify: "取得結果の集計（成功・試行・省略・外部参照の件数）と資産参照の一覧を照合します。",
+        detections: [],
+        observedValue: `予算の上限により ${skippedCount} 件の資産を取得・解析できませんでした（${parts.join("、")}）。`
+            + `取得 ${okCount} 件、試行 ${attemptedCount} 件、外部参照 ${externalCount} 件。未取得の資産は未確認です。`,
+        evidence: "省略された資産の本体は解析できていません。本所見は件数と理由コードだけを示し、資産のURLや本文は含みません。",
+    };
+}
+/**
  * 取得結果と解析結果から WebCheck 形の所見配列を生成する（純粋関数）。
  * 全所見 scoreable: false。版の確定・脆弱性の確定はしない。
  */
@@ -525,6 +670,9 @@ export function buildWebAssetChecks(input) {
         externalCheck(pairs, fetchResult.external),
         dangerousApiCheck(pairs),
     ];
+    const coverage = budgetCoverageCheck(fetchResult);
+    if (coverage !== null)
+        checks.push(coverage);
     const masking = maskingCheck(pairs, fetchResult);
     if (masking !== null)
         checks.push(masking);

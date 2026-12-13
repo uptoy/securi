@@ -38,7 +38,9 @@
  *   共通の既定として扱う。ランナー側READMEの定義が異なる場合は、
  *   ランナーには明示 status を返させることで本モジュールの既定に依存しない。
  */
+import { maskSecrets } from "./web-assets.mjs";
 import { findingToDiagnostic } from "./web-diagnostic-convert.mjs";
+import { maskSecretValues } from "./web-js-analysis.mjs";
 import { parseDiagnosticFinding } from "./web-types.mjs";
 export const LAB_TOOL_IDS = [
     "testssl",
@@ -67,24 +69,214 @@ export function isLabResultStatus(value) {
 const SECRET_PATTERNS = [
     /\b(password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|authorization)\b\s*[:=]\s*(?!\[\REDACTED\])\S+/i,
     /\bBearer\s+[A-Za-z0-9._~+\/-]+=*/i,
-    /\bAKIA[0-9A-Z]{16}\b/,
+    /\b(?:AKIA[0-9A-Z]{15,17}|ASIA[0-9A-Z]{16})\b/,
     /\bsk-[A-Za-z0-9_-]{8,}\b/,
     /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
-    /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
 ];
+/**
+ * 既存マスカーの合成（maskSecrets → maskSecretValues）で伏字化した結果を返す。
+ * Basic 資格情報・PEM 本文・URL クエリのトークン等、単独マスカーでは
+ * 取りこぼす様式も含めて最も広く伏字化する（R11-06 / R11-07）。
+ */
+function maskWithComposite(text) {
+    return maskSecretValues(maskSecrets(text).maskedText);
+}
+/** 伏字プレースホルダの表記ゆれを寄せて比較するための正規化。 */
+function normalizeMaskPlaceholders(text) {
+    return text.replace(/\[(?:MASKED|REDACTED)\]+|\*+(?:\[len=\d+\])?/g, "[MASKED]");
+}
 /** 秘密様式の文字列を含むかを判定する（引数・出力の混入検出用）。 */
 export function containsSecretLike(text) {
     // 伏字化済み値（[REDACTED]）は秘密として数えない（パターン側の先読みで除外）。
-    return SECRET_PATTERNS.some((pattern) => pattern.test(text));
+    // PEM は正規表現ではなく下記の線形走査で判定する (見出しの変種も対象)。
+    if (SECRET_PATTERNS.some((pattern) => pattern.test(text)) ||
+        maskPrivateKeyBlocks(text).maskedCount > 0) {
+        return true;
+    }
+    // 合成マスクで変化する（＝未伏字化の秘密様式を含む）場合も秘密として数える。
+    // プレースホルダ表記を寄せて比較するため、伏字化済み文字列では一致する。
+    return normalizeMaskPlaceholders(maskWithComposite(text)) !== normalizeMaskPlaceholders(text);
 }
-/** 秘密様式の部分を [REDACTED] に伏字化する。 */
+/** 見出し空白: ASCII 空白に加え NBSP 等の Unicode 空白も含める。 */
+function isPemHeaderWhitespaceCode(code) {
+    return (code === 32 ||
+        code === 9 ||
+        code === 10 ||
+        code === 11 ||
+        code === 12 ||
+        code === 13 ||
+        code === 160 ||
+        code === 5760 ||
+        (code >= 8192 && code <= 8202) ||
+        code === 8239 ||
+        code === 8287 ||
+        code === 12288 ||
+        code === 65279);
+}
+function isPemAlnumCode(code) {
+    return ((code >= 48 && code <= 57) ||
+        (code >= 65 && code <= 90) ||
+        (code >= 97 && code <= 122));
+}
+function isPemBreakerAt(text, index) {
+    const code = text.charCodeAt(index);
+    if (isPemAlnumCode(code) || isPemHeaderWhitespaceCode(code))
+        return false;
+    // A single '-' or '_' flanked by alphanumerics is part of a prefix
+    // word (e.g. FOO-BAR), not a breaker. Dash runs (framing) stay
+    // breakers, which keeps CERTIFICATE blocks intact.
+    if ((code === 45 || code === 95) &&
+        index > 0 &&
+        index + 1 < text.length &&
+        isPemAlnumCode(text.charCodeAt(index - 1)) &&
+        isPemAlnumCode(text.charCodeAt(index + 1))) {
+        return false;
+    }
+    return true;
+}
+/** PRIVATE<sep>*KEY labels (guard + trailing dashes), in text order. */
+function findPemPrivateKeyLabels(text) {
+    const labels = [];
+    const privateRe = /PRIVATE/gi;
+    const keyRe = /KEY(?![A-Za-z0-9])/iy;
+    let match;
+    while ((match = privateRe.exec(text)) !== null) {
+        const start = match.index;
+        // The label must follow header whitespace (after BEGIN/END or a
+        // prefix word); a longer alphanumeric word containing PRIVATE can
+        // never be the label.
+        if (start === 0 || !isPemHeaderWhitespaceCode(text.charCodeAt(start - 1)))
+            continue;
+        let i = start + match[0].length;
+        while (i < text.length) {
+            const code = text.charCodeAt(i);
+            if (code === 45 || code === 95 || isPemHeaderWhitespaceCode(code))
+                i += 1;
+            else
+                break;
+        }
+        keyRe.lastIndex = i;
+        if (keyRe.exec(text) === null)
+            continue;
+        let end = i + 3;
+        while (end < text.length && text.charCodeAt(end) === 45)
+            end += 1;
+        labels.push({ start, end });
+    }
+    return labels;
+}
+/** nextBreaker[i] = first breaker index at or after i (text.length if none). */
+function pemNextBreaker(text) {
+    const next = new Int32Array(text.length + 1);
+    let found = text.length;
+    next[text.length] = found;
+    for (let i = text.length - 1; i >= 0; i -= 1) {
+        if (isPemBreakerAt(text, i))
+            found = i;
+        next[i] = found;
+    }
+    return next;
+}
+/** Last label with start in (afterPos, beforePos), or null. */
+function lastPemLabelBefore(labels, afterPos, beforePos) {
+    let lo = 0;
+    let hi = labels.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (labels[mid].start < beforePos)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    if (lo === 0)
+        return null;
+    const label = labels[lo - 1];
+    return label.start > afterPos ? label : null;
+}
+/**
+ * First BEGIN/END header at or after fromIndex: optional leading dashes
+ * (clamped to fromIndex), required whitespace after the keyword, then
+ * any prefix words, then the last reachable PRIVATE KEY label plus
+ * trailing dashes.
+ */
+function findPemHeader(text, keywordRe, fromIndex, labels, nextBreaker) {
+    keywordRe.lastIndex = fromIndex;
+    let match;
+    while ((match = keywordRe.exec(text)) !== null) {
+        const keywordEnd = match.index + match[0].length;
+        if (keywordEnd >= text.length ||
+            !isPemHeaderWhitespaceCode(text.charCodeAt(keywordEnd))) {
+            continue;
+        }
+        const label = lastPemLabelBefore(labels, match.index, nextBreaker[keywordEnd]);
+        if (label === null)
+            continue;
+        let start = match.index;
+        while (start > fromIndex && text.charCodeAt(start - 1) === 45)
+            start -= 1;
+        return { start, end: label.end };
+    }
+    return null;
+}
+/**
+ * BEGIN..END ブロックを見出しだけでなく本文まで [REDACTED] に伏字化する。
+ * END がなければ BEGIN から終端までを伏字化する (fail-closed)。
+ * 線形時間 (AK291 と同型)。
+ */
+function maskPrivateKeyBlocks(text) {
+    const labels = findPemPrivateKeyLabels(text);
+    if (labels.length === 0) {
+        return { maskedText: text, maskedCount: 0 };
+    }
+    const nextBreaker = pemNextBreaker(text);
+    const beginRe = /BEGIN/gi;
+    const endRe = /END/gi;
+    let maskedText = "";
+    let copiedUpTo = 0;
+    let maskedCount = 0;
+    let searchFrom = 0;
+    for (;;) {
+        const begin = findPemHeader(text, beginRe, searchFrom, labels, nextBreaker);
+        if (begin === null)
+            break;
+        const end = findPemHeader(text, endRe, begin.end, labels, nextBreaker);
+        if (end === null) {
+            // END のない BEGIN: 本文が平文のまま残らないよう終端まで伏字化する。
+            maskedText += text.slice(copiedUpTo, begin.start) + "[REDACTED]";
+            maskedCount += 1;
+            copiedUpTo = text.length;
+            break;
+        }
+        maskedText += text.slice(copiedUpTo, begin.start) + "[REDACTED]";
+        maskedCount += 1;
+        copiedUpTo = end.end;
+        searchFrom = end.end;
+    }
+    maskedText += text.slice(copiedUpTo);
+    return { maskedText, maskedCount };
+}
+/**
+ * 秘密様式の部分を伏字化する。PEM を本文まで伏字化し、従来の [REDACTED]
+ * 表記への置換を適用したうえで、既存マスカーの合成
+ * （maskSecretValues(maskSecrets(...))) で最も広く伏字化し、最後に
+ * [REDACTED] 表記へ寄せる置換を再適用する（R11-06）。
+ * 合成マスクを先に通すと ASIA 様式等が [MASKED] 形式になり従来表記が
+ * 失われるため、従来置換 → 合成マスク → 従来置換 の順で適用する。
+ */
 export function redactSecrets(text) {
-    let result = text.replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi, "Bearer [REDACTED]");
-    result = result.replace(/\b([A-Za-z0-9_-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|authorization)[A-Za-z0-9_-]*)\b\s*[:=]\s*(?!\[REDACTED\])\S+/gi, (_match, key) => `${key}=[REDACTED]`);
-    result = result.replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED]");
-    result = result.replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "[REDACTED]");
-    result = result.replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, "[REDACTED]");
-    result = result.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----/g, "[REDACTED]");
+    const legacyRedactions = (value) => {
+        let result = value.replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi, "Bearer [REDACTED]");
+        result = result.replace(/\b([A-Za-z0-9_-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|authorization)[A-Za-z0-9_-]*)\b\s*[:=]\s*(?!\[REDACTED\])\S+/gi, (_match, key) => `${key}=[REDACTED]`);
+        result = result.replace(/\b(?:AKIA[0-9A-Z]{15,17}|ASIA[0-9A-Z]{16})\b/g, "[REDACTED]");
+        result = result.replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "[REDACTED]");
+        result = result.replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, "[REDACTED]");
+        return result;
+    };
+    // PEM は最初に本文まで伏字化する (END がなければ終端まで)。
+    let result = maskPrivateKeyBlocks(text).maskedText;
+    result = legacyRedactions(result);
+    result = maskWithComposite(result);
+    result = legacyRedactions(result);
     return result;
 }
 /** 所見検出でもスキャン完了として扱う終了コード（明示分類が無い場合のみ）。 */

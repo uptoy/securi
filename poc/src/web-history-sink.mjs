@@ -11,9 +11,12 @@
  *   テストや呼び出し側はメモリシンクやファイル追記シンクを差し込める。
  * - 書き込み時: 必須項目の欠落・壊れた値はエラーとして返し、1行も書き込まない。
  *   対象URLに認証情報やクエリ文字列が含まれる場合は伏字化してから記録する。
- * - 読み戻し時: 保存済み行は厳格に検証する (伏字化前のURLを含む行は不正として数える)。
+ *   理由中のURLとPEM私鍵ブロックも同様に伏字化する (PEMは終端なしも終端まで)。
+ * - 読み戻し時: 保存済み行は厳格に検証する (伏字化前のURLやPEMを含む行は不正として数える)。
  *   不正な行があっても全体は失敗させず、件数と行番号を報告する。
  */
+import { maskSecrets } from "./web-assets.mjs";
+import { maskSecretValues } from "./web-js-analysis.mjs";
 export const HISTORY_KINDS = ["start", "end", "rejected"];
 export const HISTORY_OUTCOMES = ["success", "failure"];
 const KNOWN_FIELDS = new Set([
@@ -253,6 +256,182 @@ function redactUrlsInReason(text, strict, errors) {
         return url.origin + url.pathname + queryPart;
     });
 }
+const REDACTED_PEM_MARKER = "[REDACTED]";
+/** 見出し空白: ASCII 空白に加え NBSP 等の Unicode 空白も含める。 */
+function isPemHeaderWhitespaceCode(code) {
+    return (code === 32 ||
+        code === 9 ||
+        code === 10 ||
+        code === 11 ||
+        code === 12 ||
+        code === 13 ||
+        code === 160 ||
+        code === 5760 ||
+        (code >= 8192 && code <= 8202) ||
+        code === 8239 ||
+        code === 8287 ||
+        code === 12288 ||
+        code === 65279);
+}
+function isPemAlnumCode(code) {
+    return ((code >= 48 && code <= 57) ||
+        (code >= 65 && code <= 90) ||
+        (code >= 97 && code <= 122));
+}
+function isPemBreakerAt(text, index) {
+    const code = text.charCodeAt(index);
+    if (isPemAlnumCode(code) || isPemHeaderWhitespaceCode(code))
+        return false;
+    // A single '-' or '_' flanked by alphanumerics is part of a prefix
+    // word (e.g. FOO-BAR), not a breaker. Dash runs (framing) stay
+    // breakers, which keeps CERTIFICATE blocks intact.
+    if ((code === 45 || code === 95) &&
+        index > 0 &&
+        index + 1 < text.length &&
+        isPemAlnumCode(text.charCodeAt(index - 1)) &&
+        isPemAlnumCode(text.charCodeAt(index + 1))) {
+        return false;
+    }
+    return true;
+}
+/** PRIVATE<sep>*KEY labels (guard + trailing dashes), in text order. */
+function findPemPrivateKeyLabels(text) {
+    const labels = [];
+    const privateRe = /PRIVATE/gi;
+    const keyRe = /KEY(?![A-Za-z0-9])/iy;
+    let match;
+    while ((match = privateRe.exec(text)) !== null) {
+        const start = match.index;
+        // The label must follow header whitespace (after BEGIN/END or a
+        // prefix word); a longer alphanumeric word containing PRIVATE can
+        // never be the label.
+        if (start === 0 || !isPemHeaderWhitespaceCode(text.charCodeAt(start - 1)))
+            continue;
+        let i = start + match[0].length;
+        while (i < text.length) {
+            const code = text.charCodeAt(i);
+            if (code === 45 || code === 95 || isPemHeaderWhitespaceCode(code))
+                i += 1;
+            else
+                break;
+        }
+        keyRe.lastIndex = i;
+        if (keyRe.exec(text) === null)
+            continue;
+        let end = i + 3;
+        while (end < text.length && text.charCodeAt(end) === 45)
+            end += 1;
+        labels.push({ start, end });
+    }
+    return labels;
+}
+/** nextBreaker[i] = first breaker index at or after i (text.length if none). */
+function pemNextBreaker(text) {
+    const next = new Int32Array(text.length + 1);
+    let found = text.length;
+    next[text.length] = found;
+    for (let i = text.length - 1; i >= 0; i -= 1) {
+        if (isPemBreakerAt(text, i))
+            found = i;
+        next[i] = found;
+    }
+    return next;
+}
+/** Last label with start in (afterPos, beforePos), or null. */
+function lastPemLabelBefore(labels, afterPos, beforePos) {
+    let lo = 0;
+    let hi = labels.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (labels[mid].start < beforePos)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    if (lo === 0)
+        return null;
+    const label = labels[lo - 1];
+    return label.start > afterPos ? label : null;
+}
+/**
+ * First BEGIN/END header at or after fromIndex: optional leading dashes
+ * (clamped to fromIndex), required whitespace after the keyword, then
+ * any prefix words, then the last reachable PRIVATE KEY label plus
+ * trailing dashes.
+ */
+function findPemHeader(text, keywordRe, fromIndex, labels, nextBreaker) {
+    keywordRe.lastIndex = fromIndex;
+    let match;
+    while ((match = keywordRe.exec(text)) !== null) {
+        const keywordEnd = match.index + match[0].length;
+        if (keywordEnd >= text.length ||
+            !isPemHeaderWhitespaceCode(text.charCodeAt(keywordEnd))) {
+            continue;
+        }
+        const label = lastPemLabelBefore(labels, match.index, nextBreaker[keywordEnd]);
+        if (label === null)
+            continue;
+        let start = match.index;
+        while (start > fromIndex && text.charCodeAt(start - 1) === 45)
+            start -= 1;
+        return { start, end: label.end };
+    }
+    return null;
+}
+/**
+ * BEGIN..END ブロックを見出しだけでなく本文まで伏字化する。
+ * END がなければ BEGIN から終端までを伏字化する (fail-closed)。
+ * 見出しは大文字・小文字・混在ケースのいずれも対象。
+ * 線形時間 (AK291 と同型)。
+ */
+function maskPrivateKeyBlocks(text) {
+    const labels = findPemPrivateKeyLabels(text);
+    if (labels.length === 0) {
+        return { maskedText: text, maskedCount: 0 };
+    }
+    const nextBreaker = pemNextBreaker(text);
+    const beginRe = /BEGIN/gi;
+    const endRe = /END/gi;
+    let maskedText = "";
+    let copiedUpTo = 0;
+    let maskedCount = 0;
+    let searchFrom = 0;
+    for (;;) {
+        const begin = findPemHeader(text, beginRe, searchFrom, labels, nextBreaker);
+        if (begin === null)
+            break;
+        const end = findPemHeader(text, endRe, begin.end, labels, nextBreaker);
+        if (end === null) {
+            // END のない BEGIN: 本文が平文のまま残らないよう終端まで伏字化する。
+            maskedText += text.slice(copiedUpTo, begin.start) + REDACTED_PEM_MARKER;
+            maskedCount += 1;
+            copiedUpTo = text.length;
+            break;
+        }
+        maskedText += text.slice(copiedUpTo, begin.start) + REDACTED_PEM_MARKER;
+        maskedCount += 1;
+        copiedUpTo = end.end;
+        searchFrom = end.end;
+    }
+    maskedText += text.slice(copiedUpTo);
+    return { maskedText, maskedCount };
+}
+/**
+ * 自由文字列用の合成マスク（maskSecretValues(maskSecrets(...)))。
+ * Basic / Bearer 資格情報、PEM 本文、URL クエリのトークン、代入形式の
+ * 秘密等を最も広く伏字化する（R11-06 / R11-09）。
+ */
+function maskFreeText(text) {
+    return maskSecretValues(maskSecrets(text).maskedText);
+}
+/** 伏字プレースホルダの表記ゆれを寄せて比較するための正規化。 */
+function normalizeMaskPlaceholders(text) {
+    return text.replace(/\[(?:MASKED|REDACTED)\]+|\*+(?:\[len=\d+\])?/g, "[MASKED]");
+}
+/** 合成マスクで変化する（＝未伏字化の秘密様式を含む）かを判定する。 */
+function containsUnmaskedSecret(text) {
+    return normalizeMaskPlaceholders(maskFreeText(text)) !== normalizeMaskPlaceholders(text);
+}
 function validateReason(value, required, strict, errors) {
     if (value === undefined) {
         if (required) {
@@ -265,19 +444,44 @@ function validateReason(value, required, strict, errors) {
         return undefined;
     }
     const trimmed = value.trim();
-    if (trimmed.length === 0 || trimmed.length > MAX_REASON_LENGTH) {
+    // PEM 私鍵は長さ・制御文字チェックより先に伏字化する。実PEMは複数行で
+    // 200字を超えるため、チェックが先だと伏字化に到達できない。
+    // 厳格読み戻しでは伏字化せず不正とする (理由中URLと同じ扱い)。
+    const pemMasked = maskPrivateKeyBlocks(trimmed);
+    if (pemMasked.maskedCount > 0 && strict) {
+        errors.push("reason: contains an unmasked PEM private key block");
+        return undefined;
+    }
+    const masked = pemMasked.maskedText;
+    if (masked.length === 0 || masked.length > MAX_REASON_LENGTH) {
         errors.push("reason: must be 1-" + String(MAX_REASON_LENGTH) + " chars");
         return undefined;
     }
-    if (hasControlChar(trimmed)) {
+    if (hasControlChar(masked)) {
         errors.push("reason: must not contain control characters");
         return undefined;
     }
-    const redacted = redactUrlsInReason(trimmed, strict, errors);
-    if (errors.length > 0 && strict) {
+    const errorCountBeforeUrls = errors.length;
+    const urlHandled = redactUrlsInReason(masked, strict, errors);
+    if (strict) {
+        // 読み戻し時は伏字化せず、未伏字化の秘密様式が残る行を不正として弾く。
+        if (errors.length === errorCountBeforeUrls &&
+            containsUnmaskedSecret(urlHandled)) {
+            errors.push("reason: contains an unredacted secret");
+        }
+        if (errors.length > 0) {
+            return undefined;
+        }
+        return urlHandled;
+    }
+    // 書き込み時は URL 伏字化に加えて合成マスクを適用し、平文を記録しない。
+    const compositeMasked = maskFreeText(urlHandled);
+    if (compositeMasked.length === 0 ||
+        compositeMasked.length > MAX_REASON_LENGTH) {
+        errors.push("reason: must be 1-" + String(MAX_REASON_LENGTH) + " chars");
         return undefined;
     }
-    return redacted;
+    return compositeMasked;
 }
 function validateEntryInternal(input, strict) {
     const errors = [];
@@ -358,7 +562,8 @@ function validateEntryInternal(input, strict) {
 }
 /**
  * 書き込み用検証。壊れた値は errors を返し、呼び出し側が書き込まない判断に使う。
- * 対象URLと理由中のURLは伏字化した正規エントリを返す。
+ * 対象URLと理由中のURLは伏字化し、理由中の秘密様式文字列は合成マスクで
+ * 伏字化した正規エントリを返す（R11-06）。
  */
 export function validateHistoryEntry(input) {
     return validateEntryInternal(input, false);
@@ -443,8 +648,10 @@ export function verifyHistoryText(text) {
 }
 function describeAppendFailure(error) {
     const raw = error instanceof Error ? error.message : String(error);
+    // エラーメッセージに秘密が含まれ得るため、記録前に合成マスクで伏字化する。
+    const masked = maskFreeText(raw);
     let cleaned = "";
-    for (const ch of raw) {
+    for (const ch of masked) {
         cleaned += hasControlChar(ch) ? " " : ch;
     }
     const collapsed = cleaned.trim().slice(0, MAX_ERROR_MESSAGE_LENGTH);

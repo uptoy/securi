@@ -2,15 +2,19 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { fetchSameOriginAssets } from "../src/web-assets.mjs";
+import { inspectAdvisoryChecks, isContentMethod, projectRetireRepository } from "../src/web-advisories.mjs";
 import {
   ASSET_DANGEROUS_API_CHECK_ID,
   ASSET_DIRECTORY_LISTING_CHECK_ID,
+  ASSET_FETCH_COVERAGE_CHECK_ID,
   ASSET_EXTERNAL_CHECK_ID,
   ASSET_LIBRARY_CHECK_ID,
   ASSET_MASKING_CHECK_ID,
   ASSET_SOURCE_MAP_CHECK_ID,
+  ASSET_LIBRARY_CANDIDATE_METHOD,
   analyzeFetchedAssets,
   buildUnverifiedAssetChecks,
+  collectAssetLibraryCandidates,
   buildWebAssetChecks,
   buildWebAssetChecksFromFetch,
 } from "../src/web-asset-checks.mjs";
@@ -27,6 +31,7 @@ function fetchedAsset(overrides = {}) {
     sizeBytes: 128,
     maskedText: "console.log(1);",
     maskedCount: 0,
+    truncated: false,
     error: null,
     skipReason: null,
     ...overrides,
@@ -248,6 +253,23 @@ test("dangerous API check is observed with zero candidates in analyzed JS", () =
   assert.equal(danger.confirmedVulnerability, false);
 });
 
+test("empty 200 script fetch yields unverified asset checks, never clean observed (R2)", async () => {
+  const fetched = await fetchSameOriginAssets({
+    pageUrl: `${PAGE_ORIGIN}/page/index.html`,
+    assets: [{ url: "/assets/app.js", kind: "script" }],
+    reader: async () => ({ status: 200, bodyText: "" }),
+  });
+  assert.equal(fetched.fetched[0].ok, false);
+  assert.equal(fetched.fetched[0].error, "empty-body");
+  assert.equal(fetched.fetched[0].maskedText, null);
+  const checks = buildWebAssetChecks({
+    fetchResult: fetched,
+    analyses: analyzeFetchedAssets(fetched),
+  });
+  assert.equal(byId(checks, ASSET_DANGEROUS_API_CHECK_ID).status, "unverified");
+  assert.equal(byId(checks, ASSET_LIBRARY_CHECK_ID).status, "unverified");
+});
+
 test("masking notice carries only masked values, never plaintext", () => {
   const url = `${PAGE_ORIGIN}/assets/app.js`;
   const plainMarker = "PLAINSECRETVALUE9999";
@@ -318,6 +340,125 @@ test("empty fetch result yields unverified checks and no masking notice", () => 
   assert.equal(byId(checks, ASSET_EXTERNAL_CHECK_ID).status, "unverified");
   assert.equal(byId(checks, ASSET_DANGEROUS_API_CHECK_ID).status, "unverified");
   assert.equal(byId(checks, ASSET_MASKING_CHECK_ID), undefined);
+});
+
+test("budget-skipped assets surface one unverified coverage row with count and reason (R6)", () => {
+  const checks = buildWebAssetChecks({
+    fetchResult: fetchResult({
+      fetched: [
+        fetchedAsset(),
+        fetchedAsset({
+          url: `${PAGE_ORIGIN}/assets/b.js`,
+          ok: false,
+          attempted: false,
+          status: null,
+          sizeBytes: 0,
+          maskedText: null,
+          error: null,
+          skipReason: "over-count-limit",
+        }),
+        fetchedAsset({
+          url: `${PAGE_ORIGIN}/assets/c.js`,
+          ok: false,
+          attempted: false,
+          status: null,
+          sizeBytes: 0,
+          maskedText: null,
+          error: null,
+          skipReason: "over-count-limit",
+        }),
+        fetchedAsset({
+          url: `${PAGE_ORIGIN}/assets/site.css`,
+          kind: "stylesheet",
+          ok: false,
+          attempted: false,
+          status: null,
+          sizeBytes: 0,
+          maskedText: null,
+          error: null,
+          skipReason: "over-total-limit",
+        }),
+      ],
+    }),
+    analyses: [analysisFor(`${PAGE_ORIGIN}/assets/app.js`, "script", jsAnalysis())],
+  });
+  assertAllScoreableFalse(checks);
+  const coverage = byId(checks, ASSET_FETCH_COVERAGE_CHECK_ID);
+  assert.ok(coverage);
+  assert.equal(coverage.status, "unverified");
+  assert.equal(coverage.category, "other");
+  assert.deepEqual(coverage.detections, []);
+  assert.match(coverage.observedValue, /3 件の資産を取得・解析できませんでした/);
+  assert.match(coverage.observedValue, /スクリプト 2 件（over-count-limit）/);
+  assert.match(coverage.observedValue, /スタイルシート 1 件（over-total-limit）/);
+  assert.match(coverage.observedValue, /取得 1 件、試行 1 件、外部参照 0 件/);
+  // 予算省略資産のURLは所見に載せない（件数と理由だけ。A1 D9）。
+  assert.ok(!JSON.stringify(coverage).includes("/assets/b.js"));
+  assert.ok(!JSON.stringify(coverage).includes("/assets/c.js"));
+  assert.ok(!JSON.stringify(coverage).includes("site.css"));
+});
+
+test("within-budget fetch emits no coverage row (R6)", () => {
+  const checks = buildWebAssetChecks({
+    fetchResult: fetchResult(),
+    analyses: [analysisFor(`${PAGE_ORIGIN}/assets/app.js`, "script", jsAnalysis())],
+  });
+  assert.equal(byId(checks, ASSET_FETCH_COVERAGE_CHECK_ID), undefined);
+  assert.equal(checks.length, 3);
+});
+
+test("integration: count-limit skips from a real fetch surface the coverage row (R6)", async () => {
+  let readerCalls = 0;
+  const reader = async () => {
+    readerCalls += 1;
+    return { status: 200, contentType: "application/javascript", bodyText: "console.log(1);" };
+  };
+  const fetched = await fetchSameOriginAssets({
+    pageUrl: `${PAGE_ORIGIN}/page`,
+    assets: [
+      { url: "/assets/a.js", kind: "script" },
+      { url: "/assets/b.js", kind: "script" },
+      { url: "/assets/c.js", kind: "script" },
+    ],
+    reader,
+    limits: { maxScripts: 1, maxStylesheets: 4, maxAssetBytes: 128 * 1024, maxTotalBytes: 1024 * 1024 },
+  });
+  assert.equal(readerCalls, 1);
+  const checks = buildWebAssetChecksFromFetch(fetched);
+  const coverage = byId(checks, ASSET_FETCH_COVERAGE_CHECK_ID);
+  assert.ok(coverage);
+  assert.equal(coverage.status, "unverified");
+  assert.match(
+    coverage.observedValue,
+    /2 件の資産を取得・解析できませんでした（スクリプト 2 件（over-count-limit））/,
+  );
+  // 取得できた資産の判定は従来どおり。カバレッジ行は置き換えではなく追加。
+  assert.equal(byId(checks, ASSET_DANGEROUS_API_CHECK_ID).status, "observed");
+});
+
+test("integration: total-limit discard after a fetch also surfaces the coverage row (R6)", async () => {
+  const reader = async () => ({
+    status: 200,
+    contentType: "application/javascript",
+    bodyText: "0123456789",
+  });
+  const fetched = await fetchSameOriginAssets({
+    pageUrl: `${PAGE_ORIGIN}/page`,
+    assets: [
+      { url: "/assets/a.js", kind: "script" },
+      { url: "/assets/b.js", kind: "script" },
+    ],
+    reader,
+    limits: { maxScripts: 4, maxStylesheets: 4, maxAssetBytes: 128 * 1024, maxTotalBytes: 15 },
+  });
+  const checks = buildWebAssetChecksFromFetch(fetched);
+  const coverage = byId(checks, ASSET_FETCH_COVERAGE_CHECK_ID);
+  assert.ok(coverage);
+  assert.match(
+    coverage.observedValue,
+    /1 件の資産を取得・解析できませんでした（スクリプト 1 件（over-total-limit））/,
+  );
+  assert.match(coverage.observedValue, /取得 1 件、試行 2 件/);
 });
 
 test("invalid input is rejected", () => {
@@ -403,6 +544,46 @@ test("integration: unterminated secret on eval line stays out of checks", async 
   const masking = byId(checks, ASSET_MASKING_CHECK_ID);
   assert.ok(masking, "masking check must appear for fail-closed mask");
   assert.equal(masking.status, "review");
+});
+
+test("dangerous API snippet masks Basic/Bearer/URL token/PEM via composite (R11-07)", () => {
+  const url = `${PAGE_ORIGIN}/assets/app.js`;
+  const basicValue = "dXNlcjpwYXNzd29y" + "ZA==";
+  const bearerValue = "canaryBearer" + "Token12345";
+  const urlToken = "urlcanary" + "token777";
+  const pemBody = "CANARY" + "PEMBODY123456";
+  const snippet =
+    `eval("https://example.com/?token=${urlToken}")` +
+    ` Basic ${basicValue} Bearer ${bearerValue}` +
+    ` -----BEGIN PRIVATE KEY----- ${pemBody} -----END PRIVATE KEY-----`;
+  const checks = buildWebAssetChecks({
+    fetchResult: fetchResult(),
+    analyses: [
+      analysisFor(
+        url,
+        "script",
+        jsAnalysis({
+          securityCandidates: [
+            {
+              kind: "eval",
+              status: "candidate",
+              confirmedVulnerability: false,
+              line: 1,
+              column: 1,
+              snippet,
+            },
+          ],
+        }),
+      ),
+    ],
+  });
+  const danger = byId(checks, ASSET_DANGEROUS_API_CHECK_ID);
+  assert.equal(danger.detections.length, 1);
+  const outSnippet = danger.detections[0].snippet;
+  for (const secret of [basicValue, bearerValue, urlToken, pemBody]) {
+    assert.ok(!outSnippet.includes(secret), outSnippet);
+    assert.ok(!JSON.stringify(checks).includes(secret), "checks must not carry plaintext");
+  }
 });
 
 test("source map check detects JS line-comment reference as candidate only", () => {
@@ -589,6 +770,233 @@ test("integration: healthy bodies produce no source map or listing rows", async 
   const checks = buildWebAssetChecksFromFetch(fetched);
   assert.equal(byId(checks, ASSET_SOURCE_MAP_CHECK_ID), undefined);
   assert.equal(byId(checks, ASSET_DIRECTORY_LISTING_CHECK_ID), undefined);
+});
+
+// --- Path B: 資産解析の明示版候補を CVE 候補としてだけ照合へ渡す（P1-2） ---
+
+const PATH_B_SOURCE = "https://github.com/RetireJS/retire.js/blob/" + "a".repeat(40) + "/repository/jsrepository-v6.json";
+const pathBSnap = projectRetireRepository({
+  jquery: {
+    vulnerabilities: [{ atOrAbove: "1.1.4", below: "3.4.0", excludes: ["2.0.0"], identifiers: { CVE: ["CVE-2019-11358"] } }],
+    extractors: { filecontent: ["/\\*!? jQuery v(§§version§§)"], filename: ["jquery-(§§version§§)(\\.min)?\\.js"] },
+  },
+  angularjs: {
+    vulnerabilities: [{ below: "1.8.0", identifiers: { CVE: ["CVE-2020-7676"] } }],
+    extractors: { filename: ["angular(?:js)?-(§§version§§)(.min)?\\.js"] },
+  },
+}, PATH_B_SOURCE, "b".repeat(64), "2026-12-11T00:00:00Z");
+const PATH_B_KEV = { catalogVersion: "2026.12.11", sha256: "c".repeat(64), ids: ["CVE-2019-11358", "CVE-2020-7676"] };
+const PATH_B_NOW = new Date("2026-12-12T00:00:00Z");
+const pathBPair = (components) => inspectAdvisoryChecks(components, pathBSnap, PATH_B_KEV, { now: PATH_B_NOW });
+
+function jqueryAnalysis(version) {
+  return jsAnalysis({
+    libraries: [{ name: "jquery", version, confidence: "high", evidence: [{ kind: "banner-comment", detail: "banner", line: 1 }] }],
+  });
+}
+
+test("Path B candidates: only versioned non-low detections, alias-mapped and deduped", () => {
+  const url = `${PAGE_ORIGIN}/assets/app.js`;
+  const url2 = `${PAGE_ORIGIN}/assets/other.js`;
+  const input = {
+    fetchResult: fetchResult({ fetched: [fetchedAsset({ url }), fetchedAsset({ url: url2 })] }),
+    analyses: [
+      analysisFor(url, "script", jsAnalysis({
+        libraries: [
+          { name: "jquery", version: "2.9.0", confidence: "high", evidence: [] },
+          { name: "angular", version: "1.7.0", confidence: "high", evidence: [] },
+          { name: "vue", version: null, confidence: "medium", evidence: [] },
+          { name: "my-widget", version: "1.2.3", confidence: "low", evidence: [] },
+          { name: "lodash", version: "abc", confidence: "high", evidence: [] },
+        ],
+      })),
+      analysisFor(url2, "script", jqueryAnalysis("2.9.0")),
+    ],
+  };
+  const candidates = collectAssetLibraryCandidates(input);
+  assert.deepEqual(candidates, [
+    { name: "jquery", version: "2.9.0", method: ASSET_LIBRARY_CANDIDATE_METHOD },
+    { name: "angularjs", version: "1.7.0", method: ASSET_LIBRARY_CANDIDATE_METHOD },
+  ]);
+  assert.equal(isContentMethod(ASSET_LIBRARY_CANDIDATE_METHOD), false);
+  assert.throws(() => collectAssetLibraryCandidates(null), TypeError);
+});
+
+test("Path B candidates: truncated, failed or unmasked assets never supply a version", () => {
+  const urls = [`${PAGE_ORIGIN}/assets/a.js`, `${PAGE_ORIGIN}/assets/b.js`, `${PAGE_ORIGIN}/assets/c.js`];
+  const input = {
+    fetchResult: fetchResult({
+      fetched: [
+        fetchedAsset({ url: urls[0], truncated: true, maskedText: "/*! jQuery v2.9.0 */" }),
+        fetchedAsset({ url: urls[1], ok: false, maskedText: "/*! jQuery v2.9.0 */", error: "reader-failed" }),
+        fetchedAsset({ url: urls[2], ok: true, maskedText: null }),
+      ],
+    }),
+    analyses: urls.map((url) => analysisFor(url, "script", jqueryAnalysis("2.9.0"))),
+  };
+  assert.deepEqual(collectAssetLibraryCandidates(input), []);
+});
+
+test("Path B candidates correlate as candidate tier only, never confirmed, and stay unscored", () => {
+  const url = `${PAGE_ORIGIN}/assets/app.js`;
+  const candidates = collectAssetLibraryCandidates({
+    fetchResult: fetchResult(),
+    analyses: [analysisFor(url, "script", jsAnalysis({
+      libraries: [
+        { name: "jquery", version: "2.9.0", confidence: "high", evidence: [] },
+        { name: "angular", version: "1.7.0", confidence: "high", evidence: [] },
+      ],
+    }))],
+  });
+  const [cve, kev] = pathBPair(candidates);
+  assert.equal(cve.status, "review");
+  assert.equal(cve.scoreable, false);
+  assert.equal(cve.counts.confirmed, 0);
+  assert.equal(cve.counts.candidate, 2);
+  assert.ok(cve.candidates.every((r) => r.basis === "candidate"));
+  assert.ok(cve.candidates.some((r) => r.component === "angularjs" && r.cve === "CVE-2020-7676"));
+  assert.equal(kev.scoreable, false);
+  assert.equal(kev.status, "review");
+  assert.match(kev.observedValue, /CVE 候補 2件/);
+  // Contrast: the same version via a served-file content method is the confirmed tier.
+  const [confirmed] = pathBPair([{ name: "jquery", version: "2.9.0", method: "filecontent" }]);
+  assert.equal(confirmed.counts.confirmed, 1);
+  assert.equal(confirmed.counts.candidate, 0);
+});
+
+test("Path B distributor and excluded versions keep existing indeterminate/excluded semantics", () => {
+  const url = `${PAGE_ORIGIN}/assets/app.js`;
+  const forVersion = (version) => collectAssetLibraryCandidates({
+    fetchResult: fetchResult(),
+    analyses: [analysisFor(url, "script", jqueryAnalysis(version))],
+  });
+  const [distCve, distKev] = pathBPair(forVersion("1.12.4-wp"));
+  assert.equal(distCve.status, "unverified");
+  assert.equal(distCve.counts.candidate, 0);
+  assert.equal(distCve.counts.indeterminate, 1);
+  assert.equal(distKev.status, "unconfirmed");
+  const [excludedCve] = pathBPair(forVersion("2.0.0"));
+  assert.equal(excludedCve.status, "unverified");
+  assert.deepEqual(excludedCve.candidates, []);
+  assert.deepEqual(excludedCve.excluded.map((r) => r.version), ["2.0.0"]);
+});
+
+test("integration: real fetch pipeline feeds Path B candidates; truncated pipeline feeds none", async () => {
+  const body = "/*! jQuery v2.9.0 */\nconsole.log(1);";
+  const fetched = await fetchSameOriginAssets({
+    pageUrl: `${PAGE_ORIGIN}/page`,
+    assets: [{ url: "/assets/app.js", kind: "script" }],
+    reader: async () => ({ status: 200, bodyText: body }),
+  });
+  const candidates = collectAssetLibraryCandidates({ fetchResult: fetched, analyses: analyzeFetchedAssets(fetched) });
+  assert.deepEqual(candidates, [{ name: "jquery", version: "2.9.0", method: ASSET_LIBRARY_CANDIDATE_METHOD }]);
+  const [cve] = pathBPair(candidates);
+  assert.equal(cve.counts.candidate, 1);
+  assert.equal(cve.counts.confirmed, 0);
+
+  const truncatedFetched = await fetchSameOriginAssets({
+    pageUrl: `${PAGE_ORIGIN}/page`,
+    assets: [{ url: "/assets/app.js", kind: "script" }],
+    reader: async () => ({ status: 200, bodyText: body, truncated: true }),
+  });
+  assert.equal(truncatedFetched.fetched[0].ok, false);
+  assert.deepEqual(
+    collectAssetLibraryCandidates({ fetchResult: truncatedFetched, analyses: analyzeFetchedAssets(truncatedFetched) }),
+    [],
+  );
+});
+
+// --- AB3 review: fail-closed gates + common-word alias removal ---
+
+test("Path B candidates fail closed on confidence whitelist, omitted truncated, and non-array libraries (AB3)", () => {
+  const url = `${PAGE_ORIGIN}/assets/app.js`;
+  const withLib = (lib, fetchedOver = {}) => collectAssetLibraryCandidates({
+    fetchResult: fetchResult({ fetched: [fetchedAsset({ url, ...fetchedOver })] }),
+    analyses: [analysisFor(url, "script", jsAnalysis({ libraries: [lib] }))],
+  });
+  const base = { name: "jquery", version: "2.9.0", evidence: [] };
+  // Whitelist high/medium only: caps/unknown/missing confidence supplies nothing.
+  for (const confidence of ["LOW", "candidate", "", undefined]) {
+    const lib = confidence === undefined ? { ...base } : { ...base, confidence };
+    assert.deepEqual(withLib(lib), [], `confidence=${String(confidence)}`);
+  }
+  for (const confidence of ["medium", "high"]) {
+    assert.equal(withLib({ ...base, confidence }).length, 1, `confidence=${confidence}`);
+  }
+  // truncated must be explicitly false; omitted supplies nothing.
+  const omitted = fetchedAsset({ url });
+  delete omitted.truncated;
+  assert.deepEqual(
+    collectAssetLibraryCandidates({
+      fetchResult: fetchResult({ fetched: [omitted] }),
+      analyses: [analysisFor(url, "script", jsAnalysis({ libraries: [{ ...base, confidence: "high" }] }))],
+    }),
+    [],
+  );
+  // Non-array js.libraries is skipped without throwing.
+  for (const libraries of [null, undefined, {}, "nope", 42]) {
+    assert.deepEqual(
+      collectAssetLibraryCandidates({
+        fetchResult: fetchResult({ fetched: [fetchedAsset({ url })] }),
+        analyses: [analysisFor(url, "script", jsAnalysis({ libraries }))],
+      }),
+      [],
+      `libraries=${JSON.stringify(libraries)}`,
+    );
+  }
+  // A null entry inside an array is skipped; valid siblings still count.
+  assert.deepEqual(
+    collectAssetLibraryCandidates({
+      fetchResult: fetchResult({ fetched: [fetchedAsset({ url })] }),
+      analyses: [analysisFor(url, "script", jsAnalysis({
+        libraries: [null, { ...base, confidence: "high" }],
+      }))],
+    }).map((c) => c.name),
+    ["jquery"],
+  );
+});
+
+test("Path B candidates do not alias common-word names three/moment/prototype (AB3 precision review)", () => {
+  const url = `${PAGE_ORIGIN}/assets/app.js`;
+  const collectNames = (name) => collectAssetLibraryCandidates({
+    fetchResult: fetchResult({ fetched: [fetchedAsset({ url })] }),
+    analyses: [analysisFor(url, "script", jsAnalysis({
+      libraries: [{ name, version: "0.42.0", confidence: "high", evidence: [] }],
+    }))],
+  }).map((c) => c.name);
+  assert.ok(!collectNames("three").includes("threejs"));
+  assert.ok(!collectNames("moment").includes("moment.js"));
+  assert.ok(!collectNames("prototype").includes("prototypejs"));
+  // Kept aliases still map.
+  assert.deepEqual(collectNames("angular"), ["angularjs"]);
+});
+
+test("innocent three-0.42.0.js filename yields no threejs CVE candidate; legit jquery filename still candidates (AB3)", async () => {
+  const pipeline = async (assetUrl, bodyText) => {
+    const fetched = await fetchSameOriginAssets({
+      pageUrl: `${PAGE_ORIGIN}/page`,
+      assets: [{ url: assetUrl, kind: "script" }],
+      reader: async () => ({ status: 200, bodyText }),
+    });
+    return collectAssetLibraryCandidates({ fetchResult: fetched, analyses: analyzeFetchedAssets(fetched) });
+  };
+  const threeSnap = projectRetireRepository({
+    threejs: {
+      vulnerabilities: [{ below: "1.0.0", identifiers: { CVE: ["CVE-0000-0001"] } }],
+      extractors: { filename: ["three-(§§version§§)(\\.min)?\\.js"] },
+    },
+  }, PATH_B_SOURCE, "d".repeat(64), "2026-12-11T00:00:00Z");
+  const threeCands = await pipeline("/assets/three-0.42.0.js", "var chartScale = 3;");
+  assert.ok(!threeCands.some((c) => c.name === "threejs"), JSON.stringify(threeCands));
+  const [threeCve] = inspectAdvisoryChecks(threeCands, threeSnap, PATH_B_KEV, { now: PATH_B_NOW });
+  assert.equal(threeCve.counts.candidate, 0);
+  assert.equal(threeCve.counts.confirmed, 0);
+  // TODO comment mentioning three supplies no versioned candidate.
+  const todoCands = await pipeline("/assets/app.js", "// TODO: migrate off three.js someday\nvar x = 1;");
+  assert.deepEqual(todoCands, []);
+  // Legit versioned jQuery filename still candidates.
+  const jqueryCands = await pipeline("/assets/jquery-3.7.1.min.js", "var x = 1;");
+  assert.deepEqual(jqueryCands, [{ name: "jquery", version: "3.7.1", method: ASSET_LIBRARY_CANDIDATE_METHOD }]);
 });
 
 

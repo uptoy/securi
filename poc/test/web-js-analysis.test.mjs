@@ -254,6 +254,536 @@ test("security candidates: snippet hides unterminated secret on eval line", () =
   assert.ok(!JSON.stringify(result).includes(canary));
 });
 
+test("security candidates: snippet masks Basic, Bearer and URL token (composite, R11-07)", () => {
+  const basicValue = "dXNlcjpwYXNzd29y" + "ZA==";
+  const bearerValue = "canaryBearer" + "Token12345";
+  const urlToken = "urlcanary" + "token777";
+  const content = [
+    `eval(x)/*Basic ${basicValue}*/`,
+    `eval("https://e.example/?token=${urlToken}")`,
+    `eval(y)/*Bearer ${bearerValue}*/`,
+  ].join("\n");
+  const result = analyzeJsBody({ content });
+  assert.ok(result.securityCandidates.length >= 3);
+  for (const candidate of result.securityCandidates) {
+    assert.ok(!candidate.snippet.includes(basicValue), candidate.snippet);
+    assert.ok(!candidate.snippet.includes(bearerValue), candidate.snippet);
+    assert.ok(!candidate.snippet.includes(urlToken), candidate.snippet);
+  }
+  assert.ok(!JSON.stringify(result).includes(basicValue));
+  assert.ok(!JSON.stringify(result).includes(urlToken));
+});
+
+test("security candidates: snippet hides secret when window truncates the keyword (PG-14)", () => {
+  for (const [content, canary] of [
+    ['const apiKey="canarySecret99"; eval(userInput);', "canarySecret99"],
+    ['const password="canaryPass99xx"; eval(userInput);', "canaryPass99xx"],
+  ]) {
+    const result = analyzeJsBody({ content });
+    assert.ok(result.securityCandidates.length >= 1, content);
+    for (const candidate of result.securityCandidates) {
+      assert.ok(!candidate.snippet.includes(canary), candidate.snippet);
+    }
+    assert.ok(!JSON.stringify(result.securityCandidates).includes(canary), content);
+  }
+});
+
+test("security candidates: far-away secret leaves snippet window unchanged (PG-14)", () => {
+  const canary = "farAwayCanary99";
+  const content = `eval(userInput); const paddingValueForFarAway = "${"a".repeat(20)}"; const apiKey="${canary}";`;
+  const result = analyzeJsBody({ content });
+  assert.ok(result.securityCandidates.length >= 1);
+  for (const candidate of result.securityCandidates) {
+    assert.ok(!candidate.snippet.includes(canary), candidate.snippet);
+    assert.equal(candidate.snippet, `${content.slice(0, 56).trim()}...`);
+  }
+});
+
+test("security candidates: known-pattern secret in snippet window stays masked (PG-14)", () => {
+  const token = "AKIA" + "1B2C3D4E5F6A7B8C";
+  const result = analyzeJsBody({ content: `eval(userInput); const k = "${token}";` });
+  assert.ok(result.securityCandidates.length >= 1);
+  for (const candidate of result.securityCandidates) {
+    assert.ok(!candidate.snippet.includes(token), candidate.snippet);
+    assert.ok(candidate.snippet.includes("AKIA********[len=20]"), candidate.snippet);
+  }
+});
+
+test("security candidates: snippet hides URL userinfo and encoded-token shapes (AK177)", () => {
+  for (const [content, canary] of [
+    ['eval(x);u="https://user:EVUSERINFO109@h.test/";', "EVUSERINFO109"],
+    ['eval(x);u="?%74oken=EVENCNAME109";', "EVENCNAME109"],
+    ['eval(x);u="?a=1%26token%3DEVENCSEP109";', "EVENCSEP109"],
+  ]) {
+    const result = analyzeJsBody({ content });
+    assert.ok(result.securityCandidates.length >= 1, content);
+    for (const candidate of result.securityCandidates) {
+      assert.ok(!candidate.snippet.includes(canary), candidate.snippet);
+    }
+    assert.ok(!JSON.stringify(result.securityCandidates).includes(canary), content);
+  }
+});
+
+test("security candidates: benign CVE/RFC/max-age URLs stay in snippet (AK177)", () => {
+  for (const [content, keep] of [
+    ['eval(x);u="?doc=CVE-2024-1234&max-age=3600";', "CVE-2024-1234"],
+    ['eval(x);u="?doc=RFC9110&max-age=3600";', "RFC9110"],
+    ['eval(x);u="?a=1%26doc%3DCVE-2024-1234";', "CVE-2024-1234"],
+  ]) {
+    const result = analyzeJsBody({ content });
+    assert.ok(result.securityCandidates.length >= 1, content);
+    for (const candidate of result.securityCandidates) {
+      assert.ok(candidate.snippet.includes(keep), candidate.snippet);
+    }
+  }
+});
+
+test("security candidates: snippet hides triple-encoded sep/eq/userinfo and JSESSIONID (AK263)", () => {
+  for (const [content, canary] of [
+    ['eval(x);u="?token%25253DJSTRIPLEEQ263";', "JSTRIPLEEQ263"],
+    ['eval(x);u="?a=1%252526token%25253DJSTRIPLESEP263";', "JSTRIPLESEP263"],
+    ['eval(x);u="?a=1%252526%252574oken%25253DJSTRIPLEALL263";', "JSTRIPLEALL263"],
+    ['eval(x);u="https://user:JSTRIPLEUI263%252540h.test/";', "JSTRIPLEUI263"],
+    ['eval(x);u="?JSESSIONID=JSJSESSION263";', "JSJSESSION263"],
+    ['eval(x);u="?PHPSESSID=JSPHPSESS263";', "JSPHPSESS263"],
+  ]) {
+    const result = analyzeJsBody({ content });
+    assert.ok(result.securityCandidates.length >= 1, content);
+    for (const candidate of result.securityCandidates) {
+      assert.ok(!candidate.snippet.includes(canary), candidate.snippet);
+    }
+    assert.ok(!JSON.stringify(result.securityCandidates).includes(canary), content);
+  }
+  // Benign triple-encoded doc value stays visible in the snippet.
+  const benign = analyzeJsBody({ content: 'eval(x);u="?a=1%252526doc%25253DkeepTripleJs263";' });
+  assert.ok(benign.securityCandidates.length >= 1);
+  for (const candidate of benign.securityCandidates) {
+    assert.ok(candidate.snippet.includes("keepTripleJs263"), candidate.snippet);
+  }
+});
+
+test("security candidates: snippet hides double-encoded and bare params (AK228)", () => {
+  for (const [content, canary] of [
+    ['eval(x);u="?%2574oken=JSDBLNAME228";', "JSDBLNAME228"],
+    ['eval(x);u="?a=1%2526token%253DJSDBLSEP228";', "JSDBLSEP228"],
+    ['eval(x);u="?a=1%2526%2574oken%253DJSDBLSE2228";', "JSDBLSE2228"],
+    ['eval(x);u="%2574oken=JSBAREDBL228";', "JSBAREDBL228"],
+    ['eval(x);u="%74oken=JSBARESGL228";', "JSBARESGL228"],
+    ['eval(x);u="https://user:JSPASS2540%2540h.test/";', "JSPASS2540"],
+  ]) {
+    const result = analyzeJsBody({ content });
+    assert.ok(result.securityCandidates.length >= 1, content);
+    for (const candidate of result.securityCandidates) {
+      assert.ok(!candidate.snippet.includes(canary), candidate.snippet);
+    }
+    assert.ok(!JSON.stringify(result.securityCandidates).includes(canary), content);
+  }
+});
+
+test("security candidates: benign double-encoded params stay in snippet (AK228)", () => {
+  for (const [content, keep] of [
+    ['eval(x);u="?%2564oc=keepDoc228&max-age=3600";', "keepDoc228"],
+    ['eval(x);u="?a=1%2526doc%253DkeepSep228";', "keepSep228"],
+  ]) {
+    const result = analyzeJsBody({ content });
+    assert.ok(result.securityCandidates.length >= 1, content);
+    for (const candidate of result.securityCandidates) {
+      assert.ok(candidate.snippet.includes(keep), candidate.snippet);
+    }
+  }
+});
+
+test("secret scan: AWS mask broadening masks 19c/21c/ASIA but reporting stays exact-20 (AK159)", () => {
+  const canon19 = "AKIA" + "IOSODNN7EXAMPLE"; // AWS doc example, 19 chars
+  const akia20 = "AKIA" + "1B2C3D4E5F6A7B8C";
+  const akia21 = "AKIA" + "1B2C3D4E5F6A7B8C9";
+  const asia20 = "ASIA" + "1234567890ABCDEF";
+  // Mask layer (maskSecretValues): broadened forms are masked bare.
+  assert.equal(maskSecretValues(`x ${canon19} y`), "x AKIA********[len=19] y");
+  assert.equal(maskSecretValues(`x ${akia20} y`), "x AKIA********[len=20] y");
+  assert.equal(maskSecretValues(`x ${akia21} y`), "x AKIA********[len=21] y");
+  assert.equal(maskSecretValues(`x ${asia20} y`), "x ASIA********[len=20] y");
+  // Reporting layer (findPossibleSecrets): only exact-20 AKIA is reported.
+  const reportedKinds = (token) =>
+    findPossibleSecrets(`x ${token} y`).map((c) => c.kind);
+  assert.ok(!reportedKinds(canon19).includes("aws-access-key-id"));
+  assert.ok(!reportedKinds(akia21).includes("aws-access-key-id"));
+  assert.ok(!reportedKinds(asia20).includes("aws-access-key-id"));
+  assert.ok(reportedKinds(akia20).includes("aws-access-key-id"));
+});
+
+test("secret scan: AWS broadening leaves SHA-1/MD5/UUID/lowercase bare negatives untouched (AK159)", () => {
+  const negatives = [
+    "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+    "DA39A3EE5E6B4B0D3255BFEF95601890AFD80709",
+    "d41d8cd98f00b204e9800998ecf8427e",
+    "550e8400-e29b-41d4-a716-446655440000",
+    "akia" + "IOSODNN7EXAMPLE1", // lowercase: uppercase-only charset
+  ];
+  for (const token of negatives) {
+    const input = `x ${token} y`;
+    assert.equal(maskSecretValues(input), input, token);
+    assert.deepEqual(findPossibleSecrets(input), [], token);
+  }
+});
+
+test("secret scan: ASIAN natural-word FP residual masks but never reports (AK159)", () => {
+  // 20-char English word matches ASIA+16: masked in the safe direction,
+  // but findPossibleSecrets (exact-20 AKIA only) does not report it.
+  const word20 = "ASIANMARKETINDEXES12";
+  assert.equal(maskSecretValues(`x ${word20} y`), "x ASIA********[len=20] y");
+  assert.deepEqual(findPossibleSecrets(`x ${word20} y`), []);
+  const word19 = "ASIANMARKETINDEXES1";
+  assert.equal(maskSecretValues(`x ${word19} y`), `x ${word19} y`);
+});
+
+test("secret scan: PEM block masks full body, dangling BEGIN masks to EOF", () => {
+  const canary = "pemBodyCanarySecret99";
+  const terminated = `a-----BEGIN PRIVATE KEY-----${canary}-----END PRIVATE KEY-----b`;
+  const maskedTerminated = maskSecretValues(terminated);
+  assert.ok(!maskedTerminated.includes(canary), maskedTerminated);
+  assert.ok(!maskedTerminated.includes("BEGIN PRIVATE KEY"), maskedTerminated);
+  assert.equal(
+    maskedTerminated,
+    `a********[len=${terminated.length - 2}]b`,
+  );
+  const termCandidates = findPossibleSecrets(terminated).filter(
+    (c) => c.kind === "private-key-block",
+  );
+  assert.equal(termCandidates.length, 1);
+  assert.equal(termCandidates[0].maskedValue, `********[len=${terminated.length - 2}]`);
+
+  const dangling = `before\n-----BEGIN RSA PRIVATE KEY-----\n${canary}\ntail`;
+  const maskedDangling = maskSecretValues(dangling);
+  assert.ok(!maskedDangling.includes(canary), maskedDangling);
+  assert.ok(!maskedDangling.includes("BEGIN RSA PRIVATE KEY"), maskedDangling);
+  const span = dangling.length - "before\n".length;
+  assert.equal(maskedDangling, `before\n********[len=${span}]`);
+  const dangleCandidates = findPossibleSecrets(dangling).filter(
+    (c) => c.kind === "private-key-block",
+  );
+  assert.equal(dangleCandidates.length, 1);
+  assert.equal(dangleCandidates[0].line, 2);
+  assert.equal(dangleCandidates[0].maskedValue, `********[len=${span}]`);
+  assert.ok(!JSON.stringify(findPossibleSecrets(dangling)).includes(canary));
+});
+
+test("secret scan: repeated BEGIN PRIVATE KEY without END completes in linear time", () => {
+  const input = "-----BEGIN PRIVATE KEY-----".repeat(20_000);
+  const start = performance.now();
+  const masked = maskSecretValues(input);
+  const candidates = findPossibleSecrets(input);
+  const elapsedMs = performance.now() - start;
+  assert.ok(elapsedMs < 1000, `elapsed=${elapsedMs}ms`);
+  assert.equal(masked, `********[len=${input.length}]`);
+  assert.ok(!masked.includes("BEGIN PRIVATE KEY"));
+  assert.deepEqual(candidates, [
+    {
+      kind: "private-key-block",
+      key: null,
+      line: 1,
+      maskedValue: `********[len=${input.length}]`,
+    },
+  ]);
+});
+
+test("secret scan: dense bare BEGIN tokens without PRIVATE KEY complete in linear time (AK291)", () => {
+  const inputs = [
+    "BEGIN ".repeat(20_000),
+    "BEGIN FOO ".repeat(10_000),
+    "BEGIN PRIVATE ".repeat(10_000),
+    "begin ".repeat(20_000),
+    "BEGIN".repeat(20_000),
+    "ABCDEFGHIJ".repeat(10_000),
+  ];
+  for (const input of inputs) {
+    const start = performance.now();
+    const masked = maskSecretValues(input);
+    const elapsedMs = performance.now() - start;
+    assert.ok(elapsedMs < 1000, `elapsed=${elapsedMs}ms len=${input.length}`);
+    assert.equal(masked, input);
+  }
+  const dense = "BEGIN ".repeat(20_000);
+  assert.deepEqual(findPossibleSecrets(dense), []);
+  const dangling = "-----BEGIN PRIVATE KEY-----" + "END ".repeat(20_000) + "dangleCanary291";
+  const dStart = performance.now();
+  const dMasked = maskSecretValues(dangling);
+  assert.ok(performance.now() - dStart < 1000);
+  assert.equal(dMasked, `********[len=${dangling.length}]`);
+  const longPrefix = "BEGIN " + "FOO ".repeat(5_000) + "PRIVATE KEY\nlongPrefixCanary291";
+  assert.equal(maskSecretValues(longPrefix), `********[len=${longPrefix.length}]`);
+  const longCandidates = findPossibleSecrets(longPrefix).filter(
+    (c) => c.kind === "private-key-block",
+  );
+  assert.equal(longCandidates.length, 1);
+});
+
+test("secret scan: lowercase/mixed-case and custom-label PEM headers mask like uppercase", () => {
+  const canary = "pemLowerCanarySecret99";
+  const lower = `a-----begin private key-----${canary}-----end private key-----b`;
+  const maskedLower = maskSecretValues(lower);
+  assert.ok(!maskedLower.includes(canary), maskedLower);
+  assert.equal(maskedLower, `a********[len=${lower.length - 2}]b`);
+  const lowerCandidates = findPossibleSecrets(lower).filter(
+    (c) => c.kind === "private-key-block",
+  );
+  assert.equal(lowerCandidates.length, 1);
+
+  const custom = `a-----BEGIN CUSTOM PRIVATE KEY-----${canary}-----END CUSTOM PRIVATE KEY-----b`;
+  const maskedCustom = maskSecretValues(custom);
+  assert.ok(!maskedCustom.includes(canary), maskedCustom);
+  assert.equal(maskedCustom, `a********[len=${custom.length - 2}]b`);
+
+  const mixedDangling = `before\n-----BeGiN private KEY-----\n${canary}\ntail`;
+  const maskedDangling = maskSecretValues(mixedDangling);
+  assert.ok(!maskedDangling.includes(canary), maskedDangling);
+  assert.equal(
+    maskedDangling,
+    `before\n********[len=${mixedDangling.length - "before\n".length}]`,
+  );
+
+  const repeatedInput = "-----begin private key-----".repeat(20_000);
+  const start = performance.now();
+  const maskedRepeated = maskSecretValues(repeatedInput);
+  assert.ok(performance.now() - start < 1000);
+  assert.equal(maskedRepeated, `********[len=${repeatedInput.length}]`);
+});
+
+test("maskSecretValues: prefixed session names mask case-insensitively, xsid untouched (AK263)", () => {
+  const canary = "prefixedSessionCanary263";
+  for (const key of ["JSESSIONID", "PHPSESSID", "jsessionid", "phpsessid", "JSessionId", "PhpSessionId", "jSeSsIoNiD"]) {
+    const masked = maskSecretValues(`${key}=${canary}`);
+    assert.ok(!masked.includes(canary), `${key}: ${masked}`);
+    assert.ok(masked.includes("********"), `${key}: ${masked}`);
+    assert.ok(!maskSecretValues(`Cookie: ${key}=${canary}; Path=/`).includes(canary), key);
+    assert.ok(!maskSecretValues(`{"${key}":"${canary}"}`).includes(canary), key);
+  }
+  assert.equal(maskSecretValues(`xsid=${canary}`), `xsid=${canary}`);
+  assert.equal(maskSecretValues(`sessiondata=${canary}`), `sessiondata=${canary}`);
+  for (const key of ["JSESSIONID", "PHPSESSID"]) {
+    const candidates = findPossibleSecrets(`${key}=${canary}`).filter(
+      (c) => c.kind === "secret-assignment",
+    );
+    assert.equal(candidates.length, 1, key);
+    assert.equal(candidates[0].key, key);
+    assert.ok(!JSON.stringify(candidates).includes(canary));
+  }
+});
+
+test("maskSecretValues: session cookie names mask as whole segments, xsid untouched", () => {
+  const canary = "sessionCanaryValue99";
+  for (const key of ["session", "sessionid", "session_id", "SESSIONID", "SessionId"]) {
+    const masked = maskSecretValues(`${key}=${canary}`);
+    assert.ok(!masked.includes(canary), `${key}: ${masked}`);
+    assert.ok(masked.includes("********"), `${key}: ${masked}`);
+  }
+  assert.ok(!maskSecretValues(`sid=${canary}`).includes(canary));
+  assert.equal(maskSecretValues(`xsid=${canary}`), `xsid=${canary}`);
+  assert.equal(maskSecretValues(`sessiondata=${canary}`), `sessiondata=${canary}`);
+  assert.equal(
+    maskSecretValues('const greeting = "hello there";'),
+    'const greeting = "hello there";',
+  );
+  const candidates = findPossibleSecrets(`sessionid=${canary}`).filter(
+    (c) => c.kind === "secret-assignment",
+  );
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].key, "sessionid");
+  assert.ok(!JSON.stringify(candidates).includes(canary));
+});
+
+test("secret scan: PEM header whitespace variants fail closed in maskSecretValues (AK263)", () => {
+  const canary = "pemWhitespaceCanary263";
+  const variants = [
+    `before-----BEGIN PRIVATE  KEY-----\n${canary}\n-----END PRIVATE  KEY-----after`,
+    `before-----BEGIN PRIVATE\tKEY-----\n${canary}\n-----END PRIVATE\tKEY-----after`,
+    `before-----BEGIN\nPRIVATE KEY-----\n${canary}\n-----END\nPRIVATE KEY-----after`,
+    `before-----BEGIN PRIVATE\nKEY-----\n${canary}\n-----END PRIVATE\nKEY-----after`,
+  ];
+  for (const input of variants) {
+    const masked = maskSecretValues(input);
+    assert.ok(!masked.includes(canary), masked);
+    assert.ok(!masked.includes("BEGIN"), masked);
+    assert.ok(masked.startsWith("before********[len="), masked);
+    assert.ok(masked.endsWith("after"), masked);
+  }
+  const dangling = `before\n-----BEGIN\nPRIVATE KEY-----\n${canary}\ntail`;
+  assert.equal(
+    maskSecretValues(dangling),
+    `before\n********[len=${dangling.length - "before\n".length}]`,
+  );
+  for (const benign of [
+    "-----BEGIN CERTIFICATE-----\nMIIBfakecertdata\n-----END CERTIFICATE-----",
+    "-----BEGIN\nCERTIFICATE-----\nMIIBfakecertdata\n-----END CERTIFICATE-----",
+    "the PRIVATE  KEY label is documented here",
+    `before-----BEGIN PRIVATE KEYS-----\n${canary}\n-----END PRIVATE KEYS-----after`,
+  ]) {
+    assert.equal(maskSecretValues(benign), benign);
+  }
+});
+
+test("secret scan: PEM framing variants fail closed in maskSecretValues (AK269)", () => {
+  const canary = "pemFramingCanary269";
+  const variants = [
+    `before-----BEGIN PRIVATEKEY-----\n${canary}\n-----END PRIVATEKEY-----after`,
+    `beforeBEGIN PRIVATE KEY\n${canary}\nEND PRIVATE KEYafter`,
+    `before----BEGIN PRIVATE KEY----\n${canary}\n----END PRIVATE KEY----after`,
+  ];
+  for (const input of variants) {
+    const masked = maskSecretValues(input);
+    assert.ok(!masked.includes(canary), masked);
+    assert.ok(!masked.includes("BEGIN"), masked);
+    assert.ok(masked.startsWith("before********[len="), masked);
+  }
+  assert.ok(maskSecretValues(variants[0]).endsWith("after"), maskSecretValues(variants[0]));
+  assert.ok(maskSecretValues(variants[2]).endsWith("after"), maskSecretValues(variants[2]));
+  // Dash-less END glued to the tail fails closed to EOF (see AK269 assets test).
+  assert.equal(
+    maskSecretValues(variants[1]),
+    `before********[len=${variants[1].length - "before".length}]`,
+  );
+  for (const dangling of [
+    `before\n-----BEGIN PRIVATEKEY-----\n${canary}\ntail`,
+    `before\nBEGIN PRIVATE KEY\n${canary}\ntail`,
+    `before\n----BEGIN PRIVATE KEY----\n${canary}\ntail`,
+  ]) {
+    assert.equal(
+      maskSecretValues(dangling),
+      `before\n********[len=${dangling.length - "before\n".length}]`,
+    );
+  }
+  for (const benign of [
+    "-----BEGIN CERTIFICATE-----\nMIIBfakecertdata\n-----END CERTIFICATE-----",
+    "BEGIN CERTIFICATE\nMIIBfakecertdata\nEND CERTIFICATE",
+    "the PRIVATEKEY label is documented here",
+    `before-----BEGIN PRIVATE KEYS-----\n${canary}\n-----END PRIVATE KEYS-----after`,
+    `beforeBEGIN PRIVATE KEYS\n${canary}\nEND PRIVATE KEYSafter`,
+    `before-----BEGIN PRIVATEKEYS-----\n${canary}\n-----END PRIVATEKEYS-----after`,
+  ]) {
+    assert.equal(maskSecretValues(benign), benign);
+  }
+});
+
+test("maskSecretValues: full-width colon assignments mask, benign Japanese unchanged (AK263)", () => {
+  const canary = "fullWidthCanary263";
+  assert.equal(maskSecretValues(`token：${canary}`), "token：********");
+  for (const input of [`sessionid：${canary}`, `password：${canary}`, `JSESSIONID：${canary}`]) {
+    const masked = maskSecretValues(input);
+    assert.ok(!masked.includes(canary), `${input} => ${masked}`);
+  }
+  const candidates = findPossibleSecrets(`token：${canary}`).filter(
+    (c) => c.kind === "secret-assignment",
+  );
+  assert.equal(candidates.length, 1);
+  assert.equal(candidates[0].key, "token");
+  assert.ok(!JSON.stringify(candidates).includes(canary));
+  for (const benign of [
+    "これは日本語の証跡です。すべて確認しました。",
+    "データ: 値を確認しました (max-age=31536000)",
+    "総合評価：B（75 / 100）",
+    "Your session token expires soon",
+  ]) {
+    assert.equal(maskSecretValues(benign), benign);
+  }
+});
+
+test("secret scan: PEM label variants mask the body in maskSecretValues", () => {
+  const canary = "pemVariantCanarySecret99";
+  const variants = [
+    `before-----BEGIN PRIVATE-KEY-----\n${canary}\n-----END PRIVATE-KEY-----after`,
+    `before-----BEGIN PRIVATE_KEY-----\n${canary}\n-----END PRIVATE_KEY-----after`,
+    `before-----BEGIN PRIVATE KEY\n${canary}\n-----END PRIVATE KEY\nafter`,
+    `before-----BEGIN PKCS8 PRIVATE KEY-----\n${canary}\n-----END PKCS8 PRIVATE KEY-----after`,
+    `before-----BEGIN\tPRIVATE KEY-----\n${canary}\n-----END\tPRIVATE KEY-----after`,
+  ];
+  for (const input of variants) {
+    const masked = maskSecretValues(input);
+    assert.ok(!masked.includes(canary), masked);
+    assert.ok(!masked.includes("BEGIN"), masked);
+    assert.ok(masked.startsWith("before********[len="), masked);
+    assert.ok(masked.endsWith("after") || masked.endsWith("\nafter"), masked);
+  }
+  const dangling = `before\n-----BEGIN PKCS8 PRIVATE KEY-----\n${canary}`;
+  assert.equal(
+    maskSecretValues(dangling),
+    `before\n********[len=${dangling.length - "before\n".length}]`,
+  );
+  const benign = "-----BEGIN CERTIFICATE-----\nMIIBfakecertdata\n-----END CERTIFICATE-----";
+  assert.equal(maskSecretValues(benign), benign);
+});
+
+test("secret scan: PEM Unicode-whitespace and hyphenated-prefix variants fail closed (AL66, AL13 F12)", () => {
+  const canary = "pemUnicodeCanary66";
+  const variants = [
+    `before-----BEGIN\u00A0PRIVATE KEY-----\n${canary}\n-----END\u00A0PRIVATE KEY-----after`,
+    `before-----BEGIN PRIVATE\u00A0KEY-----\n${canary}\n-----END PRIVATE\u00A0KEY-----after`,
+    `before-----BEGIN FOO\u00A0PRIVATE KEY-----\n${canary}\n-----END FOO\u00A0PRIVATE KEY-----after`,
+    `before-----BEGIN\u2003PRIVATE KEY-----\n${canary}\n-----END\u2003PRIVATE KEY-----after`,
+    `before-----BEGIN PRIVATE\u3000KEY-----\n${canary}\n-----END PRIVATE\u3000KEY-----after`,
+    `before-----BEGIN\u000BPRIVATE KEY-----\n${canary}\n-----END\u000BPRIVATE KEY-----after`,
+    `before-----BEGIN FOO-BAR PRIVATE KEY-----\n${canary}\n-----END FOO-BAR PRIVATE KEY-----after`,
+    `before-----BEGIN FOO_BAR PRIVATE KEY-----\n${canary}\n-----END FOO_BAR PRIVATE KEY-----after`,
+    `before-----BEGIN\u00A0FOO-BAR\u00A0PRIVATE\u00A0KEY-----\n${canary}\n-----END\u00A0FOO-BAR\u00A0PRIVATE\u00A0KEY-----after`,
+    `before-----begin foo-bar private key-----\n${canary}\n-----end foo-bar private key-----after`,
+  ];
+  for (const input of variants) {
+    const masked = maskSecretValues(input);
+    assert.ok(!masked.includes(canary), masked);
+    assert.ok(!masked.includes("BEGIN"), masked);
+    assert.ok(masked.startsWith("before********[len="), masked);
+    assert.ok(masked.endsWith("after"), masked);
+    const candidates = findPossibleSecrets(input).filter(
+      (c) => c.kind === "private-key-block",
+    );
+    assert.equal(candidates.length, 1, input);
+    assert.ok(!JSON.stringify(candidates).includes(canary));
+  }
+  // Dangling variants keep the AK291 fail-closed cost: mask to EOF.
+  const danglingNbsp = `before\n-----BEGIN\u00A0PRIVATE KEY-----\n${canary}\ntail`;
+  assert.equal(
+    maskSecretValues(danglingNbsp),
+    `before\n********[len=${danglingNbsp.length - "before\n".length}]`,
+  );
+  const danglingPrefix = `before\n-----BEGIN FOO-BAR PRIVATE KEY-----\n${canary}`;
+  assert.equal(
+    maskSecretValues(danglingPrefix),
+    `before\n********[len=${danglingPrefix.length - "before\n".length}]`,
+  );
+  for (const benign of [
+    "-----BEGIN\u00A0CERTIFICATE-----\nMIIBfakecertdata\n-----END\u00A0CERTIFICATE-----",
+    "-----BEGIN FOO-BAR CERTIFICATE-----\nMIIBfakecertdata\n-----END FOO-BAR CERTIFICATE-----\nthe PRIVATE KEY label is documented",
+    `before-----BEGIN\u00A0PRIVATE KEYS-----\n${canary}\n-----END\u00A0PRIVATE KEYS-----after`,
+    `before-----BEGIN FOO-BAR PRIVATE KEYS-----\n${canary}\n-----END FOO-BAR PRIVATE KEYS-----after`,
+    "the PRIVATE\u00A0KEY label is documented here",
+  ]) {
+    assert.equal(maskSecretValues(benign), benign);
+  }
+  // Dense AL66 triggers stay linear (AK291): each input is 20k repeats.
+  for (const [input, expected] of [
+    [
+      "-----BEGIN\u00A0PRIVATE KEY-----".repeat(20_000),
+      `********[len=${"-----BEGIN\u00A0PRIVATE KEY-----".repeat(20_000).length}]`,
+    ],
+    [
+      "-----BEGIN FOO-BAR PRIVATE KEY-----".repeat(20_000),
+      `********[len=${"-----BEGIN FOO-BAR PRIVATE KEY-----".repeat(20_000).length}]`,
+    ],
+    ["BEGIN\u00A0".repeat(20_000), "BEGIN\u00A0".repeat(20_000)],
+    ["BEGIN FOO-BAR ".repeat(10_000), "BEGIN FOO-BAR ".repeat(10_000)],
+    [
+      "BEGIN " + "FOO-BAR\u00A0".repeat(5_000) + "PRIVATE KEY\n" + canary,
+      `********[len=${("BEGIN " + "FOO-BAR\u00A0".repeat(5_000) + "PRIVATE KEY\n" + canary).length}]`,
+    ],
+  ]) {
+    const start = performance.now();
+    const masked = maskSecretValues(input);
+    const elapsedMs = performance.now() - start;
+    assert.ok(elapsedMs < 1000, `elapsed=${elapsedMs}ms`);
+    assert.equal(masked, expected);
+    assert.ok(!masked.includes(canary));
+  }
+});
+
 test("secret scan: match-dense assignments complete in linear time", () => {
   const unit = 'password="x';
   const input = unit.repeat(Math.ceil(512_000 / unit.length));

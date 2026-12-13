@@ -18,6 +18,8 @@ import { buildConsentStore, isConsentGateEnabled } from './portfolio.mjs';
 import { renderSimpleReport, renderFindingsReport, renderProspectText } from '../src/render.mjs';
 import { runTool, killAllGroups } from '../src/exec.mjs';
 import { summarize } from '../src/normalize.mjs';
+import { maskSecrets } from '../src/web-assets.mjs';
+import { maskSecretValues } from '../src/web-js-analysis.mjs';
 
 const execFileAsync = promisify(execFile);
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -40,6 +42,14 @@ const TOOL_VERSIONS = Object.freeze({
   testssl: 'testssl.sh 3.3dev',
   trivy: '0.77.0',
 });
+
+// エラーメッセージや失敗理由は秘密を含み得るため、記録・出力前に合成マスクで伏字化する（R11-09）。
+function maskText(value) {
+  return maskSecretValues(maskSecrets(String(value ?? '')).maskedText);
+}
+function maskErrorMessage(error) {
+  return maskText(error instanceof Error ? error.message : String(error ?? 'unknown error'));
+}
 
 // 報告書に禁止語を残さない（生成時の検査）。
 function assertNoBannedPhrases(html) {
@@ -213,7 +223,7 @@ async function main() {
     timings.push({ label: 'retire', version: '6.1.2', durationMs: result.retireSummary?.durationMs ?? 0, exitCode: result.retireSummary?.exitCode ?? null, timedOut: result.retireSummary?.timedOut ?? false });
     // Retire.js の失敗（終了コード、または DB の取得の失敗）は、工程の失敗として残す（R1-14）。
     if (result.retireSummary?.error || (result.retireSummary?.exitCode ?? 0) !== 0) {
-      failedRuns.push({ label: 'retire', failure: result.retireSummary?.error ?? `終了コード ${result.retireSummary?.exitCode}` });
+      failedRuns.push({ label: 'retire', failure: maskText(result.retireSummary?.error ?? `終了コード ${result.retireSummary?.exitCode}`) });
     }
     timings.push({ label: 'simple（全体、ネットワーク含む）', version: 'site-check-poc 0.1', durationMs: result.durationMs, exitCode: 0 });
     egress.push({ label: 'retire', egress: result.retireSummary?.egress ?? [] });
@@ -234,7 +244,7 @@ async function main() {
     const result = await runTls({ target: args.target, runDir, consentStore });
     findings = result.findings;
     timings.push({ label: 'testssl', version: result.version, durationMs: result.run.durationMs, exitCode: result.run.exitCode, timedOut: result.run.timedOut });
-    if (result.run.failed) failedRuns.push({ label: 'testssl', failure: result.run.failure });
+    if (result.run.failed) failedRuns.push({ label: 'testssl', failure: maskText(result.run.failure) });
     egress.push({ label: 'testssl', egress: result.run.egress });
     await writeFile(join(runDir, 'tls-checks.json'), JSON.stringify({
       target: displayTarget,
@@ -259,7 +269,7 @@ async function main() {
       egress.push({ label: r.label, egress: r.egress });
     }
     // 失敗した工程（終了コードの誤り、時間超過、報告書の欠落）は、0 件の成功として残さない（A7：D-01）。
-    failedRuns = result.runs.filter((r) => r.failed);
+    failedRuns = result.runs.filter((r) => r.failed).map((r) => ({ ...r, failure: maskText(r.failure) }));
     report = renderFindingsReport({
       title: '検証環境の詳細診断（内部用・PoC）', target: displayTarget, runId, findings,
       runs: result.runs.map((r) => ({ label: r.label, version: TOOL_VERSIONS[r.label] ?? '', durationMs: r.durationMs, exitCode: r.exitCode, timedOut: r.timedOut, egress: r.egress, sampling: r.sampling })),
@@ -273,7 +283,7 @@ async function main() {
     const result = await runInternal({ repoPath: repoAbs, runDir });
     findings = result.findings;
     timings.push({ label: 'trivy', version: '0.77.0', durationMs: result.run.durationMs, exitCode: result.run.exitCode, timedOut: result.run.timedOut });
-    if (result.run.failed) failedRuns.push({ label: 'trivy', failure: result.run.failure });
+    if (result.run.failed) failedRuns.push({ label: 'trivy', failure: maskText(result.run.failure) });
     egress.push({ label: 'trivy', egress: result.run.egress });
     report = renderFindingsReport({
       title: '依存関係の脆弱性診断（内部用・PoC）', target: repoAbs, runId, findings,
@@ -292,7 +302,7 @@ async function main() {
     pdf = await toPdf(htmlFile, join(runDir, 'report.pdf'), runDir);
   } catch (error) {
     // PDF の起動の失敗で、先行工程の記録を捨てない（R1-17）。
-    pdf = { exitCode: null, timedOut: false, durationMs: 0, egress: [], failure: error.message };
+    pdf = { exitCode: null, timedOut: false, durationMs: 0, egress: [], failure: maskErrorMessage(error) };
   }
   // 生成物の確認：ファイルがあり、空でないこと（R1-18）。
   const pdfSize = await stat(join(runDir, 'report.pdf')).then((s) => s.size).catch(() => 0);
@@ -332,6 +342,6 @@ async function withTargetLock(fn) {
 }
 
 withTargetLock(() => main()).catch((error) => {
-  console.error(`中止：${error.message}`);
+  console.error(`中止：${maskErrorMessage(error)}`);
   process.exitCode = 1;
 });

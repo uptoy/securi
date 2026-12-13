@@ -223,6 +223,220 @@ test("secrets inside reason URLs are redacted before recording", async () => {
   assert.ok(lines[0].includes("https://example.com/x?[redacted]"));
 });
 
+test("secrets in reason are masked before recording and round-trip cleanly (R11-06)", async () => {
+  const { lines, sink } = memorySink();
+  const basicValue = "dXNlcjpwYXNzd29y" + "ZA==";
+  const bearerValue = "canaryBearer" + "Token12345";
+  const plainToken = "plaincanary" + "999";
+  const pemBody = "CANARY" + "PEMBODY123456";
+  const reason =
+    "x Basic " + basicValue +
+    " Bearer " + bearerValue +
+    " token=" + plainToken +
+    " -----BEGIN PRIVATE KEY----- " + pemBody + " -----END PRIVATE KEY-----";
+  const result = await sink.recordRejected({
+    ts: TS,
+    host: "example.com",
+    mode: "full",
+    reason,
+  });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(lines.length, 1);
+  for (const secret of [basicValue, bearerValue, plainToken, pemBody]) {
+    assert.equal(lines[0].includes(secret), false, secret);
+  }
+  const roundTrip = parseHistoryLine(lines[0]);
+  assert.equal(roundTrip.ok, true, JSON.stringify(roundTrip));
+});
+
+test("parseHistoryLine rejects a stored line whose reason carries a secret (R11-06)", () => {
+  const basicValue = "dXNlcjpwYXNzd29y" + "ZA==";
+  const leaked =
+    '{"ts":"' + TS + '","kind":"rejected","host":"example.com","mode":"full",' +
+    '"reason":"x Basic ' + basicValue + '"}';
+  const parsed = parseHistoryLine(leaked);
+  assert.equal(parsed.ok, false);
+  assert.ok(
+    parsed.errors.some((m) => m.startsWith("reason:")),
+    parsed.errors.join("; "),
+  );
+});
+
+test("append failure messages are masked before being returned (R11-09)", async () => {
+  const basicValue = "dXNlcjpwYXNzd29y" + "ZA==";
+  const sink = createHistorySink({
+    appendLine: () => {
+      throw new Error("boom Basic " + basicValue + " token=" + "plaincanary" + "999");
+    },
+  });
+  const result = await sink.append(startEntry());
+  assert.equal(result.ok, false);
+  const joined = result.errors.join(" ");
+  assert.equal(joined.includes(basicValue), false, joined);
+  assert.equal(joined.includes("plaincanary" + "999"), false, joined);
+});
+
+test("terminated PEM private key in reason is masked before recording", async () => {
+  const canary = "pemTerminatedCanaryW458";
+  const { lines, sink } = memorySink();
+
+  const multiline = await sink.recordRejected({
+    ts: TS,
+    host: "example.com",
+    mode: "full",
+    reason:
+      `refused -----BEGIN PRIVATE KEY-----\n${canary}\n` +
+      "-----END PRIVATE KEY----- tail",
+  });
+  assert.equal(multiline.ok, true);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].includes(canary), false, lines[0]);
+  assert.equal(lines[0].includes("BEGIN PRIVATE KEY"), false, lines[0]);
+  assert.equal(lines[0].includes("END PRIVATE KEY"), false, lines[0]);
+  assert.equal(multiline.entry.reason, "refused [REDACTED] tail");
+  // Masked stored line passes strict read-back.
+  assert.equal(parseHistoryLine(lines[0]).ok, true);
+
+  const singleLine = await sink.recordRejected({
+    ts: TS,
+    host: "example.com",
+    mode: "full",
+    reason: `refused -----BEGIN PRIVATE KEY-----${canary}-----END PRIVATE KEY----- tail`,
+  });
+  assert.equal(singleLine.ok, true);
+  assert.equal(lines[1].includes(canary), false, lines[1]);
+  assert.equal(singleLine.entry.reason, "refused [REDACTED] tail");
+});
+
+test("dangling PEM private key in reason masks to end of reason (fail-closed)", async () => {
+  const canary = "pemDanglingCanaryW458";
+  const { lines, sink } = memorySink();
+  const result = await sink.recordRejected({
+    ts: TS,
+    host: "example.com",
+    mode: "full",
+    reason: `refused -----BEGIN RSA PRIVATE KEY-----\n${canary} trailing-secret`,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].includes(canary), false, lines[0]);
+  assert.equal(lines[0].includes("trailing-secret"), false, lines[0]);
+  assert.equal(lines[0].includes("BEGIN RSA PRIVATE KEY"), false, lines[0]);
+  assert.equal(result.entry.reason, "refused [REDACTED]");
+  assert.equal(parseHistoryLine(lines[0]).ok, true);
+});
+
+test("terminated and dangling PEM in one reason are both masked", async () => {
+  const { lines, sink } = memorySink();
+  const result = await sink.recordRejected({
+    ts: TS,
+    host: "example.com",
+    mode: "full",
+    reason:
+      "-----BEGIN PRIVATE KEY-----termCanary1W458-----END PRIVATE KEY-----middle" +
+      "-----BEGIN RSA PRIVATE KEY-----dangleCanary2W458",
+  });
+  assert.equal(result.ok, true);
+  assert.equal(lines[0].includes("termCanary1W458"), false, lines[0]);
+  assert.equal(lines[0].includes("dangleCanary2W458"), false, lines[0]);
+  assert.equal(result.entry.reason, "[REDACTED]middle[REDACTED]");
+});
+
+test("stored PEM lines fail strict read-back and dangling does not poison next write", async () => {
+  const leaked = JSON.stringify({
+    ts: TS,
+    kind: "rejected",
+    host: "example.com",
+    mode: "full",
+    reason: "-----BEGIN PRIVATE KEY-----storedCanaryW458-----END PRIVATE KEY-----",
+  });
+  const parsed = parseHistoryLine(leaked);
+  assert.equal(parsed.ok, false);
+  assert.ok(
+    parsed.errors.some((m) => m.startsWith("reason:")),
+    parsed.errors.join("; "),
+  );
+
+  const { lines, sink } = memorySink();
+  const dangling = await sink.recordRejected({
+    ts: TS,
+    host: "example.com",
+    mode: "full",
+    reason: "-----BEGIN PRIVATE KEY----- danglingCanary3W458",
+  });
+  assert.equal(dangling.ok, true);
+  assert.equal(lines[0].includes("danglingCanary3W458"), false, lines[0]);
+  const valid = await sink.recordRejected({
+    ts: TS,
+    host: "example.com",
+    mode: "full",
+    reason: "-----BEGIN PRIVATE KEY-----secretCanaryW458-----END PRIVATE KEY-----",
+  });
+  assert.equal(valid.ok, true);
+  assert.equal(lines[1].includes("secretCanaryW458"), false, lines[1]);
+  assert.equal(valid.entry.reason, "[REDACTED]");
+});
+
+test("repeated BEGIN without END in reason masks once in linear time", async () => {
+  const { lines, sink } = memorySink();
+  const start = performance.now();
+  const result = await sink.recordRejected({
+    ts: TS,
+    host: "example.com",
+    mode: "full",
+    reason: "-----BEGIN PRIVATE KEY-----".repeat(20_000),
+  });
+  const elapsedMs = performance.now() - start;
+  assert.ok(elapsedMs < 1000, `elapsed=${elapsedMs}ms`);
+  assert.equal(result.ok, true);
+  assert.equal(result.entry.reason, "[REDACTED]");
+  assert.equal(lines[0].includes("BEGIN PRIVATE KEY"), false, lines[0]);
+});
+
+test("lowercase/mixed-case PEM in reason is masked like uppercase", async () => {
+  const canary = "pemLowerCanaryW458x";
+  const { lines, sink } = memorySink();
+
+  const terminated = await sink.recordRejected({
+    ts: TS,
+    host: "example.com",
+    mode: "full",
+    reason:
+      `refused -----begin private key-----\n${canary}\n` +
+      "-----end private key----- tail",
+  });
+  assert.equal(terminated.ok, true);
+  assert.equal(terminated.entry.reason, "refused [REDACTED] tail");
+  assert.equal(lines[0].includes(canary), false, lines[0]);
+
+  const dangling = await sink.recordRejected({
+    ts: TS,
+    host: "example.com",
+    mode: "full",
+    reason: `refused -----BeGiN private KEY-----${canary} trailing-secret`,
+  });
+  assert.equal(dangling.ok, true);
+  assert.equal(dangling.entry.reason, "refused [REDACTED]");
+  assert.equal(lines[1].includes(canary), false, lines[1]);
+  assert.equal(lines[1].includes("trailing-secret"), false, lines[1]);
+
+  const stored =
+    `{"ts":"${TS}","kind":"rejected","host":"example.com","mode":"full",` +
+    `"reason":"-----begin private key-----${canary}-----end private key-----"}`;
+  assert.equal(parseHistoryLine(stored).ok, false);
+
+  const start = performance.now();
+  const repeated = await sink.recordRejected({
+    ts: TS,
+    host: "example.com",
+    mode: "full",
+    reason: "-----begin private key-----".repeat(20_000),
+  });
+  assert.ok(performance.now() - start < 1000);
+  assert.equal(repeated.ok, true);
+  assert.equal(repeated.entry.reason, "[REDACTED]");
+});
+
 test("a throwing appendLine is reported as a write failure, not written rows", async () => {
   const sink = createHistorySink({
     appendLine: () => {

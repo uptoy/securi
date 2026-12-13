@@ -12,6 +12,7 @@
  * - 機密らしき文字列: 平文を出力に含めず、マスクした値だけを返す。
  * - CSS 本体: url(...) と @import の外部参照を抽出する。
  */
+import { maskSecrets } from "./web-assets.mjs";
 const VERSION_SOURCE = "\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?";
 const LIBRARY_ALIASES = new Map([
     ["angular.js", "angular"],
@@ -95,13 +96,99 @@ function lineNumberAt(content, index) {
     return line;
 }
 const SECRET_KEY_KEYWORD = /api[_-]?key|secret|token|password|passwd|credential|private[_-]?key|access[_-]?key|user[_-]?name/i;
+const SECRET_METADATA_SEGMENTS = new Set(["hint", "count", "question"]);
+/**
+ * `([A-Z]+)([A-Z][a-z])` の境界を線形時間で挿入する (AK291)。
+ * 旧 regex は長い大文字連続 (例: 100K 文字の glued token) で
+ * backtrack により二次時間になる。意味は同等: 大文字連続が
+ * 2 文字以上で小文字に続く場合、その直前 (最後の大文字の前) で切る。
+ */
+function insertAcronymBoundaries(text) {
+    let out = "";
+    let i = 0;
+    while (i < text.length) {
+        const code = text.charCodeAt(i);
+        if (code >= 65 && code <= 90) {
+            let runEnd = i + 1;
+            while (runEnd < text.length) {
+                const next = text.charCodeAt(runEnd);
+                if (next >= 65 && next <= 90)
+                    runEnd += 1;
+                else
+                    break;
+            }
+            const nextCode = runEnd < text.length ? text.charCodeAt(runEnd) : -1;
+            if (runEnd - i >= 2 && nextCode >= 97 && nextCode <= 122) {
+                out += text.slice(i, runEnd - 1) + "_" + text.charAt(runEnd - 1) + text.charAt(runEnd);
+                i = runEnd + 1;
+            }
+            else {
+                out += text.slice(i, runEnd);
+                i = runEnd;
+            }
+        }
+        else {
+            out += text.charAt(i);
+            i += 1;
+        }
+    }
+    return out;
+}
+/** camelCase / snake / kebab の識別子を小文字セグメントに分割する (線形時間)。 */
+function secretKeySegments(key) {
+    const segments = [];
+    for (const chunk of key.split(/[_$-]+/)) {
+        if (chunk.length === 0)
+            continue;
+        const marked = insertAcronymBoundaries(chunk.replace(/([a-z0-9])([A-Z])/g, "$1_$2"));
+        for (const piece of marked.split("_")) {
+            if (piece.length > 0)
+                segments.push(piece.toLowerCase());
+        }
+    }
+    return segments;
+}
+/**
+ * sid / session / sessionid をセグメントとして含むキーか (部分一致は含まない)。
+ * 比較は小文字セグメント同士で行い (AK263)、大文字連結の標準セッション
+ * クッキー名 jsessionid / phpsessid も対象にする。交互ケースのような
+ * camel 分割で崩れる表記は英数字だけの正規化形でも判定する。
+ */
+function hasWholeSegmentKeyword(key) {
+    const segments = secretKeySegments(key);
+    if (segments.includes("sid") ||
+        segments.includes("session") ||
+        segments.includes("sessionid") ||
+        segments.includes("jsessionid") ||
+        segments.includes("phpsessid")) {
+        return true;
+    }
+    const normalized = key.toLowerCase().replace(/[^a-z0-9]+/g, "");
+    return normalized === "jsessionid" || normalized === "phpsessid";
+}
+/**
+ * 報告候補としてセグメントで判定する。末尾がメタデータ語 (hint/count/question)
+ * の識別子と素の username は報告しない。マスク側は従来どおり広くマスクする
+ * (安全方向) ため、報告だけを絞る (PG-14)。
+ */
+function isReportableSecretKey(key) {
+    const segments = secretKeySegments(key);
+    if (segments.length === 0)
+        return false;
+    if (segments.join("") === "username" && segments.length <= 2)
+        return false;
+    const last = segments[segments.length - 1] ?? "";
+    return !SECRET_METADATA_SEGMENTS.has(last);
+}
 const WHITESPACE_CHAR = /\s/;
+const UNQUOTED_SECRET_VALUE_EXCLUDED = /[\s"'`,;\}\]\)\(]/;
 // '/" の終端クォート探索の上限文字数。未発見時は行末までを未終端一致とする。
 // バッククォートは複数行にまたがるため上限なしで探索する。
 const QUOTED_VALUE_SEARCH_LIMIT = 1024;
 /**
  * identifier token を走査し、キーワードを含むキーへの
- * クォート付き代入を列挙する (未終端一致も含む。候補化の長さ判定は呼び出し側)。旧来の
+ * 代入を列挙する (クォートなし・被引用キー・裸テンプレートも含む。
+ * 未終端一致も含む。候補化の長さ判定は呼び出し側)。旧来の
  * `*keyword*` 分割 regex はキーワード密集入力や終端のない
  * バッククォート文字列で二次時間になるため、トークン走査 +
  * キーワード判定に置き換えた (線形時間)。
@@ -113,43 +200,98 @@ function scanSecretAssignments(text) {
     let token;
     while ((token = tokenRe.exec(text)) !== null) {
         const key = token[0];
-        if (!SECRET_KEY_KEYWORD.test(key))
+        if (!SECRET_KEY_KEYWORD.test(key) && !hasWholeSegmentKeyword(key))
             continue;
         const keyStart = token.index;
         let i = keyStart + key.length;
         while (i < text.length && WHITESPACE_CHAR.test(text.charAt(i)))
             i += 1;
-        const sepChar = text.charAt(i);
-        if (sepChar !== ":" && sepChar !== "=")
-            continue;
-        i += 1;
-        while (i < text.length && WHITESPACE_CHAR.test(text.charAt(i)))
+        let sepChar = text.charAt(i);
+        let bareBacktick = false;
+        if (sepChar === '"' || sepChar === "'" || sepChar === "`") {
+            // Quoted key (JSON form): {"token":"..."} — skip the closing quote
+            // when a separator follows, otherwise the value leaks.
+            let k = i + 1;
+            while (k < text.length && WHITESPACE_CHAR.test(text.charAt(k)))
+                k += 1;
+            const afterKey = text.charAt(k);
+            if (afterKey === ":" || afterKey === "=" || afterKey === "：") {
+                if (afterKey === "=" && (text.charAt(k + 1) === "=" || text.charAt(k + 1) === ">"))
+                    continue;
+                i = k;
+                sepChar = afterKey;
+            }
+            else if (sepChar === "`") {
+                // Bare template (tagged-template form): token `...` with no separator.
+                bareBacktick = true;
+            }
+            else {
+                continue;
+            }
+        }
+        if (!bareBacktick) {
+            // Full-width colon (U+FF1A) is an assignment separator too (AK263).
+            if (sepChar !== ":" && sepChar !== "=" && sepChar !== "：")
+                continue;
+            // `==` (比較) と `=>` (アロー関数) は代入ではないためマスクしない。
+            if (sepChar === "=" && (text.charAt(i + 1) === "=" || text.charAt(i + 1) === ">"))
+                continue;
             i += 1;
-        const quote = text.charAt(i);
-        if (quote !== '"' && quote !== "'" && quote !== "`")
+            while (i < text.length && WHITESPACE_CHAR.test(text.charAt(i)))
+                i += 1;
+        }
+        const valueQuote = text.charAt(i);
+        if (valueQuote !== '"' && valueQuote !== "'" && valueQuote !== "`") {
+            // Unquoted assignment (token=abc123): scan to a delimiter. A value
+            // already replaced by the layer-1 placeholder stays untouched.
+            if (text.startsWith("[MASKED]", i))
+                continue;
+            const valueStart = i;
+            while (i < text.length && !UNQUOTED_SECRET_VALUE_EXCLUDED.test(text.charAt(i)))
+                i += 1;
+            if (i === valueStart)
+                continue;
+            matches.push({
+                keyStart,
+                key,
+                quote: "",
+                valueStart,
+                value: text.slice(valueStart, i),
+                end: i,
+                unterminated: false,
+            });
+            tokenRe.lastIndex = i;
             continue;
+        }
+        const quote = valueQuote;
         i += 1;
         const valueStart = i;
         // 終端クォートをエスケープ考慮で探索する。バッククォートは
         // テンプレートリテラルとして複数行にまたがりうるため残り入力
         // 全体を一度だけ走査する。上限で打ち切ると2行目以降が漏れる。
-        // '/" は行をまたげないため上限内で探索し、見つからなければ
+        // '/" は上限内で探索するが、改行を跨いだ場合は閉じクォートが
+        // 後続行にある可能性があるため EOF まで一度だけ延長する
+        // (各領域は最大1回だけ走査され線形時間のまま)。見つからなければ
         // 行末 (改行なしなら EOF) までを未終端一致として返す (fail-closed)。
-        const capEnd = quote === "`"
+        let searchLimit = quote === "`"
             ? text.length
             : Math.min(text.length, valueStart + QUOTED_VALUE_SEARCH_LIMIT);
         let closing = -1;
-        for (let j = valueStart; j < text.length && j <= capEnd; j += 1) {
+        let crossedNewline = false;
+        for (let j = valueStart; j < text.length && j <= searchLimit; j += 1) {
             const ch = text.charAt(j);
             if (ch === "\\") {
                 j += 1;
                 continue;
             }
             if (quote !== "`" && ch === "\n")
-                break;
+                crossedNewline = true;
             if (ch === quote) {
                 closing = j;
                 break;
+            }
+            if (j === searchLimit && crossedNewline && searchLimit < text.length) {
+                searchLimit = text.length;
             }
         }
         if (closing !== -1) {
@@ -202,8 +344,14 @@ function scanSecretAssignments(text) {
     }
     return matches;
 }
+// regex は報告用 (精度優先で exact-20 のまま)。maskRegex はマスク専用に
+// 19c の AWS 公式サンプル・21c・ASIA (STS) まで広げる (AK159)。
 const KNOWN_SECRET_PATTERNS = [
-    { kind: "aws-access-key-id", regex: /\bAKIA[0-9A-Z]{16}\b/g },
+    {
+        kind: "aws-access-key-id",
+        regex: /\bAKIA[0-9A-Z]{16}\b/g,
+        maskRegex: /\b(?:AKIA[0-9A-Z]{15,17}|ASIA[0-9A-Z]{16})\b/g,
+    },
     { kind: "github-token", regex: /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g },
     { kind: "api-key-sk", regex: /\bsk-[A-Za-z0-9]{20,}\b/g },
     { kind: "google-api-key", regex: /\bAIza[0-9A-Za-z_-]{35}\b/g },
@@ -213,26 +361,151 @@ const KNOWN_SECRET_PATTERNS = [
         regex: /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,
     },
 ];
+/** 見出し空白: ASCII 空白に加え NBSP 等の Unicode 空白も含める (AL39/AL66)。 */
+function isPemHeaderWhitespaceCode(code) {
+    return (code === 32 ||
+        code === 9 ||
+        code === 10 ||
+        code === 11 ||
+        code === 12 ||
+        code === 13 ||
+        code === 160 ||
+        code === 5760 ||
+        (code >= 8192 && code <= 8202) ||
+        code === 8239 ||
+        code === 8287 ||
+        code === 12288 ||
+        code === 65279);
+}
+function isPemAlnumCode(code) {
+    return ((code >= 48 && code <= 57) ||
+        (code >= 65 && code <= 90) ||
+        (code >= 97 && code <= 122));
+}
+function isPemBreakerAt(text, index) {
+    const code = text.charCodeAt(index);
+    if (isPemAlnumCode(code) || isPemHeaderWhitespaceCode(code))
+        return false;
+    // A single '-' or '_' flanked by alphanumerics is part of a prefix
+    // word (e.g. FOO-BAR), not a breaker. Dash runs (framing) stay
+    // breakers, which keeps CERTIFICATE blocks intact.
+    if ((code === 45 || code === 95) &&
+        index > 0 &&
+        index + 1 < text.length &&
+        isPemAlnumCode(text.charCodeAt(index - 1)) &&
+        isPemAlnumCode(text.charCodeAt(index + 1))) {
+        return false;
+    }
+    return true;
+}
+/** PRIVATE<sep>*KEY labels (guard + trailing dashes), in text order. */
+function findPemPrivateKeyLabels(text) {
+    const labels = [];
+    const privateRe = /PRIVATE/gi;
+    const keyRe = /KEY(?![A-Za-z0-9])/iy;
+    let match;
+    while ((match = privateRe.exec(text)) !== null) {
+        const start = match.index;
+        // The label must follow header whitespace (after BEGIN/END or a
+        // prefix word); a longer alphanumeric word containing PRIVATE can
+        // never be the label.
+        if (start === 0 || !isPemHeaderWhitespaceCode(text.charCodeAt(start - 1)))
+            continue;
+        let i = start + match[0].length;
+        while (i < text.length) {
+            const code = text.charCodeAt(i);
+            if (code === 45 || code === 95 || isPemHeaderWhitespaceCode(code))
+                i += 1;
+            else
+                break;
+        }
+        keyRe.lastIndex = i;
+        if (keyRe.exec(text) === null)
+            continue;
+        let end = i + 3;
+        while (end < text.length && text.charAt(end) === "-")
+            end += 1;
+        labels.push({ start, end });
+    }
+    return labels;
+}
+/** nextBreaker[i] = first breaker index at or after i (text.length if none). */
+function pemNextBreaker(text) {
+    const next = new Int32Array(text.length + 1);
+    let found = text.length;
+    next[text.length] = found;
+    for (let i = text.length - 1; i >= 0; i -= 1) {
+        if (isPemBreakerAt(text, i))
+            found = i;
+        next[i] = found;
+    }
+    return next;
+}
+/** Last label with start in (afterPos, beforePos), or null. */
+function lastPemLabelBefore(labels, afterPos, beforePos) {
+    let lo = 0;
+    let hi = labels.length;
+    while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (labels[mid].start < beforePos)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    if (lo === 0)
+        return null;
+    const label = labels[lo - 1];
+    return label.start > afterPos ? label : null;
+}
 /**
- * BEGIN..END の span を列挙する (線形時間)。PEM は見出しだけでなく
+ * First BEGIN/END header at or after fromIndex, with the old regex
+ * semantics: optional leading dashes (clamped to fromIndex), required
+ * whitespace after the keyword, then any prefix words, then the last
+ * reachable PRIVATE KEY label plus trailing dashes.
+ */
+function findPemHeader(text, keywordRe, fromIndex, labels, nextBreaker) {
+    keywordRe.lastIndex = fromIndex;
+    let match;
+    while ((match = keywordRe.exec(text)) !== null) {
+        const keywordEnd = match.index + match[0].length;
+        if (keywordEnd >= text.length ||
+            !isPemHeaderWhitespaceCode(text.charCodeAt(keywordEnd))) {
+            continue;
+        }
+        const label = lastPemLabelBefore(labels, match.index, nextBreaker[keywordEnd]);
+        if (label === null)
+            continue;
+        let start = match.index;
+        while (start > fromIndex && text.charCodeAt(start - 1) === 45)
+            start -= 1;
+        return { start, end: label.end };
+    }
+    return null;
+}
+/**
+ * BEGIN..END の span を列挙する (線形時間、AK291)。PEM は見出しだけでなく
  * 本文までマスク対象のため、通常パターンとは別に span で扱う。
- * END がなければ終端までを span とし (fail-closed)、先頭の BEGIN で
- * 一度だけ終端まで進むため END のない BEGIN の反復でも二次時間にならない。
+ * END がなければ終端までを span とし (fail-closed)。
  */
 function findPrivateKeyBlocks(text) {
-    const beginRe = /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g;
-    const endRe = /-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g;
+    const labels = findPemPrivateKeyLabels(text);
+    if (labels.length === 0)
+        return [];
+    const nextBreaker = pemNextBreaker(text);
+    const beginRe = /BEGIN/gi;
+    const endRe = /END/gi;
     const spans = [];
-    let begin;
-    while ((begin = beginRe.exec(text)) !== null) {
-        const beginEnd = begin.index + begin[0].length;
-        endRe.lastIndex = beginEnd;
-        const end = endRe.exec(text);
-        const blockEnd = end === null ? text.length : end.index + end[0].length;
-        spans.push({ index: begin.index, end: blockEnd });
+    let searchFrom = 0;
+    for (;;) {
+        const begin = findPemHeader(text, beginRe, searchFrom, labels, nextBreaker);
+        if (begin === null)
+            break;
+        const end = findPemHeader(text, endRe, begin.end, labels, nextBreaker);
+        const blockEnd = end === null ? text.length : end.end;
+        spans.push({ index: begin.start, end: blockEnd });
         if (end === null)
             break;
-        beginRe.lastIndex = blockEnd;
+        searchFrom = blockEnd;
     }
     return spans;
 }
@@ -261,6 +534,10 @@ function isPlaceholderSecret(value) {
     return value.includes("<") || value.includes(">");
 }
 function maskKnownSecretValue(kind, value) {
+    // Google API keys carry no safe head prefix: mask in full so neither the
+    // first characters nor the length leak.
+    if (kind === "google-api-key")
+        return "********";
     const prefix = value.slice(0, 4).replace(/[^A-Za-z0-9]/g, "");
     const head = prefix.length > 0 ? prefix : "****";
     return `${head}********[len=${value.length}]`;
@@ -270,7 +547,7 @@ export function maskSecretValues(text) {
     // PEM は見出しでなく本文までマスクする (END がなければ終端まで)。
     let masked = maskPrivateKeyBlocks(text);
     for (const pattern of KNOWN_SECRET_PATTERNS) {
-        masked = masked.replace(pattern.regex, (matched) => maskKnownSecretValue(pattern.kind, matched));
+        masked = masked.replace(pattern.maskRegex ?? pattern.regex, (matched) => maskKnownSecretValue(pattern.kind, matched));
     }
     const assignments = scanSecretAssignments(masked);
     if (assignments.length > 0) {
@@ -288,8 +565,107 @@ export function maskSecretValues(text) {
     }
     return masked;
 }
+const URL_PARAM_NAME_JS = /api[_-]?key|secret|token|auth|pass|password|passwd|credential|access[_-]?key|private[_-]?key/i;
+// Eq/separator/userinfo encodings cover up to triple encoding (AK263);
+// quadruple encoding stays out of scope (3-round decode cap below).
+const URL_PARAM_JS = /([?&#;]|%26)((?:[A-Za-z0-9_.\-]|%[0-9A-Fa-f]{2})+)(=|%25253[dD]|%253[dD]|%3[dD])([^\s"'`)\]&;]*)/gi;
+const BARE_URL_PARAM_JS = /(^|[\s"'`()<>\[\]{},;:=/])((?:[A-Za-z0-9_.\-]|%[0-9A-Fa-f]{2})+)(=|%25253[dD]|%253[dD]|%3[dD])([^\s"'`)\]&;]*)/gi;
+const URL_USERINFO_JS = /(:\/\/[^/\s@:?#]+:)[^\s/]*@/g;
+const URL_USERINFO_ENCODED_JS = /(:\/\/[^/\s@:?#]+:)[^\s/]*?(?:%252540|%2540|%40)/gi;
+function decodeUrlParamComponent(value) {
+    return value.replace(/%([0-9A-Fa-f]{2})/g, (_match, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
+}
+// 二重符号化 (%2574oken) も判定できるよう最大3回まで繰り返しデコードする。
+function decodeUrlParamComponentRepeated(value) {
+    let decoded = value;
+    for (let round = 0; round < 3; round += 1) {
+        const next = decodeUrlParamComponent(decoded);
+        if (next === decoded)
+            break;
+        decoded = next;
+    }
+    return decoded;
+}
+function isSecretUrlParamName(decodedName) {
+    if (URL_PARAM_NAME_JS.test(decodedName))
+        return true;
+    // session / session_id / sessionid と大文字連結の jsessionid / phpsessid は
+    // 部分一致でなく小文字セグメント一致で判定する (AK263)。
+    const segments = decodedName.toLowerCase().split(/[^a-z0-9]+/);
+    return (segments.includes("sid") ||
+        segments.includes("session") ||
+        segments.includes("sessionid") ||
+        segments.includes("jsessionid") ||
+        segments.includes("phpsessid"));
+}
+function maskUrlParamMatchJs(prefix, name, eq, value) {
+    if (value.startsWith("[MASKED") || value.startsWith("********")) {
+        return `${prefix}${name}${eq}${value}`;
+    }
+    if (isSecretUrlParamName(decodeUrlParamComponentRepeated(name))) {
+        return `${prefix}${name}${eq}********`;
+    }
+    const lowered = value.toLowerCase();
+    // Separator/eq needles cover single, double, and triple encoding (AK263).
+    const ampNeedles = [
+        ["%26", 3],
+        ["%2526", 5],
+        ["%252526", 7],
+    ];
+    const eqNeedles = [
+        ["%3d", 3],
+        ["%253d", 5],
+        ["%25253d", 7],
+    ];
+    let from = 0;
+    for (;;) {
+        let ampIndex = -1;
+        let ampLength = 0;
+        for (const [needle, length] of ampNeedles) {
+            const index = lowered.indexOf(needle, from);
+            if (index !== -1 && (ampIndex === -1 || index < ampIndex)) {
+                ampIndex = index;
+                ampLength = length;
+            }
+        }
+        if (ampIndex === -1)
+            break;
+        const restStart = ampIndex + ampLength;
+        let eqIndex = -1;
+        let eqLength = 0;
+        for (const [needle, length] of eqNeedles) {
+            const index = lowered.indexOf(needle, restStart);
+            if (index !== -1 && (eqIndex === -1 || index < eqIndex)) {
+                eqIndex = index;
+                eqLength = length;
+            }
+        }
+        if (eqIndex === -1)
+            break;
+        const encodedName = value.slice(restStart, eqIndex);
+        const encodedLower = encodedName.toLowerCase();
+        if (!encodedLower.includes("%26") &&
+            !encodedLower.includes("%2526") &&
+            !encodedLower.includes("%252526") &&
+            isSecretUrlParamName(decodeUrlParamComponentRepeated(encodedName))) {
+            return `${prefix}${name}${eq}${value.slice(0, eqIndex)}********`;
+        }
+        from = eqIndex + eqLength;
+    }
+    return `${prefix}${name}${eq}${value}`;
+}
 function maskUrlSecretParams(url) {
-    return url.replace(/([?&][A-Za-z0-9_.-]*(?:api[_-]?key|secret|token|auth|pass|password|session|credential|access[_-]?key)[A-Za-z0-9_.-]*=)[^&\s"'`)]*/gi, "$1********");
+    const withoutUserinfo = url
+        .replace(URL_USERINFO_JS, "$1********@")
+        .replace(URL_USERINFO_ENCODED_JS, "$1********@");
+    const maskedParams = withoutUserinfo.replace(URL_PARAM_JS, (_match, prefix, name, eq, value) => maskUrlParamMatchJs(prefix, name, eq, value));
+    // Bare encoded form: segment-shaped name=value with %XX in the name or
+    // eq and no ?&#; prefix (AK228/AK263). Plain forms and empty values stay untouched.
+    return maskedParams.replace(BARE_URL_PARAM_JS, (_match, prefix, name, eq, value) => {
+        if ((!name.includes("%") && !eq.includes("%")) || value.length === 0)
+            return _match;
+        return maskUrlParamMatchJs(prefix, name, eq, value);
+    });
 }
 function addLibraryEvidence(accs, rawName, version, confidence, evidence) {
     const name = canonicalLibraryName(rawName);
@@ -297,11 +673,19 @@ function addLibraryEvidence(accs, rawName, version, confidence, evidence) {
         return;
     const existing = accs.get(name);
     if (existing === undefined) {
-        accs.set(name, { name, version, confidence, evidence: [evidence] });
+        accs.set(name, { name, version, confidence, conflict: false, evidence: [evidence] });
         return;
     }
-    if (existing.version === null && version !== null)
-        existing.version = version;
+    // Differing explicit versions (e.g. filename vs banner) are ambiguous:
+    // withhold the version instead of silently keeping the first one (PG-11c).
+    if (version !== null && !existing.conflict) {
+        if (existing.version === null)
+            existing.version = version;
+        else if (existing.version !== version) {
+            existing.conflict = true;
+            existing.version = null;
+        }
+    }
     if (CONFIDENCE_RANK[confidence] > CONFIDENCE_RANK[existing.confidence]) {
         existing.confidence = confidence;
     }
@@ -317,7 +701,9 @@ function identifyFromFilename(filename, accs) {
     if (versioned !== null) {
         const rawName = versioned[1] ?? "";
         const version = versioned[2] ?? null;
-        addLibraryEvidence(accs, rawName, version, "high", {
+        // Generic versioned stems stay inventory-grade; only known names are high (PG-11b).
+        const confidence = KNOWN_LIBRARY_SET.has(canonicalLibraryName(rawName)) ? "high" : "low";
+        addLibraryEvidence(accs, rawName, version, confidence, {
             kind: "filename",
             detail: `filename "${base}" indicates ${canonicalLibraryName(rawName)} ${version ?? ""}`.trim(),
             line: null,
@@ -408,7 +794,9 @@ function identifyFromBanners(content, accs) {
                 continue;
             if (candidateName.length < 2)
                 continue;
-            addLibraryEvidence(accs, candidateName, generic[2], "high", {
+            // Generic banner names stay inventory-grade; only known names are high (PG-11b).
+            const confidence = KNOWN_LIBRARY_SET.has(canonicalLibraryName(candidateName)) ? "high" : "low";
+            addLibraryEvidence(accs, candidateName, generic[2], confidence, {
                 kind: "banner-comment",
                 detail: `banner comment indicates ${canonicalLibraryName(candidateName)} ${generic[2]}`,
                 line,
@@ -703,25 +1091,166 @@ const CANDIDATE_PATTERNS = [
     { kind: "javascript-url", regex: /["'][^"'\n]*javascript\s*:/gi },
 ];
 /**
+ * コメントを空白化し、指定時は文字列・テンプレート本文も空白化する
+ * (長さと改行は保持し、行・列の位置は元の本文と一致させる)。
+ * 区切り文字自体は残すため引用符依存パターン (文字列タイマー等) は
+ * 候補化できる。テンプレートの ${...} 内はコードとして残す。
+ * 正規表現リテラル中のクォートは追跡しないため文字列追跡のパリティがずれる (取りこぼしにも文字列内容の誤検出にも倒れうる)。
+ */
+function blankNonCode(content, blankStrings) {
+    const out = content.split("");
+    const blankAt = (index) => {
+        if (out[index] !== "\n")
+            out[index] = " ";
+    };
+    const templateBraceDepths = [];
+    let mode = "code";
+    let braceDepth = 0;
+    let i = 0;
+    while (i < content.length) {
+        const ch = content.charAt(i);
+        const next = content.charAt(i + 1);
+        if (mode === "line-comment") {
+            if (ch === "\n")
+                mode = "code";
+            else
+                blankAt(i);
+            i += 1;
+            continue;
+        }
+        if (mode === "block-comment") {
+            blankAt(i);
+            if (ch === "*" && next === "/") {
+                blankAt(i + 1);
+                i += 2;
+                mode = "code";
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if (mode === "single-quote" || mode === "double-quote") {
+            const quote = mode === "single-quote" ? "'" : '"';
+            if (ch === "\\") {
+                if (blankStrings) {
+                    blankAt(i);
+                    if (next !== "\n" && i + 1 < content.length)
+                        blankAt(i + 1);
+                }
+                i += 2;
+                continue;
+            }
+            if (ch === quote || ch === "\n")
+                mode = "code";
+            else if (blankStrings)
+                blankAt(i);
+            i += 1;
+            continue;
+        }
+        if (mode === "template") {
+            if (ch === "\\") {
+                if (blankStrings) {
+                    blankAt(i);
+                    if (i + 1 < content.length)
+                        blankAt(i + 1);
+                }
+                i += 2;
+                continue;
+            }
+            if (ch === "`") {
+                mode = "code";
+                i += 1;
+                continue;
+            }
+            if (ch === "$" && next === "{") {
+                templateBraceDepths.push(braceDepth);
+                braceDepth += 1;
+                if (blankStrings) {
+                    blankAt(i);
+                    blankAt(i + 1);
+                }
+                mode = "code";
+                i += 2;
+                continue;
+            }
+            if (blankStrings)
+                blankAt(i);
+            i += 1;
+            continue;
+        }
+        if (ch === "/" && next === "/") {
+            blankAt(i);
+            blankAt(i + 1);
+            mode = "line-comment";
+            i += 2;
+            continue;
+        }
+        if (ch === "/" && next === "*") {
+            blankAt(i);
+            blankAt(i + 1);
+            mode = "block-comment";
+            i += 2;
+            continue;
+        }
+        if (ch === "'")
+            mode = "single-quote";
+        else if (ch === '"')
+            mode = "double-quote";
+        else if (ch === "`")
+            mode = "template";
+        else if (ch === "{")
+            braceDepth += 1;
+        else if (ch === "}") {
+            const returnDepth = templateBraceDepths[templateBraceDepths.length - 1];
+            if (returnDepth !== undefined && braceDepth === returnDepth + 1) {
+                templateBraceDepths.pop();
+                braceDepth = returnDepth;
+                if (blankStrings)
+                    blankAt(i);
+                mode = "template";
+                i += 1;
+                continue;
+            }
+            braceDepth -= 1;
+        }
+        i += 1;
+    }
+    return out.join("");
+}
+/**
  * 危険な旧式 API の出現箇所を候補として列挙する。
- * 文字列やコメント中の出現も含み得るため、確定脆弱性とは区別する。
+ * 文字列・コメント・テンプレート本文中の言及は候補にせず、コード位置の
+ * 出現だけを列挙する。確定脆弱性とは常に区別する。
  */
 export function findSecurityCandidates(content) {
     const candidates = [];
+    // コード位置だけを見る。javascript-url だけは文字列内容自体が対象のため、
+    // コメントのみ空白化した本文で見る (文字列タイマーは区切りを残す空白化で拾える)。
+    const codeLines = blankNonCode(content, true).split("\n");
+    const commentLines = blankNonCode(content, false).split("\n");
     const lines = content.split("\n");
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
         const lineText = lines[lineIndex] ?? "";
         const trimmed = lineText.trimStart();
         if (trimmed.startsWith("//") || trimmed.startsWith("*"))
             continue;
+        // 行全体を先にマスクしてから窓を切り取る (PG-14)。切り取り後にマスクすると
+        // 窓の左端でキーワードが途切れた代入が検出されず平文が残る。URL の
+        // userinfo・符号化パラメータ名も行全体で隠す (代入マスクは URL を扱わない)。
+        // 断片は合成マスクで伏字化する（単独の maskSecretValues では
+        // Basic 資格情報や URL クエリのトークンが残る。R11-07）。
+        // 既定形式 (AKIA********[len=N] 等) を保つため maskSecretValues を先に
+        // 通し、そのうえで合成マスクを重ねる。
+        const maskedLine = maskUrlSecretParams(maskSecretValues(maskSecrets(maskSecretValues(lineText)).maskedText));
         for (const pattern of CANDIDATE_PATTERNS) {
+            const targetLine = (pattern.kind === "javascript-url" ? commentLines[lineIndex] : codeLines[lineIndex]) ?? "";
             pattern.regex.lastIndex = 0;
             let match;
-            while ((match = pattern.regex.exec(lineText)) !== null) {
+            while ((match = pattern.regex.exec(targetLine)) !== null) {
                 const start = Math.max(0, match.index - 24);
-                const end = Math.min(lineText.length, match.index + 56);
-                const rawSnippet = maskSecretValues(lineText.slice(start, end).trim());
-                const snippet = `${start > 0 ? "..." : ""}${rawSnippet}${end < lineText.length ? "..." : ""}`;
+                const end = Math.min(maskedLine.length, match.index + 56);
+                const rawSnippet = maskedLine.slice(start, end).trim();
+                const snippet = `${start > 0 ? "..." : ""}${rawSnippet}${end < maskedLine.length ? "..." : ""}`;
                 candidates.push({
                     kind: pattern.kind,
                     status: "candidate",
@@ -799,6 +1328,8 @@ export function findPossibleSecrets(content) {
         const value = assignment.value;
         // 候補化は値 8 文字以上のだけに限る (短い未終端値もマスク側では隠す)。
         if (value.length < 8 || isPlaceholderSecret(value))
+            continue;
+        if (!isReportableSecretKey(keyName))
             continue;
         const line = lineAt(assignment.keyStart);
         const dedupeKey = `secret-assignment:${line}:${keyName.toLowerCase()}`;

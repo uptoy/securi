@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // Validate a saved TLS record without executing any probe.
 import { resolve } from 'node:path';
-import { loadTlsArchive, TLS_ARCHIVE_HOST } from './tls-archive.mjs';
+import { loadTlsArchive } from './tls-archive.mjs';
+import { getOwnHost } from '../src/own-host.mjs';
+import { maskSecrets } from '../src/web-assets.mjs';
+import { maskSecretValues } from '../src/web-js-analysis.mjs';
 
 const OPTIONS = new Set(['--tls-run', '--tls-sha256', '--at', '--leaf']);
 const REQUIRED = ['--tls-run', '--tls-sha256', '--at'];
@@ -35,11 +38,13 @@ try {
   const archive = loadTlsArchive(runDir, sourceSha256, assessedAt, { leafPath });
   console.log(JSON.stringify({
     schema: 'offline-tls-archive-v1',
-    target: `https://${TLS_ARCHIVE_HOST}/`,
+    target: `https://${getOwnHost()}/`,
     scope: 'Historical evidence at the supplied assessment time; no live network or revocation lookup.',
     ...archive,
   }, null, 2));
 } catch (error) {
-  console.error(error.message);
+  // エラーメッセージに秘密を含み得るため、出力前に合成マスクで伏字化する（R11-09）。
+  const raw = error instanceof Error ? error.message : String(error);
+  console.error(maskSecretValues(maskSecrets(raw).maskedText));
   process.exitCode = 1;
 }
