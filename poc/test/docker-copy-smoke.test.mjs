@@ -1,0 +1,200 @@
+// Dockerfile.basic（base / feeds / full）の COPY ドリフト検出スモーク。
+// 過去に COPY 一覧とステージング配置の不整合（ファイル漏れ等）が複数回発生したため、
+// 全 COPY 元がリポジトリ実在パスへ解決できることを docker build なしで数秒で確認する。
+// full は外部データ前提で実ビルドは入力依存のため、ここでは機構（抽出と解決）だけを見る。
+// README のステージング配置表との突合は範囲外（別担当が是正中）。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { basename, join, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const POC_ROOT = fileURLToPath(new URL('../', import.meta.url));
+const DOCKERFILE_LABEL = 'poc/deploy/cloud-run/Dockerfile.basic';
+const DOCKERFILE_PATH = join(POC_ROOT, 'deploy/cloud-run/Dockerfile.basic');
+
+// イメージ内配置先 -> poc ルートからの解決先ディレクトリ
+const DEST_ROOTS = [
+  ['/app/bin/', 'bin'],
+  ['/app/src/', 'src'],
+  ['/app/data/', 'data'],
+  ['/app/demo/', 'demo'],
+];
+// basename で実在を探す範囲（poc ルートからの相対）
+const SEARCH_ROOTS = ['bin', 'src', 'data', 'demo', 'deploy/cloud-run'];
+
+// リポジトリに実体が無くてよい「ステージング直下の入力」は、生成物と外部検証済み
+// データだけに限る。許可外の名前は実在しない限り失敗する（タイポ検出）。
+const STAGING_INPUTS = new Map([
+  ['report.html', { dest: '/app/demo/', generator: 'bin/build-portfolio-demo.mjs' }],
+  ['report.pdf', { dest: '/app/demo/', generator: 'bin/build-portfolio-demo.mjs' }],
+  ['carpathian-ipv4.json', { dest: '/app/data/', stage: 'full' }],
+]);
+
+function logicalLines(text) {
+  const lines = [];
+  let current = null;
+  text.split('\n').forEach((raw, index) => {
+    const line = raw.replace(/\r$/, '');
+    if (current === null) current = { line: index + 1, text: line };
+    else current.text += line;
+    if (/\\\s*$/.test(line)) {
+      current.text = current.text.replace(/\\\s*$/, ' ');
+    } else {
+      lines.push(current);
+      current = null;
+    }
+  });
+  if (current !== null) lines.push(current);
+  return lines;
+}
+
+function tokenize(text) {
+  return [...text.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+}
+
+// COPY 行を { line, stage, sources, dest, fromStage } へ落とす。行継続は開始行番号を保持する。
+function parseDockerfile(text) {
+  const copies = [];
+  const malformed = [];
+  let stage = null;
+  for (const { line, text: raw } of logicalLines(text)) {
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const from = /^FROM\s+(?:--\S+\s+)*\S+(?:\s+AS\s+(\S+))?/i.exec(trimmed);
+    if (from) {
+      stage = (from[1] ?? '').toLowerCase() || null;
+      continue;
+    }
+    if (!/^COPY\s+/i.test(trimmed)) continue;
+    let rest = trimmed.replace(/^COPY\s+/i, '');
+    let fromStage = null;
+    let flag;
+    while ((flag = /^\s*(--[\w-]+(?:=[^\s\]]*)?)\s+/.exec(rest)) !== null) {
+      const value = /^--from=(.+)$/i.exec(flag[1]);
+      if (value) fromStage = value[1];
+      rest = rest.slice(flag[0].length);
+    }
+    let sources;
+    let dest;
+    if (rest.trimStart().startsWith('[')) {
+      try {
+        const array = JSON.parse(rest.trimStart());
+        sources = array.slice(0, -1);
+        dest = array.at(-1);
+      } catch {
+        malformed.push(`${DOCKERFILE_LABEL}:${line} COPY の JSON 形式を解析できません`);
+        continue;
+      }
+    } else {
+      const tokens = tokenize(rest);
+      sources = tokens.slice(0, -1);
+      dest = tokens.at(-1);
+    }
+    if (!sources?.length || !dest) {
+      malformed.push(`${DOCKERFILE_LABEL}:${line} COPY の引数が不足しています: ${trimmed}`);
+      continue;
+    }
+    copies.push({ line, stage, sources, dest, fromStage });
+  }
+  return { copies, malformed };
+}
+
+function buildBasenameIndex() {
+  const index = new Map();
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules' || entry.name === 'out') continue;
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile()) {
+        const name = basename(path);
+        const rel = relative(POC_ROOT, path).split(sep).join('/');
+        if (!index.has(name)) index.set(name, []);
+        index.get(name).push(rel);
+      }
+    }
+  };
+  for (const root of SEARCH_ROOTS) {
+    const dir = join(POC_ROOT, root);
+    if (existsSync(dir)) walk(dir);
+  }
+  return index;
+}
+
+function isFile(rel) {
+  const path = join(POC_ROOT, rel);
+  return existsSync(path) && statSync(path).isFile();
+}
+
+function resolveSource(source, dest, index) {
+  const candidates = [];
+  const matched = DEST_ROOTS.find(([prefix]) => dest === prefix || dest.startsWith(prefix));
+  if (matched) candidates.push(join(matched[1], source));
+  candidates.push(source);
+  for (const root of SEARCH_ROOTS) candidates.push(join(root, source));
+  for (const candidate of [...new Set(candidates)]) {
+    if (isFile(candidate)) return candidate.split(sep).join('/');
+  }
+  const byBasename = index.get(basename(source));
+  return byBasename?.[0] ?? null;
+}
+
+const parsed = parseDockerfile(readFileSync(DOCKERFILE_PATH, 'utf8'));
+const basenameIndex = buildBasenameIndex();
+// --from の元はビルドコンテキストに無いため解決対象外にする
+const contextCopies = parsed.copies.filter((copy) => copy.fromStage === null);
+
+test('Dockerfile.basic の全 COPY 元がリポジトリ実在パスへ解決できる（base/feeds/full）', () => {
+  assert.deepEqual(parsed.malformed, [], parsed.malformed.join('\n'));
+  assert.ok(contextCopies.length > 0, `${DOCKERFILE_LABEL}: COPY 行が抽出できません`);
+  // パーサが空振りして無条件合格になるのを防ぐ: 3 ステージから COPY が抽出できることを先に縛る
+  const byStage = new Map();
+  for (const copy of contextCopies) {
+    if (!byStage.has(copy.stage)) byStage.set(copy.stage, []);
+    byStage.get(copy.stage).push(...copy.sources);
+  }
+  for (const stage of ['base', 'feeds', 'full']) {
+    assert.ok(byStage.get(stage)?.length > 0,
+      `${DOCKERFILE_LABEL}: ステージ ${stage} の COPY が抽出できません`);
+  }
+
+  const failures = [];
+  for (const copy of contextCopies) {
+    for (const source of copy.sources) {
+      if (resolveSource(source, copy.dest, basenameIndex)) continue;
+      const staging = STAGING_INPUTS.get(basename(source));
+      if (staging && copy.dest.startsWith(staging.dest)
+        && (!staging.stage || staging.stage === copy.stage)) continue;
+      failures.push(`${DOCKERFILE_LABEL}:${copy.line} (stage=${copy.stage ?? '?'}) `
+        + `COPY 元 '${source}' がリポジトリ実在パスへ解決できません (dest=${copy.dest})`);
+    }
+  }
+  assert.ok(failures.length === 0, failures.join('\n'));
+
+  // 代表ファイルが各ステージに残っていることも縛る（解決は通っても中身がすり替われば知らせる）
+  assert.ok(byStage.get('base').includes('portfolio.mjs'), 'base に portfolio.mjs がありません');
+  assert.ok(byStage.get('feeds').includes('kev-projection.json'), 'feeds に kev-projection.json がありません');
+  assert.ok(byStage.get('full').includes('carpathian-ipv4.json'), 'full に carpathian-ipv4.json がありません');
+});
+
+test('生成物・外部データの許可リストは現行 COPY と一致し、生成器が実在する', () => {
+  const used = new Map();
+  for (const copy of contextCopies) {
+    for (const source of copy.sources) {
+      const name = basename(source);
+      if (STAGING_INPUTS.has(name) && !used.has(name)) used.set(name, copy);
+    }
+  }
+  for (const [name, staging] of STAGING_INPUTS) {
+    // 許可リストの陳腐化（COPY から外れたのに許可だけ残る）を失敗として表面化する
+    assert.ok(used.has(name), `${name}: Dockerfile.basic の COPY に無い許可リスト項目です`);
+    if (staging.generator) {
+      assert.ok(isFile(staging.generator), `${name}: 生成器 ${staging.generator} が実在しません`);
+    }
+    if (staging.stage) {
+      assert.equal(used.get(name).stage, staging.stage,
+        `${name}: 外部データはステージ ${staging.stage} の COPY だけに許可します`);
+    }
+  }
+});
