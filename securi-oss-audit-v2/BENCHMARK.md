@@ -1,6 +1,17 @@
 # Securi benchmark inventory — what exists locally today
 
-- Inventory date: 2026-12-13 (local workspace `/Users/m1/Desktop/securi`).
+> **Current-state header note — 2026-12-13 (supersedes earlier denominators for current use; history below is preserved).**
+> Canonical synthetic HTML ground truth (`poc/tools/bench-synth/ground-truth.json`) is now **n=42: 18 present / 24 absent**. Healthy is 0 present / **20 absent** (index 16 + about 4); vulnerable is 18 present / 4 absent (index 14 present / 2 absent, about 3 present / 1 absent, plus `charset.html` 1 present and `bom.html` 1 absent). This follows the W4-50 charset reconciliation (`CHARSET_MISSING` = no declaration by BOM, meta, or `Content-Type` header, per the WHATWG order in the GT definition) and the W4-87 BOM bench coverage (production BOM handling cited as W4-70 in the sources below).
+>
+> Current runners on n=42: **loopback** (`run-loopback.mjs`, real loopback headers) **TP=18 FP=0 FN=0** (TN=24, precision/recall/F1 = 1.000; re-verified in this annotation pass with `OVERALL(n=42): TP=18 FP=0 FN=0 (positives=18 negatives=24 predictions=18)`, exit 0); **static** built-in (`run.mjs`) **TP=18 FP=0 FN=0** (TN=24, n=42); **production runner** (`run-production.mjs`, `inspectPublicHtml`-only static dump) **full TP=12 FP=1 FN=6** (TN=23, positives=18, negatives=24, predictions=13) / **mappable subset TP=12 FP=1 FN=0** (26 entries: 12 positives / 14 negatives, precision 0.923, recall 1.000).
+>
+> Production-runner explanations: the sole **FP=1 is the headerless-dump divergence** — `CHARSET_MISSING` on `vulnerable/about.html` (expected absent because `serve.mjs` sends `Content-Type: text/html; charset=utf-8`, but the static dump passes no headers, so `document-charset` reads meta-only `missing`; `charset.html` stays TP and `bom.html` stays TN because the BOM is visible in the file dump). The **FN=6 are the `NOT_APPLICABLE` header/resource IDs** on `vulnerable/index.html` — `CSP_MISSING`, `XCTO_MISSING`, `FRAME_PROTECTION_MISSING`, `REFERRER_MISSING`, `SRI_MISSING`, and `FORM_HTTP_ACTION` — which have no counterpart in the `inspectPublicHtml`-only dump and are emitted as `NOT_APPLICABLE` and counted as FN there; the loopback runner covers all six over real headers. (`TITLE_MISSING` / `DEPRECATED_TAG` remain `NOT_APPLICABLE` absent controls on both sites and are not FN.)
+>
+> Earlier **n=40 and n=41 sections below are historical snapshots** (e.g. sections 2.1, 4.1, 8, 9, 17, and 19 at their recorded dates) and are **superseded by this note for current denominators**; they are retained unchanged as history and must not be quoted as the current GT size or current loopback/static/production scores.
+>
+> Sources: [`securi-oss-audit-v2/BENCH-MISS-CLASSIFICATION.md`](./BENCH-MISS-CLASSIFICATION.md) addenda “Addendum 2026-12-13 — CHARSET_MISSING GT reconciliation (item 10 closed)” (n=40 → 41) and “Addendum 2026-12-13 — BOM bench coverage (W4-70 residual closed)” (n=41 → 42; loopback/static TP=18 FP=0 FN=0 and production TP=12 FP=1 FN=6 / subset TP=12 FP=1 FN=0); [`poc/tools/bench-synth/README.md`](../poc/tools/bench-synth/README.md) (all-42-entries layout, production-runner measured values and headerless-dump / `NOT_APPLICABLE` explanations, and the amended `CHARSET_MISSING` definition); count rechecked against `poc/tools/bench-synth/ground-truth.json` (18 present / 24 absent, healthy absent 20).
+
+- Inventory date: 2026-12-13 (local workspace `<home>/Desktop/securi`).
 - Method: read-only file inspection only. No downloads, no installs, no scans of any target.
 - Two local, no-network synthetic bench runs and two local unit-test files were executed to confirm the numbers below. Both are pure local file reads.
 - This file invents no numbers. Every measured number cites the exact command that produced it.
@@ -14,7 +25,7 @@ Local ground truth exists today for two synthetic static-site benchmarks only. B
 
 ### 2.1 Synthetic static sites (ground truth exists)
 
-Root: `/Users/m1/Desktop/securi/poc/tools/bench-synth/`
+Root: `<home>/Desktop/securi/poc/tools/bench-synth/`
 
 | Path | Content |
 |---|---|
@@ -41,7 +52,7 @@ Known limits, stated in `poc/tools/bench-synth/README.md`:
 
 | Path | Content |
 |---|---|
-| `/Users/m1/Desktop/securi/tools/juice-shop/` | Full Juice Shop source checkout. Git HEAD `9fdb1f8`. Package version `20.5.0` in `tools/juice-shop/package.json`. |
+| `<home>/Desktop/securi/tools/juice-shop/` | Full Juice Shop source checkout. Git HEAD `9fdb1f8`. Package version `20.5.0` in `tools/juice-shop/package.json`. |
 | `tools/juice-shop/build/app.js`, `tools/juice-shop/build/server.js` | Built server files are present. `node_modules/` is present. |
 | `tools/juice-shop/data/static/challenges.yml` | 118 challenge entries (`key:` count). This is an exploit-challenge list. It is not converted into benchmark ground truth. |
 | `tools/juice-shop/Dockerfile` | Multi-stage build. Installer stage `node:24`, final stage distroless nodejs24. Exposes port 3000. Command: `/juice-shop/build/app.js`. |
@@ -200,7 +211,7 @@ Each statement below is deliberate. "Not measured" means no valid number exists 
 
 ## 7. Exact commands to run when binaries exist
 
-All commands below assume the workspace root `/Users/m1/Desktop/securi` unless stated otherwise. Scan commands target the loopback Juice Shop instance only. Every lab runner fails closed: a host must appear in `--allow-host` or `--allow`, and an empty allowlist rejects everything. Run each runner's `--dry-run` or check mode first where one exists. Do not point any of these tools at hosts without permission.
+All commands below assume the workspace root `<home>/Desktop/securi` unless stated otherwise. Scan commands target the loopback Juice Shop instance only. Every lab runner fails closed: a host must appear in `--allow-host` or `--allow`, and an empty allowlist rejects everything. Run each runner's `--dry-run` or check mode first where one exists. Do not point any of these tools at hosts without permission.
 
 ### 7.1 Synthetic benches (work today, no binaries needed)
 
@@ -723,3 +734,24 @@ Caveats, each load-bearing:
 1. Lab-only subset. This is a loopback Lab rerun of the detail mode with two tools (`nuclei,wapiti`). It is not a production `web-audit` measurement and must not be merged or averaged with sections 10, 11, 13, or 14.
 2. Competitor parity still UNPROVEN. No competitor parity claim follows from this rerun. `securi-oss-audit-v2/21-COMPETITOR-BENCHMARK.md` remains a plan only (section 6 item 10).
 3. Single run. No repeat runs, no healthy-environment false-positive procedure (section 5), and no diagnostic-coverage measurement (`web-score.mjs`, section 5) follow from this section. Delta 0 is a statement against the prior run of this same command only.
+
+## 19. W4-25 static page-attribute postfix rerun — 2026-12-13
+
+This dated section records the bench rerun after W4-25 landed standalone static page-attribute checks in `poc/src/web-signals.mjs`. The new ground-truth IDs (`TARGET_BLANK_NOOPENER`, `IMG_ALT_MISSING`, `META_DESCRIPTION_MISSING`, with the other seven miss IDs) appeared in that file at 22:41 JST on 2026-12-13; this rerun waited for those markers and then ran the section 17 / section 9 commands as-is. No `poc/src` edits and no runner-adapter edits were made in this rerun. The loopback adapter mapping for the new checks landed with W4-25 in `poc/tools/bench-synth/run-loopback.mjs`; the `run-production.mjs` adapter was not updated and still maps only its frozen two IDs.
+
+New production checks (all `scoreable: false`, displayed in detailed projection): `inline-event-handlers`, `inline-scripts`, `target-blank-noopener`, `img-alt`, `img-size`, `password-autocomplete`, `meta-description`, `meta-viewport`, `html-lang`, `document-charset`.
+
+| Runner | Baseline (sections 9/17) | Postfix rerun |
+|---|---|---|
+| `run.mjs` (static, run twice) | TP=18 FP=0 FN=0 TN=22, P/R/F1 = 1.000/1.000/1.000 | Both runs exit 0 and are byte-identical: TP=18 FP=0 FN=0 TN=22, P/R/F1 = 1.000/1.000/1.000. Analyzer is still the built-in fallback (`web-signals.mjs` exports no `analyze`/`diagnose`), so this series is unchanged by construction. |
+| `run-loopback.mjs` (production path) | TP=8 FP=0 FN=10, P=1.000 R=0.444 F1=0.615 | TP=17 FP=0 FN=1 TN=22, P=1.000 R=0.944 F1=0.971 (positives=18, predictions=17). |
+| `run-production.mjs` (`inspectPublicHtml` only) | TP=2 FP=0 FN=16, P=1.000 R=0.111 F1=0.200 | Unchanged, TP=2 FP=0 FN=16, P=1.000 R=0.111 F1=0.200. See caveat 3. |
+
+Loopback per-item outcome for the ten former misses (`securi-oss-audit-v2/BENCH-MISS-CLASSIFICATION.md` items 1–10): nine are now detected on loopback with no false positives on the healthy fixtures — `INLINE_EVENT_HANDLER`, `INLINE_SCRIPT`, `TARGET_BLANK_NOOPENER` (1 of 1 blank links), `IMG_ALT_MISSING` (1 missing-alt + 1 empty-alt of 2 images), `IMG_SIZE_MISSING` (2 of 2), `PASSWORD_AUTOCOMPLETE_MISSING` (1 of 1), `META_DESCRIPTION_MISSING`, `VIEWPORT_MISSING`, and `LANG_MISSING` each move from FN to TP. The sole remaining FN is `CHARSET_MISSING` on `vulnerable/about.html`: production `document-charset` reads `observed` there because the loopback server sends `Content-Type: text/html; charset=utf-8` on every page, and the production criterion accepts a header charset while the ground truth is meta-only. That deviation is documented in the `web-signals.mjs` `document-charset` criterion itself; in the headerless `run-production.mjs` dump the same check reads `missing` on that page, so the residual is a criterion-versus-ground-truth choice, not missing detection code. `NOT_APPLICABLE` on loopback drops from 12 IDs to 2 (`TITLE_MISSING`, `DEPRECATED_TAG`, both absent-expected controls). The 7 unscored predictions remain scope artifacts (header-4 per-site artifact on `about.html`, plus meta/lang predictions on `index.html` pages that carry no ground-truth entries there), in kind unchanged from section 17.
+
+Caveats, each load-bearing:
+
+1. Synthetic and loopback only. These numbers measure planted defects in local fixtures. They are not Juice Shop results, not real-site performance estimates, and not diagnostic coverage (section 5). Competitor parity is still UNPROVEN: no competitor was run for this rerun.
+2. Detailed-surface gain, not a score gain. The ten new checks are `scoreable: false` and withheld from the simple projection (the `run-production.mjs` dump shows 8/18 displayed per page). Quoting loopback recall 0.944 as a production score improvement would be wrong; it is detailed-mode detection coverage on synthetic fixtures.
+3. `run-production.mjs` adapter still frozen. Its unchanged TP=2/FP=0/FN=16 must not be quoted as production coverage of the new checks. The same dump shows all ten new checks emitting the loopback-evidenced statuses on vulnerable pages and clean statuses on healthy pages; scoring them there needs a separate, stated adapter update.
+4. Criterion choices now visible in scores. `CHARSET_MISSING` (header-or-meta production criterion vs meta-only ground truth) and `IMG_ALT_MISSING` (empty `alt=""` counted, matching the ground-truth rule) are documented divergences/fidelity choices in the check criteria, not silent fits. FP=0 here is on two healthy fixtures only; real-world FP risk (decorative empty alt, CSS-sized images) is stated in the check criteria and is unmeasured by this bench.

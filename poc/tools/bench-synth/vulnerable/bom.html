@@ -1,0 +1,16 @@
+﻿<!doctype html>
+<!-- SYNTHETIC BENCHMARK FIXTURE (vulnerable, bom page). The first bytes of this file are a UTF-8 byte-order mark (EF BB BF). No meta charset in this file, and serve.mjs sends Content-Type: text/html without a charset parameter for this page only (per-page override), so the BOM is the only encoding declaration. Under the WHATWG HTML encoding-determination order a leading BOM is the highest-priority declaration source (ahead of the transport layer and the meta prescan), so CHARSET_MISSING is absent on this page. Production document-charset credits the BOM (W4-70): web-passive captureHtml preserves it as U+FEFF and web-signals reads position 0 as a declaration. Everything else on the page is compliant so charset is the only scored item. -->
+<html lang="en">
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Synthetic bench fixture page whose only encoding declaration is a leading UTF-8 BOM.">
+<title>BOM fixture | Example Dental Clinic</title>
+</head>
+<body>
+<main>
+<h1>BOM declaration fixture</h1>
+<p>This page declares its encoding only by a leading UTF-8 byte-order mark: neither a meta element nor the Content-Type header carries a charset.</p>
+<p><a href="index.html">Back to top</a></p>
+</main>
+</body>
+</html>

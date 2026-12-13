@@ -19,6 +19,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { headerDeclaresCharset } from './serve.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -51,7 +52,7 @@ function attrValue(tag, name) {
   return m ? m[1] : '';
 }
 
-function analyzeHtmlBuiltIn(html) {
+function analyzeHtmlBuiltIn(html, headerCharset = false) {
   const found = new Set();
   const add = (id) => found.add(id);
 
@@ -61,7 +62,15 @@ function analyzeHtmlBuiltIn(html) {
   if (!/<meta[^>]+name\s*=\s*["']?referrer/i.test(html)) add('REFERRER_MISSING');
   if (!/<meta[^>]+name\s*=\s*["']?description/i.test(html)) add('META_DESCRIPTION_MISSING');
   if (!/<meta[^>]+name\s*=\s*["']?viewport/i.test(html)) add('VIEWPORT_MISSING');
-  if (!/<meta[^>]+charset/i.test(html)) add('CHARSET_MISSING');
+  // Amended GT definition (2026-12-13): missing only when NO source
+  // declares a charset — neither a leading BOM, nor a meta declaration,
+  // nor the served Content-Type header. headerCharset comes from
+  // serve.mjs policy (headerDeclaresCharset), the same transport
+  // contract run-loopback.mjs exercises over real HTTP; a file alone
+  // cannot show its header. readFileSync(..., 'utf8') preserves a
+  // leading BOM as U+FEFF at index 0, mirroring production captureHtml.
+  // See BENCH-MISS-CLASSIFICATION.md.
+  if (html.charCodeAt(0) !== 0xfeff && !/<meta[^>]+charset/i.test(html) && !headerCharset) add('CHARSET_MISSING');
   if (!/<html\b[^>]*\blang\s*=/i.test(html)) add('LANG_MISSING');
   if (!/<title>\s*\S/i.test(html)) add('TITLE_MISSING');
   if (/<(marquee|blink|font)\b/i.test(html)) add('DEPRECATED_TAG');
@@ -146,7 +155,10 @@ async function main() {
     const key = `${site}/${page}`;
     if (!pageCache.has(key)) {
       const html = readFileSync(join(HERE, site, page), 'utf8');
-      pageCache.set(key, analyzer.analyze(html));
+      // Built-in analyzer takes the serve.mjs header policy as its second
+      // argument; a production analyze(html) export, if one appears, is
+      // still called with the HTML string only (extra arg ignored there).
+      pageCache.set(key, analyzer.analyze(html, headerDeclaresCharset(site, page)));
     }
     return pageCache.get(key);
   };

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Synthetic benchmark ground truth. Each entry states whether a diagnostic finding ID is expected to be PRESENT (issue should be detected) or ABSENT (issue should NOT be detected) for a given site and page. Findings are issue IDs: present = the problem exists on that page.",
+  "description": "Synthetic benchmark ground truth. Each entry states whether a diagnostic finding ID is expected to be PRESENT (issue should be detected) or ABSENT (issue should NOT be detected) for a given site and page. Findings are issue IDs: present = the problem exists on that page. CHARSET_MISSING definition (amended 2026-12-13, BOM source added same day): no charset declaration by a leading byte-order mark (BOM), by meta (charset attribute or http-equiv Content-Type within the prescan window), or by Content-Type header parameter, as served by serve.mjs. A declaration by any one source alone satisfies it, matching the WHATWG HTML encoding-determination order (BOM first, then transport layer, then meta prescan — every source authoritative). See BENCH-MISS-CLASSIFICATION.md addenda.",
   "sites": {
     "vulnerable": {
       "index.html": [
@@ -25,7 +25,13 @@
         { "id": "META_DESCRIPTION_MISSING", "expect": "present", "note": "Older template omits meta description" },
         { "id": "VIEWPORT_MISSING", "expect": "present", "note": "Older template omits viewport meta" },
         { "id": "LANG_MISSING", "expect": "present", "note": "<html> without lang attribute" },
-        { "id": "CHARSET_MISSING", "expect": "present", "note": "No <meta charset> declaration" }
+        { "id": "CHARSET_MISSING", "expect": "absent", "note": "No <meta charset>, but serve.mjs sends Content-Type: text/html; charset=utf-8 — header declaration alone satisfies the amended definition (was present under the old meta-only definition)" }
+      ],
+      "charset.html": [
+        { "id": "CHARSET_MISSING", "expect": "present", "note": "True positive: no <meta charset> and serve.mjs per-page override sends Content-Type: text/html without a charset parameter — no declaration by meta or header" }
+      ],
+      "bom.html": [
+        { "id": "CHARSET_MISSING", "expect": "absent", "note": "BOM basis: file starts with a UTF-8 BOM (EF BB BF) and has no <meta charset>; serve.mjs per-page override sends Content-Type: text/html without a charset parameter, so the BOM is the only declaration. WHATWG encoding determination ranks a leading BOM first (ahead of transport and prescan), so the declaration is present and CHARSET_MISSING is absent — production document-charset reads observed via BOM (W4-70)" }
       ]
     },
     "healthy": {
@@ -51,7 +57,7 @@
         { "id": "META_DESCRIPTION_MISSING", "expect": "absent", "note": "Meta description present" },
         { "id": "VIEWPORT_MISSING", "expect": "absent", "note": "Viewport meta present" },
         { "id": "LANG_MISSING", "expect": "absent", "note": "lang=\"ja\" present" },
-        { "id": "CHARSET_MISSING", "expect": "absent", "note": "meta charset present" }
+        { "id": "CHARSET_MISSING", "expect": "absent", "note": "meta charset present (Content-Type header also declares charset=utf-8)" }
       ]
     }
   }

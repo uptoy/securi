@@ -87,11 +87,21 @@
  *   meta-viewport missing                    -> VIEWPORT_MISSING
  *   html-lang missing                        -> LANG_MISSING
  *   document-charset missing                 -> CHARSET_MISSING
- *     Production criterion deviation (documented in web-signals.mjs):
- *     document-charset accepts a Content-Type charset parameter as a
- *     satisfier, while ground-truth CHARSET_MISSING is meta-only.
- *     serve.mjs sends `text/html; charset=utf-8` on every page, so
- *     vulnerable/about.html is expected to remain a residual FN here.
+ *     Amended 2026-12-13: ground-truth CHARSET_MISSING now means "no
+ *     charset declaration by meta or Content-Type header" (was meta-only;
+ *     see BENCH-MISS-CLASSIFICATION.md addendum). Production
+ *     document-charset (web-signals.mjs) accepts either source, per the
+ *     WHATWG HTML encoding-determination order. serve.mjs sends
+ *     `text/html; charset=utf-8` on every page except
+ *     vulnerable/charset.html (per-page override: no charset parameter,
+ *     and the file has no meta charset), so vulnerable/about.html is now
+ *     expect=absent (header satisfies) and charset.html is the scored
+ *     true positive. vulnerable/bom.html reuses the same override (no
+ *     charset parameter, no meta charset) but its leading UTF-8 BOM —
+ *     preserved as U+FEFF by web-passive captureHtml — is the
+ *     highest-priority WHATWG declaration, so bom.html is expect=absent
+ *     on BOM basis and document-charset reads observed via BOM (W4-70).
+ *     No residual charset FN remains.
  * HSTS, cookie-flags, TLS, redirect, server-software and the other
  * detailed-response checks are exercised over the live headers and
  * printed, but have no ground-truth ID in ground-truth.json, so they
@@ -489,7 +499,7 @@ async function main() {
     for (const line of r.notes ?? []) console.log(`       adapter-note: ${line}`);
   }
 
-  // Entry-level scoring in the same shape as run.mjs (n=40).
+  // Entry-level scoring in the same shape as run.mjs.
   const mappableIds = new Set([
     'CSP_MISSING', 'XCTO_MISSING', 'FRAME_PROTECTION_MISSING', 'REFERRER_MISSING',
     'MIXED_CONTENT', 'VULN_LIB_VERSION', 'SRI_MISSING', 'FORM_HTTP_ACTION',
@@ -557,7 +567,7 @@ async function main() {
   const subsetMetrics = computeBenchmarkMetrics(subsetGt, subsetPred);
 
   console.log('\n[bench-loopback] scores (web-bench-metrics, main series)');
-  printMetrics('OVERALL(n=40)', metrics);
+  printMetrics(`OVERALL(n=${entries.length})`, metrics);
   console.log('  precision denominator: confirmed predictions judged (predictions - matched-to-unconfirmed)');
   console.log('  recall denominator: positive ground-truth items (expectedCategory != null)');
   console.log('  per-category (mappable IDs):');

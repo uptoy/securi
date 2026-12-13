@@ -14,9 +14,9 @@
 
 ```
 bench-synth/
-├── vulnerable/              設定不備のある合成サイト（index.html / about.html / assets/）
+├── vulnerable/              設定不備のある合成サイト（index.html / about.html / charset.html / bom.html / assets/）
 ├── healthy/                 同内容で設定を直した合成サイト（同ファイル構成）
-├── ground-truth.json        サイト×ページ×検知項目ID の期待有無（present/absent、HTMLベンチ、全40エントリ）
+├── ground-truth.json        サイト×ページ×検知項目ID の期待有無（present/absent、HTMLベンチ、全42エントリ）
 ├── run.mjs                  診断＋突合＋適合率/再現率の出力（ネットワークアクセスなし）
 ├── run-production.mjs       本番モジュール（inspectPublicHtml）の静的ファイル版
 ├── serve.mjs                フィクスチャを 127.0.0.1（ephemeral ポート）で配信するサーバ
@@ -53,7 +53,7 @@ HTMLベンチ、アセットベンチ、Juice正解データは別々に採点�
 | `META_DESCRIPTION_MISSING` | meta description 欠落 | about.html（旧テンプレート側に植え込み） |
 | `VIEWPORT_MISSING` | viewport 欠落 | about.html |
 | `LANG_MISSING` | `lang` 属性欠落 | about.html |
-| `CHARSET_MISSING` | charset 宣言欠落 | about.html |
+| `CHARSET_MISSING` | charset 宣言欠落（BOM・meta・Content-Type ヘッダーのすべてなし） | charset.html（serve.mjs がヘッダー charset なしで配信）。about.html は meta なしだがヘッダー宣言があるため不在を期待。bom.html は meta・ヘッダー宣言なしだが先頭 BOM が宣言となるため不在を期待 |
 | `TITLE_MISSING` | （対照）両サイトとも不在を期待 | `<title>` は両方にある |
 | `DEPRECATED_TAG` | （対照）両サイトとも不在を期待 | `marquee`/`blink`/`font` なし |
 
@@ -92,7 +92,10 @@ node poc/tools/bench-synth/serve.mjs   # 単独サーバ（URLを表示して待
 node poc/tools/bench-synth/run-production.mjs
 ```
 
-- `inspectPublicHtml` を `projectForMode(checks, 'simple')` で投影した表示チェックだけから予測します。本番に対応する検知項目は `MIXED_CONTENT` と `VULN_LIB_VERSION` の2つだけです。その他の検知項目は `NOT_APPLICABLE` として出力され、見逃し（FN）に数えます
+- 予測は2層です。`MIXED_CONTENT` と `VULN_LIB_VERSION` は `projectForMode(checks, 'simple')` の表示チェックから予測します（従来どおり）。残り10項目（ページ属性チェック）は simple モードでは withheld されるため、`inspectPublicHtml` の全チェック行（詳細面。[`run-loopback.mjs`](./run-loopback.mjs) が予測に使う生の信号面と同じ）から予測します。合わせて本番のアダプタに対応する検知項目は12項目です。これら10項目のスコアは詳細面での検知カバレッジであり、simple モード表示スコアではありません
+- 計測値（2026-12-13 再実行で確認。全42エントリ）: マッパブル部分集合（26エントリ、positives=12 / negatives=14）では TP=12 FP=1 FN=0（precision 0.923 / recall 1.000）。全体では TP=12 FP=1 FN=6 TN=23（precision 0.923 / recall 0.667）です
+- FP=1 は `CHARSET_MISSING`（`vulnerable/about.html`、期待 absent）だけです。この静的版は Content-Type ヘッダーを渡さないため meta なしで `document-charset` が missing となり、正解データ（[`serve.mjs`](./serve.mjs) のヘッダー宣言により absent）に対して FP になります。実ヘッダーを渡すループバック版では同項目は absent と判定され（TN）、`vulnerable/charset.html` は TP のままです。`vulnerable/bom.html` はこの静的版でも TN です（`readFileSync` の utf8 読み取りが先頭 BOM を保持し、`document-charset` が BOM で observed になるため）
+- FN=6 は `vulnerable/index.html` の `CSP_MISSING` / `XCTO_MISSING` / `FRAME_PROTECTION_MISSING` / `REFERRER_MISSING` / `SRI_MISSING` / `FORM_HTTP_ACTION` です。これらは HTTP ヘッダー／リソース検査側の項目で、この静的ダンプ版が通す `inspectPublicHtml` には対応チェックがなく `NOT_APPLICABLE` として出力され、見逃し（FN）に数えます。実ヘッダー経由のループバック版（[`run-loopback.mjs`](./run-loopback.mjs)、TP=18 FP=0 FN=0、全42エントリ）でカバーされます。残る `NOT_APPLICABLE` の `TITLE_MISSING` / `DEPRECATED_TAG` は両サイトとも absent 期待の対照項目です
 - 終了コードは `run.mjs` と違います。最後まで実行できれば 0（見逃しがあっても結果であり、実行失敗ではありません）、致命的エラーで 2 です
 
 アセットベンチ版:
@@ -138,7 +141,7 @@ export していません。本番の入口は `inspectPublicHtml`（チェッ�
 ```
 
 - `expect: "present"` = そのページで問題を検知できるはず、 `"absent"` = 検知してはいけない
-- スコアは ground-truth エントリ単位（HTMLベンチは40エントリ）で算出します。
+- スコアは ground-truth エントリ単位（HTMLベンチは42エントリ）で算出します。
   エントリに無い項目の検知は採点対象外です（新規IDを足す場合はここにもエントリを追加してください）
 - アセットベンチは [`ground-truth-assets.json`](./ground-truth-assets.json)（70エントリ）、
   Juice正解データは [`juice-ground-truth.json`](./juice-ground-truth.json)（122アイテム）で、採点単位が違います
@@ -155,6 +158,7 @@ export していません。本番の入口は `inspectPublicHtml`（チェッ�
 - **ライブラリ版数判定は固定リストです。** [`run.mjs`](./run.mjs) の `VULN_LIB_PATTERNS` に
   列挙した旧版（jQuery 1.x/2.x、Bootstrap 3.x、Moment 2.24以前、Lodash 4.17.15以前、AngularJS 1.5以前）の
   ファイル名パターンのみを検知します。CDNのバージョン解決やCVEデータベース照合はしません。
-- **対象ページは2ページのみです（HTMLベンチ）。** サイト全体走査（リンク辿り・クロール）は行いません。
+- **対象ページは2ページ＋charset専用1ページ＋bom専用1ページです（HTMLベンチ）。** サイト全体走査（リンク辿り・クロール）は行いません。
+- **`CHARSET_MISSING` の定義（2026-12-13改定）は BOM・meta・Content-Type ヘッダーのいずれにも宣言がないことです。** 静的版（`run.mjs`）はファイルだけではヘッダーを見られないため、[`serve.mjs`](./serve.mjs) の配信ポリシー（`headerDeclaresCharset`）を import して同じ輸送条件で判定します（先頭 BOM はファイルから直接読めます）。`vulnerable/charset.html` はページ単位オーバーライドでヘッダー charset なし配信＋meta なしの真陽性フィクスチャです。`vulnerable/bom.html` は同じオーバーライドで配信しつつ先頭の UTF-8 BOM だけが宣言となるフィクスチャで、不在を期待します（本番 `document-charset` の BOM 対応 W4-70 のベンチカバレッジ）。根拠と改定経緯は [`BENCH-MISS-CLASSIFICATION.md`](../../securi-oss-audit-v2/BENCH-MISS-CLASSIFICATION.md) 末尾の addendum 参照。
 - フィクスチャは識別用ドメイン（`example.com` / `example.org` / `cdn.example.com`）のみ参照します。
   実在サイトへのアクセスや、本番デプロイを意図したものではありません。

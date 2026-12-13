@@ -15,6 +15,19 @@
  *   vulnerable/  — no security headers at all. Only Content-Type (and the
  *                  framing Node adds). Every header the production checks
  *                  look for is absent, matching the planted defects.
+ *                  One per-page exception: vulnerable/charset.html is
+ *                  served with `Content-Type: text/html` and NO charset
+ *                  parameter (see PAGE_CONTENT_TYPE_OVERRIDES). That page
+ *                  also has no meta charset, so it is the bench's true
+ *                  positive for CHARSET_MISSING under the amended
+ *                  meta-or-header ground-truth definition. A second
+ *                  per-page exception: vulnerable/bom.html is served
+ *                  the same way (`text/html`, no charset parameter) but
+ *                  its file starts with a UTF-8 BOM, the highest-priority
+ *                  declaration source, so it scores absent. Every other
+ *                  .html page keeps `text/html; charset=utf-8`, which is
+ *                  itself a charset declaration (vulnerable/about.html
+ *                  relies on the header alone).
  *   healthy/     — the same protections the healthy fixture simulates
  *                  with <meta> tags, now as real response headers:
  *                  Content-Security-Policy (with frame-ancestors 'none'
@@ -76,6 +89,33 @@ const CONTENT_TYPES = new Map([
   ['.png', 'image/png'],
 ]);
 
+// Per-page Content-Type overrides, keyed `<site>/<relative path>`.
+// vulnerable/charset.html deliberately omits the charset parameter: with
+// no meta charset in the file either, it is the one bench page where a
+// charset is declared by neither source. run.mjs (static, file-only)
+// imports headerDeclaresCharset below so both runners score
+// CHARSET_MISSING against the same transport contract.
+// vulnerable/bom.html reuses the same override: no charset parameter and
+// no meta charset, so its leading UTF-8 BOM (EF BB BF) is the only
+// declaration — the highest-priority source in the WHATWG encoding
+// determination, credited by production document-charset (W4-70).
+export const PAGE_CONTENT_TYPE_OVERRIDES = Object.freeze({
+  'vulnerable/charset.html': 'text/html',
+  'vulnerable/bom.html': 'text/html',
+});
+
+/** Content-Type this server sends for one fixture page. */
+export function benchContentType(site, relPath) {
+  return PAGE_CONTENT_TYPE_OVERRIDES[`${site}/${relPath}`]
+    ?? CONTENT_TYPES.get(extname(relPath).toLowerCase())
+    ?? 'application/octet-stream';
+}
+
+/** True when this server's Content-Type carries a charset parameter. */
+export function headerDeclaresCharset(site, relPath) {
+  return /charset\s*=/i.test(benchContentType(site, relPath));
+}
+
 // /<site>/<relative-path> — site allowlist, no dot segments, no backslash.
 const ROUTE = /^\/(vulnerable|healthy)\/((?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.[A-Za-z0-9]+)$/;
 
@@ -113,7 +153,7 @@ async function handleRequest(req, res) {
     return;
   }
   const headers = {
-    'content-type': CONTENT_TYPES.get(extname(filePath).toLowerCase()) ?? 'application/octet-stream',
+    'content-type': benchContentType(site, relPath),
     'content-length': String(body.length),
     ...siteHeaders(site),
   };
@@ -159,6 +199,8 @@ if (isMain) {
     console.log(`[bench-serve]   ${bench.origin}/${site}/index.html`);
     console.log(`[bench-serve]   ${bench.origin}/${site}/about.html`);
   }
+  console.log(`[bench-serve]   ${bench.origin}/vulnerable/charset.html  (Content-Type without charset, per-page override)`);
+  console.log(`[bench-serve]   ${bench.origin}/vulnerable/bom.html  (Content-Type without charset, per-page override; leading UTF-8 BOM declares)`);
   console.log('[bench-serve] serving until Ctrl-C (loopback only, no external network)');
   const stop = async () => { await bench.close(); process.exit(0); };
   process.on('SIGINT', stop);

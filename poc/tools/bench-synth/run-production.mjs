@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * bench-synth production-path runner: score the synthetic HTML fixtures
- * (ground-truth.json, n=40 entries) through the PRODUCTION analyzer
+ * (ground-truth.json entries; count is computed at runtime, currently
+ * 42 entries = 18 present + 24 absent) through the PRODUCTION analyzer
  * poc/src/web-signals.mjs `inspectPublicHtml`, plus the simple-mode
  * projection poc/src/web-mode-projection.mjs `projectForMode` exactly as
  * poc/src/web-audit.mjs applies it (`projectForMode(checks, auditMode)`),
@@ -29,11 +30,31 @@
  * flags HTTP asset references on HTTPS pages (web-signals.mjs
  * markupChecks: mixed stays 0 when page.protocol !== 'https:'). The
  * healthy fixture itself assumes HTTPS deployment
- * (upgrade-insecure-requests). Predictions are made from the
- * mode-projected (displayed) checks only.
+ * (upgrade-insecure-requests). Prediction surface (stated, changed
+ * deliberately by this adapter update): MIXED_CONTENT and
+ * VULN_LIB_VERSION are predicted from the simple-mode displayed
+ * checks only, exactly as before. The ten W4-25 page-attribute checks
+ * below are scoreable:false and withheld from the simple projection
+ * (web-mode-policy SIMPLE_IDS), so predicting them from displayed
+ * checks only would make the mapping dead code. They are therefore
+ * predicted from the full production check rows returned by
+ * inspectPublicHtml — the same raw signal-check surface
+ * run-loopback.mjs predictIds consumes (its detailed projection
+ * displays every row, so raw and displayed coincide there). Scores
+ * for those ten IDs are detailed-surface detection coverage, NOT
+ * simple-mode displayed scores; do not quote them as the latter.
  *
- * Frozen check -> ground-truth mapping (only these two IDs have a
- * production counterpart in inspectPublicHtml):
+ * Frozen check -> ground-truth mapping (12 IDs have a production
+ * counterpart in inspectPublicHtml). Discipline follows
+ * juice-adapter.mjs v2 (CHECK_TO_CATEGORY): an explicit frozen
+ * table is the only bridge from check IDs to ground-truth IDs,
+ * a check predicts only on its stated status (never on
+ * observed / not-applicable / unverified, and never when
+ * evidenceLevel is "unknown"), confidence is never upgraded, and
+ * unmapped checks never predict. This table lives in bench
+ * ground-truth ID space, not juice category space: the juice
+ * CHECK_TO_CATEGORY table itself does not contain these ten IDs.
+ * Per-check statuses are copied from run-loopback.mjs:
  *
  *   mixed-content status === 'review'
  *     -> MIXED_CONTENT (confirmed)
@@ -48,6 +69,39 @@
  *     The Bootstrap CSS reference in the fixtures is a stylesheet,
  *     not a script, so it never enters js-inventory; the jQuery
  *     script reference is what gets scored.
+ *   inline-event-handlers review             -> INLINE_EVENT_HANDLER
+ *   inline-scripts review                    -> INLINE_SCRIPT
+ *   target-blank-noopener review             -> TARGET_BLANK_NOOPENER
+ *   img-alt review                           -> IMG_ALT_MISSING
+ *   img-size review                          -> IMG_SIZE_MISSING
+ *   password-autocomplete review             -> PASSWORD_AUTOCOMPLETE_MISSING
+ *   meta-description missing                 -> META_DESCRIPTION_MISSING
+ *   meta-viewport missing                    -> VIEWPORT_MISSING
+ *   html-lang missing                        -> LANG_MISSING
+ *   document-charset missing                 -> CHARSET_MISSING
+ *     Headerless-dump divergence (documented, not fitted): this
+ *     static path passes NO response headers to inspectPublicHtml,
+ *     so document-charset reads missing wherever no meta charset is
+ *     present. run-loopback.mjs passes the live serve.mjs headers,
+ *     where `Content-Type: text/html; charset=utf-8` satisfies the
+ *     check (and the amended ground-truth definition). Consequences
+ *     scored honestly below: TP on vulnerable/charset.html (no meta,
+ *     header override also lacks charset), FP on vulnerable/about.html
+ *     (ground truth absent via the serve.mjs header declaration),
+ *     and an unscored prediction on vulnerable/index.html (no
+ *     ground-truth entry there). vulnerable/bom.html is the exception
+ *     that agrees across paths: readFileSync(..., 'utf8') preserves its
+ *     leading U+FEFF, so this dump reads observed via BOM exactly like
+ *     loopback, and ground truth is absent on the same BOM basis
+ *     (TN here). Injecting serve.mjs headers here
+ *     would turn this dump path into the loopback transport, so the
+ *     divergence is reported, not papered over.
+ *
+ * Ground-truth scoping (run-loopback.mjs / run.mjs convention, adopted
+ * by this update): a prediction is scored only for ID x page pairs
+ * that have a ground-truth entry. Other production predictions are
+ * printed as unscored and excluded from the scorer; they are never
+ * silently counted as FP, and never hidden.
  *
  * Every other ground-truth ID has NO check in inspectPublicHtml and
  * is therefore never predicted (listed as NOT_APPLICABLE in the
@@ -62,9 +116,7 @@
  *     in poc/src/web-dynamic.mjs (inspectResourceLoading, also fed
  *     into web-audit checks), outside this run's scoped
  *     inspectPublicHtml path.
- *   - The remaining IDs (meta description, viewport, lang, charset,
- *     title, deprecated tags, inline handler/script, target=_blank,
- *     img alt/size, password autocomplete) have no production check.
+ *   - TITLE_MISSING / DEPRECATED_TAG still have no production check.
  *
  * Scorer projection for computeBenchmarkMetrics:
  *   target           = `${site}/${page}`
@@ -114,8 +166,40 @@ function isBelow(version, bound) {
   return false;
 }
 
-/** Predicted ground-truth IDs for one page, from displayed production checks. */
-function predictIds(displayedChecks) {
+// Frozen page-attribute mapping, copied from run-loopback.mjs
+// predictIds: [production check id, ground-truth ID, predicting status].
+// The status is per-check (review for presence-count checks, missing
+// for declaration checks); observed / not-applicable / unverified
+// never predict, per the juice-adapter v2 discipline in the header.
+const PAGE_ATTRIBUTE_CHECKS = Object.freeze([
+  ['inline-event-handlers', 'INLINE_EVENT_HANDLER', 'review'],
+  ['inline-scripts', 'INLINE_SCRIPT', 'review'],
+  ['target-blank-noopener', 'TARGET_BLANK_NOOPENER', 'review'],
+  ['img-alt', 'IMG_ALT_MISSING', 'review'],
+  ['img-size', 'IMG_SIZE_MISSING', 'review'],
+  ['password-autocomplete', 'PASSWORD_AUTOCOMPLETE_MISSING', 'review'],
+  ['meta-description', 'META_DESCRIPTION_MISSING', 'missing'],
+  ['meta-viewport', 'VIEWPORT_MISSING', 'missing'],
+  ['html-lang', 'LANG_MISSING', 'missing'],
+  ['document-charset', 'CHARSET_MISSING', 'missing'],
+]);
+
+function firstById(checks) {
+  const byId = new Map();
+  for (const check of checks) {
+    if (!byId.has(check.id)) byId.set(check.id, check);
+  }
+  return byId;
+}
+
+/**
+ * Predicted ground-truth IDs for one page. mixed-content and
+ * js-inventory read the simple-mode displayed checks (unchanged);
+ * the ten page-attribute checks read the full production check rows
+ * (see header: withheld in simple mode, same raw surface loopback
+ * predicts from).
+ */
+function predictIds(displayedChecks, allChecks = displayedChecks) {
   const predicted = new Set();
   const evidence = [];
   for (const check of displayedChecks) {
@@ -132,6 +216,14 @@ function predictIds(displayedChecks) {
           evidence.push(`js-inventory: ${component.name} ${component.version} below bench bound ${bound.join('.')}`);
         }
       }
+    }
+  }
+  const byId = firstById(allChecks);
+  for (const [checkId, gtId, status] of PAGE_ATTRIBUTE_CHECKS) {
+    const check = byId.get(checkId);
+    if (check?.status === status && check.evidenceLevel !== 'unknown') {
+      predicted.add(gtId);
+      evidence.push(`${checkId} ${status}: ${check.observedValue}`);
     }
   }
   return { predicted, evidence };
@@ -164,8 +256,13 @@ async function main() {
       const target = `https://bench.example/${page}`;
       const checks = inspectPublicHtml(html, { target });
       const projection = projectForMode(checks, 'simple');
-      const { predicted, evidence } = predictIds(projection.displayed);
-      pageResults.set(`${site}/${page}`, { predicted, evidence, checks, projection });
+      const { predicted, evidence } = predictIds(projection.displayed, checks);
+      // Ground-truth scoping (loopback convention): only ID x page
+      // pairs with an entry are scored; the rest are unscored extras.
+      const gtIds = new Set(pageEntries.map((e) => e.id));
+      const scored = new Set([...predicted].filter((id) => gtIds.has(id)));
+      const unscored = [...predicted].filter((id) => !gtIds.has(id));
+      pageResults.set(`${site}/${page}`, { predicted, scored, unscored, evidence, checks, projection });
       for (const entry of pageEntries) entries.push({ site, page, id: entry.id, expect: entry.expect });
     }
   }
@@ -177,17 +274,23 @@ async function main() {
       const extra = check.components?.length ? ` components=${JSON.stringify(check.components)}` : '';
       console.log(`    ${check.id.padEnd(18)} ${String(check.status).padEnd(12)} ${(check.observedValue ?? '').slice(0, 90)}${extra}`);
     }
-    console.log(`    -> predicted: ${[...r.predicted].join(', ') || '(none)'}`);
+    console.log(`    -> scored predictions: ${[...r.scored].join(', ') || '(none)'} (simple-mode displayed=${r.projection.displayed.length}/${r.projection.total}; page-attribute checks are detailed-surface, withheld in simple)`);
+    if (r.unscored.length) {
+      console.log(`    -> unscored predictions (no ground-truth entry on this page; excluded from scorer): ${r.unscored.join(', ')}`);
+    }
     for (const line of r.evidence) console.log(`       evidence: ${line}`);
   }
 
-  // Entry-level scoring in the same shape as run.mjs (n=40).
+  // Entry-level scoring in the same shape as run.mjs.
   let tp = 0; let fp = 0; let fn = 0; let tn = 0;
-  const mappableIds = new Set(['MIXED_CONTENT', 'VULN_LIB_VERSION']);
+  const mappableIds = new Set([
+    'MIXED_CONTENT', 'VULN_LIB_VERSION',
+    ...PAGE_ATTRIBUTE_CHECKS.map(([, gtId]) => gtId),
+  ]);
   const notApplicableIds = new Set();
   const rows = [];
   for (const entry of entries) {
-    const detected = pageResults.get(`${entry.site}/${entry.page}`).predicted.has(entry.id);
+    const detected = pageResults.get(`${entry.site}/${entry.page}`).scored.has(entry.id);
     const expectedPresent = entry.expect === 'present';
     let bucket;
     if (expectedPresent && detected) bucket = 'tp';
@@ -225,7 +328,7 @@ async function main() {
     }));
   const predictions = [];
   for (const [key, r] of pageResults) {
-    for (const id of r.predicted) {
+    for (const id of r.scored) {
       predictions.push({
         itemId: `pred:${key}#${id}`,
         target: key,
@@ -237,21 +340,31 @@ async function main() {
   }
   const metrics = computeBenchmarkMetrics(groundTruth, predictions);
 
-  // Mappable-subset series: only the two IDs inspectPublicHtml can express.
+  // Mappable-subset series: only the IDs inspectPublicHtml can express.
   const subsetGt = groundTruth.filter((g) => mappableIds.has(g.itemId.split('#')[1]));
   const subsetPred = predictions.filter((p) => mappableIds.has(p.category));
   const subsetMetrics = computeBenchmarkMetrics(subsetGt, subsetPred);
 
   console.log('\n[bench-production] scores (web-bench-metrics, main series)');
-  printMetrics('OVERALL(n=40)', metrics);
+  console.log(`  denominators: entries=${entries.length} positives=${metrics.counts.positiveTotal} negatives=${metrics.counts.negativeTotal} predictions(scored)=${metrics.counts.predictionsTotal}`);
+  printMetrics(`OVERALL(n=${entries.length})`, metrics);
+  console.log('  precision denominator: confirmed scored predictions judged; recall denominator: positive ground-truth items');
   console.log('  per-category (mappable IDs):');
   for (const id of [...mappableIds].sort()) {
-    const c = metrics.byCategory[id];
-    console.log(`    ${id.padEnd(20)} TP=${c.tp} FP=${c.fp} FN=${c.fn} precision=${fmt(c.precision)} recall=${fmt(c.recall)} F1=${fmt(c.f1)}`);
+    const c = metrics.byCategory[id] ?? { tp: 0, fp: 0, fn: 0, precision: null, recall: null, f1: null };
+    console.log(`    ${id.padEnd(32)} TP=${c.tp} FP=${c.fp} FN=${c.fn} precision=${fmt(c.precision)} recall=${fmt(c.recall)} F1=${fmt(c.f1)}`);
   }
-  console.log(`  categories with no production check: precision=null recall=0.000 (never predicted; counted in FN)`);
-  printMetrics('SUBSET(mappable-only)', subsetMetrics);
+  console.log(`  categories with no production check: precision=null recall=0.000 (never predicted; counted in FN when present)`);
+  printMetrics(`SUBSET(mappable-only, entries=${subsetGt.length} positives=${subsetMetrics.counts.positiveTotal} negatives=${subsetMetrics.counts.negativeTotal})`, subsetMetrics);
   console.log(`  entry-level (run.mjs shape): TP=${tp} FP=${fp} FN=${fn} TN=${tn} (n=${entries.length})`);
+  const unscoredAll = [...pageResults.values()].flatMap((r) => r.unscored);
+  console.log(`  unscored production predictions (no ground-truth entry for that ID x page; excluded from scorer): ${unscoredAll.length} (${unscoredAll.join(', ') || 'none'})`);
+  const charsetPages = [...pageResults.entries()]
+    .filter(([, r]) => r.predicted.has('CHARSET_MISSING'))
+    .map(([key]) => key);
+  if (charsetPages.length > 0) {
+    console.log(`  charset headerless-dump divergence: CHARSET_MISSING predicted on ${charsetPages.join(', ')} (this static path passes no Content-Type header; loopback passes live headers, so vulnerable/about.html reads observed there and ground truth is absent here via the serve.mjs header — TP/FP outcome per page is in the per-entry results above)`);
+  }
   console.log(`  NOT_APPLICABLE IDs (${notApplicableIds.size}): ${[...notApplicableIds].sort().join(', ')}`);
   console.log('[bench-production] done. Misses above are production-coverage results, not runner failures.');
 }
