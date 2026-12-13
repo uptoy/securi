@@ -308,8 +308,50 @@ const KNOWN_SECRET_PATTERNS: readonly { readonly kind: string; readonly regex: R
     kind: "jwt",
     regex: /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,
   },
-  { kind: "private-key-block", regex: /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g },
 ];
+
+interface PrivateKeyBlockSpan {
+  readonly index: number;
+  readonly end: number;
+}
+
+/**
+ * BEGIN..END の span を列挙する (線形時間)。PEM は見出しだけでなく
+ * 本文までマスク対象のため、通常パターンとは別に span で扱う。
+ * END がなければ終端までを span とし (fail-closed)、先頭の BEGIN で
+ * 一度だけ終端まで進むため END のない BEGIN の反復でも二次時間にならない。
+ */
+function findPrivateKeyBlocks(text: string): PrivateKeyBlockSpan[] {
+  const beginRe = /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g;
+  const endRe = /-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g;
+  const spans: PrivateKeyBlockSpan[] = [];
+  let begin: RegExpExecArray | null;
+  while ((begin = beginRe.exec(text)) !== null) {
+    const beginEnd = begin.index + begin[0].length;
+    endRe.lastIndex = beginEnd;
+    const end = endRe.exec(text);
+    const blockEnd = end === null ? text.length : end.index + end[0].length;
+    spans.push({ index: begin.index, end: blockEnd });
+    if (end === null) break;
+    beginRe.lastIndex = blockEnd;
+  }
+  return spans;
+}
+
+function maskPrivateKeyBlocks(text: string): string {
+  const spans = findPrivateKeyBlocks(text);
+  if (spans.length === 0) return text;
+  let maskedText = "";
+  let copiedUpTo = 0;
+  for (const span of spans) {
+    maskedText +=
+      text.slice(copiedUpTo, span.index) +
+      `********[len=${span.end - span.index}]`;
+    copiedUpTo = span.end;
+  }
+  maskedText += text.slice(copiedUpTo);
+  return maskedText;
+}
 
 function isPlaceholderSecret(value: string): boolean {
   const lowered = value.toLowerCase();
@@ -321,7 +363,6 @@ function isPlaceholderSecret(value: string): boolean {
 }
 
 function maskKnownSecretValue(kind: string, value: string): string {
-  if (kind === "private-key-block") return `********[len=${value.length}]`;
   const prefix = value.slice(0, 4).replace(/[^A-Za-z0-9]/g, "");
   const head = prefix.length > 0 ? prefix : "****";
   return `${head}********[len=${value.length}]`;
@@ -329,7 +370,8 @@ function maskKnownSecretValue(kind: string, value: string): string {
 
 /** 機密らしき値をマスクして返す。平文が残らないようにする。 */
 export function maskSecretValues(text: string): string {
-  let masked = text;
+  // PEM は見出しでなく本文までマスクする (END がなければ終端まで)。
+  let masked = maskPrivateKeyBlocks(text);
   for (const pattern of KNOWN_SECRET_PATTERNS) {
     masked = masked.replace(
       pattern.regex,
@@ -888,6 +930,21 @@ export function findPossibleSecrets(content: string): readonly SecretCandidate[]
         maskedValue: maskKnownSecretValue(pattern.kind, value),
       });
     }
+  }
+
+  // PEM 候補の len は見出しでなくマスク span 全体を表す。
+  for (const span of findPrivateKeyBlocks(content)) {
+    const line = lineAt(span.index);
+    const spanLength = span.end - span.index;
+    const key = `private-key-block:${line}:${spanLength}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    found.push({
+      kind: "private-key-block",
+      key: null,
+      line,
+      maskedValue: `********[len=${spanLength}]`,
+    });
   }
 
   for (const assignment of scanSecretAssignments(content)) {

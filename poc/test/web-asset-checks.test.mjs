@@ -4,10 +4,13 @@ import assert from "node:assert/strict";
 import { fetchSameOriginAssets } from "../src/web-assets.mjs";
 import {
   ASSET_DANGEROUS_API_CHECK_ID,
+  ASSET_DIRECTORY_LISTING_CHECK_ID,
   ASSET_EXTERNAL_CHECK_ID,
   ASSET_LIBRARY_CHECK_ID,
   ASSET_MASKING_CHECK_ID,
+  ASSET_SOURCE_MAP_CHECK_ID,
   analyzeFetchedAssets,
+  buildUnverifiedAssetChecks,
   buildWebAssetChecks,
   buildWebAssetChecksFromFetch,
 } from "../src/web-asset-checks.mjs";
@@ -401,6 +404,193 @@ test("integration: unterminated secret on eval line stays out of checks", async 
   assert.ok(masking, "masking check must appear for fail-closed mask");
   assert.equal(masking.status, "review");
 });
+
+test("source map check detects JS line-comment reference as candidate only", () => {
+  const url = `${PAGE_ORIGIN}/assets/app.js`;
+  const checks = buildWebAssetChecks({
+    fetchResult: fetchResult({
+      fetched: [fetchedAsset({ maskedText: "console.log(1);\n//# sourceMappingURL=app.js.map" })],
+    }),
+    analyses: [analysisFor(url, "script", jsAnalysis())],
+  });
+  assertAllScoreableFalse(checks);
+  const sourceMap = byId(checks, ASSET_SOURCE_MAP_CHECK_ID);
+  assert.ok(sourceMap);
+  assert.equal(sourceMap.category, "other");
+  assert.equal(sourceMap.status, "review");
+  assert.equal(sourceMap.confirmedVulnerability, false);
+  assert.equal(sourceMap.candidateOnly, true);
+  assert.equal(sourceMap.detections.length, 1);
+  assert.equal(sourceMap.detections[0].targetKind, "external-file");
+  assert.equal(sourceMap.detections[0].mapUrl, `${PAGE_ORIGIN}/assets/app.js.map`);
+  assert.equal(sourceMap.detections[0].line, 2);
+  assert.equal(sourceMap.detections[0].confirmedVulnerability, false);
+});
+
+test("source map check detects CSS block-comment reference", () => {
+  const cssUrl = `${PAGE_ORIGIN}/assets/site.css`;
+  const checks = buildWebAssetChecks({
+    fetchResult: fetchResult({
+      fetched: [fetchedAsset({ url: cssUrl, kind: "stylesheet", maskedText: "body{margin:0}\n/*# sourceMappingURL=site.css.map */" })],
+    }),
+    analyses: [
+      { url: cssUrl, kind: "stylesheet", js: null, css: { externalReferences: [], externalOrigins: [] } },
+    ],
+  });
+  const sourceMap = byId(checks, ASSET_SOURCE_MAP_CHECK_ID);
+  assert.ok(sourceMap);
+  assert.equal(sourceMap.detections.length, 1);
+  assert.equal(sourceMap.detections[0].assetKind, "stylesheet");
+  assert.equal(sourceMap.detections[0].mapUrl, `${PAGE_ORIGIN}/assets/site.css.map`);
+});
+
+test("source map check classifies inline data and remote targets without leaking payloads or queries", () => {
+  const url = `${PAGE_ORIGIN}/assets/app.js`;
+  const dataPayload = "DATAURISECRET9999";
+  const checks = buildWebAssetChecks({
+    fetchResult: fetchResult({
+      fetched: [
+        fetchedAsset({
+          maskedText: [
+            `//# sourceMappingURL=data:application/json;base64,${dataPayload}`,
+            "//# sourceMappingURL=https://cdn.example.net/maps/app.js.map?token=should-not-appear",
+          ].join("\n"),
+        }),
+      ],
+    }),
+    analyses: [analysisFor(url, "script", jsAnalysis())],
+  });
+  const sourceMap = byId(checks, ASSET_SOURCE_MAP_CHECK_ID);
+  assert.ok(sourceMap);
+  assert.equal(sourceMap.detections.length, 2);
+  assert.equal(sourceMap.detections[0].targetKind, "inline-data");
+  assert.equal(sourceMap.detections[0].mapUrl, null);
+  assert.equal(sourceMap.detections[1].targetKind, "remote");
+  assert.equal(sourceMap.detections[1].mapUrl, "https://cdn.example.net/maps/app.js.map");
+  assert.ok(!JSON.stringify(checks).includes(dataPayload));
+  assert.ok(!JSON.stringify(checks).includes("should-not-appear"));
+});
+
+test("source map check is absent without a sourceMappingURL= comment", () => {
+  const url = `${PAGE_ORIGIN}/assets/app.js`;
+  const checks = buildWebAssetChecks({
+    fetchResult: fetchResult({
+      fetched: [fetchedAsset({ maskedText: 'const label = "sourceMappingURL";\nconsole.log(label);' })],
+    }),
+    analyses: [analysisFor(url, "script", jsAnalysis())],
+  });
+  assert.equal(byId(checks, ASSET_SOURCE_MAP_CHECK_ID), undefined);
+  assert.equal(byId(checks, ASSET_DIRECTORY_LISTING_CHECK_ID), undefined);
+});
+
+const LISTING_HTML = [
+  "<html><head><title>Index of /assets/</title></head><body>",
+  "<h1>Index of /assets/</h1><pre>",
+  '<a href="../">Parent Directory</a>',
+  "<table><tr><th>Name</th><th>Last modified</th><th>Size</th></tr></table>",
+  "</pre></body></html>",
+].join("\n");
+
+test("directory listing check detects listing HTML in a fetched body as candidate only", () => {
+  const url = `${PAGE_ORIGIN}/assets/app.js`;
+  const checks = buildWebAssetChecks({
+    fetchResult: fetchResult({ fetched: [fetchedAsset({ maskedText: LISTING_HTML })] }),
+    analyses: [analysisFor(url, "script", jsAnalysis())],
+  });
+  assertAllScoreableFalse(checks);
+  const listing = byId(checks, ASSET_DIRECTORY_LISTING_CHECK_ID);
+  assert.ok(listing);
+  assert.equal(listing.category, "other");
+  assert.equal(listing.status, "review");
+  assert.equal(listing.confirmedVulnerability, false);
+  assert.equal(listing.candidateOnly, true);
+  assert.equal(listing.detections.length, 1);
+  assert.ok(listing.detections[0].markers.includes("index-of"));
+  assert.ok(listing.detections[0].markers.includes("parent-directory"));
+  assert.equal(listing.detections[0].confirmedVulnerability, false);
+});
+
+test("directory listing check requires two markers and HTML structure", () => {
+  const url = `${PAGE_ORIGIN}/assets/app.js`;
+  const singleMarker = buildWebAssetChecks({
+    fetchResult: fetchResult({
+      fetched: [fetchedAsset({ maskedText: "<html><head><title>Index of /x/</title></head><body>hi</body></html>" })],
+    }),
+    analyses: [analysisFor(url, "script", jsAnalysis())],
+  });
+  assert.equal(byId(singleMarker, ASSET_DIRECTORY_LISTING_CHECK_ID), undefined);
+  const noStructure = buildWebAssetChecks({
+    fetchResult: fetchResult({
+      fetched: [fetchedAsset({ maskedText: 'const a = "Index of /"; const b = "Parent Directory";' })],
+    }),
+    analyses: [analysisFor(url, "script", jsAnalysis())],
+  });
+  assert.equal(byId(noStructure, ASSET_DIRECTORY_LISTING_CHECK_ID), undefined);
+});
+
+test("unverified asset checks keep every asset row in the denominator", () => {
+  const checks = buildUnverifiedAssetChecks();
+  assertAllScoreableFalse(checks);
+  assert.deepEqual(
+    checks.map((c) => c.id),
+    [
+      ASSET_LIBRARY_CHECK_ID,
+      ASSET_EXTERNAL_CHECK_ID,
+      ASSET_DANGEROUS_API_CHECK_ID,
+      ASSET_SOURCE_MAP_CHECK_ID,
+      ASSET_DIRECTORY_LISTING_CHECK_ID,
+    ],
+  );
+  for (const check of checks) {
+    assert.equal(check.status, "unverified", check.id);
+    assert.deepEqual(check.detections, []);
+  }
+  assert.equal(byId(checks, ASSET_MASKING_CHECK_ID), undefined);
+});
+
+test("integration: source map comments found through pipeline with no extra reader calls", async () => {
+  const bodies = {
+    script: "console.log(1);\n//# sourceMappingURL=app.js.map?token=should-not-appear",
+    stylesheet: "body{margin:0}\n/*# sourceMappingURL=site.css.map */",
+  };
+  let readerCalls = 0;
+  const reader = async (request) => {
+    readerCalls += 1;
+    return { status: 200, bodyText: bodies[request.kind] };
+  };
+  const fetched = await fetchSameOriginAssets({
+    pageUrl: `${PAGE_ORIGIN}/page`,
+    assets: [
+      { url: "/assets/app.js", kind: "script" },
+      { url: "/assets/site.css", kind: "stylesheet" },
+    ],
+    reader,
+  });
+  const checks = buildWebAssetChecksFromFetch(fetched);
+  assert.equal(readerCalls, 2);
+  const sourceMap = byId(checks, ASSET_SOURCE_MAP_CHECK_ID);
+  assert.ok(sourceMap);
+  assert.equal(sourceMap.detections.length, 2);
+  assert.ok(sourceMap.detections.every((d) => d.targetKind === "external-file"));
+  assert.equal(byId(checks, ASSET_DIRECTORY_LISTING_CHECK_ID), undefined);
+  assert.ok(!JSON.stringify(checks).includes("should-not-appear"));
+});
+
+test("integration: healthy bodies produce no source map or listing rows", async () => {
+  const reader = async (request) => ({
+    status: 200,
+    bodyText: request.kind === "script" ? "console.log(1);" : "body{margin:0}",
+  });
+  const fetched = await fetchSameOriginAssets({
+    pageUrl: `${PAGE_ORIGIN}/page`,
+    assets: [{ url: "/assets/app.js", kind: "script" }],
+    reader,
+  });
+  const checks = buildWebAssetChecksFromFetch(fetched);
+  assert.equal(byId(checks, ASSET_SOURCE_MAP_CHECK_ID), undefined);
+  assert.equal(byId(checks, ASSET_DIRECTORY_LISTING_CHECK_ID), undefined);
+});
+
 
 
 

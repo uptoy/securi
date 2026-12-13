@@ -806,7 +806,8 @@ export async function runPassiveAudit(raw, {
     // Keep raw CSP and Set-Cookie out of the diagnostic input and its report.
     await onHtml(html, { upgradeInsecureRequests: upgradeInsecureRequests(headers, httpStatus) });
     if (isSuccessfulResponse(httpStatus)) {
-      const signalNames = detailedHeaders ? [...RESPONSE_HEADER_NAMES, ...DETAILED_RESPONSE_HEADERS] : RESPONSE_HEADER_NAMES;
+      // content-type の charset は web-signals の document-charset 項目が使うため、詳細診断で渡す。
+      const signalNames = detailedHeaders ? [...RESPONSE_HEADER_NAMES, ...DETAILED_RESPONSE_HEADERS, 'content-type'] : RESPONSE_HEADER_NAMES;
       await onSignalHeaders(Object.fromEntries(signalNames
         .filter((name) => Object.hasOwn(headers, name))
         .map((name) => [name, headers[name]])));

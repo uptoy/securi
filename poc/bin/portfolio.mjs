@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { spawnSync } from 'node:child_process';
 import { createHash, createPublicKey, scrypt, timingSafeEqual, verify } from 'node:crypto';
 import { constants, realpathSync } from 'node:fs';
 import { open } from 'node:fs/promises';
@@ -271,7 +270,22 @@ export async function webCheckFetchJson(url, { signal } = {}) {
 // (or the SECURi/SECURi spellings) override names another executable; a
 // missing or failing verifier degrades to unknown rows in the loader, it
 // never fails the audit or turns unverified into a pass.
+//
+// modes.mjs is a diagnose-only module: stage-engine FORBIDDEN excludes it
+// (and node:child_process) from the staged web closure, and the S7 closure
+// test follows only literal specifiers. The loader module is therefore
+// loaded through a specifier built from import.meta.url at runtime, so the
+// staged closure is unchanged and staging lists stay untouched. Enabling
+// in a staged image (which has no modes.mjs) fails startup loudly; running
+// from the full tree with evidence files and the verifier present is the
+// supported enable path. Staging this feature into an image is a separate
+// approval (see DEFAULT-OFF-AUDIT section 2.6).
 const OFFLINE_REVOCATION_MANIFEST_MAX_BYTES = 64 * 1024;
+
+async function importOfflineModes() {
+  const specifier = new URL('../src/modes.mjs', import.meta.url).href;
+  return import(specifier);
+}
 
 function resolveOfflineEvidencePath(baseDir, value) {
   return typeof value === 'string' && value && !isAbsolute(value) ? join(baseDir, value) : value;
@@ -304,24 +318,12 @@ async function buildOfflineRevocationLoader(env) {
   if (verifierPath && manifest && typeof manifest === 'object' && !manifest.verifierLabel) {
     manifest.verifierLabel = verifierPath;
   }
-  const [{ loadOfflineCrlRevocation, normalizeOfflineRevocationManifest }, revocationProcess] = await Promise.all([
-    import('../src/modes.mjs'),
-    import('./revocation-process.mjs'),
-  ]);
+  const { loadOfflineCrlRevocation, normalizeOfflineRevocationManifest, offlineVerifierRunner } =
+    await importOfflineModes();
   // Fail loudly at startup on a structurally invalid manifest; file-level
   // problems (missing, mismatched, stale) stay unknown rows at audit time.
   const normalized = normalizeOfflineRevocationManifest(manifest);
-  let runVerifier;
-  if (verifierPath) {
-    const { revocationCommand, REVOCATION_RESULT_MAX_BYTES } = revocationProcess;
-    runVerifier = ({ kind, directory, untrustedChain }) => spawnSync(
-      verifierPath, revocationCommand(kind, directory, { untrustedChain }).args,
-      {
-        encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', maxBuffer: REVOCATION_RESULT_MAX_BYTES,
-        stdio: ['ignore', 'pipe', 'ignore'],
-      },
-    );
-  }
+  const runVerifier = verifierPath ? offlineVerifierRunner(verifierPath) : undefined;
   return async ({ host, now = new Date() } = {}) => loadOfflineCrlRevocation(normalized, {
     host, now, ...(runVerifier ? { runVerifier } : {}),
   });

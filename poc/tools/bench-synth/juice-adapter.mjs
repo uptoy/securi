@@ -65,6 +65,9 @@ export const SEVERITY_LEVEL = Object.freeze({
   info: 1, low: 2, medium: 3, high: 4, critical: 5,
 });
 
+/** Frozen-table version: bump on every CHECK_TO_CATEGORY change (see below). */
+export const CHECK_TO_CATEGORY_VERSION = 2;
+
 /**
  * Web-check id -> normalized finding category (frozen; see GT header).
  * W3-121 made the wildcard `declared-cors` check a review/inferred
@@ -73,6 +76,22 @@ export const SEVERITY_LEVEL = Object.freeze({
  * JS-CORS-001 expects category header:cors. The mapping does not upgrade
  * confidence: evidenceLevel inferred still scores as candidate tier only,
  * never as a confirmed TP-main.
+ *
+ * Table v2 (PRODPATH-GAP §6 B4): 'mixed-content', 'mixed-content-extra'
+ * and 'sri-coverage' now map to same-named categories instead of
+ * dropping as droppedUnmapped, so these production reviews surface as
+ * scored predictions. No juice-v1-draft ground-truth item expects
+ * these categories yet, so on Juice targets they score as unmatched
+ * predictions until a ground-truth version adds items (or explicitly
+ * excludes them) — visible FP, never silently dropped. Definitions
+ * differ per surface: this adapter predicts on production status
+ * review alone (sri-coverage review covers missing AND invalid /
+ * unmatchable / no-cors tallies), while run-loopback.mjs freezes
+ * SRI_MISSING to metrics.missing>0. 'frame-options' stays unmapped on
+ * purpose: the production row is observed-only (scoreable:false, no
+ * missing/review verdict), so mapping it now would let a future
+ * status change score as header:frame before production asserts the
+ * framing predicate (PRODPATH-GAP §3.2/§6 P5 product decision).
  */
 export const CHECK_TO_CATEGORY = Object.freeze({
   csp: 'header:csp',
@@ -84,6 +103,9 @@ export const CHECK_TO_CATEGORY = Object.freeze({
   'server-software': 'info-leak',
   'js-inventory': 'js-lib',
   'cve-correlation': 'outdated-component',
+  'mixed-content': 'mixed-content',
+  'mixed-content-extra': 'mixed-content-extra',
+  'sri-coverage': 'sri-coverage',
 });
 
 /**
@@ -96,6 +118,9 @@ export const CHECK_TO_CATEGORY = Object.freeze({
  * Note the production declared-cors row itself carries severity info
  * (wildcard without credentials) as a candidate-only finding; this
  * adapter deliberately does not read that word, same as every check row.
+ * Table-v2 categories (mixed-content, mixed-content-extra,
+ * sri-coverage) default to 3 by the same bench convention; no
+ * juice-v1-draft item carries a severity for them yet.
  */
 export const DEFAULT_SEVERITY_BY_CATEGORY = Object.freeze({
   'header:csp': 3,
@@ -107,6 +132,9 @@ export const DEFAULT_SEVERITY_BY_CATEGORY = Object.freeze({
   'info-leak': 2,
   'js-lib': 3,
   'outdated-component': 3,
+  'mixed-content': 3,
+  'mixed-content-extra': 3,
+  'sri-coverage': 3,
 });
 
 /** poc confidence label/key -> scorer tier; null means "not a prediction". */

@@ -12,7 +12,11 @@
  * - 外部参照棚卸し: 取得対象外の外部オリジン資産と、本体中の外部参照。
  * - 危険API候補: candidate であり確定脆弱性ではないことを明示する。
  * - マスク通知: 機密らしき文字列があれば平文を含めず、マスク済み情報だけを出す。
- * 本モジュールは web-audit.mjs へ取り込まない（配線は親が別途行う）。
+ * - ソースマップ候補: 取得済み本文中の sourceMappingURL コメントだけを候補として出す。
+ *   マップ本体は取得しない（追加リクエストなし）。クエリと data: 中身は載せない。
+ * - ディレクトリ一覧候補: 取得済み本文が一覧ページらしい場合だけ候補として出す。
+ * 本モジュールは web-audit.mjs から buildWebAssetChecksFromFetch 経由で使う。
+ * 資産取得そのものが失敗した場合は buildUnverifiedAssetChecks で未確認行を出すこと。
  */
 
 import type {
@@ -37,6 +41,8 @@ export const ASSET_LIBRARY_CHECK_ID = "js-library-versions";
 export const ASSET_EXTERNAL_CHECK_ID = "asset-external-references";
 export const ASSET_DANGEROUS_API_CHECK_ID = "js-dangerous-api-candidates";
 export const ASSET_MASKING_CHECK_ID = "asset-secret-masking";
+export const ASSET_SOURCE_MAP_CHECK_ID = "asset-source-map-candidates";
+export const ASSET_DIRECTORY_LISTING_CHECK_ID = "asset-directory-listing-candidates";
 
 /** 1所見に載せる検出詳細の上限（超過分は件数だけを示す）。 */
 export const MAX_ASSET_DETECTIONS = 100;
@@ -88,6 +94,31 @@ export interface MaskedSecretDetection {
   readonly line: number;
   /** マスク済みの値だけ。平文は持たない。 */
   readonly maskedValue: string;
+}
+
+/** sourceMappingURL コメントの参照先の種類。 */
+export type SourceMapTargetKind = "external-file" | "inline-data" | "remote";
+
+export interface SourceMapDetection {
+  readonly assetUrl: string;
+  readonly assetKind: AssetKind;
+  readonly line: number;
+  readonly targetKind: SourceMapTargetKind;
+  /**
+   * クエリを除いた参照先（data: の場合は null。中身は載せない）。
+   * 候補であり確定脆弱性ではない。
+   */
+  readonly mapUrl: string | null;
+  readonly confirmedVulnerability: false;
+}
+
+export interface DirectoryListingDetection {
+  readonly assetUrl: string;
+  readonly assetKind: AssetKind;
+  readonly line: number;
+  /** 検出した一覧シグネチャ名。2種類以上がそろった場合だけ候補にする。 */
+  readonly markers: readonly string[];
+  readonly confirmedVulnerability: false;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -437,6 +468,164 @@ function maskingCheck(
   };
 }
 
+// --- ソースマップ参照コメントとディレクトリ一覧候補（取得済み本文のみ。追加取得なし） ---
+
+/** 資産1件から拾う候補の上限（超過分は件数だけを示す）。 */
+const MAX_CANDIDATES_PER_ASSET = 20;
+
+function lineNumberAt(text: string, index: number): number {
+  let line = 1;
+  for (let i = 0; i < index; i += 1) {
+    if (text.charCodeAt(i) === 10) line += 1;
+  }
+  return line;
+}
+
+function sanitizeMapTarget(
+  rawValue: string,
+  assetUrl: string,
+): { readonly targetKind: SourceMapTargetKind; readonly mapUrl: string | null } {
+  const value = rawValue.trim();
+  if (/^data:/i.test(value)) {
+    return { targetKind: "inline-data", mapUrl: null };
+  }
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const parsed = new URL(value);
+      return { targetKind: "remote", mapUrl: `${parsed.origin}${parsed.pathname}` };
+    } catch {
+      return { targetKind: "remote", mapUrl: urlWithoutQuery(value) };
+    }
+  }
+  if (value.startsWith("//")) {
+    return { targetKind: "remote", mapUrl: value.split(/[?#]/)[0] ?? value };
+  }
+  try {
+    const resolved = new URL(value, assetUrl);
+    return {
+      targetKind: "external-file",
+      mapUrl: `${resolved.origin}${resolved.pathname}`,
+    };
+  } catch {
+    return { targetKind: "external-file", mapUrl: urlWithoutQuery(value) };
+  }
+}
+
+function findSourceMapDetections(pair: PairedAsset): SourceMapDetection[] {
+  const text = pair.fetched.maskedText;
+  if (!pair.fetched.ok || text === null) return [];
+  const pattern = /(?:\/\/[#@]\s*sourceMappingURL=([^\s'"]+)|/\*[#@]\s*sourceMappingURL=([^\s'"]+?)\s*\*\/)/g;
+  const detections: SourceMapDetection[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null && detections.length < MAX_CANDIDATES_PER_ASSET) {
+    const rawValue = match[1] ?? match[2] ?? "";
+    if (rawValue.length === 0) continue;
+    const { targetKind, mapUrl } = sanitizeMapTarget(rawValue, pair.fetched.url);
+    detections.push({
+      assetUrl: urlWithoutQuery(pair.fetched.url),
+      assetKind: pair.fetched.kind,
+      line: lineNumberAt(text, match.index),
+      targetKind,
+      mapUrl,
+      confirmedVulnerability: false,
+    });
+  }
+  return detections;
+}
+
+const LISTING_MARKERS: readonly { readonly name: string; readonly pattern: RegExp }[] = [
+  { name: "index-of", pattern: /index of\s+\//i },
+  { name: "parent-directory", pattern: /parent directory/i },
+  { name: "directory-listing-for", pattern: /directory listing for/i },
+  { name: "dir-bracket", pattern: /\[dir\]/i },
+  { name: "listing-table-header", pattern: /last modified[\s\S]{0,120}?\bsize\b/i },
+];
+
+const LISTING_HTML_HEAD = /<\s*(?:!doctype\s+html|html|title|a\b[^>]*\bhref|table|h1)[\s>]/i;
+
+function findDirectoryListingDetection(pair: PairedAsset): DirectoryListingDetection | null {
+  const text = pair.fetched.maskedText;
+  if (!pair.fetched.ok || text === null) return null;
+  if (!LISTING_HTML_HEAD.test(text.slice(0, 8192))) return null;
+  const markers: string[] = [];
+  let firstIndex = -1;
+  for (const marker of LISTING_MARKERS) {
+    const match = marker.pattern.exec(text);
+    if (match === null) continue;
+    markers.push(marker.name);
+    if (firstIndex === -1 || match.index < firstIndex) firstIndex = match.index;
+  }
+  if (markers.length < 2 || firstIndex === -1) return null;
+  return {
+    assetUrl: urlWithoutQuery(pair.fetched.url),
+    assetKind: pair.fetched.kind,
+    line: lineNumberAt(text, firstIndex),
+    markers,
+    confirmedVulnerability: false,
+  };
+}
+
+function sourceMapCheck(pairs: readonly PairedAsset[]): WebCheck | null {
+  const detections: SourceMapDetection[] = [];
+  for (const pair of pairs) detections.push(...findSourceMapDetections(pair));
+  if (detections.length === 0) return null;
+  const shown = detections.slice(0, MAX_ASSET_DETECTIONS);
+  return {
+    id: ASSET_SOURCE_MAP_CHECK_ID,
+    title: "ソースマップ参照コメントの候補",
+    category: "other",
+    status: "review",
+    scoreable: false,
+    confirmedVulnerability: false,
+    candidateOnly: true,
+    source: "同一オリジン資産本体（マスク済み）中の sourceMappingURL コメント",
+    criterion:
+      "取得済み資産本体中の sourceMappingURL コメントを候補として記録します。マップ本体は取得しておらず、"
+      + "公開可否と内容は未確認です。OSS バンドルのマップは公開が通常であり、参照の存在だけでは情報漏えいと断定できません。",
+    recommendation: "参照先マップの公開要否と、提供元ソースが含まれるか確認してください。",
+    verify: "提供元のビルド設定で source map の出力先と公開範囲を確認します。",
+    detections: shown,
+    observedValue:
+      `ソースマップ参照候補 ${detections.length} 件（確定脆弱性ではありません）。`
+      + `${shown.map((d): string => `${d.targetKind}@${d.line}`).join("、")}${truncateNote(shown.length, detections.length)}`,
+    evidence:
+      "コメントの存在に限ります。マップ本体は未取得であり、含まれるソースの範囲は未確認です。"
+      + "本所見だけでは脆弱性と断定できません。",
+  };
+}
+
+function directoryListingCheck(pairs: readonly PairedAsset[]): WebCheck | null {
+  const detections: DirectoryListingDetection[] = [];
+  for (const pair of pairs) {
+    const detection = findDirectoryListingDetection(pair);
+    if (detection !== null) detections.push(detection);
+  }
+  if (detections.length === 0) return null;
+  const shown = detections.slice(0, MAX_ASSET_DETECTIONS);
+  return {
+    id: ASSET_DIRECTORY_LISTING_CHECK_ID,
+    title: "ディレクトリ一覧表示の候補",
+    category: "other",
+    status: "review",
+    scoreable: false,
+    confirmedVulnerability: false,
+    candidateOnly: true,
+    source: "同一オリジン資産として取得した本文（一覧ページのシグネチャが2種類以上そろう場合）",
+    criterion:
+      "取得済み本文に一覧ページのシグネチャが2種類以上あり、HTML 構造も確認できた場合だけ候補として記録します。"
+      + "単一の語句や文字列中の出現では候補にしません。",
+    recommendation: "対象 URL の提示内容が意図したものか提供元で確認してください。",
+    verify: "対象 URL を開き、一覧表示かどうか目視で確認します。",
+    detections: shown,
+    observedValue:
+      `ディレクトリ一覧らしき候補 ${detections.length} 件（確定脆弱性ではありません）。`
+      + `${shown.map((d): string => `${d.markers.join("+")}@${d.line}`).join("、")}${truncateNote(shown.length, detections.length)}`,
+    evidence:
+      "取得済み本文の構造に限ります。実際の公開範囲と意図は未確認であり、"
+      + "本所見だけでは脆弱性と断定できません。",
+  };
+}
+
 /**
  * 取得結果と解析結果から WebCheck 形の所見配列を生成する（純粋関数）。
  * 全所見 scoreable: false。版の確定・脆弱性の確定はしない。
@@ -457,6 +646,10 @@ export function buildWebAssetChecks(input: BuildWebAssetChecksInput): WebCheck[]
   ];
   const masking = maskingCheck(pairs, fetchResult);
   if (masking !== null) checks.push(masking);
+  const sourceMap = sourceMapCheck(pairs);
+  if (sourceMap !== null) checks.push(sourceMap);
+  const listing = directoryListingCheck(pairs);
+  if (listing !== null) checks.push(listing);
   return checks;
 }
 
@@ -468,6 +661,89 @@ export function buildWebAssetChecksFromFetch(
     fetchResult,
     analyses: analyzeFetchedAssets(fetchResult),
   });
+}
+
+/**
+ * 資産取得・解析そのものが失敗した場合の未確認行。
+ * 行を消すと「問題なし」に見えるため、失敗時はこの配列を返すこと。
+ * マスク通知行は含めない（マスクしたものがないため）。
+ */
+export function buildUnverifiedAssetChecks(): WebCheck[] {
+  const common = {
+    status: "unverified",
+    scoreable: false,
+    detections: [],
+    observedValue: "資産本体の取得・解析ができていないため未確認です。",
+    evidence: "資産の取得・解析に失敗したため未確認です。失敗を問題なしとして扱いません。",
+  };
+  return [
+    {
+      ...common,
+      id: ASSET_LIBRARY_CHECK_ID,
+      title: "JavaScript ライブラリの明示版候補",
+      category: "js",
+      source: "同一オリジン資産の本体（マスク済み）に対する静的解析の識別結果",
+      criterion:
+        "ファイル名・冒頭コメント等の明示表記で版が得られたライブラリ候補だけを記録します。"
+        + "版表記のない候補は版を推測せず、確定版として扱いません。",
+      recommendation: "依存関係一覧やロックファイルで実際のライブラリ名・バージョンを確認してください。",
+      verify: "管理者が確定した製品名・版と、公開資産の識別結果を照合します。",
+    },
+    {
+      ...common,
+      id: ASSET_EXTERNAL_CHECK_ID,
+      title: "資産本体内の外部参照の棚卸し",
+      category: "external",
+      source: "同一オリジン資産の本体（マスク済み）と、取得対象外だった外部オリジン資産参照",
+      criterion:
+        "本体中に現れる外部オリジンへの参照と、取得せず参照情報だけを返した外部オリジン資産を棚卸しします。"
+        + "参照先はオリジンとホストまでとし、クエリ等の詳細は転記しません。",
+      recommendation: "外部参照の提供元と用途を棚卸しし、不要な参照を削除してください。",
+      verify: "棚卸し結果と、ブラウザで実際に読み込まれる資産を照合します。",
+    },
+    {
+      ...common,
+      id: ASSET_DANGEROUS_API_CHECK_ID,
+      title: "危険な旧式 API の出現候補",
+      category: "js",
+      confirmedVulnerability: false,
+      candidateOnly: true,
+      source: "同一オリジン JavaScript 本体（マスク済み）に対する静的解析の候補検出",
+      criterion:
+        "eval 等の危険な旧式 API の出現を候補として記録します。これは候補であり、"
+        + "確定脆弱性ではありません。文字列やコメント中の出現も含み得ます。",
+      recommendation: "候補箇所の文脈（入力の出所と用途）を確認してください。",
+      verify: "利用箇所のデータ流れを目視で確認し、影響の有無を個別に判定します。",
+    },
+    {
+      ...common,
+      id: ASSET_SOURCE_MAP_CHECK_ID,
+      title: "ソースマップ参照コメントの候補",
+      category: "other",
+      confirmedVulnerability: false,
+      candidateOnly: true,
+      source: "同一オリジン資産本体（マスク済み）中の sourceMappingURL コメント",
+      criterion:
+        "取得済み資産本体中の sourceMappingURL コメントを候補として記録します。マップ本体は取得しておらず、"
+        + "公開可否と内容は未確認です。OSS バンドルのマップは公開が通常であり、参照の存在だけでは情報漏えいと断定できません。",
+      recommendation: "参照先マップの公開要否と、提供元ソースが含まれるか確認してください。",
+      verify: "提供元のビルド設定で source map の出力先と公開範囲を確認します。",
+    },
+    {
+      ...common,
+      id: ASSET_DIRECTORY_LISTING_CHECK_ID,
+      title: "ディレクトリ一覧表示の候補",
+      category: "other",
+      confirmedVulnerability: false,
+      candidateOnly: true,
+      source: "同一オリジン資産として取得した本文（一覧ページのシグネチャが2種類以上そろう場合）",
+      criterion:
+        "取得済み本文に一覧ページのシグネチャが2種類以上あり、HTML 構造も確認できた場合だけ候補として記録します。"
+        + "単一の語句や文字列中の出現では候補にしません。",
+      recommendation: "対象 URL の提示内容が意図したものか提供元で確認してください。",
+      verify: "対象 URL を開き、一覧表示かどうか目視で確認します。",
+    },
+  ];
 }
 
 

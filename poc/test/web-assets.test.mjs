@@ -356,8 +356,10 @@ test("masking: repeated BEGIN PRIVATE KEY without END completes in linear time",
   const masked = maskSecrets(input);
   const elapsedMs = performance.now() - start;
   assert.ok(elapsedMs < 1000, `elapsed=${elapsedMs}ms`);
-  assert.equal(masked.maskedCount, 0);
-  assert.equal(masked.maskedText, input);
+  // Fail-closed: first BEGIN masks to EOF exactly once (still linear).
+  assert.equal(masked.maskedCount, 1);
+  assert.equal(masked.maskedText, "[MASKED]");
+  assert.ok(!masked.maskedText.includes("BEGIN PRIVATE KEY"));
 });
 
 test("masking: dangling BEGIN does not poison the next private-key block", () => {
@@ -370,13 +372,36 @@ test("masking: dangling BEGIN does not poison the next private-key block", () =>
     "-----BEGIN PRIVATE KEY-----secret-----END PRIVATE KEY-----";
   for (let round = 0; round < 2; round += 1) {
     const skipped = maskSecrets(dangling);
-    assert.equal(skipped.maskedCount, 0);
-    assert.equal(skipped.maskedText, dangling);
+    // Fail-closed: dangling BEGIN masks to EOF; body must not leak.
+    assert.equal(skipped.maskedCount, 1);
+    assert.equal(skipped.maskedText, "[MASKED]");
+    assert.ok(!skipped.maskedText.includes("dangling"));
     const masked = maskSecrets(valid);
     assert.equal(masked.maskedCount, 1);
     assert.equal(masked.maskedText, "[MASKED]");
     assert.ok(!masked.maskedText.includes("secret"));
   }
+});
+
+test("masking: dangling BEGIN PRIVATE KEY masks secret body to EOF", () => {
+  const canary = "danglingPemCanarySecret99";
+  const input = `before\n-----BEGIN PRIVATE KEY-----\n${canary}\nconst after = 1;`;
+  const masked = maskSecrets(input);
+  assert.ok(!masked.maskedText.includes(canary), masked.maskedText);
+  assert.ok(!masked.maskedText.includes("BEGIN PRIVATE KEY"), masked.maskedText);
+  assert.equal(masked.maskedText, "before\n[MASKED]");
+  assert.equal(masked.maskedCount, 1);
+});
+
+test("masking: dangling RSA BEGIN masks to EOF, terminated block before it still masks", () => {
+  const input =
+    "-----BEGIN PRIVATE KEY-----termCanary1-----END PRIVATE KEY-----middle" +
+    `-----BEGIN RSA PRIVATE KEY-----\ndangleCanary2`;
+  const masked = maskSecrets(input);
+  assert.ok(!masked.maskedText.includes("termCanary1"), masked.maskedText);
+  assert.ok(!masked.maskedText.includes("dangleCanary2"), masked.maskedText);
+  assert.equal(masked.maskedText, "[MASKED]middle[MASKED]");
+  assert.equal(masked.maskedCount, 2);
 });
 
 test("reader failure for one asset does not stop others", async () => {

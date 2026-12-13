@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inspectPublicHtml } from '../src/web-signals.mjs';
+import { inspectResourceLoading } from '../src/web-dynamic.mjs';
 
 const target = 'https://site.example/';
 const checksFor = (html) => Object.fromEntries(inspectPublicHtml(html, { target }).map(check => [check.id, check]));
@@ -122,7 +123,8 @@ test('counts static cross-origin tags and distinct origins against the page orig
   assert.match(external.evidence, /動的に追加されたスクリプトは未確認/);
   assert.equal(checks.cms.status, 'unverified');
   assert.equal(checks['wp-plugins'].status, 'unverified');
-  assert.doesNotMatch(JSON.stringify(checks), /\.js|\.example|base-origin|8443|access_token|private-value|authorization|password|ignore-this/);
+  // 'password' の語自体ではなく、対象ページの資格情報の漏れを検出する（password-autocomplete 項目名は対象外）。
+  assert.doesNotMatch(JSON.stringify(checks), /\.js|\.example|base-origin|8443|access_token|private-value|authorization|user:password|ignore-this/);
 });
 
 test('uses same-origin base paths and bounds displayed plugin candidates', () => {
@@ -143,7 +145,10 @@ test('reports missing and oversized HTML as unverified', () => {
 });
 
 test('the same check ids come out whether or not HTML and headers are available', () => {
-  const ids = ['cms', 'wp-themes', 'wp-plugins', 'js-inventory', 'external-scripts', 'mixed-content', 'server-software', 'cve-correlation'];
+  const ids = ['cms', 'wp-themes', 'wp-plugins', 'js-inventory', 'external-scripts', 'mixed-content',
+    'inline-event-handlers', 'inline-scripts', 'target-blank-noopener', 'img-alt', 'img-size',
+    'password-autocomplete', 'meta-description', 'meta-viewport', 'html-lang', 'document-charset',
+    'server-software', 'cve-correlation'];
   for (const [html, headers] of [[null, undefined], ['<p>x</p>', undefined], [null, { server: 'nginx' }], ['<p>x</p>', {}]]) {
     assert.deepEqual(inspectPublicHtml(html, { target, headers }).map(check => check.id), ids);
   }
@@ -306,7 +311,7 @@ test('credentialed-only asset references are not reported as clean', () => {
   const result = checksFor('<script src="http://fixture:password@hidden.example/app.js"></script>');
   assert.equal(result['mixed-content'].status, 'unverified');
   assert.equal(result['external-scripts'].status, 'unverified');
-  assert.doesNotMatch(JSON.stringify(result), /password|hidden\.example/);
+  assert.doesNotMatch(JSON.stringify(result), /fixture:password|hidden\.example/);
 });
 
 test('overflowing the static asset observation limit withholds a clean judgment', () => {
@@ -356,4 +361,154 @@ test('onStyleReferences resolves against the target and is not called without ma
   styles = 'unset';
   inspectPublicHtml(null, { target, onStyleReferences: (value) => { styles = value; } });
   assert.equal(styles, 'unset');
+});
+
+// ---- 静的なページ属性の項目（B-class recall）の回帰テスト ----
+
+test('inline handlers and inline scripts are standalone review checks; inert and template content is excluded', () => {
+  const flagged = checksFor(`
+    <button type="button" onclick="trackClick()">x</button>
+    <div onload="boot()"></div>
+    <script>document.write('<p>hidden-handler-like</p>');</script>
+    <script type="module">import x from './x.js';</script>
+    <script type="application/json">{"handler":"onload=1"}</script>
+    <template><button onclick="ignored()"></button><script>ignored()</script></template>
+    <script src="/external.js"></script>
+  `);
+  assert.equal(flagged['inline-event-handlers'].status, 'review');
+  assert.deepEqual(flagged['inline-event-handlers'].metrics, { handlers: 2 });
+  assert.equal(flagged['inline-event-handlers'].scoreable, false);
+  assert.equal(flagged['inline-scripts'].status, 'review');
+  assert.deepEqual(flagged['inline-scripts'].metrics, { inlineScripts: 2, inertScripts: 1 });
+  assert.doesNotMatch(JSON.stringify(flagged['inline-scripts']), /trackClick|document\.write|hidden-handler/);
+
+  const clean = checksFor('<button type="button" id="b">x</button><script src="/a.js"></script>');
+  assert.equal(clean['inline-event-handlers'].status, 'observed');
+  assert.equal(clean['inline-scripts'].status, 'observed');
+});
+
+test('inline handler and script counts match the web-dynamic static hints on the same HTML', () => {
+  const html = `
+    <button onclick="track('hidden-handler')">x</button>
+    <script>fetch('/api/hidden-endpoint');</script>
+    <script type="application/ld+json">{"@context":"https://schema.org"}</script>
+    <script src="/app.js"></script>`;
+  const signals = checksFor(html);
+  const dynamic = Object.fromEntries(inspectResourceLoading(html, { target }).map(check => [check.id, check]));
+  assert.equal(dynamic['dynamic-loads'].status, 'unverified');
+  assert.match(dynamic['dynamic-loads'].observedValue, /インラインスクリプト 1 件、実行されない script 1 件、イベント属性 1 件/);
+  assert.deepEqual(signals['inline-event-handlers'].metrics, { handlers: 1 });
+  assert.deepEqual(signals['inline-scripts'].metrics, { inlineScripts: 1, inertScripts: 1 });
+});
+
+test('target _blank without noopener or noreferrer is review; either token clears it', () => {
+  const flagged = checksFor(`
+    <a href="https://partner.example/" target="_blank">a</a>
+    <a href="https://partner.example/" target="_BLANK" rel="nofollow">b</a>
+    <a href="https://partner.example/" target="_blank" rel="noopener">ok</a>
+    <a href="https://partner.example/" target="_blank" rel="noreferrer">ok</a>
+    <a href="https://partner.example/" target="_self">self</a>
+    <template><a href="https://partner.example/" target="_blank">hidden</a></template>
+    <svg><a target="_blank"><text>x</text></a></svg>`);
+  assert.equal(flagged['target-blank-noopener'].status, 'review');
+  assert.deepEqual(flagged['target-blank-noopener'].metrics, { targetBlank: 4, missing: 2 });
+
+  const clean = checksFor('<a href="/x" target="_blank" rel="noopener noreferrer">ok</a>');
+  assert.equal(clean['target-blank-noopener'].status, 'observed');
+  assert.equal(checksFor('<p>no links</p>')['target-blank-noopener'].status, 'not-applicable');
+});
+
+test('img alt and size checks separate missing from empty and require both dimensions', () => {
+  const flagged = checksFor(`
+    <img src="/a.png">
+    <img src="/b.png" alt="">
+    <img src="/c.png" alt="説明" width="10" height="20">
+    <img src="/d.png" alt="説明" width="10">
+    <template><img src="/hidden.png"></template>`);
+  assert.equal(flagged['img-alt'].status, 'review');
+  assert.deepEqual(flagged['img-alt'].metrics, { images: 4, missing: 1, empty: 1 });
+  assert.equal(flagged['img-size'].status, 'review');
+  assert.deepEqual(flagged['img-size'].metrics, { images: 4, missing: 3 });
+
+  const emptyOnly = checksFor('<img src="/a.png" alt="" width="1" height="1">');
+  assert.equal(emptyOnly['img-alt'].status, 'review');
+  assert.deepEqual(emptyOnly['img-alt'].metrics, { images: 1, missing: 0, empty: 1 });
+
+  const clean = checksFor('<img src="/a.png" alt="説明" width="1" height="1">');
+  assert.equal(clean['img-alt'].status, 'observed');
+  assert.equal(clean['img-size'].status, 'observed');
+  assert.equal(checksFor('<p>no images</p>')['img-alt'].status, 'not-applicable');
+  assert.equal(checksFor('<p>no images</p>')['img-size'].status, 'not-applicable');
+});
+
+test('password inputs without autocomplete are review; text inputs and absent fields are not', () => {
+  const flagged = checksFor(`
+    <input type="password" name="password" required>
+    <input type="PASSWORD" name="again" autocomplete="">
+    <input type="password" name="ok" autocomplete="current-password">
+    <input type="text" name="other">
+    <template><input type="password" name="hidden"></template>`);
+  assert.equal(flagged['password-autocomplete'].status, 'review');
+  assert.deepEqual(flagged['password-autocomplete'].metrics, { passwordInputs: 3, missing: 2 });
+
+  assert.equal(checksFor('<input type="password" autocomplete="new-password">')['password-autocomplete'].status, 'observed');
+  assert.equal(checksFor('<input type="text" name="q">')['password-autocomplete'].status, 'not-applicable');
+});
+
+test('meta description, viewport and lang declarations are missing only when absent', () => {
+  const missing = checksFor('<html><head><title>t</title></head><body>x</body></html>');
+  assert.equal(missing['meta-description'].status, 'missing');
+  assert.equal(missing['meta-viewport'].status, 'missing');
+  assert.equal(missing['html-lang'].status, 'missing');
+
+  const present = checksFor(`<html lang="ja"><head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="説明">
+    <title>t</title></head><body>x</body></html>`);
+  assert.equal(present['meta-description'].status, 'observed');
+  assert.equal(present['meta-viewport'].status, 'observed');
+  assert.equal(present['html-lang'].status, 'observed');
+  assert.equal(checksFor('<html lang=""><head></head></html>')['html-lang'].status, 'missing');
+});
+
+test('charset is missing only when neither an early meta nor the Content-Type header declares it', () => {
+  const byIdWithHeaders = (html, headers) =>
+    Object.fromEntries(inspectPublicHtml(html, { target, headers }).map(check => [check.id, check]));
+  // meta charset（先頭）あり
+  assert.equal(checksFor('<meta charset="utf-8"><p>x</p>')['document-charset'].status, 'observed');
+  // http-equiv 形式あり
+  assert.equal(checksFor('<meta http-equiv="Content-Type" content="text/html; charset=utf-8"><p>x</p>')['document-charset'].status, 'observed');
+  // ヘッダーのみ（GT の meta 条件とは異なる意図的な相違）
+  const headerOnly = byIdWithHeaders('<p>x</p>', { 'content-type': 'text/html; charset=utf-8' });
+  assert.equal(headerOnly['document-charset'].status, 'observed');
+  assert.match(headerOnly['document-charset'].observedValue, /Content-Type/);
+  // どちらもなし
+  assert.equal(checksFor('<p>x</p>')['document-charset'].status, 'missing');
+  assert.equal(byIdWithHeaders('<p>x</p>', { 'content-type': 'text/html' })['document-charset'].status, 'missing');
+  // 1024 バイトを超えた meta charset は prescan の対象外として数えない
+  const late = `<!--${'x'.repeat(1100)}--><meta charset="utf-8"><p>x</p>`;
+  assert.equal(checksFor(late)['document-charset'].status, 'missing');
+});
+
+test('a healthy-style page keeps every new static check observed or not-applicable', () => {
+  const healthy = `<!doctype html>
+    <html lang="ja"><head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="説明">
+    <title>t</title></head><body>
+    <img src="/logo.svg" alt="ロゴ" width="120" height="120">
+    <a href="https://partner.example/" target="_blank" rel="noopener noreferrer">partner</a>
+    <form action="https://example.com/login" method="post">
+      <input type="password" name="password" autocomplete="current-password" required>
+    </form>
+    <script src="/app.js"></script>
+    </body></html>`;
+  const checks = checksFor(healthy);
+  for (const id of ['inline-event-handlers', 'inline-scripts', 'target-blank-noopener', 'img-alt',
+    'img-size', 'password-autocomplete', 'meta-description', 'meta-viewport', 'html-lang', 'document-charset']) {
+    assert.ok(['observed', 'not-applicable'].includes(checks[id].status), `${id}: ${checks[id].status}`);
+    assert.equal(checks[id].scoreable, false, id);
+  }
 });

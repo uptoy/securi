@@ -50,9 +50,14 @@ byte-identical to the live units.
 - Published only on loopback `127.0.0.1:18789:8080`:
   `poc/deploy/sakura/install-public-egress.sh:38`.
 - Latest recorded production image:
-  `securi-portfolio:sakura-display-crawl3`,
+  `securi-portfolio:sakura-display-crawl4`,
+  `sha256:fd6fae77c2ea10c8fcb0841d39589c87304d07298314d3f3611d5c944499569b`
+  (`RESUME.md:354`, `:356`; switched in 2026-12-13). The previous
+  production image `securi-portfolio:sakura-display-crawl3`,
   `sha256:220c20199662adaf707c83a0dd5b369b0a5c80789de0a3273514d006897b526f`
-  (`RESUME.md:330`). Earlier recorded digests include
+  (`RESUME.md:330`), is now the rollback image, preserved stopped as
+  `securi-crawl3-rollback-20261213` (`RESUME.md:356`). Earlier recorded
+  digests include
   `sha256:30a8273b8c462f87e42880b06b67663cf6118a184c4d503fa1f04fba186fd822`
   (`RESUME.md:312`) and
   `sha256:81d6ef007f8ce12bcec6554ac7ad6d3ec61b1cd7978ca7baf4872dd988258d86`
@@ -800,9 +805,13 @@ retained in section 1.1 per section 8).
 
 Production container is `securi-works-candidate`
 (`install-public-replay.sh:5`; `securi-public.service` `ExecStart`).
-Expected current image: `securi-portfolio:sakura-display-crawl3` with
-image ID `sha256:220c20199662adaf707c83a0dd5b369b0a5c80789de0a3273514d006897b526f`
-(`RESUME.md:330`; section 1.2). Capture method — three independent routes
+Expected current image: `securi-portfolio:sakura-display-crawl4` with
+image ID `sha256:fd6fae77c2ea10c8fcb0841d39589c87304d07298314d3f3611d5c944499569b`
+(`RESUME.md:354`, `:356`; section 1.2). Expected rollback image:
+`securi-portfolio:sakura-display-crawl3` with image ID
+`sha256:220c20199662adaf707c83a0dd5b369b0a5c80789de0a3273514d006897b526f`,
+preserved stopped as container `securi-crawl3-rollback-20261213`
+(`RESUME.md:356`). Capture method — three independent routes
 must agree; the container's `.Image` (the image ID) is authoritative
 because a locally built tag may have an empty `RepoDigests` list:
 
@@ -811,21 +820,28 @@ docker version --format '{{.Server.Version}} {{.Server.Os}}/{{.Server.Arch}}'
 docker ps --no-trunc --format 'name={{.Names}} id={{.ID}} image={{.Image}} status={{.Status}} ports={{.Ports}}'
 docker ps -a --no-trunc --format 'name={{.Names}} id={{.ID}} image={{.Image}} status={{.Status}}'
 docker inspect securi-works-candidate --format 'image_id={{.Image}} image_ref={{.Config.Image}} started={{.State.StartedAt}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} exit={{.State.ExitCode}} mem={{.HostConfig.Memory}} memswap={{.HostConfig.MemorySwap}} cpus={{.HostConfig.NanoCpus}} pids={{.HostConfig.PidsLimit}} net={{.HostConfig.NetworkMode}} readonly={{.HostConfig.ReadonlyRootfs}}'
-docker image inspect securi-portfolio:sakura-display-crawl3 --format 'id={{.Id}} tags={{.RepoTags}} digests={{.RepoDigests}} size={{.Size}} arch={{.Architecture}} created={{.Created}}'
+docker image inspect securi-portfolio:sakura-display-crawl4 --format 'id={{.Id}} tags={{.RepoTags}} digests={{.RepoDigests}} size={{.Size}} arch={{.Architecture}} created={{.Created}}'
+docker inspect securi-crawl3-rollback-20261213 --format 'image_id={{.Image}} image_ref={{.Config.Image}} status={{.State.Status}}'
 docker images --digests --format 'repo={{.Repository}} tag={{.Tag}} digest={{.Digest}} id={{.ID}} size={{.Size}} created={{.CreatedSince}}'
 docker system df
 ```
 
 Digest verdict rule: pass only if `image_id` from the container inspect
-equals `id` from `docker image inspect securi-portfolio:sakura-display-crawl3`
-and both equal `sha256:220c20199662adaf707c83a0dd5b369b0a5c80789de0a3273514d006897b526f`.
-Corroborate with the `docker images --digests` row for
-`securi-portfolio:sakura-display-crawl3` (its `digest`/`id` columns) and
+equals `id` from `docker image inspect securi-portfolio:sakura-display-crawl4`
+and both equal `sha256:fd6fae77c2ea10c8fcb0841d39589c87304d07298314d3f3611d5c944499569b`.
+The rollback expectation is separate: the stopped container
+`securi-crawl3-rollback-20261213` must report `image_id`
+`sha256:220c20199662adaf707c83a0dd5b369b0a5c80789de0a3273514d006897b526f`
+(the `sakura-display-crawl3` image). Corroborate with the
+`docker images --digests` row for
+`securi-portfolio:sakura-display-crawl4` (its `digest`/`id` columns) and
 with `image_ref` naming the same tag. If the tag exists but IDs differ,
 or the running container uses a different image, stop: record all three
 routes verbatim, do not pull, retag, or switch (G3/G4). Also record any
 stopped rollback containers from `docker ps -a` by name and image ID
-only (e.g. the recorded `securi-crawl2-rollback`, `RESUME.md:330`); do
+only (e.g. the recorded `securi-crawl3-rollback-20261213` with the
+crawl3 image ID above, `RESUME.md:356`, and the older
+`securi-crawl2-rollback`, `RESUME.md:330`); do
 not start them. Live caps `mem`/`memswap`/`cpus`/`pids` must be compared
 against section 1.2 (512m / 512m / 1 CPU / 128 PIDs,
 `install-public-egress.sh:38`-`40`); flag every discrepancy explicitly.
@@ -906,9 +922,11 @@ them; state that explicitly in the report).
    computed in the report, raw values preserved (section 7).
 3. Block C `show` batch + four `cat` fragments (+ `docker.service`),
    each live-vs-in-tree discrepancy flagged line by line.
-4. Block D three-route digest verdict against
-   `sha256:220c20199662adaf707c83a0dd5b369b0a5c80789de0a3273514d006897b526f`,
-   plus live container caps and rollback inventory by name/ID.
+4. Block D three-route digest verdict against the current production
+   image `sha256:fd6fae77c2ea10c8fcb0841d39589c87304d07298314d3f3611d5c944499569b`,
+   plus live container caps and rollback inventory by name/ID against
+   the rollback expectation `securi-crawl3-rollback-20261213` /
+   `sha256:220c20199662adaf707c83a0dd5b369b0a5c80789de0a3273514d006897b526f`.
 5. Block E full listener list + `401` check + network driver/IPv6 line.
 6. Block F `journalctl --disk-usage`, `docker system df`, and `du`
    figures with no truncation.

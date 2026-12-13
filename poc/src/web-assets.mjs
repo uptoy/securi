@@ -27,9 +27,9 @@ const CHARSET_PARAMETER = /;\s*charset\s*=\s*"?([^"\s;]+)/i;
 const PRIVATE_KEY_BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/g;
 const PRIVATE_KEY_END = /-----END [A-Z ]*PRIVATE KEY-----/g;
 /**
- * BEGIN..END ブロックをマスクする。END を検索し終端まで見つからなければ
- * 後続の BEGIN も成功しないため走査を打ち切る。これにより END のない
- * BEGIN の反復で二次時間にならない (線形時間)。
+ * BEGIN..END ブロックをマスクする。END がなければ BEGIN から終端までを
+ * マスクする (fail-closed)。先頭の BEGIN で一度だけ終端まで進むため、
+ * END のない BEGIN の反復でも二次時間にならない (線形時間)。
  */
 function maskPrivateKeyBlocks(text) {
     // 前回呼び出しで END なしの BEGIN から break すると lastIndex が
@@ -44,8 +44,13 @@ function maskPrivateKeyBlocks(text) {
         const beginEnd = begin.index + begin[0].length;
         PRIVATE_KEY_END.lastIndex = beginEnd;
         const end = PRIVATE_KEY_END.exec(text);
-        if (end === null)
+        if (end === null) {
+            // END のない BEGIN: 本文が平文のまま残らないよう終端までマスクする。
+            maskedText += text.slice(copiedUpTo, begin.index) + MASK_PLACEHOLDER;
+            maskedCount += 1;
+            copiedUpTo = text.length;
             break;
+        }
         const blockEnd = end.index + end[0].length;
         maskedText += text.slice(copiedUpTo, begin.index) + MASK_PLACEHOLDER;
         maskedCount += 1;

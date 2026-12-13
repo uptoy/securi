@@ -77,11 +77,26 @@
  *   js-inventory component below bench bound -> VULN_LIB_VERSION
  *     (bounds copied from run-production.mjs: jQuery <3.0.0,
  *      Bootstrap <4.0.0, Lodash <4.17.16, AngularJS <1.6.0)
+ *   inline-event-handlers review             -> INLINE_EVENT_HANDLER
+ *   inline-scripts review                    -> INLINE_SCRIPT
+ *   target-blank-noopener review             -> TARGET_BLANK_NOOPENER
+ *   img-alt review                           -> IMG_ALT_MISSING
+ *   img-size review                          -> IMG_SIZE_MISSING
+ *   password-autocomplete review             -> PASSWORD_AUTOCOMPLETE_MISSING
+ *   meta-description missing                 -> META_DESCRIPTION_MISSING
+ *   meta-viewport missing                    -> VIEWPORT_MISSING
+ *   html-lang missing                        -> LANG_MISSING
+ *   document-charset missing                 -> CHARSET_MISSING
+ *     Production criterion deviation (documented in web-signals.mjs):
+ *     document-charset accepts a Content-Type charset parameter as a
+ *     satisfier, while ground-truth CHARSET_MISSING is meta-only.
+ *     serve.mjs sends `text/html; charset=utf-8` on every page, so
+ *     vulnerable/about.html is expected to remain a residual FN here.
  * HSTS, cookie-flags, TLS, redirect, server-software and the other
  * detailed-response checks are exercised over the live headers and
  * printed, but have no ground-truth ID in ground-truth.json, so they
- * are unscored. Every other ground-truth ID still has no production
- * check and is listed as NOT_APPLICABLE.
+ * are unscored. TITLE_MISSING and DEPRECATED_TAG still have no
+ * production check and are listed as NOT_APPLICABLE.
  *
  * Bench hygiene labeling (PRODPATH-GAP §6 B1/B2, bench-only; no
  * production verdict or ground-truth change):
@@ -306,6 +321,33 @@ function predictIds({ passiveChecks, signalChecks, resourceChecks, detailedCheck
     evidence.push(`mixed-content-extra form bucket=${mixedExtra.metrics.form}`);
   }
 
+  // Static page-attribute checks (web-signals.mjs pageSignalChecks).
+  // Production ids are kebab-case; the GT ids below are the explicit map.
+  for (const [checkId, gtId] of [
+    ['inline-event-handlers', 'INLINE_EVENT_HANDLER'],
+    ['inline-scripts', 'INLINE_SCRIPT'],
+    ['target-blank-noopener', 'TARGET_BLANK_NOOPENER'],
+    ['img-alt', 'IMG_ALT_MISSING'],
+    ['img-size', 'IMG_SIZE_MISSING'],
+    ['password-autocomplete', 'PASSWORD_AUTOCOMPLETE_MISSING'],
+  ]) {
+    if (signals.get(checkId)?.status === 'review') {
+      predicted.add(gtId);
+      evidence.push(`${checkId} review: ${signals.get(checkId).observedValue}`);
+    }
+  }
+  for (const [checkId, gtId] of [
+    ['meta-description', 'META_DESCRIPTION_MISSING'],
+    ['meta-viewport', 'VIEWPORT_MISSING'],
+    ['html-lang', 'LANG_MISSING'],
+    ['document-charset', 'CHARSET_MISSING'],
+  ]) {
+    if (signals.get(checkId)?.status === 'missing') {
+      predicted.add(gtId);
+      evidence.push(`${checkId} missing: ${signals.get(checkId).observedValue}`);
+    }
+  }
+
   for (const component of signals.get('js-inventory')?.components ?? []) {
     const bound = VULN_BOUNDS.get(component.name);
     const version = parseVersion(component.version);
@@ -422,7 +464,9 @@ async function main() {
     for (const check of r.passiveChecks) {
       console.log(`    passive/${check.id.padEnd(16)} ${String(check.status).padEnd(12)} ${(check.observedValue ?? '').slice(0, 80)}`);
     }
-    for (const id of ['mixed-content', 'js-inventory']) {
+    for (const id of ['mixed-content', 'js-inventory', 'inline-event-handlers', 'inline-scripts',
+      'target-blank-noopener', 'img-alt', 'img-size', 'password-autocomplete',
+      'meta-description', 'meta-viewport', 'html-lang', 'document-charset']) {
       const check = r.signalChecks.find((c) => c.id === id);
       const extra = check?.components?.length ? ` components=${JSON.stringify(check.components)}` : '';
       console.log(`    signals/${id.padEnd(16)} ${String(check?.status).padEnd(12)} ${(check?.observedValue ?? '').slice(0, 80)}${extra}`);
@@ -449,6 +493,9 @@ async function main() {
   const mappableIds = new Set([
     'CSP_MISSING', 'XCTO_MISSING', 'FRAME_PROTECTION_MISSING', 'REFERRER_MISSING',
     'MIXED_CONTENT', 'VULN_LIB_VERSION', 'SRI_MISSING', 'FORM_HTTP_ACTION',
+    'INLINE_EVENT_HANDLER', 'INLINE_SCRIPT', 'TARGET_BLANK_NOOPENER',
+    'IMG_ALT_MISSING', 'IMG_SIZE_MISSING', 'PASSWORD_AUTOCOMPLETE_MISSING',
+    'META_DESCRIPTION_MISSING', 'VIEWPORT_MISSING', 'LANG_MISSING', 'CHARSET_MISSING',
   ]);
   let tp = 0; let fp = 0; let fn = 0; let tn = 0;
   const notApplicableIds = new Set();
@@ -523,6 +570,14 @@ async function main() {
   console.log(`  entry-level (run.mjs shape): TP=${tp} FP=${fp} FN=${fn} TN=${tn} (n=${entries.length})`);
   const unscoredAll = [...pageResults.values()].flatMap((r) => r.unscored);
   console.log(`  unscored production predictions (no ground-truth entry for that ID x page): ${unscoredAll.length} (${unscoredAll.join(', ') || 'none'})`);
+  const artifactPages = [...pageResults.entries()]
+    .filter(([, r]) => r.unscored.length > 0 && r.unscored.every((id) => PER_SITE_HEADER_IDS.includes(id)))
+    .map(([key]) => key);
+  if (artifactPages.length > 0) {
+    console.log(`  unscored artifact: all on ${artifactPages.join(', ')} — per-site-header artifact (B1): serve.mjs applies headers per site while ground-truth.json has no header-4 entries on about.html; these are scope artifacts, not production misses (fix: per-page headers in serve.mjs or GT entries)`);
+  }
+  const sriSuppressedTotal = [...pageResults.values()].reduce((sum, r) => sum + (r.sriSuppressedReviews ?? 0), 0);
+  console.log(`  SRI adapter narrowing: production sri-coverage reviews suppressed by the frozen missing>0 rule on ${sriSuppressedTotal} page(s) (see adapter-note lines; healthy SRI TN-by-narrowing, PRODPATH-GAP §3.4)`);
   console.log(`  NOT_APPLICABLE IDs (${notApplicableIds.size}): ${[...notApplicableIds].sort().join(', ')}`);
   console.log('[bench-loopback] done. Misses above are production-coverage results, not runner failures.');
 }

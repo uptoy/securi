@@ -351,6 +351,23 @@ function opensslCrlText(der, command) {
   return !run.error && !run.signal && run.status === 0 && typeof run.stdout === 'string' ? run.stdout : null;
 }
 
+// env 上書き用の検証器実行器（web 経路の配線が使う）。引数の並びは
+// revocation-process.mjs の固定検証器と同じで、実行ファイルだけを差し替える。
+// バイナリが無い・失敗する場合は spawnSync の結果そのまま（error/status）になり、
+// parseRevocationResult が例外にして呼び出し側は unknown へ倒す。
+export function offlineVerifierRunner(binaryPath) {
+  if (typeof binaryPath !== 'string' || !binaryPath.trim()) {
+    throw new TypeError('offlineVerifierRunner: 検証器バイナリのパスを指定してください。');
+  }
+  return ({ kind, directory, untrustedChain }) => {
+    const { args } = revocationCommand(kind, directory, { untrustedChain });
+    return spawnSync(binaryPath, args, {
+      encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', maxBuffer: REVOCATION_RESULT_MAX_BYTES,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+  };
+}
+
 // 既定の検証器は固定バイナリ（revocation-process.mjs）。実行できない場合は parseRevocationResult が例外にし、
 // 呼び出し側は signatureVerified: false として unknown へ倒す。
 function defaultOfflineRunVerifier({ kind, directory, untrustedChain }) {

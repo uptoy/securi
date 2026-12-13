@@ -169,3 +169,115 @@ field**, so those two are DER-only even though the API surface is rich.
 | `cert_mustStapleExtension` | GAP-DER | LOW | OID 1.3.6.1.5.5.7.1.24 in leaf DER. must-staple present + no staple in this handshake → review is a this-connection fact (TLS mode already verdicts it via testssl HIGH, `web-tls.mjs:575`). Word per endpoint/SNI; a single backend can transiently mis-staple. |
 | `certificate_transparency` (`yes (certificate extension)`) | GAP-DER (embedded) / GAP-STAPLE (OCSP-embedded) / NOT-PASSIVE (TLS-extension, policy) | LOW as source observation; HIGH as compliance verdict | Testssl checks three sources (`testssl.sh:9389`): embedded SCT extension 1.3.6.1.4.1.11129.2.4.2 in leaf DER — passively derivable, currently not emitted; OCSP-extension SCTs 1.3.6.1.4.1.11129.2.4.5 — only with a staple; TLS-extension SCTs — testssl re-probes per cipher and Node's API does not expose them. Browser CT *policy* (log count/operators by cert lifetime, SCT timestamp freshness, precert TBS signature checks) needs an external log list and rule vintage — emitting pass/fail passively is unsafe. Emit embedded-SCT count + source as observation only. |
 
+### C. Chain and intermediates
+
+Presented-chain facts carry a loopback-verified trap: the **legacy
+detailed** chain (`getPeerCertificate(true).issuerCertificate`) appends
+the trust-store root even when the server did not send it, looping
+self-referentially on the root ▸probe. The **X509** chain
+(`getPeerX509Certificate().issuerCertificate`) instead enumerates
+exactly the presented certs (2 presented → 2 entries; 3 presented incl.
+root → 3) ▸probe. Any presented-count implementation must use the X509
+chain and dedupe by fingerprint; the legacy chain overcounts.
+
+| testssl field | Verdict | FP risk | Precision note |
+|---|---|---|---|
+| `cert_chain_of_trust` (Mozilla/Apple/Linux/Microsoft/Java stores) | PARTIAL | HIGH if generalized | Passive emits only "this runtime store verified" — correctly scoped. The other four stores are local bundle data testssl ships; obtaining them passively would mean bundling/loading five stores, not handshake facts. |
+| `cert_caIssuers` / self-signed leaf | PARTIAL | LOW | Issuer CN/O displayed in `tls-certificate`; self-signed leaf surfaces as verification-failure class → review P1 (`web-passive.mjs:29`), never as an authorized observation. Intermediate issuer/subject DNs are GAP-API (legacy `subject`/`issuer` per cert) — display value only. |
+| `cert_numbers` (1); `certs_countServer` (3) | GAP-API (X509 chain length) | MEDIUM if built on legacy chain; LOW as count | See trap above. "Includes root: yes/no" is derivable from the last presented cert being self-issued, but sending the root is benign and common — never verdict it. Cross-signed/alternate presented paths also break naive issuer-linkage counting. |
+| `certs_list_ordering_problem` | NOT-PASSIVE via API | HIGH | Wire order is lost by OpenSSL path building. ▸probe: a reversed leaf/intermediate presentation made the handshake fail outright (`ERR_SSL_TLS_ALERT_HANDSHAKE_FAILURE`) — indistinguishable from any other failure. Reliable detection needs raw Certificate-message parsing. TLS mode consumes testssl's result; passive must not infer it. |
+| `intermediate_cert <#n>` PEM + `intermediate_cert_fingerprintSHA256` | PARTIAL | LOW | Fingerprints emitted in revocation evidence; PEMs rightly never displayed. SHA-1 fingerprints GAP-API, identifier use only. |
+| `intermediate_cert_chain <#n>` (subject ← issuer text) | GAP-API | LOW | X509 chain subjects/issuers are available ▸probe; today only the earliest intermediate expiry surfaces. Factual chain display, no judgement beyond trust result. |
+| `intermediate_cert_notBefore/notAfter/expiration` | PARTIAL | LOW | `notAfter` emitted as earliest-only; per-intermediate values and all `notBefore`s are GAP-API. Note the current loop stops at self-issued certs and caps at <8 (`web-passive.mjs:170`) — a presented root is excluded by design. |
+| `intermediate_cert_badOCSP` (intermediate EKU contains ocspSigning) | GAP-API/DER | MEDIUM | Per-intermediate `ext_key_usage` is API-available. Factual when present, but rare and easily misread as "intermediate broken" — if emitted, word it as the exact EKU finding testssl makes. TLS mode already verdicts MEDIUM→P3. |
+| Intermediate `cert_signatureAlgorithm`, key size/curve | GAP-DER / GAP-API | HIGH for SHA-1 intermediates | Same DER/API sources as leaf. Flagging SHA-1-signed intermediates false-flags widespread legitimate legacy/cross-signed hierarchies, and root self-signature alg is meaningless. Leaf-only sigalg verdict (current partial) is the safe scope; intermediate key-size (e.g. RSA-1024 intermediate) is the only defensible intermediate key verdict. |
+| SNI-mandatory / default-cert divergence (`cert_trust` bracket text, `cert_commonName_wo_SNI`) | NOT-PASSIVE | HIGH | Requires a no-SNI (or wrong-SNI) second handshake. Passive wording already avoids judging it. |
+
+### D. Revocation, stapling, and DNS-adjacent fields
+
+| testssl field | Verdict | FP risk | Precision note |
+|---|---|---|---|
+| `OCSP_stapling` offered/not/error | EMITTED (receipt) | LOW | Receipt boolean + SHA-256 from the `OCSPResponse` event (`web-passive.mjs:580`). Correctly never worded as proof of non-revocation. |
+| Staple *verified* good/revoked (`cert_ocspRevoked` via staple) | GAP-STAPLE — headline gap | LOW–MEDIUM if verifier is sound | The root request already sets `requestOCSP: true`; staple bytes + leaf/issuer DER are already captured into the `onCertificateEvidence` callback (`web-passive.mjs:556,584`) — but `web-audit.mjs` never passes that callback, so the bytes never leave the probe, and `verifyOcspRevocation` has no caller. Wiring requires the caller-side cryptographic verifier (module header, `web-revocation.mjs:7`; C verifier `poc/bin/verify-ocsp-offline.c` exists for the CRL path): OCSP signature by issuer/delegated responder (EKU id-kp-OCSPSigning), certID binding (serial + issuerNameHash + issuerKeyHash), `thisUpdate ≤ producedAt ≤ now < nextUpdate`. With that evidence supplied, a `good` verdict is a genuine passive fact — the only passive path to "not revoked" without third-party contact. Without the signature step, emitting good from receipt alone would be a HIGH-FP fabrication; current unverified wording is correct. |
+| `cert_crlRevoked`, live `cert_ocspRevoked` (CA query) | NOT-PASSIVE | — | Requires `--phone-out` third-party queries (privacy leak, consent). Correctly degraded to unverified in web mode; TLS mode has no phone-out caller either. |
+| `cert_revocation` (neither CRLDP nor OCSP URL) | PARTIAL | LOW | Passive emits leaf OCSP-advertised boolean; CRLDP presence is GAP-DER (above). The combined "no revocation info" review needs both — currently only reachable in TLS mode. |
+| `pwnedkeys` | NOT-PASSIVE | — | Third-party compromised-key query; presence is used only to infer phone-out in TLS mode (`web-tls.mjs:755`). |
+| `DNS_CAArecord` | NOT-PASSIVE as TLS; obtainable as DNS | MEDIUM as verdict | From hostname only (artifact: `not checked IP address scan`). Securi's web mode already emits a separate `dns-caa` DNS check — out of TLS-passive scope. Absence of CAA is not a defect (any CA may issue); observation only. `DNS_HTTPS_rrecord`/SVCB likewise DNS, not handshake. |
+
+### E. Everything else in the artifact
+
+| testssl field group | Verdict | Note |
+|---|---|---|
+| Vulnerability probes: `heartbleed, CCS, ticketbleed, opossum, secure_renego, secure_client_renego, CRIME_TLS, BREACH, SWEET32, POODLE_SSL/TLS, fallback_SCSV, FREAK, LOGJAM, DROWN(_hint), BEAST, winshock, LUCKY13, RC4 (dedicated probe), ROBOT` + STARTTLS injection in other modes | NOT-PASSIVE | Each is defined by a crafted second interaction. The negotiating-to-RC4 corner is doubly unreachable: Node never offers RC4. No passive wording may claim their absence. |
+| `clientsimulation-*` (24 profiles), rating `overall_grade/final_score/*_score/rating_*` | NOT-PASSIVE (client sim); NOT a fact (rating) | Client sim needs per-profile ClientHellos. Rating is a derived grade over active results; Securi deliberately does not consume it. |
+| `HSTS_*`, `HTTP_*`, banners, `Cache-Control`/security headers, `cookie_count` | HTTP-layer, not TLS-passive | Obtainable from the same connection's HTTP response and already emitted by web header checks. `HTTP_clock_skew` (Date header) is the only "time" fact available without a transcript. Not TLS-handshake facts; excluded from TLS verdicts correctly. |
+| `service`, `scanTime`, `engine_problem` | meta | Scan bookkeeping only. |
+
+## Recommendations (passive-obtainable, currently not emitted), ranked
+
+1. **Wire staple verification (GAP-STAPLE).** Pass `onCertificateEvidence`
+   from `web-audit.mjs`, run the existing OCSP verifier machinery over
+   the captured staple+leaf+issuer bytes, and only then let
+   `tls-revocation` leave unverified. Highest value: the only
+   no-third-party path to a real revocation fact. FP LOW–MEDIUM,
+   gated entirely on the signature/binding/freshness evidence the
+   verifier contract already names.
+2. **Must-staple from leaf DER (GAP-DER).** One extension-OID presence
+   check reusing the existing DER walker; present+no-staple → review.
+   FP LOW.
+3. **ALPN offer + selection observation (GAP-HELLO).** Offer
+   `h2,http/1.1` on the root request and emit `alpnProtocol` as
+   "selected when offered". FP LOW as observation; never claim
+   absence of h2. (Serving HTTP/2 content would be a further change —
+   observation of selection alone is not.)
+4. **Generalize the second modern handshake.** `observeSecondModernTls`
+   is two ordinary verified handshakes with no weak offers; lifting
+   the `aigent-ace.com` lock (`web-passive.mjs:204`) makes
+   `tls-protocols`/`tls-cipher-suites` meaningful for any URL. This
+   exceeds the strict one-handshake bound — adopt explicitly as a
+   two-handshake passive bound, or not at all. FP LOW.
+5. **Leaf public-key parameters (GAP-API).** Emit `bits`/curve from
+   legacy fields or `asymmetricKeyDetails`; RSA <2048 (and explicitly
+   P-192) → review. FP MEDIUM — needs a written curve policy.
+6. **CN-only upgrade (GAP-API).** CN==host ∧ SAN-miss → review P2,
+   mirroring TLS mode, instead of unverified. FP LOW–MEDIUM.
+7. **Validity completeness (GAP-API).** Leaf+intermediate `notBefore`,
+   per-intermediate `notAfter` (not just earliest), lifespan days as
+   observation. FP LOW.
+8. **Revocation-info completeness (GAP-DER/API).** CRLDP presence
+   (DER), OCSP URL string, caIssuers presence — observation only,
+   enables the passive "no revocation info" review. FP LOW.
+9. **Presented-chain display (GAP-API, X509 chain only).** Presented
+   count, per-cert subject/issuer/fingerprint, includes-root flag as
+   observation. FP LOW if built on the X509 chain; do not attempt
+   ordering judgements from the API. FP HIGH otherwise.
+10. **Embedded SCT source/count (GAP-DER).** Observation only
+    ("embedded SCT extension present"), never CT-policy pass/fail.
+    FP LOW as observation, HIGH as verdict.
+11. **Consistency: leaf signature algorithm for all detailed modes**
+    (currently publicHtml-only), incl. RSA-PSS parameter handling.
+    FP LOW.
+
+Explicitly **do not emit passively**: deprecated-protocol absence or
+TLS intolerance; cipher offered sets, server-preference order, DH/
+curve/sigalg offered sets; session-ticket lifetime, resumption,
+early-data, client-auth, compression; QUIC/NPN; chain ordering;
+multi-store trust generalization; CT-policy or EV pass/fail; lifespan
+cap verdicts; root-included judgements; live revocation without a
+verified staple; pwnedkeys; and every active vulnerability probe.
+Each such claim from one handshake is a HIGH-FP fabrication risk —
+the current code's unverified/observation wording for these is correct
+and should be preserved.
+
+## Key files
+
+[web-passive.mjs](/Users/m1/Desktop/securi/poc/src/web-passive.mjs:149),
+[web-tls-checks.mjs](/Users/m1/Desktop/securi/poc/src/web-tls-checks.mjs:123),
+[web-tls.mjs](/Users/m1/Desktop/securi/poc/src/web-tls.mjs:112),
+[tls-reference.mjs](/Users/m1/Desktop/securi/poc/src/tls-reference.mjs:23),
+[web-revocation.mjs](/Users/m1/Desktop/securi/poc/src/web-revocation.mjs:550),
+[web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:545),
+[TLS-GAP.md](/Users/m1/Desktop/securi/securi-oss-audit-v2/TLS-GAP.md:1),
+[testssl.json artifact](/Users/m1/Desktop/securi/poc/out/tls-aigent-ace.com_-20261212-184814/tool-outputs/testssl.json)
+
+

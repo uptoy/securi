@@ -57,7 +57,7 @@ Approve (a): disposition = 〈vendor|submodule|exclude+fetch。混在時はデ�
 
 ## 2. (b) 再構築イメージの本番反映（rebuild5 / staged系最新候補）
 
-**何が:** 本番はさくらVPSの `https://securi.aigent-works.com/`（Caddy + Basic認証、アプリはループバック `127.0.0.1:18789` のみ、コンテナ `securi-works-candidate`、メモリ512m・CPU1・PID128）です。現行本番イメージは `securi-portfolio:sakura-display-crawl3`（`sha256:220c20199662adaf007c83a0dd5b369b0a5c80789de0a3273514d006897b526f`）で、ローカルのPhase 2配線（資産取得の診断組み入れ）はツリーに接続済みでも本番には未反映です（`BLOCKED-APPROVAL`）。ローカル候補として `securi-poc-basic:rebuild5-20261213-amd64`（イメージID `4e153a5e618f`）と `securi-engine:staged4-20261213-amd64`（イメージID `9cc8220cf52b`）が在庫表（2026-12-13 21:10 JST）で最新です。親セッションでは staged の後継候補を staged6 と呼んでいますが、在庫表の時点では staged4 が最新でした。**承認前に実機で `docker images` を再確認し、対象のタグとdigestを確定してください。** 本番イメージは上記3候補のいずれでもありません。旧Cloud Run `portfolio` は2026-12-13に削除済みで、反映先ではありません（第8項）。
+**何が:** 本番はさくらVPSの `https://securi.aigent-works.com/`（Caddy + Basic認証、アプリはループバック `127.0.0.1:18789` のみ、コンテナ `securi-works-candidate`、メモリ512m・CPU1・PID128）です。現行本番イメージは `securi-portfolio:sakura-display-crawl4`（`sha256:fd6fae77c2ea10c8fcb0841d39589c87304d07298314d3f3611d5c944499569b`、2026-12-13切替済み）です。旧本番 `securi-portfolio:sakura-display-crawl3`（`sha256:220c20199662adaf707c83a0dd5b369b0a5c80789de0a3273514d006897b526f`）はロールバック用に停止状態の `securi-crawl3-rollback-20261213` として保全されています（証拠: RESUME.md:354-356）。ローカルのPhase 2配線（資産取得の診断組み入れ）はツリーに接続済みであり、crawl4に含まれる範囲（正規表現の二次時間対策、失敗時閉鎖マスキング、TLS過大表示の修正、TypeScript移行分。`web-dns`移行前）は本番反映済みですが、残りは本番未反映です（`BLOCKED-APPROVAL`）。ローカル候補として `securi-poc-basic:rebuild5-20261213-amd64`（イメージID `4e153a5e618f`）と `securi-engine:staged4-20261213-amd64`（イメージID `9cc8220cf52b`）が在庫表（2026-12-13 21:10 JST）で最新です。親セッションでは staged の後継候補を staged6 と呼んでいますが、在庫表の時点では staged4 が最新でした。**承認前に実機で `docker images` を再確認し、対象のタグとdigestを確定してください。** 本番イメージは上記3候補のいずれでもありません。旧Cloud Run `portfolio` は2026-12-13に削除済みで、反映先ではありません（第8項）。
 
 **なぜ:** 切り替えは唯一の公開入口を置き換えます。過去の切り替え手順は「現行イメージ保全 → 候補検証 → 承認取得 → 本番切り替え → 正規URL確認 → ロールバック確認」の順で固定されています（ゲート区分では G0恒常確認 → G1オフライン検証 → G2承認対象への実測 → **G3本番変更** → G4ビルド／取得 → G5再起動確認 → G6能動検査〔未承認〕）。
 
@@ -379,7 +379,7 @@ Approve (l): embed font = 〈フォント名とライセンス確認方法|do no
 
 - basic／engineの `HEALTHCHECK` は `GET /healthz`（認証前に `ok` を返す）を確認する形で、[Dockerfile.basic](/Users/m1/Desktop/securi/poc/deploy/cloud-run/Dockerfile.basic:24)と[Dockerfile.engine](/Users/m1/Desktop/securi/poc/deploy/cloud-run/Dockerfile.engine:53)にあります。アプリ側の入口は [portfolio.mjs](/Users/m1/Desktop/securi/poc/bin/portfolio.mjs:202) です。さくらの就緒確認（`securi-public-ready`）がまだ `/report.pdf` の401をpollしている点は未変更です（[DEPLOY-CONSISTENCY.md](/Users/m1/Desktop/securi/securi-oss-audit-v2/DEPLOY-CONSISTENCY.md)のM6残件）。
 - web-check bindfix2はarm64のみで、amd64版は存在しません。amd64実行はSIGILLでblockedという親報告があり、本書では未再現の報告として扱います。amd64のさくらVPSには反映できません。arm64検証環境でのみ使えます。
-- 存在は反映ではありません。本番は引き続き `securi-portfolio:sakura-display-crawl3` で、切り替えには第2項の (b) 承認（G0→G3）とロールバック保全が必要です。第2項が挙げる rebuild5／staged系の世代は、本節の rebuild7／staged7 に置き換えて読んでください（実施前に実機のタグとdigestを再確認）。
+- 存在は反映ではありません。本番は `securi-portfolio:sakura-display-crawl4`（`sha256:fd6fae77c2ea10c8fcb0841d39589c87304d07298314d3f3611d5c944499569b`、2026-12-13切替済み）であり、旧本番 `securi-portfolio:sakura-display-crawl3`（`sha256:220c20199662adaf707c83a0dd5b369b0a5c80789de0a3273514d006897b526f`）はロールバック `securi-crawl3-rollback-20261213` として保全済みです。今後の切り替えには第2項の (b) 承認（G0→G3）とロールバック保全が必要です。候補イメージの世代については、本節の表を含め実施前に実機のタグとdigestを再確認してください（第2項の世代表記は時点の在庫記録であり、現行候補を保証しません）。
 
 ### 完了メモ（承認不要）: regex修正とquiet suite
 

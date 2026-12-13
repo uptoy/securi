@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "groundTruthVersion": "juice-v1-draft",
-  "freezeStatus": "DRAFT judged from snapshot source on 2026-12-13; NOT live-verified (no server run). Requires human review plus live confirmation before a parity or benchmark run may consume it (PARITY-PROTOCOL sections 4.1-4.2). E1-E3 corrected per securi-oss-audit-v2/JUICE-GT-VERIFY.md on 2026-12-13; live confirmation still pending, do not freeze.",
+  "groundTruthVersion": "juice-v1",
+  "freezeStatus": "FROZEN as juice-v1 on 2026-12-13. All 5 primary positives live-confirmed 2026-12-13 (securi-oss-audit-v2/JUICE-GT-VERIFY.md LIVE CONFIRMATION section; evidence poc/out/passive-juice-live-20261213/primitives.json, extended-raw.json, findings.json, scores.json, root-headers.txt, root-index.html, ftp-headers.txt, ftp-index.html; container securi-juice-lab, image bkimminich/juice-shop:latest digest sha256:4ad6595d7d2163136f8e54aaf6a38dea37aa1d470f46cd4da1160e659f6ccccd). Live scoring at corrected confidence (juice-adapter scoreRun, findings surface, JS-CORS-001 at candidate): TP-main 1, candidateExactMatches 4, FP-main 0, FN-main 4 (scores.json liveCorrected). Remaining non-primary challenge items (113) stay excluded as not-passive-detectable by source read per JUICE-GT-VERIFY.md sections 7-8; they were not individually live-run. Negative controls (4) remain excluded with item fields preserved. E1-E3 corrections applied per JUICE-GT-VERIFY.md before freeze. Consumable via juice-adapter projection per PARITY-PROTOCOL sections 4.1-4.2; never feed this file directly to the scorer.",
   "environment": {
     "id": "juice-shop",
     "kind": "local-app",

@@ -45,7 +45,7 @@
 
 ## (b) Production deploy of the current tree to the Sakura VPS
 
-**Status today (verified):** canonical production is the Sakura VPS at `https://securi.aigent-works.com/` behind Caddy + Basic auth; the app listens on loopback only (`127.0.0.1:18789`) inside container `securi-works-candidate` (512m memory + 512m memory-swap, 1 CPU, 128 PIDs; `VPS-RESOURCES.md` §1.2). Latest recorded production image is `securi-portfolio:sakura-display-crawl3`, `sha256:220c20199662adaf707c83a0dd5b369b0a5c80789de0a3273514d006897b526f` (`RESUME.md:330`). The local Phase 2 wiring (asset fetch into diagnosis) is connected in the tree but **not** reflected in production — recorded `BLOCKED-APPROVAL` (`REMAINING-2026-12-13.md` §B; `REMAINING-DELTA.md` tail). The retired Cloud Run `portfolio` service was deleted 2026-12-13; do not deploy there (see gate (h)). Recorded deploy order for every past switch: preserve current image → verify candidate → obtain approval → switch production → confirm canonical URL → confirm rollback (`25-DEPLOYMENT-COMPLETION.md:16`; `VPS-RESOURCES.md` §6). Gate mapping (`VPS-RESOURCES.md` §6): G0 identity/read-only → G1 offline synthetic → G2 approved-target live → **G3 production change** → G4 image build/pull → G5 reboot test → G6 active/expanded inspection (not approved; ZAP/Nuclei/Wapiti/nikto/WPScan/trivy-on-public-form stay out).
+**Status today (verified):** canonical production is the Sakura VPS at `https://securi.aigent-works.com/` behind Caddy + Basic auth; the app listens on loopback only (`127.0.0.1:18789`) inside container `securi-works-candidate` (512m memory + 512m memory-swap, 1 CPU, 128 PIDs; `VPS-RESOURCES.md` §1.2). Latest recorded production image is `securi-portfolio:sakura-display-crawl4`, `sha256:fd6fae77c2ea10c8fcb0841d39589c87304d07298314d3f3611d5c944499569b` (`RESUME.md:354`, `:356`; switched in 2026-12-13). The previous production image `securi-portfolio:sakura-display-crawl3`, `sha256:220c20199662adaf707c83a0dd5b369b0a5c80789de0a3273514d006897b526f` (`RESUME.md:330`), is now the rollback image, preserved stopped as `securi-crawl3-rollback-20261213` (`RESUME.md:356`). The local Phase 2 wiring (asset fetch into diagnosis) is connected in the tree; the crawl4 contents listed in `RESUME.md:354` are reflected in production, the remainder is **not** reflected in production — recorded `BLOCKED-APPROVAL` (`REMAINING-2026-12-13.md` §B; `REMAINING-DELTA.md` tail). The retired Cloud Run `portfolio` service was deleted 2026-12-13; do not deploy there (see gate (h)). Recorded deploy order for every past switch: preserve current image → verify candidate → obtain approval → switch production → confirm canonical URL → confirm rollback (`25-DEPLOYMENT-COMPLETION.md:16`; `VPS-RESOURCES.md` §6). Gate mapping (`VPS-RESOURCES.md` §6): G0 identity/read-only → G1 offline synthetic → G2 approved-target live → **G3 production change** → G4 image build/pull → G5 reboot test → G6 active/expanded inspection (not approved; ZAP/Nuclei/Wapiti/nikto/WPScan/trivy-on-public-form stay out).
 
 **Exact user action needed:**
 
@@ -224,7 +224,13 @@ so production-side values still rest on the records cited in gate (b).
   The handover note described rebuild4/staged3 as in flight; both were
   already built locally when checked. Presence locally is not deployment:
   none of these images is recorded as the production image, which remains
-  `securi-portfolio:sakura-display-crawl3` per gate (b). The only running
+  `securi-portfolio:sakura-display-crawl3` per gate (b) at check time.
+  Correction (2026-12-13 switch): production is now
+  `securi-portfolio:sakura-display-crawl4`
+  (`sha256:fd6fae77c2ea10c8fcb0841d39589c87304d07298314d3f3611d5c944499569b`,
+  `RESUME.md:354`, `:356`); crawl3
+  (`sha256:220c20199662adaf707c83a0dd5b369b0a5c80789de0a3273514d006897b526f`)
+  is preserved as rollback `securi-crawl3-rollback-20261213`. The only running
   container seen locally is the Juice Shop lab (`securi-juice-lab`), which
   is not production.
 
@@ -263,7 +269,7 @@ and open. The `/ToUnicode` work does not close it.
 | Gate | Original claim | Refresh verdict |
 |---|---|---|
 | (a) git/GitHub | No root `.git`; disposition undecided | Unchanged — still not a git repository |
-| (b) production deploy | Prod is `sakura-display-crawl3`; local wiring not deployed | Unchanged for production; local candidates above exist but are not deployed and still need gate (b) approval |
+| (b) production deploy | Prod is `sakura-display-crawl3`; local wiring not deployed | Superseded 2026-12-13: prod is now `sakura-display-crawl4` (`sha256:fd6fae77c2ea10c8fcb0841d39589c87304d07298314d3f3611d5c944499569b`, `RESUME.md:354`, `:356`), with crawl3 (`sha256:220c20199662adaf707c83a0dd5b369b0a5c80789de0a3273514d006897b526f`) preserved as rollback `securi-crawl3-rollback-20261213`. Local candidates above exist but are not deployed and still need gate (b) approval; crawl4 contents (`RESUME.md:354`) are the reflected subset |
 | (c) test-key deletion | `poc/out/_a7/osslcheck/` present (570/806/98 B) | Unchanged — all three files still present |
 | (d) Basic-auth | Password guessable, deliberately unchanged | Unchanged (`RESUME.md:248`) |
 | (e) licences | KEV text missing; no root LICENSE; feeds unbuildable | Partly overtaken: `poc/data/kev/LICENSE-CISA-KEV.txt` (7592 B) now exists and is inside the staged images with the Retire/KEV/EOL projections, so the feeds-stage blocker is lifted locally. Root LICENSE still absent and `poc/package.json` still `"private": true` with no licence field, so (e2) remains open |

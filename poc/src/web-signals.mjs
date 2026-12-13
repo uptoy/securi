@@ -225,6 +225,46 @@ function selectMarkup(html) {
     const scriptType = decodeAttribute(attrs.get('type') ?? '')?.trim().toLowerCase();
     const mime = scriptType?.split(';')[0].trim();
     const executableScript = tag !== 'script' || (mime !== 'module' ? SCRIPT_TYPES.has(mime) : scriptType === 'module');
+    if (!templateDepth) {
+      const readAttr = (name) => {
+        const raw = attrs.get(name);
+        return raw === undefined ? undefined : (decodeAttribute(raw) ?? raw).trim();
+      };
+      for (const name of attrs.keys()) if (/^on[a-z]+$/.test(name)) signals.handlers += 1;
+      if (tag === 'script') {
+        if (!executableScript) signals.inertScripts += 1;
+        else if (!attrs.has('src')) signals.inlineScripts += 1;
+      }
+      if (!foreignDepth) {
+        if (tag === 'a' && readAttr('target')?.toLowerCase() === '_blank') {
+          signals.targetBlank += 1;
+          const rels = new Set((readAttr('rel') ?? '').toLowerCase().split(/\s+/).filter(Boolean));
+          if (!rels.has('noopener') && !rels.has('noreferrer')) signals.targetBlankMissing += 1;
+        }
+        if (tag === 'img') {
+          signals.images += 1;
+          if (!attrs.has('alt')) signals.imgAltMissing += 1;
+          else if ((readAttr('alt') ?? '') === '') signals.imgAltEmpty += 1;
+          if ((readAttr('width') ?? '') === '' || (readAttr('height') ?? '') === '') signals.imgSizeMissing += 1;
+        }
+        if (tag === 'input' && readAttr('type')?.toLowerCase() === 'password') {
+          signals.passwordInputs += 1;
+          if ((readAttr('autocomplete') ?? '') === '') signals.passwordAutocompleteMissing += 1;
+        }
+        if (tag === 'meta') {
+          const name = readAttr('name')?.toLowerCase();
+          if (name === 'description') signals.hasMetaDescription = true;
+          if (name === 'viewport') signals.hasViewport = true;
+          // HTML の prescan 規則どおり先頭 1024 バイト以内の宣言だけを数える。
+          if (token.index < 1024) {
+            if ((readAttr('charset') ?? '') !== '') signals.hasCharsetMeta = true;
+            const equiv = readAttr('http-equiv')?.toLowerCase();
+            if (equiv === 'content-type' && /charset\s*=/i.test(readAttr('content') ?? '')) signals.hasCharsetMeta = true;
+          }
+        }
+        if (tag === 'html' && (readAttr('lang') ?? '') !== '') signals.hasLang = true;
+      }
+    }
     if (!templateDepth && ASSET_TAGS.has(tag) && executableScript) {
       const ref = attrs.get(tag === 'link' ? 'href' : 'src');
       if (ref?.trim() && tag !== 'link') {
@@ -258,11 +298,11 @@ function selectMarkup(html) {
       scanner.lastIndex = closing.lastIndex;
     }
   }
-  return { ...found, assets, scriptPreloads, baseRef, unparsedAssets, unparsedScripts };
+  return { ...found, assets, scriptPreloads, baseRef, unparsedAssets, unparsedScripts, signals };
 }
 
 function analyzeMarkup(html, page) {
-  const { generators, links, markers, ngVersions, assets, scriptPreloads, baseRef, unparsedAssets, unparsedScripts } = selectMarkup(html);
+  const { generators, links, markers, ngVersions, assets, scriptPreloads, baseRef, unparsedAssets, unparsedScripts, signals } = selectMarkup(html);
   const declaredBase = baseRef?.trim() ? resolveReference(baseRef, page) : page;
   const base = declaredBase === null || ['data:', 'javascript:'].includes(declaredBase?.protocol) ? page : declaredBase;
   const web = (url) => ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
@@ -285,7 +325,7 @@ function analyzeMarkup(html, page) {
     return url && web(url) ? [{ rels, url }] : [];
   });
   const resolvedScriptPreloads = scriptPreloads.map((ref) => resolve(ref)).filter((url) => url && web(url));
-  return { generators, links: resolvedLinks, markers, ngVersions, resolved, resolvedScriptPreloads, unresolvedAssets, unresolvedScripts };
+  return { generators, links: resolvedLinks, markers, ngVersions, resolved, resolvedScriptPreloads, unresolvedAssets, unresolvedScripts, signals };
 }
 
 function normalizeHeaders(headers) {
@@ -664,6 +704,156 @@ const MIXED = {
   recommendation: 'HTTP で指定している資産を HTTPS URL または安全な相対 URL に変更してください。',
   verify: '再診断で HTTP 参照がなくなったことと、ブラウザで対象資産が読み込まれることを確認します。',
 };
+// 静的なページ属性の所見（B-class recall）。いずれも採点には含めない（scoreable: false）。
+// 詳細診断でのみ表示され、簡易診断では web-mode-policy の対象外として除外されます。
+const STATIC_PAGE_SOURCE = '公開ルートの HTML（静的解析。スクリプトは実行していません）';
+const INLINE_HANDLERS = {
+  id: 'inline-event-handlers', title: 'インラインイベントハンドラ属性', category: 'js', scoreable: false,
+  source: STATIC_PAGE_SOURCE,
+  criterion: '要素の on で始まるイベント属性（onclick など）を数えます。template 要素の中は対象外です。属性値の内容は表示しません。',
+  recommendation: 'インラインのイベント属性を外部スクリプトへ移し、提供元と用途を棚卸ししてください。CSP の script-src-attr で制限することも検討してください。',
+  verify: '再診断で件数を確認し、ブラウザーで対象の動作が引き続き行われることを確認してください。',
+};
+const INLINE_SCRIPTS = {
+  id: 'inline-scripts', title: 'インラインスクリプト', category: 'js', scoreable: false,
+  source: STATIC_PAGE_SOURCE,
+  criterion: 'src のない実行可能な script 要素を数えます。application/json などの実行されない type は除き、template 要素の中は対象外です。コードの中身は表示しません。',
+  recommendation: 'インラインスクリプトを外部ファイルへ移し、提供元と用途を棚卸ししてください。CSP の script-src で許可範囲を制限します。',
+  verify: '再診断で件数を確認し、ブラウザーで対象の動作が引き続き行われることを確認してください。',
+};
+const TARGET_BLANK = {
+  id: 'target-blank-noopener', title: 'target="_blank" リンクの rel', category: 'other', scoreable: false,
+  source: STATIC_PAGE_SOURCE,
+  criterion: 'target="_blank" のリンクで、rel に noopener も noreferrer も含まれないものを数えます。現在のブラウザーは target="_blank" に noopener を暗黙に付与するため影響は限定的ですが、確認項目として示します。',
+  recommendation: 'target="_blank" のリンクには rel="noopener" を指定してください（noreferrer も可）。',
+  verify: '再診断で件数を確認してください。',
+};
+const IMG_ALT = {
+  id: 'img-alt', title: '画像の代替テキスト（alt）', category: 'other', scoreable: false,
+  source: STATIC_PAGE_SOURCE,
+  criterion: 'img 要素で alt 属性がないものと、alt が空のものを別々に数えます。空の alt は装飾用画像でも正しく使われますが、この項目では要確認として示し、採点には含めません。',
+  recommendation: '意味のある画像には内容を表す alt を指定し、装飾用画像の空の alt は用途を確認してください。',
+  verify: '再診断で件数を確認してください。',
+};
+const IMG_SIZE = {
+  id: 'img-size', title: '画像の表示サイズ指定（width・height）', category: 'other', scoreable: false,
+  source: STATIC_PAGE_SOURCE,
+  criterion: 'img 要素で width または height のどちらかが指定されていない（または空の）ものを数えます。CSS でサイズを指定している場合は、この項目で要確認となり得ます。採点には含めません。',
+  recommendation: '画像には width と height を指定し、レイアウトのずれを抑えてください。CSS で指定する場合はその意図を確認してください。',
+  verify: '再診断で件数を確認し、ブラウザーで表示が崩れていないことを確認してください。',
+};
+const PASSWORD_AUTOCOMPLETE = {
+  id: 'password-autocomplete', title: 'パスワード入力欄の autocomplete', category: 'other', scoreable: false,
+  source: STATIC_PAGE_SOURCE,
+  criterion: 'type="password" の入力欄で autocomplete 属性がない（または空の）ものを数えます。値が current-password や new-password に適しているかは判定しません。',
+  recommendation: 'パスワード入力欄には autocomplete="current-password"（登録フォームでは new-password）を指定してください。',
+  verify: '再診断で件数を確認してください。',
+};
+const META_DESCRIPTION = {
+  id: 'meta-description', title: 'meta description の宣言', category: 'other', scoreable: false,
+  source: STATIC_PAGE_SOURCE,
+  criterion: '公開ページの HTML に <meta name="description"> があるかを確認します。内容の品質は判定しません。',
+  recommendation: 'ページの内容を表す meta description を指定してください。',
+  verify: '再診断で宣言の有無を確認してください。',
+};
+const META_VIEWPORT = {
+  id: 'meta-viewport', title: 'viewport メタタグの宣言', category: 'other', scoreable: false,
+  source: STATIC_PAGE_SOURCE,
+  criterion: '公開ページの HTML に <meta name="viewport"> があるかを確認します。content の内容は判定しません。',
+  recommendation: 'モバイル表示に対応するため viewport メタタグを指定してください。',
+  verify: '再診断で宣言の有無を確認してください。',
+};
+const HTML_LANG = {
+  id: 'html-lang', title: 'html 要素の lang 属性', category: 'other', scoreable: false,
+  source: STATIC_PAGE_SOURCE,
+  criterion: 'html 要素に空でない lang 属性があるかを確認します。Content-Language ヘッダーはこの項目では評価しません。',
+  recommendation: 'ページの言語を表す lang 属性を html 要素に指定してください。',
+  verify: '再診断で宣言の有無を確認してください。',
+};
+const DOCUMENT_CHARSET = {
+  id: 'document-charset', title: '文字コードの宣言', category: 'other', scoreable: false,
+  source: STATIC_PAGE_SOURCE,
+  criterion: '文字コードの宣言を、先頭 1024 バイト以内の meta の charset 属性または http-equiv="Content-Type" の charset、あるいは応答ヘッダー Content-Type の charset パラメータのいずれかで判定します。'
+    + 'ベンチマークの ground truth は meta のみを条件とするため、ヘッダーで宣言されているページでは ground truth と異なる判定になります（意図的な相違として記録します）。',
+  recommendation: 'meta の charset 宣言を先頭に置くか、Content-Type ヘッダーで文字コードを明示してください。',
+  verify: '再診断で宣言の有無と、ブラウザーでの文字化けがないことを確認してください。',
+};
+const PAGE_SIGNAL_SPECS = [
+  INLINE_HANDLERS, INLINE_SCRIPTS, TARGET_BLANK, IMG_ALT, IMG_SIZE,
+  PASSWORD_AUTOCOMPLETE, META_DESCRIPTION, META_VIEWPORT, HTML_LANG, DOCUMENT_CHARSET,
+];
+
+function pageSignalChecks(markup, headerCharset) {
+  const s = markup.signals;
+  const declaration = (spec, present, label) => ({
+    ...spec, status: present ? 'observed' : 'missing',
+    observedValue: present ? `${label}の宣言を確認しました。` : `${label}の宣言を確認できませんでした。`,
+    evidence: present ? '静的解析で確認しました。' : '静的解析で宣言を確認できませんでした。',
+  });
+  return [
+    {
+      ...INLINE_HANDLERS, status: s.handlers ? 'review' : 'observed',
+      observedValue: `インラインイベントハンドラ属性 ${s.handlers} 件`,
+      evidence: 'HTML のイベント属性だけを確認しました。属性値の内容と実行結果は扱っていません。',
+      metrics: { handlers: s.handlers },
+    },
+    {
+      ...INLINE_SCRIPTS, status: s.inlineScripts ? 'review' : 'observed',
+      observedValue: `インラインスクリプト ${s.inlineScripts} 件` + (s.inertScripts ? ` ／ 実行されない script ${s.inertScripts} 件` : ''),
+      evidence: 'HTML の script 要素だけを確認しました。コードの中身と実行結果は扱っていません。',
+      metrics: { inlineScripts: s.inlineScripts, inertScripts: s.inertScripts },
+    },
+    {
+      ...TARGET_BLANK,
+      status: !s.targetBlank ? 'not-applicable' : (s.targetBlankMissing ? 'review' : 'observed'),
+      observedValue: !s.targetBlank ? 'target="_blank" のリンクはありません。'
+        : `rel に noopener・noreferrer のない target="_blank" リンク ${s.targetBlankMissing} 件（target="_blank" ${s.targetBlank} 件中）`,
+      evidence: 'HTML のリンク属性だけを確認しました。ブラウザーの暗黙の noopener 付与と、実行時のリンクは未確認です。',
+      metrics: { targetBlank: s.targetBlank, missing: s.targetBlankMissing },
+    },
+    {
+      ...IMG_ALT,
+      status: !s.images ? 'not-applicable' : (s.imgAltMissing || s.imgAltEmpty ? 'review' : 'observed'),
+      observedValue: !s.images ? '画像はありません。'
+        : `alt 属性なし ${s.imgAltMissing} 件 ／ 空の alt ${s.imgAltEmpty} 件（画像 ${s.images} 件中）`,
+      evidence: 'HTML の alt 属性だけを確認しました。代替テキストの内容の適切さは判定していません。空の alt が装飾用の場合もあります。',
+      metrics: { images: s.images, missing: s.imgAltMissing, empty: s.imgAltEmpty },
+    },
+    {
+      ...IMG_SIZE,
+      status: !s.images ? 'not-applicable' : (s.imgSizeMissing ? 'review' : 'observed'),
+      observedValue: !s.images ? '画像はありません。'
+        : `width・height の指定がない画像 ${s.imgSizeMissing} 件（画像 ${s.images} 件中）`,
+      evidence: 'HTML の width・height 属性だけを確認しました。CSS によるサイズ指定や実際の表示サイズは未確認です。',
+      metrics: { images: s.images, missing: s.imgSizeMissing },
+    },
+    {
+      ...PASSWORD_AUTOCOMPLETE,
+      status: !s.passwordInputs ? 'not-applicable' : (s.passwordAutocompleteMissing ? 'review' : 'observed'),
+      observedValue: !s.passwordInputs ? 'パスワード入力欄はありません。'
+        : `autocomplete のないパスワード入力欄 ${s.passwordAutocompleteMissing} 件（パスワード入力欄 ${s.passwordInputs} 件中）`,
+      evidence: 'HTML の入力欄属性だけを確認しました。実行時に追加される入力欄と、autocomplete の値の適切さは未確認です。',
+      metrics: { passwordInputs: s.passwordInputs, missing: s.passwordAutocompleteMissing },
+    },
+    declaration(META_DESCRIPTION, s.hasMetaDescription, 'meta description'),
+    declaration(META_VIEWPORT, s.hasViewport, 'meta viewport'),
+    {
+      ...declaration(HTML_LANG, s.hasLang, 'html 要素の lang 属性'),
+      ...(s.hasLang ? {} : { evidence: '静的解析で宣言を確認できませんでした。Content-Language ヘッダーは評価していません。' }),
+    },
+    {
+      ...DOCUMENT_CHARSET,
+      status: s.hasCharsetMeta || headerCharset ? 'observed' : 'missing',
+      observedValue: s.hasCharsetMeta ? 'meta 要素で文字コードの宣言を確認しました。'
+        : headerCharset ? '応答ヘッダー Content-Type の charset で宣言を確認しました（meta なし）。'
+          : 'meta 要素にも Content-Type ヘッダーにも文字コードの宣言を確認できませんでした。',
+      evidence: s.hasCharsetMeta || headerCharset
+        ? '静的解析と応答ヘッダーで確認しました。本文の実際の文字コードは未確認です。'
+        : '静的解析と応答ヘッダーで宣言を確認できませんでした。本文の実際の文字コードは未確認です。',
+    },
+  ];
+}
+
 const SERVER = {
   id: 'server-software', title: 'Web サーバー・配信経路の公開情報', category: 'server', scoreable: false,
   source: '対象ホストの公開 HTTPS ルートの応答ヘッダー（Server、X-Powered-By、製品固有のヘッダー）',
@@ -744,8 +934,8 @@ function serverCheck(result, spec = SERVER) {
   };
 }
 
-function markupChecks(markup, page, releases, onScriptReferences, onStyleReferences) {
-  if (!markup) return [JS, EXTERNAL_SCRIPTS, MIXED].map(check => ({ ...check, ...NO_HTML, status: 'unverified' }));
+function markupChecks(markup, page, releases, onScriptReferences, onStyleReferences, headerCharset = false) {
+  if (!markup) return [...[JS, EXTERNAL_SCRIPTS, MIXED], ...PAGE_SIGNAL_SPECS].map(check => ({ ...check, ...NO_HTML, status: 'unverified' }));
   const { resolved, unresolvedAssets, unresolvedScripts } = markup;
   const scripts = resolved.filter(({ tag }) => tag === 'script');
   const scriptUrls = scripts.filter(({ foreign }) => !foreign).map(({ url }) => url);
@@ -795,6 +985,7 @@ function markupChecks(markup, page, releases, onScriptReferences, onStyleReferen
         : (unresolvedAssets ? '解析できなかった資産参照があるため、HTTP 参照の有無を判定できません。'
           : '解析した静的参照に HTTP はありません。CSS 内部や JavaScript による動的な読み込み、ブラウザが実際に選んだ画像は未確認です。'),
     },
+    ...pageSignalChecks(markup, headerCharset),
   ];
 }
 
@@ -809,7 +1000,7 @@ export function inspectPublicHtml(html, { target, headers, onScriptReferences, o
   const usable = typeof html === 'string' && Buffer.byteLength(html) <= MAX_HTML && Boolean(html.trim());
   if (!usable && !view) {
     return [
-      ...[CMS, WP_THEMES, WP_PLUGINS, JS, EXTERNAL_SCRIPTS, MIXED].map(check => ({ ...check, ...NO_HTML, status: 'unverified' })),
+      ...[CMS, WP_THEMES, WP_PLUGINS, JS, EXTERNAL_SCRIPTS, MIXED, ...PAGE_SIGNAL_SPECS].map(check => ({ ...check, ...NO_HTML, status: 'unverified' })),
       ...(separateInfrastructure ? [cmsCheck(null, [], FRAMEWORK)] : []),
       ...servers, { ...UNVERIFIED_CVE },
     ];
@@ -827,7 +1018,8 @@ export function inspectPublicHtml(html, { target, headers, onScriptReferences, o
     ] : [cmsCheck(markup, products)]),
     componentCheck(WP_THEMES, markup, wordpress.themes, MAX_THEME_HINTS, exclusive),
     componentCheck(WP_PLUGINS, markup, wordpress.plugins, MAX_PLUGIN_HINTS, exclusive),
-    ...markupChecks(markup, page, wordpress.releases, onScriptReferences, onStyleReferences),
+    ...markupChecks(markup, page, wordpress.releases, onScriptReferences, onStyleReferences,
+      /charset\s*=/i.test(headerText(view, 'content-type') ?? '')),
     ...servers,
     { ...UNVERIFIED_CVE },
   ];
