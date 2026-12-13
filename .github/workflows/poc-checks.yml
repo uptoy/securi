@@ -20,3 +20,26 @@ jobs:
       - run: npm run typecheck
       - run: npm run check:drift
       - run: npm test
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Secret gate on PR/push diff (R11-01)
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          set -eu
+          base="${PR_BASE:-$PUSH_BEFORE}"
+          if ! git rev-parse -q --verify "${base}^{commit}" >/dev/null 2>&1; then
+            if git rev-parse -q --verify HEAD~1 >/dev/null 2>&1; then
+              base="$(git rev-parse HEAD~1)"
+            else
+              echo "check-secrets: no base commit available; nothing to scan"
+              exit 0
+            fi
+          fi
+          scripts/check-secrets.sh "$base"

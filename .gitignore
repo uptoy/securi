@@ -80,3 +80,12 @@ securi-oss-audit-v2/REMAINING-ROUND6-DRAFT.md
 securi-oss-audit-v2/WAVE1-DELTA.md
 RESUME.md
 REMAINING-2026-12-13.md
+securi-oss-audit-v2/REMAINING-2026-12-13.md
+
+# R11-01: operational records above stay ignored. Do NOT add '!'
+# negations for them (the AK133 experiment was reverted 2026-12-14):
+# measured contents include SSH fingerprints, public IPs, *.run.app
+# hosts, *.local names and local paths, so un-ignoring re-opens the
+# re-entry path that scripts/check-secrets.sh and the CI secrets job
+# gate. If a sanitized copy is needed in git, commit it under a new
+# filename after the secret scan passes.
