@@ -1,5 +1,8 @@
 #!/bin/sh
 set -eu
+# Production VPS IP is read from the host environment, never stored in git.
+# Set it in /etc/securi/egress.env (see deploy/sakura/egress.env.example).
+: "${SECURI_PROD_IP:?set SECURI_PROD_IP (e.g. in /etc/securi/egress.env)}"
 
 base=/home/ubuntu/.local/share/securi/public-candidate
 cd "$base"
@@ -17,7 +20,7 @@ systemctl enable --now securi-egress.service
 iptables -w -C DOCKER-USER -i securi-br0 -m conntrack --ctstate NEW -j SECURI-EGRESS
 iptables -w -C INPUT -i securi-br0 -m conntrack --ctstate NEW -j REJECT
 iptables -w -C SECURI-EGRESS -d 169.254.0.0/16 -j REJECT
-iptables -w -C SECURI-EGRESS -d 153.127.26.83/32 -j REJECT
+iptables -w -C SECURI-EGRESS -d "$SECURI_PROD_IP"/32 -j REJECT
 
 active=securi-works-candidate
 image=$(docker inspect --format '{{.Image}}' "$active")

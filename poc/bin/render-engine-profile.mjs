@@ -30,7 +30,8 @@ const LOCAL_TITLE = 'ローカル診断ツールの実行証跡';
 const VPS_TITLE = 'VPS オフライン診断ツールの実行証跡';
 const APPROVED_TLS_TITLE = 'VPS 承認済みホストの TLS プロトコル構成（管理者向け）';
 const APPROVED_TLS_TARGET = 'https://aigent-ace.com/';
-const APPROVED_TLS_IP = '162.43.101.21';
+// Host-local setting (not in git). Unset => empty => no observation matches (fails closed).
+const APPROVED_TLS_IP = process.env.SECURI_TLS_TARGET_IP ?? '';
 const TLS_PROTOCOL_LABELS = new Map([
   ['SSLv2', 'SSL 2.0'], ['SSLv3', 'SSL 3.0'], ['TLS1', 'TLS 1.0'],
   ['TLS1_1', 'TLS 1.1'], ['TLS1_2', 'TLS 1.2'], ['TLS1_3', 'TLS 1.3'],

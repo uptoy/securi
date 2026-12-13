@@ -9,9 +9,10 @@ StartLimitBurst=5
 
 [Service]
 Type=oneshot
+EnvironmentFile=/etc/securi/egress.env
 RemainAfterExit=yes
 ExecStart=/usr/local/sbin/securi-guest-egress
-ExecStart=/bin/sh -ec 'iptables -w -C SECURI-EGRESS -d 153.127.26.83/32 -j REJECT || iptables -w -A SECURI-EGRESS -d 153.127.26.83/32 -j REJECT'
+ExecStart=/bin/sh -ec 'iptables -w -C SECURI-EGRESS -d ${SECURI_PROD_IP}/32 -j REJECT || iptables -w -A SECURI-EGRESS -d ${SECURI_PROD_IP}/32 -j REJECT'
 TimeoutStopSec=30s
 # RuntimeMaxSec intentionally unset: default is infinity; oneshot with RemainAfterExit=yes needs no wall-clock recycling.
 MemoryMax=512M
