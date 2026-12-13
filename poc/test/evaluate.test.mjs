@@ -36,6 +36,13 @@ test('HSTS：1 年以上かつ includeSubDomains は S、6 か月以上は A、�
   assert.equal(evaluateHsts('max-age=abc').grade, 'D');
 });
 
+test('HSTS：重複ディレクティブと解釈できないディレクティブは D（重複を無視すれば S になる値でも）', () => {
+  assert.equal(evaluateHsts('max-age=31536000; max-age=31536000; includeSubDomains').grade, 'D');
+  assert.equal(evaluateHsts('max-age=31536000; includeSubDomains; includeSubDomains').grade, 'D');
+  assert.equal(evaluateHsts('max-age=31536000; includeSubDomains; preload extra').grade, 'D');
+  assert.equal(evaluateHsts('max-age=31536000; includeSubDomains; =oops').grade, 'D');
+});
+
 test('CSP：過剰な許可がなければ S、style-src だけの unsafe-inline は A、script の unsafe は B、無しは C', () => {
   assert.equal(evaluateCsp("default-src 'self'; script-src 'self'").grade, 'S');
   assert.equal(evaluateCsp("default-src 'self'; script-src 'self' 'nonce-abc'; style-src 'self' 'unsafe-inline'").grade, 'A');
@@ -556,10 +563,34 @@ test('AK107：HTTPS 転送はポートまで含むオリジン一致が条件。
 
 test('証明書：残り 60 日以上は S、30〜59 日は B、30 日未満は C、期限切れ・検証失敗は D', () => {
   assert.equal(evaluateCert({ validTo: daysFromNow(100), authorized: true }, NOW).grade, 'S');
+  assert.equal(evaluateCert({ validTo: daysFromNow(60), authorized: true }, NOW).grade, 'S');
+  assert.equal(evaluateCert({ validTo: daysFromNow(59), authorized: true }, NOW).grade, 'B');
   assert.equal(evaluateCert({ validTo: daysFromNow(45), authorized: true }, NOW).grade, 'B');
+  assert.equal(evaluateCert({ validTo: daysFromNow(30), authorized: true }, NOW).grade, 'B');
+  assert.equal(evaluateCert({ validTo: daysFromNow(29), authorized: true }, NOW).grade, 'C');
   assert.equal(evaluateCert({ validTo: daysFromNow(10), authorized: true }, NOW).grade, 'C');
   assert.equal(evaluateCert({ validTo: daysFromNow(-1), authorized: true }, NOW).grade, 'D');
   assert.equal(evaluateCert({ error: 'CERT_HAS_EXPIRED', authorized: false }, NOW).grade, 'D');
+});
+
+test('radar の既定値：対象外は false、未確認と通常の等級は true（明示指定が無い項目）', () => {
+  const result = evaluateSite({
+    now: NOW,
+    isHttps: true,
+    headers: { 'strict-transport-security': 'max-age=31536000; includeSubDomains' },
+    setCookies: [],
+    httpRedirect: { status: 301, location: getOwnTarget() },
+    cert: { validTo: daysFromNow(200), authorized: true },
+    html: undefined,
+    dns: { spf: ['v=spf1 -all'], dmarc: ['v=DMARC1; p=reject'], dkim: [], caa: [] },
+    retire: null,
+  });
+  const byId = Object.fromEntries(result.items.map((i) => [i.id, i]));
+  assert.equal(byId.cookie.grade, NOT_APPLICABLE);
+  assert.equal(byId.cookie.radar, false);
+  assert.equal(byId.mixed.grade, UNCONFIRMED);
+  assert.equal(byId.mixed.radar, true);
+  assert.equal(byId.hsts.radar, true);
 });
 
 test('混在コンテンツ：無しは S、1 件以上は C', () => {
