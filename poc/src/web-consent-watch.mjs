@@ -8,15 +8,20 @@
  * チェックが throw / reject、結果が判別不能、時計が読めない場合は
  * すべて "check-error" として同意喪失扱いにする。
  *
- * 判定は `web-consent.mjs` の `checkConsent` (診断種別指定時は
- * `checkConsentForDiagnosis`) が既定。信号合成と工程境界の確認は
- * `web-abort.mjs` の `combineSignals` / `throwIfAborted` を使う。
+ * 判定は `web-consent.mjs` の `checkConsentForDiagnosis` が既定。
+ * `diagnosisKind` 未指定でも種別なしで通さず、拒否理由
+ * "diagnosis-kind-not-allowed" で fail-closed にする (AL11-F2)。
+ * 信号合成と工程境界の確認は `web-abort.mjs` の `combineSignals` /
+ * `throwIfAborted` を使う。
  * 副作用はすべて注入 (時計・タイマー・レコード取得・チェック関数) で、
  * 本モジュール自体は I/O を行わない。
  *
  * 主な前提 (lab 版と同一の保守的な選択):
- * - 既定の再検証間隔は 30 秒、許容範囲は 10 ms〜600 秒。次回検証は
- *   前回完了の `intervalMs` 後に予約するため検証は重ならない。
+ * - 既定の再検証間隔は 5 秒、許容範囲は 10 ms〜60 秒 (R09-04: 取消しの
+ *   盲目期間を間隔以下に閉じ込める)。次回検証は前回完了の `intervalMs`
+ *   後に予約するため検証は重ならない。工程境界では `assertValidAsync`
+ *   の即時再検証を推奨し、外部から失効を知った呼び出し側は
+ *   `invalidate()` で即時再検証できる。
  * - `record` は値でも getter でもよい。getter は毎回再読込されるため
  *   実行中の失効・期限切れが検出できる。非同期 getter (台帳ストア等)
  *   も受け付ける。開始時に検証した判定をキャッシュしてはいけない。
@@ -28,17 +33,17 @@
  * 配線は呼び出し側の責務 (§ 末尾の配線メモ参照)。本モジュールは
  * `web-audit.mjs` を編集しない。
  */
-import { checkConsent, checkConsentForDiagnosis, DIAGNOSIS_KINDS, } from "./web-consent.mjs";
+import { checkConsentForDiagnosis, DIAGNOSIS_KINDS, } from "./web-consent.mjs";
 import { combineSignals, throwIfAborted } from "./web-abort.mjs";
 /* ------------------------------------------------------------------ */
 /* 定数・エラー・型                                                    */
 /* ------------------------------------------------------------------ */
 /** 再検証間隔の下限 (ms)。 */
 export const MIN_RECHECK_INTERVAL_MS = 10;
-/** 再検証間隔の上限 (ms)。 */
-export const MAX_RECHECK_INTERVAL_MS = 600_000;
+/** 再検証間隔の上限 (ms)。取消しの検出遅延はこの値以下に閉じる (R09-04)。 */
+export const MAX_RECHECK_INTERVAL_MS = 60_000;
 /** 再検証間隔の既定値 (ms)。 */
-export const DEFAULT_RECHECK_INTERVAL_MS = 30_000;
+export const DEFAULT_RECHECK_INTERVAL_MS = 5_000;
 /**
  * 同意監視の失敗。`code` は CONSENT_LOST (判定が拒否) /
  * CONSENT_CHECK_FAILED (throw・判別不能な結果・時計不良) /
@@ -108,8 +113,12 @@ function assertValidDiagnosisKind(kind) {
 }
 /**
  * `web-consent.mjs` の判定を注入チェックとして組み立てる。
- * `diagnosisKind` を渡すと `checkConsentForDiagnosis` を使う。
- * getter が throw した場合は監視側で "check-error" になる。
+ * 常に `checkConsentForDiagnosis` を使う。`diagnosisKind` 未指定
+ * (`undefined`) もそのまま渡し、同意自体が有効な場合は
+ * "diagnosis-kind-not-allowed" で拒否する。種別なしで通す経路は
+ * 作らない (AL11-F2)。同意自体の拒否理由 (revoked / expired 等) は
+ * 種別チェックより優先される。getter が throw した場合は監視側で
+ * "check-error" になる。
  */
 export function createRecordConsentCheck(opts) {
     const { record, host, diagnosisKind } = opts ?? {};
@@ -119,9 +128,7 @@ export function createRecordConsentCheck(opts) {
         const current = typeof record === "function" ? await record() : record;
         if (current == null)
             return { ok: false, reason: "invalid-record" };
-        return kind === undefined
-            ? checkConsent(current, host, nowMs)
-            : checkConsentForDiagnosis(current, host, kind, nowMs);
+        return checkConsentForDiagnosis(current, host, kind, nowMs);
     };
 }
 function assertSignalLike(value, label) {
@@ -139,8 +146,9 @@ function assertBoundedInterval(value) {
     }
 }
 /**
- * 同意監視を作成する。既定では `record` / `host` (+ 任意の
- * `diagnosisKind`) から `web-consent` 判定を組み立てる。
+ * 同意監視を作成する。既定では `record` / `host` / `diagnosisKind`
+ * から `web-consent` 判定を組み立てる。`diagnosisKind` 未指定の
+ * 既定チェックは種別なしで通さず拒否する (AL11-F2)。
  * `checkConsentFn` を渡すとそちらを優先する (テストや非同期ストア用の
  * カスタム判定)。不正な依存は構築時に `TypeError` /
  * `INVALID_INTERVAL` で拒否する。
@@ -181,6 +189,10 @@ export function createConsentWatch(options) {
     let state = "idle";
     let attempt = 0;
     let lastResult = null;
+    // 外部無効化 (`invalidate`) の世代。検証開始後に無効化された結果は
+    // 信頼を取り消したままにする (R09-04)。
+    let invalidated = false;
+    let invalidationSeq = 0;
     let timerHandle = null;
     let inFlight = null;
     let resolveFinished;
@@ -255,6 +267,7 @@ export function createConsentWatch(options) {
     async function performCheck() {
         attempt += 1;
         const currentAttempt = attempt;
+        const seqAtStart = invalidationSeq;
         const nowMs = readNowMs();
         let result;
         if (nowMs === null) {
@@ -296,6 +309,9 @@ export function createConsentWatch(options) {
             }
         }
         lastResult = result;
+        // 検証中に無効化されていない結果だけが信頼を取り戻す (R09-04)。
+        if (seqAtStart === invalidationSeq)
+            invalidated = false;
         if (!result.ok)
             handleLoss(result);
         return result;
@@ -362,6 +378,23 @@ export function createConsentWatch(options) {
         detachExternal();
         finish("watch-stopped", lastResult);
     }
+    // 外部失効の即時反映 (R09-04): 信頼を即座に取り消し、実行中なら
+    // 間隔を待たずに再検証を始める。検証は重ならないため、途中検証が
+    // あればその完了後に世代が残っていればもう一度検証する。
+    function invalidate() {
+        invalidated = true;
+        invalidationSeq += 1;
+        if (state !== "running")
+            return;
+        clearTimer();
+        void (async () => {
+            await runCheck();
+            if (state === "running" && invalidated)
+                await runCheck();
+            if (state === "running")
+                scheduleNext();
+        })();
+    }
     async function checkNow() {
         if (state === "stopped") {
             return Object.freeze({
@@ -389,8 +422,9 @@ export function createConsentWatch(options) {
      * 工程境界の門: 直近の成功結果を返すか `ConsentWatchError` を投げる。
      * 監視対象信号が中断済みなら喪失エラーをそのまま投げ (`throwIfAborted`)、
      * 停止済みなら WATCH_STOPPED、未検証なら CONSENT_NOT_CHECKED、
-     * 直近が失敗なら CONSENT_LOST / CONSENT_CHECK_FAILED、成功検証から
-     * `intervalMs` 超過・時計の後戻り・時計不良なら CONSENT_STALE。
+     * 直近が失敗なら CONSENT_LOST / CONSENT_CHECK_FAILED、外部無効化
+     * (`invalidate`) 後・成功検証から `intervalMs` 超過・時計の後戻り・
+     * 時計不良なら CONSENT_STALE。
      */
     function assertValid() {
         if (internal.signal.aborted) {
@@ -412,6 +446,12 @@ export function createConsentWatch(options) {
         if (!lastResult.ok) {
             throw new ConsentWatchError(`consent is not valid (reason=${lastResult.reason})`, { code: lossCodeForReason(lastResult.reason), reason: lastResult.reason, cause: lastResult.cause });
         }
+        if (invalidated) {
+            throw new ConsentWatchError("last consent check was invalidated externally", {
+                code: "CONSENT_STALE",
+                reason: "stale",
+            });
+        }
         const nowMs = readNowMs();
         const ageMs = nowMs === null || lastResult.checkedAtMs === null
             ? null
@@ -424,6 +464,15 @@ export function createConsentWatch(options) {
         }
         throwIfAborted(internal.signal);
         return lastResult;
+    }
+    // 工程境界用の新鮮な門 (R09-04): 間隔の盲目期間を挟まず、その場で
+    // 再検証してから判定するため、境界以降の工程は取消し後の同意で
+    // 開始しない。停止済みでは `assertValid` が従来どおり投げる。
+    async function assertValidAsync() {
+        if (internal.signal.aborted)
+            throwIfAborted(internal.signal);
+        await checkNow();
+        return assertValid();
     }
     function isValid() {
         try {
@@ -441,7 +490,9 @@ export function createConsentWatch(options) {
         start,
         stop,
         checkNow,
+        invalidate,
         assertValid,
+        assertValidAsync,
         isValid,
         combinedSignal,
         finished,

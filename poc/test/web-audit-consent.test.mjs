@@ -160,7 +160,7 @@ test('initial consent denial fails closed before transport', async () => {
   assert.equal(time.pendingCount(), 0);
 });
 
-test('consent lost during HTML inspection rejects before the assets stage', async () => {
+test('consent revoked during HTML inspection is detected fresh at the boundary (R09-04)', async () => {
   const time = createFakeTime(VALID_MS);
   const valid = makeRecord('public.example');
   let current = valid;
@@ -168,7 +168,9 @@ test('consent lost during HTML inspection rejects before the assets stage', asyn
   // signalHeaders is first read inside inspectPublicHtml (normalizeHeaders ->
   // Object.entries), so the ownKeys trap fires synchronously mid-inspection:
   // revoke the record and move the clock past the recheck interval without
-  // firing timers, leaving the watch with a stale successful check.
+  // firing timers. The boundary gate now re-checks fresh (R09-04) instead
+  // of trusting the stale successful check, so the loss surfaces with its
+  // real reason (revoked) rather than CONSENT_STALE.
   const headers = new Proxy({}, {
     ownKeys(target) {
       if (!tripped) {
@@ -191,7 +193,7 @@ test('consent lost during HTML inspection rejects before the assets stage', asyn
   });
   await assert.rejects(
     audit('https://public.example/', publicDetailed),
-    (err) => err instanceof ConsentWatchError && err.code === 'CONSENT_STALE',
+    (err) => err instanceof ConsentWatchError && err.code === 'CONSENT_LOST' && err.reason === 'revoked',
   );
   assert.equal(tripped, true, 'headers trap must fire during HTML inspection');
   assert.equal(counters.transportCalls, 1);
@@ -221,10 +223,211 @@ test('consent revoked during the DNS stage rejects before the mail stage (L1a)',
   assert.equal(time.pendingCount(), 0);
 });
 
+test('consent revoked during the Carpathian feed refresh rejects promptly (L1a remainder)', { timeout: 10000 }, async () => {
+  const time = createFakeTime(VALID_MS);
+  const valid = makeRecord('owner.example');
+  let current = valid;
+  let fetchCalls = 0;
+  const originalFetch = globalThis.fetch;
+  // The feed fetch never settles on its own (ignores its timeout signal):
+  // without the raceWithAbort wrap the audit would hang here until the
+  // test timeout instead of failing closed on consent loss.
+  globalThis.fetch = async () => {
+    fetchCalls += 1;
+    current = revokeConsent(valid, { revokedAt: '2026-03-02T00:00:00.000Z' });
+    await time.advance(1_000);
+    return new Promise(() => {});
+  };
+  try {
+    const { audit, counters } = makeConsentAudit({
+      record: () => current,
+      time,
+      refreshCarpathian: true,
+    });
+    await assert.rejects(
+      audit('https://owner.example/'),
+      (err) => err instanceof ConsentWatchError && err.code === 'CONSENT_LOST' && err.reason === 'revoked',
+    );
+    assert.equal(counters.transportCalls, 1);
+    assert.ok(fetchCalls >= 1, 'Carpathian feed refresh must have started');
+    assert.equal(time.pendingCount(), 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('without a consent source the audit behavior is unchanged', async () => {
   const { audit, counters } = makeConsentAudit({});
   const report = await audit('https://owner.example/');
   assert.equal(report.httpStatus, 200);
   assert.equal(report.aborted, undefined);
   assert.equal(counters.transportCalls, 1);
+});
+
+test('per-call async consent getter gates the audit when the factory has none', async () => {
+  const time = createFakeTime(VALID_MS);
+  const valid = makeRecord('public.example');
+  const { audit, counters } = makeConsentAudit({ time });
+  const report = await audit('https://public.example/', {
+    ...publicDetailed,
+    consentRecord: async () => valid,
+  });
+  assert.equal(report.httpStatus, 200);
+  assert.equal(counters.transportCalls, 1);
+  assert.equal(time.pendingCount(), 0);
+});
+
+test('per-call consent denial fails closed before transport', async () => {
+  const time = createFakeTime(VALID_MS);
+  const revoked = revokeConsent(makeRecord('public.example'), {
+    revokedAt: '2026-02-01T00:00:00.000Z',
+  });
+  const { audit, counters } = makeConsentAudit({ time });
+  await assert.rejects(
+    audit('https://public.example/', { ...publicDetailed, consentRecord: async () => revoked }),
+    (err) => err instanceof ConsentWatchError && err.code === 'CONSENT_LOST' && err.reason === 'revoked',
+  );
+  assert.equal(counters.transportCalls, 0);
+  // A store miss (null) is an explicit source, not "no watch": fail closed.
+  await assert.rejects(
+    audit('https://public.example/', { ...publicDetailed, consentRecord: () => null }),
+    (err) => err instanceof ConsentWatchError && err.reason === 'invalid-record',
+  );
+  assert.equal(counters.transportCalls, 0);
+  assert.equal(time.pendingCount(), 0);
+});
+
+test('per-call consent source takes precedence over the factory source', async () => {
+  const time = createFakeTime(VALID_MS);
+  const valid = makeRecord('public.example');
+  const revoked = revokeConsent(valid, { revokedAt: '2026-02-01T00:00:00.000Z' });
+  // Factory denied, per-call valid: the audit runs.
+  const allowed = makeConsentAudit({ record: revoked, time });
+  const report = await allowed.audit('https://public.example/', {
+    ...publicDetailed,
+    consentRecord: () => valid,
+  });
+  assert.equal(report.httpStatus, 200);
+  assert.equal(allowed.counters.transportCalls, 1);
+  // Factory valid, per-call denied: fail closed before transport.
+  const denied = makeConsentAudit({ record: valid, time });
+  await assert.rejects(
+    denied.audit('https://public.example/', { ...publicDetailed, consentRecord: () => revoked }),
+    (err) => err instanceof ConsentWatchError && err.reason === 'revoked',
+  );
+  assert.equal(denied.counters.transportCalls, 0);
+  assert.equal(time.pendingCount(), 0);
+});
+
+test('consent revoked mid-fetch aborts the transport signal handed to the fetch', async () => {
+  const time = createFakeTime(VALID_MS);
+  const valid = makeRecord('public.example');
+  let current = valid;
+  let transportSignal;
+  const { audit } = makeConsentAudit({
+    record: () => current,
+    time,
+    async onTransport(url, transportOptions) {
+      transportSignal = transportOptions.signal;
+      transportOptions.onAddress?.('93.184.216.34');
+      transportOptions.onHtml?.('<script src="/app.js"></script>');
+      current = revokeConsent(valid, { revokedAt: '2026-03-02T00:00:00.000Z' });
+      await time.advance(1_000);
+      // The signal given to the transport (and from there into the pinned
+      // fetch options) is already aborted: revocation cancels the socket
+      // instead of just discarding the late result via the race.
+      assert.equal(transportSignal?.aborted, true);
+      return new Promise(() => {}); // underlying fetch never settles on its own
+    },
+  });
+  await assert.rejects(
+    audit('https://public.example/', publicDetailed),
+    (err) => err instanceof ConsentWatchError && err.reason === 'revoked',
+  );
+  assert.equal(transportSignal.aborted, true);
+  assert.equal(time.pendingCount(), 0);
+});
+
+test('consent revoked during asset fetches stops the asset loop before the next request', async () => {
+  const time = createFakeTime(VALID_MS);
+  const valid = makeRecord('public.example');
+  let current = valid;
+  const calls = [];
+  const pinnedAssetReader = () => async (request) => {
+    calls.push(request.url);
+    current = revokeConsent(valid, { revokedAt: '2026-03-02T00:00:00.000Z' });
+    await time.advance(1_000);
+    return {
+      status: 200,
+      contentType: 'application/javascript',
+      bodyText: 'console.log(1);',
+    };
+  };
+  const { audit } = makeConsentAudit({
+    record: () => current,
+    time,
+    pinnedAssetReader,
+    async onTransport(url, transportOptions) {
+      transportOptions.onAddress?.('93.184.216.34');
+      transportOptions.onHtml?.('<script src="/a.js"></script><script src="/b.js"></script>');
+      return { target: url, httpStatus: 200, checks: [] };
+    },
+  });
+  await assert.rejects(
+    audit('https://public.example/', publicDetailed),
+    (err) => err instanceof ConsentWatchError && err.reason === 'revoked',
+  );
+  assert.deepEqual(calls, ['https://public.example/a.js'],
+    'no asset request may be issued after consent is lost');
+  assert.equal(time.pendingCount(), 0);
+});
+
+test('consent revoked during crawl stops page fetches before the next request', async () => {
+  const time = createFakeTime(VALID_MS);
+  const valid = createConsentRecord({
+    id: 'consent-audit-crawl',
+    targetHosts: [{ host: 'public.example', includeSubdomains: false }],
+    excludedHosts: [],
+    consentedAt: '2026-01-01T00:00:00.000Z',
+    expiresAt: '2026-07-01T00:00:00.000Z',
+    consenterKind: 'site-owner',
+    consenterId: 'owner-1',
+    ownershipVerificationMethod: 'dns-txt',
+    allowedDiagnosisKinds: ['passive-check', 'link-check'],
+  });
+  let current = valid;
+  const fetched = [];
+  const pinnedPageReader = () => ({
+    fetchText: async (url) => {
+      fetched.push(url);
+      return url.endsWith('/robots.txt')
+        ? { status: 200, text: 'User-agent: *\n' }
+        : { status: 404, text: null };
+    },
+    fetchPage: async (url) => {
+      fetched.push(url);
+      current = revokeConsent(valid, { revokedAt: '2026-03-02T00:00:00.000Z' });
+      await time.advance(1_000);
+      return { status: 200, headers: {}, html: '' };
+    },
+  });
+  const { audit } = makeConsentAudit({
+    record: () => current,
+    time,
+    pinnedPageReader,
+    inspectCrawl: true,
+    async onTransport(url, transportOptions) {
+      transportOptions.onAddress?.('93.184.216.34');
+      transportOptions.onHtml?.('<a href="/a">a</a><a href="/b">b</a>');
+      return { target: url, httpStatus: 200, checks: [] };
+    },
+  });
+  await assert.rejects(
+    audit('https://public.example/', publicDetailed),
+    (err) => err instanceof ConsentWatchError && err.reason === 'revoked',
+  );
+  assert.ok(fetched.includes('https://public.example/a'));
+  assert.ok(!fetched.includes('https://public.example/b'),
+    'no page request may be issued after consent is lost');
+  assert.equal(time.pendingCount(), 0);
 });

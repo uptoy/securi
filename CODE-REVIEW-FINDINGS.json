@@ -1471,7 +1471,7 @@
     "poc/src/web-consent-watch.mts"
    ],
    "track": "code",
-   "status": "open",
+   "status": "fixed: consent watch default 5s/cap 60s, invalidate()+assertValidAsync() immediate revalidation; probe revocation-to-signal 1901ms->0ms; web-revoke-stop tests 13 pass; commit pending integration recorded 2026-12-14",
    "review": "open"
   },
   {
@@ -1487,7 +1487,7 @@
     "poc/src/web-mail.mjs"
    ],
    "track": "code",
-   "status": "open",
+   "status": "fixed: AbortSignal propagated through bridge/dns/mail/audit (composite deadline signal, stage-boundary assertValidAsync); post-abort communication starts 11->0 in probe; transport-internal race remains as noted residual",
    "review": "open"
   },
   {

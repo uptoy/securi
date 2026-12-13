@@ -1,8 +1,8 @@
-// MX / CAA の公開 DNS 照会（応答の有無と件数だけを観測し、配送先・認証局名は表示しない）。
+// MX / CAA / A / AAAA / CNAME / NS の公開 DNS 照会（応答の有無と件数だけを観測し、配送先・認証局名・IP・別名や権威サーバーのホスト名は表示しない）。
 // 実行時動作は従来の web-dns.mjs と同一に保つ。
 // @types/node が無いため、node:dns/promises の Resolver は文字列指定子の動的読込で
 // 最小型に絞る（inspectPublicDns が同期的に Resolver を作るため top-level await で初期化時に読む。
-// web-dnssec-unbound.mts と同じ作法）。本モジュールは MX / CAA の照会のみで、接続も IP 固定もしない。
+// web-dnssec-unbound.mts と同じ作法）。本モジュールは MX / CAA / A / AAAA / CNAME / NS の照会のみで、接続も IP 固定もしない。
 import { isRecord } from './web-types.mjs';
 import type { WebCheck } from './web-types.mjs';
 import type { DnssecClassification } from './web-dnssec-unbound.mjs';
@@ -23,6 +23,10 @@ interface CaaRecordView {
 interface DnsResolverLike {
   resolveMx(name: string): Promise<unknown>;
   resolveCaa(name: string): Promise<unknown>;
+  resolve4(name: string): Promise<unknown>;
+  resolve6(name: string): Promise<unknown>;
+  resolveCname(name: string): Promise<unknown>;
+  resolveNs(name: string): Promise<unknown>;
   cancel?: () => void;
 }
 
@@ -92,6 +96,7 @@ type DnsResultFields = {
   readonly recommendation?: string;
   readonly priority?: string;
   readonly dnssecState?: DnssecClassification;
+  readonly observedAt?: string;
   readonly [key: string]: unknown;
 };
 
@@ -208,6 +213,46 @@ function caaResult(lookup: CaaLookup): DnsResultFields {
   };
 }
 
+const A_RECORD = {
+  id: 'dns-a', type: 'A', title: 'A（IPv4 アドレス）', source: ['実行環境に設定された DNS リゾルバー', NODE_DNS_DOC],
+  criterion: '対象ホスト名の A を照会し、件数を確認します。IP アドレスは表示しません。',
+  verify: 'DNS 管理者の設定と照らし合わせて、想定したアドレスが公開されているか確認してください。',
+};
+const AAAA_RECORD = {
+  id: 'dns-aaaa', type: 'AAAA', title: 'AAAA（IPv6 アドレス）', source: ['実行環境に設定された DNS リゾルバー', NODE_DNS_DOC],
+  criterion: '対象ホスト名の AAAA を照会し、件数を確認します。IP アドレスは表示しません。',
+  verify: 'DNS 管理者の設定と照らし合わせて、想定したアドレスが公開されているか確認してください。',
+};
+const CNAME_RECORD = {
+  id: 'dns-cname', type: 'CNAME', title: 'CNAME（別名）', source: ['実行環境に設定された DNS リゾルバー', NODE_DNS_DOC],
+  criterion: '対象ホスト名の CNAME を照会し、件数を確認します。別名のホスト名は表示しません。',
+  verify: 'DNS 管理者の設定と照らし合わせて、想定した別名になっているか確認してください。',
+};
+const NS_RECORD = {
+  id: 'dns-ns', type: 'NS', title: 'NS（権威サーバー）', source: ['実行環境に設定された DNS リゾルバー', NODE_DNS_DOC],
+  criterion: '対象ホスト名の NS を照会し、件数を確認します。権威サーバーのホスト名は表示しません。',
+  verify: 'DNS 管理者の設定と照らし合わせて、想定した権威サーバーが指定されているか確認してください。',
+};
+
+function recordResult(spec: DnsRowSpec, outcome: LookupOutcome, observedAt: string): DnsResultFields {
+  if (outcome.failed) return {
+    status: 'unverified', observedValue: 'DNS 応答を確認できず',
+    evidence: `${spec.type} の照会がタイムアウトまたは失敗しました。有無は判定していません。`,
+    observedAt,
+  };
+  const records = outcome.records;
+  if (!records.length) return {
+    status: 'observed', observedValue: `${spec.type} 0 件`,
+    evidence: `対象ホスト名に ${spec.type} レコードはありません。応答の有無だけを観測し、設定の正しさは未確認です。`,
+    observedAt,
+  };
+  return {
+    status: 'observed', observedValue: `${spec.type} ${records.length} 件`,
+    evidence: `対象ホスト名への DNS 照会に対し、応答に含まれた ${spec.type} の件数です。値の表示はせず、到達性や設定の正しさは未確認です。`,
+    observedAt,
+  };
+}
+
 const DNSSEC = {
   id: 'dns-dnssec', type: 'DS・DNSKEY（照会なし）', title: 'DNSSEC（DNS 応答の署名）', source: NODE_DNS_DOC,
   criterion: '本ツールの照会機能（Node.js の DNS Resolver）は DS・DNSKEY・RRSIG を取得できず、リゾルバーの検証結果（AD ビット）も参照できません。DNSSEC は確認範囲外として未確認と表示します。',
@@ -260,10 +305,23 @@ function dnssecResult(): DnsResultFields {
 /** 外部から注入される DNSSEC 検証器。戻り値は検証後に分類へ寄せるため unknown で受ける。 */
 export type ValidateDnssecFn = (name: string, options: { readonly signal: AbortSignal }) => Promise<unknown> | unknown;
 
-async function inspectDnssec(name: string, validateDnssec: ValidateDnssecFn | undefined, timeoutMs: number): Promise<DnsCheck> {
+function assertDnsSignal(signal: AbortSignal | null | undefined): void {
+  if (signal == null) return;
+  if (typeof signal !== 'object' || typeof signal.aborted !== 'boolean'
+    || typeof signal.addEventListener !== 'function'
+    || typeof signal.removeEventListener !== 'function') {
+    throw new TypeError('signal must be an AbortSignal');
+  }
+}
+
+async function inspectDnssec(name: string, validateDnssec: ValidateDnssecFn | undefined, timeoutMs: number, signal?: AbortSignal | null): Promise<DnsCheck> {
   if (typeof validateDnssec !== 'function') return row(DNSSEC, name, dnssecResult());
+  // 中断後に検証を始めない (R09-05)。未確認の行で返し、完了したとは言わない。
+  if (signal?.aborted) return row(DNSSEC, name, dnssecResult());
 
   const controller = new AbortController();
+  const onExternalAbort = (): void => { controller.abort(signal?.reason); };
+  signal?.addEventListener('abort', onExternalAbort, { once: true });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<string>((resolve) => {
     timer = setTimeout(() => {
@@ -271,19 +329,25 @@ async function inspectDnssec(name: string, validateDnssec: ValidateDnssecFn | un
       controller.abort();
     }, timeoutMs);
   });
+  const aborted = new Promise<string>((resolve) => {
+    signal?.addEventListener('abort', () => resolve('error'), { once: true });
+  });
   try {
     const result: unknown = await Promise.race([
       Promise.resolve().then(() => validateDnssec(name, { signal: controller.signal })).catch(() => 'error'),
       deadline,
+      aborted,
     ]);
+    if (signal?.aborted) return row(DNSSEC, name, dnssecResult());
     const outcome: DnssecClassification = typeof result === 'string' && Object.hasOwn(DNSSEC_RESULTS, result) ? result as DnssecClassification : 'error';
     return row(DNSSEC_VALIDATED, name, { ...DNSSEC_RESULTS[outcome], dnssecState: outcome });
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
   }
 }
 
-type DnsMethod = 'resolveMx' | 'resolveCaa';
+type DnsMethod = 'resolveMx' | 'resolveCaa' | 'resolve4' | 'resolve6' | 'resolveCname' | 'resolveNs';
 type LookupFn = (method: DnsMethod, queryName: string) => Promise<LookupOutcome>;
 
 async function climbCaa(lookup: LookupFn, host: string): Promise<CaaLookup> {
@@ -303,37 +367,83 @@ export interface InspectPublicDnsOptions {
   readonly makeResolver?: () => DnsResolverLike;
   readonly timeoutMs?: number;
   readonly validateDnssec?: ValidateDnssecFn;
+  /**
+   * 外部中断 (R09-05)。中断後は新規照会を開始せず、resolver を cancel し、
+   * CAA の遡上と DNSSEC 検証を止める。中断しても例外は投げず、失敗行
+   * (未確認) を返すため、競合で先に捨てる呼び出し側でも背景照会が残らない。
+   */
+  readonly signal?: AbortSignal | null;
 }
 
-export async function inspectPublicDns(host: string, { makeResolver = () => new Resolver(), timeoutMs = 2500, validateDnssec }: InspectPublicDnsOptions = {}): Promise<DnsCheck[]> {
+export async function inspectPublicDns(host: string, { makeResolver = () => new Resolver(), timeoutMs = 2500, validateDnssec, signal }: InspectPublicDnsOptions = {}): Promise<DnsCheck[]> {
   // createWebAudit checks the target against the registered hosts before calling this function.
   if (!validHost(host)) throw new Error('入力ホストが不正です。');
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 5000) throw new Error('DNS の期限が不正です。');
+  assertDnsSignal(signal);
   const name = `${host}.`;
-  const dnssec = inspectDnssec(name, validateDnssec, timeoutMs);
+  const dnssec = inspectDnssec(name, validateDnssec, timeoutMs, signal);
   let resolver: DnsResolverLike;
   try {
     resolver = makeResolver();
   } catch {
-    return [row(MX, name, mxResult(FAILED)), row(CAA, name, caaResult({ failed: true, name })), await dnssec];
+    const observedAt = new Date().toISOString();
+    return [
+      row(MX, name, mxResult(FAILED)), row(CAA, name, caaResult({ failed: true, name })),
+      row(A_RECORD, name, recordResult(A_RECORD, FAILED, observedAt)),
+      row(AAAA_RECORD, name, recordResult(AAAA_RECORD, FAILED, observedAt)),
+      row(CNAME_RECORD, name, recordResult(CNAME_RECORD, FAILED, observedAt)),
+      row(NS_RECORD, name, recordResult(NS_RECORD, FAILED, observedAt)),
+      await dnssec,
+    ];
   }
+
+  const aborted = (): boolean => signal?.aborted === true;
+  const cancelResolver = (): void => {
+    try { resolver.cancel?.(); } catch { /* 中断・期限切れは未確認として扱う */ }
+  };
+  const onExternalAbort = (): void => { cancelResolver(); };
+  signal?.addEventListener('abort', onExternalAbort, { once: true });
+  if (aborted()) onExternalAbort();
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<LookupOutcome>((resolve) => {
     timer = setTimeout(() => {
       resolve(FAILED);
-      try { resolver.cancel?.(); } catch { /* 期限切れは未確認として扱う */ }
+      cancelResolver();
     }, timeoutMs);
   });
-  const lookup: LookupFn = (method, queryName) => Promise.race([
-    Promise.resolve().then(() => resolver[method](queryName)).then(
-      (records: unknown) => (Array.isArray(records) ? { records } : FAILED),
-      (error: unknown) => (classifyDnsError(error) === 'no-record' ? { records: [] } : FAILED),
-    ),
-    deadline,
-  ]);
+  const abortOutcome = new Promise<LookupOutcome>((resolve) => {
+    signal?.addEventListener('abort', () => resolve(FAILED), { once: true });
+  });
+  const lookup: LookupFn = (method, queryName) => {
+    // 中断後に新規照会を開始しない (R09-05/R16-02)。CAA 遡上もここで止まる。
+    if (aborted()) return Promise.resolve(FAILED);
+    return Promise.race([
+      Promise.resolve().then(() => resolver[method](queryName)).then(
+        (records: unknown) => (Array.isArray(records) ? { records } : FAILED),
+        (error: unknown) => (classifyDnsError(error) === 'no-record' ? { records: [] } : FAILED),
+      ),
+      deadline,
+      abortOutcome,
+    ]);
+  };
 
-  const [mx, caa] = await Promise.all([lookup('resolveMx', name), climbCaa(lookup, host)])
-    .finally(() => clearTimeout(timer));
-  return [row(MX, name, mxResult(mx)), row(CAA, name, caaResult(caa)), await dnssec];
+  try {
+    const [mx, caa, a, aaaa, cname, ns] = await Promise.all([
+      lookup('resolveMx', name), climbCaa(lookup, host),
+      lookup('resolve4', name), lookup('resolve6', name), lookup('resolveCname', name), lookup('resolveNs', name),
+    ]);
+    const observedAt = new Date().toISOString();
+    return [
+      row(MX, name, mxResult(mx)), row(CAA, name, caaResult(caa)),
+      row(A_RECORD, name, recordResult(A_RECORD, a, observedAt)),
+      row(AAAA_RECORD, name, recordResult(AAAA_RECORD, aaaa, observedAt)),
+      row(CNAME_RECORD, name, recordResult(CNAME_RECORD, cname, observedAt)),
+      row(NS_RECORD, name, recordResult(NS_RECORD, ns, observedAt)),
+      await dnssec,
+    ];
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
+  }
 }

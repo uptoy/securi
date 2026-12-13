@@ -18,6 +18,7 @@
 // この .mts を直接読むため、生成物 .mjs は不要とする。
 import { CONFIDENCE, makeFinding } from './normalize/common.mjs';
 import { isRecord } from './web-types.mjs';
+import { throwIfAborted } from './web-abort.mjs';
 /** ローカル Web-Check の既定宛先。環境変数には依存せず、注入で決める。 */
 export const WEB_CHECK_DEFAULT_BASE_URL = 'http://127.0.0.1:3000';
 /** 1チェックあたりの既定タイムアウト（ミリ秒）。 */
@@ -463,9 +464,34 @@ export function createWebCheckBridge(options) {
     const baseUrl = normalizeBaseUrl(options.baseUrl);
     const timeoutMs = resolveTimeoutMs(options.timeoutMs);
     const mode = options.mode ?? '';
-    async function fetchPayload(url) {
+    function assertSignalArg(signal) {
+        if (signal == null)
+            return;
+        if (typeof signal !== 'object' || typeof signal.aborted !== 'boolean'
+            || typeof signal.addEventListener !== 'function'
+            || typeof signal.removeEventListener !== 'function') {
+            throw new TypeError('signal must be an AbortSignal');
+        }
+    }
+    async function fetchPayload(url, signal) {
+        assertSignalArg(signal);
         const controller = new AbortController();
         let timer;
+        // 外部中断もタイムアウトと同じく「競合の負け」として扱い、signal を
+        // 無視する fetchJson が残っても呼び出し側はすぐ戻れる (R16-02)。
+        let rejectExternal = null;
+        const externalAbort = new Promise((_resolve, reject) => { rejectExternal = reject; });
+        externalAbort.catch(() => undefined);
+        const onExternalAbort = () => {
+            controller.abort(signal?.reason);
+            rejectExternal?.(signal?.reason);
+        };
+        if (signal) {
+            if (signal.aborted)
+                onExternalAbort();
+            else
+                signal.addEventListener('abort', onExternalAbort, { once: true });
+        }
         const timedOut = new Promise((_resolve, reject) => {
             timer = setTimeout(() => {
                 controller.abort();
@@ -473,25 +499,32 @@ export function createWebCheckBridge(options) {
             }, timeoutMs);
         });
         const request = (async () => fetchJson(url, { signal: controller.signal }))();
-        // タイムアウトで競合に負けた後も、遅れた拒否が未処理にならないようにする。
+        // 打ち切りで競合に負けた後も、遅れた拒否が未処理にならないようにする。
         request.catch(() => undefined);
         try {
-            return await Promise.race([request, timedOut]);
+            return await Promise.race([request, timedOut, externalAbort]);
         }
         finally {
             if (timer !== undefined)
                 clearTimeout(timer);
+            if (signal)
+                signal.removeEventListener('abort', onExternalAbort);
         }
     }
-    async function fetchCheck(handler, target) {
+    async function fetchCheck(handler, target, signal) {
         const resolved = resolveHandler(handler);
         const resolvedTarget = resolveTarget(target);
+        assertSignalArg(signal);
+        throwIfAborted(signal ?? null);
         const url = `${baseUrl}/api/${HANDLER_ENDPOINT[resolved]}?url=${encodeURIComponent(resolvedTarget)}`;
         let payload;
         try {
-            payload = await fetchPayload(url);
+            payload = await fetchPayload(url, signal);
         }
         catch (error) {
+            // 外部中断は未確認行にせず理由のまま伝える (呼び出し側が中断と区別する)。
+            if (signal?.aborted)
+                throwIfAborted(signal);
             const raw = errorMessage(error);
             const reason = TIMED_OUT_PATTERN.test(raw)
                 ? `request timed out after ${timeoutMs} ms`
@@ -500,13 +533,17 @@ export function createWebCheckBridge(options) {
         }
         return mapWebCheckPayload(resolved, resolvedTarget, payload, { mode });
     }
-    async function fetchChecks(target, handlers = ALLOWED_WEB_CHECK_HANDLERS) {
+    async function fetchChecks(target, handlers = ALLOWED_WEB_CHECK_HANDLERS, signal) {
         const resolvedTarget = resolveTarget(target);
+        assertSignalArg(signal);
+        throwIfAborted(signal ?? null);
         // 開始前に全ハンドラを検証する。許可外が混じれば1件も取得せず拒否する。
         const resolvedHandlers = [...new Set(handlers.map((handler) => resolveHandler(handler)))];
         const findings = [];
         for (const handler of resolvedHandlers) {
-            findings.push(await fetchCheck(handler, resolvedTarget));
+            // 工程ごと・取得ごとに中断を確認し、中断後に新規取得を始めない (R09-05)。
+            throwIfAborted(signal ?? null);
+            findings.push(await fetchCheck(handler, resolvedTarget, signal));
         }
         return findings;
     }

@@ -546,33 +546,59 @@ export interface MailDnsOptions {
   readonly selectors?: unknown;
   readonly makeResolver?: () => MailResolverLike;
   readonly timeoutMs?: number;
+  /**
+   * 外部中断 (R09-05)。中断後は新規照会を開始せず (DMARC 遡上を含む)、
+   * resolver を cancel する。中断しても例外は投げず未確認の結果を返す。
+   */
+  readonly signal?: AbortSignal | null;
 }
 
 export async function inspectMailDns(host: string, {
   selectors = [],
   makeResolver = () => new Resolver(),
   timeoutMs = 2500,
+  signal,
 }: MailDnsOptions = {}): Promise<MailCheck[]> {
   if (!validName(host) || !host.includes('.') || !/[a-z]/.test(host.split('.').at(-1) as string)) throw new Error('入力ホストが不正です。');
   const configured = validateDkimSelectors(selectors);
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 5000) throw new Error('DNS の期限が不正です。');
+  if (signal != null && (typeof signal !== 'object' || typeof signal.aborted !== 'boolean'
+    || typeof signal.addEventListener !== 'function'
+    || typeof signal.removeEventListener !== 'function')) {
+    throw new TypeError('signal must be an AbortSignal');
+  }
   const dkimQueries = configured.map(selector => `${selector}._domainkey.${host}`);
   if (['_dmarc.' + host, ...dkimQueries].some(query => query.length > 253)) throw new Error('メール認証の DNS 名が長すぎます。');
 
   const resolver = makeResolver();
+  const aborted = (): boolean => signal?.aborted === true;
+  const cancelResolver = (): void => {
+    try { resolver.cancel?.(); } catch { /* 中断・期限切れは未確認として扱う */ }
+  };
+  const onExternalAbort = (): void => { cancelResolver(); };
+  signal?.addEventListener('abort', onExternalAbort, { once: true });
+  if (aborted()) onExternalAbort();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expiry: Promise<null> = new Promise((resolve) => {
     timer = setTimeout(() => {
       resolve(null);
-      try { resolver.cancel?.(); } catch { /* 期限切れは未確認として扱う */ }
+      cancelResolver();
     }, timeoutMs);
   });
-  const query = (name: string): Promise<readonly string[] | null> => Promise.race([
-    expiry,
-    Promise.resolve().then(() => resolver.resolveTxt(name + '.'))
-      .then((rows: unknown) => (rows as readonly unknown[]).map((parts: unknown) => (Array.isArray(parts) ? (parts as readonly unknown[]) : [parts]).join('')))
-      .catch((error: unknown): readonly string[] | null => classifyDnsError(error) === 'no-record' ? [] : null),
-  ]);
+  const abortOutcome: Promise<null> = new Promise((resolve) => {
+    signal?.addEventListener('abort', () => resolve(null), { once: true });
+  });
+  const query = (name: string): Promise<readonly string[] | null> => {
+    // 中断後に新規照会を開始しない (R09-05/R16-02)。DMARC 遡上もここで止まる。
+    if (aborted()) return Promise.resolve(null);
+    return Promise.race([
+      expiry,
+      abortOutcome,
+      Promise.resolve().then(() => resolver.resolveTxt(name + '.'))
+        .then((rows: unknown) => (rows as readonly unknown[]).map((parts: unknown) => (Array.isArray(parts) ? (parts as readonly unknown[]) : [parts]).join('')))
+        .catch((error: unknown): readonly string[] | null => classifyDnsError(error) === 'no-record' ? [] : null),
+    ]);
+  };
   let spfRecords: readonly string[] | null;
   let walk: DmarcWalk;
   let dkimRecords: readonly (readonly string[] | null)[];
@@ -580,6 +606,7 @@ export async function inspectMailDns(host: string, {
     [spfRecords, walk, dkimRecords] = await Promise.all([query(host), walkDmarc(query, host), Promise.all(dkimQueries.map(query))]);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onExternalAbort);
   }
 
   const { policy, field: dmarcField, ...dmarc } = reportDmarc(walk, host);

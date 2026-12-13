@@ -20,6 +20,7 @@
 import { CONFIDENCE, makeFinding } from './normalize/common.mjs';
 import type { Confidence, Finding, FindingSeverity } from './normalize/common.mjs';
 import { isRecord } from './web-types.mjs';
+import { throwIfAborted } from './web-abort.mjs';
 
 /** ローカル Web-Check の既定宛先。環境変数には依存せず、注入で決める。 */
 export const WEB_CHECK_DEFAULT_BASE_URL = 'http://127.0.0.1:3000';
@@ -67,10 +68,17 @@ export interface WebCheckBridge {
   readonly baseUrl: string;
   readonly timeoutMs: number;
   readonly handlers: typeof ALLOWED_WEB_CHECK_HANDLERS;
-  /** 1チェックだけを呼ぶ。許可外ハンドラ・空の対象は TypeError で拒否し、取得は行わない。 */
-  fetchCheck(handler: string, target: string): Promise<Finding>;
-  /** 指定チェックを順に1件ずつ呼ぶ。許可外が1つでもあれば開始前に拒否する。 */
-  fetchChecks(target: string, handlers?: readonly string[]): Promise<Finding[]>;
+  /**
+   * 1チェックだけを呼ぶ。許可外ハンドラ・空の対象は TypeError で拒否し、取得は行わない。
+   * `signal` を渡すと、中断後は取得を開始せず、取得中の中断は信号の理由で
+   * reject する (未確認行にはしない)。信号なしでは従来どおり。
+   */
+  fetchCheck(handler: string, target: string, signal?: AbortSignal | null): Promise<Finding>;
+  /**
+   * 指定チェックを順に1件ずつ呼ぶ。許可外が1つでもあれば開始前に拒否する。
+   * `signal` 中断後は次のハンドラの取得を開始しない (R09-05/R16-02)。
+   */
+  fetchChecks(target: string, handlers?: readonly string[], signal?: AbortSignal | null): Promise<Finding[]>;
   /** 宛先URLを組み立てる（集約 /api にはならない）。 */
   endpointFor(handler: string, target: string): string;
 }
@@ -668,9 +676,32 @@ export function createWebCheckBridge(options: WebCheckBridgeOptions): WebCheckBr
   const timeoutMs = resolveTimeoutMs(options.timeoutMs);
   const mode = options.mode ?? '';
 
-  async function fetchPayload(url: string): Promise<unknown> {
+  function assertSignalArg(signal: AbortSignal | null | undefined): void {
+    if (signal == null) return;
+    if (typeof signal !== 'object' || typeof signal.aborted !== 'boolean'
+      || typeof signal.addEventListener !== 'function'
+      || typeof signal.removeEventListener !== 'function') {
+      throw new TypeError('signal must be an AbortSignal');
+    }
+  }
+
+  async function fetchPayload(url: string, signal?: AbortSignal | null): Promise<unknown> {
+    assertSignalArg(signal);
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // 外部中断もタイムアウトと同じく「競合の負け」として扱い、signal を
+    // 無視する fetchJson が残っても呼び出し側はすぐ戻れる (R16-02)。
+    let rejectExternal: ((error: unknown) => void) | null = null;
+    const externalAbort = new Promise<never>((_resolve, reject) => { rejectExternal = reject; });
+    externalAbort.catch(() => undefined);
+    const onExternalAbort = (): void => {
+      controller.abort(signal?.reason);
+      rejectExternal?.(signal?.reason);
+    };
+    if (signal) {
+      if (signal.aborted) onExternalAbort();
+      else signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
     const timedOut = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
         controller.abort();
@@ -679,23 +710,32 @@ export function createWebCheckBridge(options: WebCheckBridgeOptions): WebCheckBr
     });
     const request: Promise<unknown> = (async (): Promise<unknown> =>
       fetchJson(url, { signal: controller.signal }))();
-    // タイムアウトで競合に負けた後も、遅れた拒否が未処理にならないようにする。
+    // 打ち切りで競合に負けた後も、遅れた拒否が未処理にならないようにする。
     request.catch(() => undefined);
     try {
-      return await Promise.race([request, timedOut]);
+      return await Promise.race([request, timedOut, externalAbort]);
     } finally {
       if (timer !== undefined) clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onExternalAbort);
     }
   }
 
-  async function fetchCheck(handler: string, target: string): Promise<Finding> {
+  async function fetchCheck(
+    handler: string,
+    target: string,
+    signal?: AbortSignal | null,
+  ): Promise<Finding> {
     const resolved = resolveHandler(handler);
     const resolvedTarget = resolveTarget(target);
+    assertSignalArg(signal);
+    throwIfAborted(signal ?? null);
     const url = `${baseUrl}/api/${HANDLER_ENDPOINT[resolved]}?url=${encodeURIComponent(resolvedTarget)}`;
     let payload: unknown;
     try {
-      payload = await fetchPayload(url);
+      payload = await fetchPayload(url, signal);
     } catch (error) {
+      // 外部中断は未確認行にせず理由のまま伝える (呼び出し側が中断と区別する)。
+      if (signal?.aborted) throwIfAborted(signal);
       const raw = errorMessage(error);
       const reason = TIMED_OUT_PATTERN.test(raw)
         ? `request timed out after ${timeoutMs} ms`
@@ -708,13 +748,18 @@ export function createWebCheckBridge(options: WebCheckBridgeOptions): WebCheckBr
   async function fetchChecks(
     target: string,
     handlers: readonly string[] = ALLOWED_WEB_CHECK_HANDLERS,
+    signal?: AbortSignal | null,
   ): Promise<Finding[]> {
     const resolvedTarget = resolveTarget(target);
+    assertSignalArg(signal);
+    throwIfAborted(signal ?? null);
     // 開始前に全ハンドラを検証する。許可外が混じれば1件も取得せず拒否する。
     const resolvedHandlers = [...new Set(handlers.map((handler: string) => resolveHandler(handler)))];
     const findings: Finding[] = [];
     for (const handler of resolvedHandlers) {
-      findings.push(await fetchCheck(handler, resolvedTarget));
+      // 工程ごと・取得ごとに中断を確認し、中断後に新規取得を始めない (R09-05)。
+      throwIfAborted(signal ?? null);
+      findings.push(await fetchCheck(handler, resolvedTarget, signal));
     }
     return findings;
   }

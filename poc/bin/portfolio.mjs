@@ -391,8 +391,8 @@ async function buildOfflineRevocationLoader(env) {
 function parseConsentIntervalMs(value) {
   if (value === undefined) return undefined;
   const ms = Number(value);
-  if (!Number.isInteger(ms) || ms < 10 || ms > 600_000) {
-    throw new Error('PORTFOLIO_CONSENT_INTERVAL_MS must be an integer in 10..600000.');
+  if (!Number.isInteger(ms) || ms < 10 || ms > 60_000) {
+    throw new Error('PORTFOLIO_CONSENT_INTERVAL_MS must be an integer in 10..60000.');
   }
   return ms;
 }
