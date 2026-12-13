@@ -34,8 +34,8 @@ outputs) is ever presented as parity.
 
 | System | Public entry point (per `21-COMPETITOR-BENCHMARK.md`) | Category |
 |---|---|---|
-| Mediowl | `https://diagnosis.mediowl.co.jp/` | Automated URL diagnosis service |
-| coremeo-check | `https://mintspark.co.jp/security-check/` (operator: mintspark) | Automated URL diagnosis service |
+| Mediowl | `https://[競合A]/` | Automated URL diagnosis service |
+| coremeo-check | `https://[競合B]/security-check/` (operator: mintspark) | Automated URL diagnosis service |
 | Securi (this project) | Local `web-audit` URL diagnostic in `poc/` (passive public-info path) | Automated URL diagnosis, URL input only |
 
 Rules inherited from `21-COMPETITOR-BENCHMARK.md` and `00-GOAL.md`:
@@ -934,16 +934,16 @@ approval-gated runbook using only public competitor pages fetched on
 no target was scanned, and no code was edited for this appendix. Public
 pages read on 2026-12-13 (GET only, no form submission):
 
-- Mediowl: `https://diagnosis.mediowl.co.jp/` (service page and FAQ),
-  `https://diagnosis.mediowl.co.jp/terms.html` (利用規約, dated
-  2026-11-09), `https://diagnosis.mediowl.co.jp/privacy.html`
+- Mediowl: `https://[競合A]/` (service page and FAQ),
+  `https://[競合A]/terms.html` (利用規約, dated
+  2026-11-09), `https://[競合A]/privacy.html`
   (個人情報の取り扱いについて).
 - coremeo-check (operator: 株式会社MintSpark):
-  `https://mintspark.co.jp/security-check/` (service page, consent detail,
-  and item table), `https://mintspark.co.jp/security-check-methodology/`
-  (evaluation weights), `https://mintspark.co.jp/coremeo-check-terms/`
+  `https://[競合B]/security-check/` (service page, consent detail,
+  and item table), `https://[競合B]/security-check-methodology/`
+  (evaluation weights), `https://[競合B]/coremeo-check-terms/`
   (利用規約, final revision 2026-10-21),
-  `https://mintspark.co.jp/privacy-policy/` (section 9 is coremeo-check
+  `https://[競合B]/privacy-policy/` (section 9 is coremeo-check
   specific).
 
 Approval mapping: item (g) in `APPROVALS-PENDING.md` section 7 and the
@@ -961,7 +961,7 @@ dimension remains **Blocked / not measured** (section 9.1).
 
 ### E.1 What each competitor publicly requires and allows (2026-12-13 captures)
 
-| Item | Mediowl (`diagnosis.mediowl.co.jp`) | coremeo-check (`mintspark.co.jp/security-check/`) |
+| Item | Mediowl (`[競合A]`) | coremeo-check (`[競合B]/security-check/`) |
 |---|---|---|
 | Price for basic diagnosis | Free (terms Art. 3(1); FAQ "本当に無料ですか？") | Free (terms Art. 3(3)); paid advisory support is a separate contract and is excluded from this runbook |
 | Input | One URL typed into the landing form; per run, confirm the site is own or permitted and agree to the terms (landing note; terms Art. 4(2)) | One URL plus a per-run consent click ("規約に同意して診断する") confirming administrator or permitted-operator status (terms Art. 2(1), Art. 6) |
@@ -1307,7 +1307,7 @@ steps whose competitor-facing part is reading public pages.
   Manual, human-operated, one submission per repeat per service, in the
   pre-registered order, with the identical URL string and no steering
   input beyond the frozen toggles:
-  - Mediowl: open `https://diagnosis.mediowl.co.jp/` in a normal
+  - Mediowl: open `https://[競合A]/` in a normal
     browser, enter the bench URL, confirm own-site status and agree to
     the terms, submit once. Wait for the result (~30 s is the published
     guide time, not a guarantee). Save the complete on-screen result by
@@ -1317,7 +1317,7 @@ steps whose competitor-facing part is reading public pages.
     request the PDF. A Turnstile or bot-check page completed manually
     in the browser is normal use; a blocked or failed submission is a
     retained result (no-output/unverified), not a retry.
-  - coremeo-check: open `https://mintspark.co.jp/security-check/`, enter
+  - coremeo-check: open `https://[競合B]/security-check/`, enter
     the identical URL, leave mail-authentication ON and the
     config-file/admin exposure check OFF (unselected, as shipped),
     consent to the terms shown, submit once, and save the complete

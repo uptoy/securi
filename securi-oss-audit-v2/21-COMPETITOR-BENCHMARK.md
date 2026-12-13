@@ -1,6 +1,6 @@
 # 精度検証・競合比較
 
-Mediowl（https://diagnosis.mediowl.co.jp/）、coremeo-check（https://mintspark.co.jp/security-check/）の公式仕様を再確認する。非公開仕様は不明とする。コエドテックは専門家診断を含む別カテゴリとして扱う。
+Mediowl（https://[競合A]/）、coremeo-check（https://[競合B]/security-check/）の公式仕様を再確認する。非公開仕様は不明とする。コエドテックは専門家診断を含む別カテゴリとして扱う。
 
 同一の許可済み対象・診断範囲・時点・正解データで比較する。外部サービスへの対象送信は承認を得る。競合の実測ができなければ機能比較に限定する。
 

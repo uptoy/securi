@@ -182,7 +182,7 @@ Approve (f): prospect-facing grades = 〈yes|no〉, thresholds §3 = 〈as-is|�
 
 ## 7. (g) 競合サービスへの提出による同等性測定（Mediowl / coremeo）— 実施する場合のみ
 
-**何が:** 同等性は**未測定**で、競合への提出は実施も承認もされていません。対象は Mediowl（`https://diagnosis.mediowl.co.jp/`）と coremeo-check（`https://mintspark.co.jp/security-check/`、運営は mintspark）です。現在の規約では仕様を読むことだけが許可されています。同等性を証明できるのは Track P（公開受動診断）だけです。競合は自社ネットワークから公開URLを診断するため、ループバック対象（Juice Shopなど）は提出できません。Track P用の公開ベンチサイトはまだ存在しません。Track L（Lab能動能力）はSecuri単独の証拠であり、競合との同等性として提示してはいけません。目標値（事前登録）は Precision 95%、Recall 90%以上（適用カテゴリ）、重大所見の証拠添付100%です。
+**何が:** 同等性は**未測定**で、競合への提出は実施も承認もされていません。対象は Mediowl（`https://[競合A]/`）と coremeo-check（`https://[競合B]/security-check/`、運営は mintspark）です。現在の規約では仕様を読むことだけが許可されています。同等性を証明できるのは Track P（公開受動診断）だけです。競合は自社ネットワークから公開URLを診断するため、ループバック対象（Juice Shopなど）は提出できません。Track P用の公開ベンチサイトはまだ存在しません。Track L（Lab能動能力）はSecuri単独の証拠であり、競合との同等性として提示してはいけません。目標値（事前登録）は Precision 95%、Recall 90%以上（適用カテゴリ）、重大所見の証拠添付100%です。
 
 **なぜ:** 未測定のまま「同等」と言わないためです。同じURL・同じ時間帯・同じ正解データ・同じ採点器で測る設計を固定し、それ未満の証拠で主張しないためのゲートです。
 

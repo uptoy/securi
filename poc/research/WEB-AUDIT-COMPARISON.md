@@ -88,4 +88,4 @@ Cloud Run 拡張版 portfolio-00003-5mc で許可済み自社ルート1件を評
 | スマートフォン | 既存資料では実機操作未確認 | 公式ガイドでPC・スマートフォン対応を明記 | 390px・320pxで表示、横方向のはみ出し、タップ可能な導線を検証 |
 | 独自性 | 製品検出と既知情報の結果表 | 信号機式の状態、運用向け導線 | 同一所見をWeb・HTML・PDFで共有。許可対象限定、隔離再生を参考表示 |
 
-比較元は既存の捕捉画像・PDFと公式説明。今回、競合に診断を送信していない。操作完了率や検出精度の優劣は未測定。 [Mediowlの発表](https://www.level-high.com/release_384063_1.html) · [coremeo-checkの公式利用ガイド](https://mintspark.co.jp/freesectool-cc-howto/)
+比較元は既存の捕捉画像・PDFと公式説明。今回、競合に診断を送信していない。操作完了率や検出精度の優劣は未測定。 [Mediowlの発表](https://www.level-high.com/release_384063_1.html) · [coremeo-checkの公式利用ガイド](https://[競合B]/freesectool-cc-howto/)
