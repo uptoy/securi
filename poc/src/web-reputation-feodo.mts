@@ -3,60 +3,26 @@
 //       node src/web-reputation-feodo.mjs status [--dir <ディレクトリ>]   通信せずにキャッシュの状態を表示する
 // 定期実行（launchd・cron）への登録は人の判断で行う。import しただけでは何も実行しない。
 // 実行時動作は従来の web-reputation-feodo.mjs と同一に保つ。
-// @types/node が無いため、node:crypto / node:fs / node:fs/promises / node:path /
-// node:url / node:util / node:buffer は文字列指定子の動的読込で最小型に絞り、
-// process は globalThis から同じ形で受ける（いずれも初期化時に使うため
-// top-level await で読む。web-feodo-cache.mts 等と同じ作法）。
+// node:* は @types/node の静的 import で型を取る。
 // 移行済みの web-reputation.mjs / web-feodo-cache.mjs は実行時 import のまま、
 // 型は .mts 側から取る（NodeNext の解決で .mjs 指定子が .mts に対応する）。
+import { randomBytes, createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { Buffer } from 'node:buffer';
 import {
   describeFeodoSnapshot, FEODO_FAILURE_REASONS, FEODO_MAX_AGE, FEODO_PAGE, FEODO_TERMS, prepareFeodoSnapshot,
 } from './web-reputation.mjs';
 import {
   DEFAULT_FEODO_DIR, FEODO_DATA_FILE, FEODO_META_FILE, loadFeodoCache, MAX_BYTES, META_FORMAT, readMeta,
 } from './web-feodo-cache.mjs';
-import { isRecord } from './web-types.mjs';
 import type { FeodoDatasetDescription, FeodoFailureReason } from './web-reputation.mjs';
 import type { FeodoFailureView, FeodoSnapshotView } from './web-feodo-cache.mjs';
 
 export { DEFAULT_FEODO_DIR, FEODO_DATA_FILE, FEODO_META_FILE, loadFeodoCache } from './web-feodo-cache.mjs';
-
-interface HashLike {
-  update(data: Uint8Array): HashLike;
-  digest(encoding: string): string;
-}
-type CreateHashFn = (algorithm: string) => HashLike;
-
-/** バイト列（実行時は node:buffer の Buffer。toString('hex' / 'utf8') が働く）。 */
-type BufferBytes = Uint8Array & { toString(encoding: string): string };
-type RandomBytesFn = (size: number) => BufferBytes;
-type BufferConcatFn = (list: readonly Uint8Array[]) => BufferBytes;
-type BufferFromFn = (data: Uint8Array) => BufferBytes;
-type RealpathSyncFn = (path: string) => string;
-type FileUrlToPathFn = (path: string | URL) => string;
-type JoinFn = (...parts: string[]) => string;
-type ResolveFn = (...parts: string[]) => string;
-type MkdirFn = (path: string, options: { readonly recursive: boolean }) => Promise<unknown>;
-type RenameFn = (from: string, to: string) => Promise<void>;
-type WriteFileFn = (path: string, data: Uint8Array | string,
-  options: { readonly flag: string; readonly mode: number }) => Promise<void>;
-
-interface ParseArgsResultLike {
-  readonly positionals: readonly string[];
-  readonly values: { readonly dir?: string };
-}
-type ParseArgsFn = (options: {
-  readonly args: readonly string[];
-  readonly options: { readonly dir: { readonly type: string } };
-  readonly allowPositionals: boolean;
-  readonly strict: boolean;
-}) => ParseArgsResultLike;
-
-interface ProcessLike {
-  readonly pid: number;
-  readonly argv: readonly string[];
-  exitCode?: number;
-}
 
 /** 取得に使う fetch の最小形（注入される検証用フェイクもこの形で受ける）。 */
 export interface FeodoFetchBodyLike {
@@ -138,97 +104,6 @@ export interface RunFeodoCommandOptions {
   readonly now?: () => number;
 }
 
-const cryptoSpecifier: string = 'node:crypto';
-const cryptoModule: unknown = await import(cryptoSpecifier);
-const createHashValue: unknown = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (typeof createHashValue !== 'function') {
-  throw new TypeError('node:crypto の createHash を取得できませんでした');
-}
-const createHash: CreateHashFn = createHashValue as CreateHashFn;
-const randomBytesValue: unknown = isRecord(cryptoModule) ? cryptoModule['randomBytes'] : undefined;
-if (typeof randomBytesValue !== 'function') {
-  throw new TypeError('node:crypto の randomBytes を取得できませんでした');
-}
-const randomBytes: RandomBytesFn = randomBytesValue as RandomBytesFn;
-
-const fsSpecifier: string = 'node:fs';
-const fsModule: unknown = await import(fsSpecifier);
-const realpathSyncValue: unknown = isRecord(fsModule) ? fsModule['realpathSync'] : undefined;
-if (typeof realpathSyncValue !== 'function') {
-  throw new TypeError('node:fs の realpathSync を取得できませんでした');
-}
-const realpathSync: RealpathSyncFn = realpathSyncValue as RealpathSyncFn;
-
-const fsPromisesSpecifier: string = 'node:fs/promises';
-const fsPromisesModule: unknown = await import(fsPromisesSpecifier);
-const mkdirValue: unknown = isRecord(fsPromisesModule) ? fsPromisesModule['mkdir'] : undefined;
-if (typeof mkdirValue !== 'function') {
-  throw new TypeError('node:fs/promises の mkdir を取得できませんでした');
-}
-const mkdir: MkdirFn = mkdirValue as MkdirFn;
-const renameValue: unknown = isRecord(fsPromisesModule) ? fsPromisesModule['rename'] : undefined;
-if (typeof renameValue !== 'function') {
-  throw new TypeError('node:fs/promises の rename を取得できませんでした');
-}
-const rename: RenameFn = renameValue as RenameFn;
-const writeFileValue: unknown = isRecord(fsPromisesModule) ? fsPromisesModule['writeFile'] : undefined;
-if (typeof writeFileValue !== 'function') {
-  throw new TypeError('node:fs/promises の writeFile を取得できませんでした');
-}
-const writeFile: WriteFileFn = writeFileValue as WriteFileFn;
-
-const pathSpecifier: string = 'node:path';
-const pathModule: unknown = await import(pathSpecifier);
-const joinValue: unknown = isRecord(pathModule) ? pathModule['join'] : undefined;
-if (typeof joinValue !== 'function') {
-  throw new TypeError('node:path の join を取得できませんでした');
-}
-const join: JoinFn = joinValue as JoinFn;
-const resolveValue: unknown = isRecord(pathModule) ? pathModule['resolve'] : undefined;
-if (typeof resolveValue !== 'function') {
-  throw new TypeError('node:path の resolve を取得できませんでした');
-}
-const resolve: ResolveFn = resolveValue as ResolveFn;
-
-const urlSpecifier: string = 'node:url';
-const urlModule: unknown = await import(urlSpecifier);
-const fileUrlToPathValue: unknown = isRecord(urlModule) ? urlModule['fileURLToPath'] : undefined;
-if (typeof fileUrlToPathValue !== 'function') {
-  throw new TypeError('node:url の fileURLToPath を取得できませんでした');
-}
-const fileURLToPath: FileUrlToPathFn = fileUrlToPathValue as FileUrlToPathFn;
-
-const utilSpecifier: string = 'node:util';
-const utilModule: unknown = await import(utilSpecifier);
-const parseArgsValue: unknown = isRecord(utilModule) ? utilModule['parseArgs'] : undefined;
-if (typeof parseArgsValue !== 'function') {
-  throw new TypeError('node:util の parseArgs を取得できませんでした');
-}
-const parseArgs: ParseArgsFn = parseArgsValue as ParseArgsFn;
-
-const bufferSpecifier: string = 'node:buffer';
-const bufferModule: unknown = await import(bufferSpecifier);
-const bufferValue: unknown = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (typeof bufferValue !== 'function') {
-  throw new TypeError('node:buffer の Buffer を取得できませんでした');
-}
-const bufferConcatValue: unknown = (bufferValue as unknown as { concat: unknown })['concat'];
-if (typeof bufferConcatValue !== 'function') {
-  throw new TypeError('node:buffer の Buffer.concat を取得できませんでした');
-}
-const bufferConcat: BufferConcatFn = bufferConcatValue as BufferConcatFn;
-const bufferFromValue: unknown = (bufferValue as unknown as { from: unknown })['from'];
-if (typeof bufferFromValue !== 'function') {
-  throw new TypeError('node:buffer の Buffer.from を取得できませんでした');
-}
-const bufferFrom: BufferFromFn = bufferFromValue as BufferFromFn;
-
-const processValue: unknown = (globalThis as unknown as { readonly process?: unknown })['process'];
-if (!isRecord(processValue) || typeof processValue['pid'] !== 'number' || !Array.isArray(processValue['argv'])) {
-  throw new TypeError('process を取得できませんでした');
-}
-const processLike: ProcessLike = processValue as unknown as ProcessLike;
-
 export const FEODO_FEED: FeodoFeed = Object.freeze({
   url: 'https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt',
   page: FEODO_PAGE,
@@ -273,12 +148,12 @@ function metadataJson({ lastAttempt, lastSuccess }: FeodoMetadataInput): string 
 
 // 一時ファイルに書いてから置き換える。データを先、メタ情報を最後に書くため、途中で止まってもローダーがハッシュの不一致で検出する。
 async function writeAtomic(path: string, content: Uint8Array | string): Promise<void> {
-  const temporary = `${path}.${processLike.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  const temporary = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
   await writeFile(temporary, content, { flag: 'wx', mode: 0o644 });
   await rename(temporary, path);
 }
 
-async function readBody(response: FeodoFetchResponseLike, maxBytes: number): Promise<BufferBytes> {
+async function readBody(response: FeodoFetchResponseLike, maxBytes: number): Promise<Buffer> {
   const declared = Number(response.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > maxBytes) throw failure('too-large');
   const chunks: Uint8Array[] = [];
@@ -287,13 +162,13 @@ async function readBody(response: FeodoFetchResponseLike, maxBytes: number): Pro
     for await (const chunk of response.body) {
       size += chunk.byteLength;
       if (size > maxBytes) throw failure('too-large');
-      chunks.push(bufferFrom(chunk));
+      chunks.push(Buffer.from(chunk));
     }
   }
-  return bufferConcat(chunks);
+  return Buffer.concat(chunks);
 }
 
-async function download(fetchImpl: FeodoFetchLike, { timeoutMs, maxBytes }: { readonly timeoutMs: number; readonly maxBytes: number }): Promise<BufferBytes> {
+async function download(fetchImpl: FeodoFetchLike, { timeoutMs, maxBytes }: { readonly timeoutMs: number; readonly maxBytes: number }): Promise<Buffer> {
   let response: FeodoFetchResponseLike;
   try {
     response = await fetchImpl(FEODO_FEED.url, {
@@ -348,7 +223,7 @@ export async function updateFeodoCache({
     return { outcome: 'skipped', lastAttemptAt: attempt?.at as string, nextAllowedAt: new Date(last + minIntervalMs).toISOString() };
   }
   const attemptedAt = new Date(started).toISOString();
-  let body: BufferBytes;
+  let body: Buffer;
   try {
     body = await download(fetchImpl, { timeoutMs, maxBytes });
   } catch (error) {
@@ -358,7 +233,9 @@ export async function updateFeodoCache({
   const sha256 = createHash('sha256').update(body).digest('hex');
   let snapshot;
   try {
-    snapshot = prepareFeodoSnapshot(body, collectedAt, sha256);
+    // web-reputation.mts の引数型は未移行の構造型 (BufferBytes) のままで、実 Buffer は
+    // toString の引数型 (string vs BufferEncoding) の違いで代入できないため境界で寄せる。
+    snapshot = prepareFeodoSnapshot(body as unknown as Parameters<typeof prepareFeodoSnapshot>[0], collectedAt, sha256);
   } catch {
     return recordFailure(dir, meta, attemptedAt, 'format');
   }
@@ -390,19 +267,21 @@ export async function runFeodoCommand(argv: readonly string[], {
   warn = (text: string) => { console.error(text); },
   now,
 }: RunFeodoCommandOptions = {}): Promise<number> {
-  let parsed: ParseArgsResultLike;
+  let positionals: string[];
+  let dirOption: string | undefined;
   try {
-    parsed = parseArgs({ args: argv, options: { dir: { type: 'string' } }, allowPositionals: true, strict: true });
+    const parsed = parseArgs({ args: argv, options: { dir: { type: 'string' } }, allowPositionals: true, strict: true });
+    positionals = parsed.positionals;
+    dirOption = parsed.values.dir;
   } catch {
     warn(USAGE);
     return 2;
   }
-  const { positionals, values } = parsed;
   if (positionals.length !== 1 || !['update', 'status'].includes(positionals[0] as string)) {
     warn(USAGE);
     return 2;
   }
-  const dir = resolve(values.dir ?? DEFAULT_FEODO_DIR);
+  const dir = resolve(dirOption ?? DEFAULT_FEODO_DIR);
   if (positionals[0] === 'update') {
     const result = await updateFeodoCache({ dir, ...(now ? { now } : {}) });
     log(JSON.stringify(result, null, 2));
@@ -414,7 +293,7 @@ export async function runFeodoCommand(argv: readonly string[], {
 }
 
 function isMainModule(): boolean {
-  const entry = processLike.argv[1];
+  const entry = process.argv[1];
   if (!entry) return false;
   let entryPath: string;
   try {
@@ -433,10 +312,10 @@ function isMainModule(): boolean {
 }
 
 if (isMainModule()) {
-  runFeodoCommand(processLike.argv.slice(2)).then((code) => {
-    processLike.exitCode = code;
+  runFeodoCommand(process.argv.slice(2)).then((code) => {
+    process.exitCode = code;
   }, (error: unknown) => {
     console.error(`Feodo の処理に失敗しました（${errorField(error, 'code') ?? 'unknown'}）。`);
-    processLike.exitCode = 2;
+    process.exitCode = 2;
   });
 }

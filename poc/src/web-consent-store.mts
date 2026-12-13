@@ -42,6 +42,13 @@
  * 1 行 = 1 JSON (JSONL) として追記する。
  */
 
+import { Buffer } from "node:buffer";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { constants as fsConstants, realpathSync as fsRealpathSync } from "node:fs";
+import { open as fsOpen, rename as fsRename, stat as fsStat, unlink as fsUnlink } from "node:fs/promises";
+import type { FileHandle } from "node:fs/promises";
+import { basename as pathBasename, dirname as pathDirname, resolve as pathResolve } from "node:path";
+
 import {
   checkConsent,
   createConsentRecord,
@@ -423,9 +430,9 @@ function validatedHex64(value: unknown): string | null {
 /** 16 進 64 字同士の定数時間比較。形式不正は不一致として false。 */
 function timingEqualHex64(a: string, b: string): boolean {
   if (!LEDGER_HEX64_RE.test(a) || !LEDGER_HEX64_RE.test(b)) return false;
-  const ab = consentBufferFrom(a, "hex");
-  const bb = consentBufferFrom(b, "hex");
-  return ab.length === bb.length && consentTimingSafeEqual(ab, bb);
+  const ab = Buffer.from(a, "hex");
+  const bb = Buffer.from(b, "hex");
+  return ab.length === bb.length && timingSafeEqual(ab, bb);
 }
 
 function computeLedgerHeadWithKey(
@@ -435,7 +442,7 @@ function computeLedgerHeadWithKey(
   prevHead: string,
   records: readonly ConsentRecord[],
 ): string {
-  return consentCreateHmac("sha256", keyBytes)
+  return createHmac("sha256", keyBytes)
     .update(
       `${LEDGER_HEAD_DOMAIN}${ledgerId}:${generation}:${prevHead}:${JSON.stringify(records)}`,
     )
@@ -448,7 +455,7 @@ function computeHeadFileMacWithKey(
   generation: number,
   head: string,
 ): string {
-  return consentCreateHmac("sha256", keyBytes)
+  return createHmac("sha256", keyBytes)
     .update(`${LEDGER_HEADFILE_DOMAIN}${ledgerId}:${generation}:${head}`)
     .digest("hex");
 }
@@ -778,7 +785,7 @@ export function serializeConsentLedger(
       );
     }
   }
-  const ledgerId = validatedLedgerId(opts["ledgerId"] === undefined ? consentRandomUUID() : opts["ledgerId"]);
+  const ledgerId = validatedLedgerId(opts["ledgerId"] === undefined ? randomUUID() : opts["ledgerId"]);
   if (ledgerId === null) {
     throw new ConsentValidationError("invalid-input", "ledgerId の形式が不正です");
   }
@@ -819,58 +826,8 @@ const FILE_LEDGER_MAX_BYTES = 1024 * 1024;
 /** group/other のビット。ファイルは 0600、ディレクトリは 0700 が前提。 */
 const GROUP_OTHER_MASK = 0o077;
 
-/* node:* は文字列指定子で動的読込し、unknown から最小構造型へ絞る
-   (@types/node 不在のため。exec.mts / carpathian-projection.mts の作法)。 */
-interface ConsentFileStatLike {
-  isFile(): boolean;
-  isDirectory(): boolean;
-  readonly size: number;
-  readonly mode: number;
-}
-interface ConsentFileHandleLike {
-  stat(): Promise<ConsentFileStatLike>;
-  read(
-    buffer: Uint8Array,
-    offset: number,
-    length: number,
-    position: number,
-  ): Promise<{ bytesRead: number }>;
-  writeFile(data: string, encoding: string): Promise<void>;
-  appendFile(data: string, encoding: string): Promise<void>;
-  sync(): Promise<void>;
-  close(): Promise<void>;
-}
-type ConsentFsOpenFn = (
-  path: string,
-  flags: number | string,
-  mode?: number,
-) => Promise<ConsentFileHandleLike>;
-type ConsentFsStatFn = (path: string) => Promise<ConsentFileStatLike>;
-type ConsentFsRenameFn = (oldPath: string, newPath: string) => Promise<void>;
-type ConsentFsUnlinkFn = (path: string) => Promise<void>;
-type ConsentBufferAllocFn = (
-  size: number,
-) => Uint8Array & { toString(encoding: string): string };
-type ConsentBufferByteLengthFn = (value: string, encoding: string) => number;
-type ConsentRandomUUIDFn = () => string;
-type ConsentDirnameFn = (path: string) => string;
-type ConsentBasenameFn = (path: string) => string;
-type ConsentResolveFn = (path: string) => string;
-type ConsentRealpathSyncFn = (path: string) => string;
-
 function isRecordLike(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function requireModuleFunction(
-  moduleValue: unknown,
-  key: string,
-  moduleName: string,
-): (...args: never[]) => unknown {
-  const value: unknown = isRecordLike(moduleValue) ? moduleValue[key] : undefined;
-  if (typeof value !== "function") {
-    throw new TypeError(`${moduleName} の ${key} を取得できませんでした`);
-  }
-  return value as (...args: never[]) => unknown;
 }
 function requireModuleNumber(
   moduleValue: unknown,
@@ -884,44 +841,7 @@ function requireModuleNumber(
   return value;
 }
 
-
-const fsPromisesSpecifier: string = "node:fs/promises";
-const fsPromisesModule: unknown = await import(fsPromisesSpecifier);
-const fsOpen = requireModuleFunction(
-  fsPromisesModule,
-  "open",
-  "node:fs/promises",
-) as unknown as ConsentFsOpenFn;
-const fsStatFn = requireModuleFunction(
-  fsPromisesModule,
-  "stat",
-  "node:fs/promises",
-) as unknown as ConsentFsStatFn;
-const fsRename = requireModuleFunction(
-  fsPromisesModule,
-  "rename",
-  "node:fs/promises",
-) as unknown as ConsentFsRenameFn;
-const fsUnlink = requireModuleFunction(
-  fsPromisesModule,
-  "unlink",
-  "node:fs/promises",
-) as unknown as ConsentFsUnlinkFn;
-
-const fsSpecifier: string = "node:fs";
-const fsModuleValue: unknown = await import(fsSpecifier);
-const fsConstantsValue: unknown = isRecordLike(fsModuleValue)
-  ? fsModuleValue["constants"]
-  : undefined;
-if (!isRecordLike(fsConstantsValue)) {
-  throw new TypeError("node:fs の constants を取得できませんでした");
-}
-/** 台帳パスをキューキーへ正規化するため (AL22)。存在しない場合は例外。 */
-const consentRealpathSync = requireModuleFunction(
-  fsModuleValue,
-  "realpathSync",
-  "node:fs",
-) as unknown as ConsentRealpathSyncFn;
+const fsConstantsValue = fsConstants;
 const LEDGER_O_RDONLY = requireModuleNumber(fsConstantsValue, "O_RDONLY", "node:fs");
 const LEDGER_O_WRONLY = requireModuleNumber(fsConstantsValue, "O_WRONLY", "node:fs");
 const LEDGER_O_APPEND = requireModuleNumber(fsConstantsValue, "O_APPEND", "node:fs");
@@ -929,103 +849,15 @@ const LEDGER_O_CREAT = requireModuleNumber(fsConstantsValue, "O_CREAT", "node:fs
 // O_NOFOLLOW / O_NONBLOCK が欠ければ fail-open で無効化せず、読込時 (モ
 // ジュール評価時) に失敗させる (AL52)。symlink 追従や FIFO でのハングを
 // 防ぐ要の定数のため、欠落した環境では同意台帳を扱わない。
-const LEDGER_O_NOFOLLOW = requireModuleNumber(
-  fsConstantsValue,
-  "O_NOFOLLOW",
-  "node:fs",
-);
-const LEDGER_O_NONBLOCK = requireModuleNumber(
-  fsConstantsValue,
-  "O_NONBLOCK",
-  "node:fs",
-);
-
-const cryptoSpecifier: string = "node:crypto";
-const cryptoModule: unknown = await import(cryptoSpecifier);
-const consentRandomUUID = requireModuleFunction(
-  cryptoModule,
-  "randomUUID",
-  "node:crypto",
-) as unknown as ConsentRandomUUIDFn;
-
-interface ConsentLedgerHmacLike {
-  update(data: string): ConsentLedgerHmacLike;
-  digest(encoding: string): string;
-}
-type ConsentLedgerCreateHmacFn = (
-  algorithm: string,
-  key: Uint8Array,
-) => ConsentLedgerHmacLike;
-type ConsentLedgerTimingSafeEqualFn = (a: Uint8Array, b: Uint8Array) => boolean;
-const consentCreateHmac = requireModuleFunction(
-  cryptoModule,
-  "createHmac",
-  "node:crypto",
-) as unknown as ConsentLedgerCreateHmacFn;
-const consentTimingSafeEqual = requireModuleFunction(
-  cryptoModule,
-  "timingSafeEqual",
-  "node:crypto",
-) as unknown as ConsentLedgerTimingSafeEqualFn;
-
-const pathSpecifier: string = "node:path";
-const pathModule: unknown = await import(pathSpecifier);
-const consentDirname = requireModuleFunction(
-  pathModule,
-  "dirname",
-  "node:path",
-) as unknown as ConsentDirnameFn;
-const consentBasename = requireModuleFunction(
-  pathModule,
-  "basename",
-  "node:path",
-) as unknown as ConsentBasenameFn;
-const consentResolvePath = requireModuleFunction(
-  pathModule,
-  "resolve",
-  "node:path",
-) as unknown as ConsentResolveFn;
-
-const bufferSpecifier: string = "node:buffer";
-const bufferModule: unknown = await import(bufferSpecifier);
-const bufferCtorValue: unknown = isRecordLike(bufferModule)
-  ? bufferModule["Buffer"]
-  : undefined;
-const bufferAllocValue: unknown =
-  typeof bufferCtorValue === "function"
-    ? (bufferCtorValue as unknown as Record<string, unknown>)["alloc"]
-    : undefined;
-if (typeof bufferAllocValue !== "function") {
-  throw new TypeError("node:buffer の Buffer.alloc を取得できませんでした");
-}
-const consentBufferAlloc = bufferAllocValue as unknown as ConsentBufferAllocFn;
-const bufferByteLengthValue: unknown =
-  typeof bufferCtorValue === "function"
-    ? (bufferCtorValue as unknown as Record<string, unknown>)["byteLength"]
-    : undefined;
-if (typeof bufferByteLengthValue !== "function") {
-  throw new TypeError("node:buffer の Buffer.byteLength を取得できませんでした");
-}
-const consentBufferByteLength =
-  bufferByteLengthValue as unknown as ConsentBufferByteLengthFn;
-const bufferFromValue: unknown =
-  typeof bufferCtorValue === "function"
-    ? (bufferCtorValue as unknown as Record<string, unknown>)["from"]
-    : undefined;
-if (typeof bufferFromValue !== "function") {
-  throw new TypeError("node:buffer の Buffer.from を取得できませんでした");
-}
-const consentBufferFrom = bufferFromValue as unknown as (
-  data: string,
-  encoding: string,
-) => Uint8Array;
+const LEDGER_O_NOFOLLOW = requireModuleNumber(fsConstantsValue, "O_NOFOLLOW", "node:fs");
+const LEDGER_O_NONBLOCK = requireModuleNumber(fsConstantsValue, "O_NONBLOCK", "node:fs");
 
 async function assertConsentDirHardened(
   dirPath: string,
   kindLabel: string = "同意台帳",
 ): Promise<void> {
   // ENOENT (ディレクトリ不在) はそのまま伝播する: 自動作成しない。
-  const stat = await fsStatFn(dirPath);
+  const stat = await fsStat(dirPath);
   if (!stat.isDirectory()) {
     throw new ConsentStoreError(
       "invalid-ledger",
@@ -1123,14 +955,14 @@ const ledgerObjectMutationTails = new WeakMap<object, Promise<void>>();
  * (AL71。CONSENT_LEDGER_ALIAS_POLICY)。キーは IO 生成時に固定される。
  */
 function consentLedgerQueuePath(ledgerPath: string): string {
-  const resolved = consentResolvePath(ledgerPath);
+  const resolved = pathResolve(ledgerPath);
   try {
-    return consentRealpathSync(resolved);
+    return fsRealpathSync(resolved);
   } catch {
     // 台帳ファイルは未作成の場合がある。親ディレクトリで寄せ直す。
   }
   try {
-    return `${consentRealpathSync(consentDirname(resolved))}/${consentBasename(resolved)}`;
+    return `${fsRealpathSync(pathDirname(resolved))}/${pathBasename(resolved)}`;
   } catch {
     return resolved;
   }
@@ -1189,10 +1021,10 @@ function enqueueLedgerMutation<T>(
  * CONSENT_LEDGER_ALIAS_POLICY を参照。
  */
 export function createFileConsentLedgerIO(ledgerPath: string): ConsentLedgerIO {
-  const dirPath = consentDirname(ledgerPath);
+  const dirPath = pathDirname(ledgerPath);
   const io: ConsentLedgerIO = {
     async read(): Promise<string | null> {
-      let file: ConsentFileHandleLike;
+      let file: FileHandle;
       try {
         file = await fsOpen(
           ledgerPath,
@@ -1231,7 +1063,7 @@ export function createFileConsentLedgerIO(ledgerPath: string): ConsentLedgerIO {
         }
         await assertConsentDirHardened(dirPath);
         if (stat.size === 0) return "";
-        const content = consentBufferAlloc(stat.size);
+        const content = Buffer.alloc(stat.size);
         let offset = 0;
         while (offset < content.length) {
           const { bytesRead } = await file.read(
@@ -1257,15 +1089,15 @@ export function createFileConsentLedgerIO(ledgerPath: string): ConsentLedgerIO {
       // 上限超えは一時ファイルを作る前に拒否する (rename 前拒否:
       // 既存台帳はそのまま残り、tmp 残骸も残らない)。読込み側の
       // FILE_LEDGER_MAX_BYTES と同じ UTF-8 バイト数で数える (AL52)。
-      if (consentBufferByteLength(text, "utf8") > FILE_LEDGER_MAX_BYTES) {
+      if (Buffer.byteLength(text, "utf8") > FILE_LEDGER_MAX_BYTES) {
         throw new ConsentStoreError(
           "invalid-ledger",
           "同意台帳がサイズ上限を超えるため書き込みを拒否しました",
         );
       }
       await assertConsentDirHardened(dirPath);
-      const tempPath = `${ledgerPath}.tmp-${consentRandomUUID()}`;
-      let handle: ConsentFileHandleLike | undefined;
+      const tempPath = `${ledgerPath}.tmp-${randomUUID()}`;
+      let handle: FileHandle | undefined;
       try {
         handle = await fsOpen(tempPath, "wx", 0o600);
         await handle.writeFile(text, "utf8");
@@ -1305,13 +1137,13 @@ export function createFileConsentLedgerIO(ledgerPath: string): ConsentLedgerIO {
  * 自動作成しない。
  */
 export function createFileConsentAppendSinkIO(path: string): ConsentAppendSinkIO {
-  const dirPath = consentDirname(path);
+  const dirPath = pathDirname(path);
   return {
     async appendLine(line: string): Promise<void> {
       await assertConsentDirHardened(dirPath, "同意ログ");
       // 既存ファイルなら O_CREAT なしで開き、新規作成時のみ
       // ディレクトリ fsync を行う (AL74: 台帳側と揃える)。
-      let handle: ConsentFileHandleLike;
+      let handle: FileHandle;
       let created = false;
       try {
         handle = await fsOpen(
@@ -1595,7 +1427,7 @@ export function createConsentStore(deps: ConsentStoreDeps): ConsentStore {
       }
       // 検証を通った v1 を第 1 世代相当の基底状態にする。実際の
       // 書込みは次世代として、migrateLedger() はそのまま書き直す。
-      const ledgerId = consentRandomUUID();
+      const ledgerId = randomUUID();
       const head = computeConsentLedgerHead(
         ledgerId,
         1,
@@ -1692,7 +1524,7 @@ export function createConsentStore(deps: ConsentStoreDeps): ConsentStore {
   ): Promise<LedgerReadState> {
     return writeEnvelope(
       {
-        ledgerId: base.ledgerId ?? consentRandomUUID(),
+        ledgerId: base.ledgerId ?? randomUUID(),
         generation: base.generation + 1,
         prevHead: base.head ?? LEDGER_HEAD_GENESIS_PREV,
       },

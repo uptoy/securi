@@ -1,86 +1,28 @@
 // 公開 HTTPS ルートへのパッシブ監査（公開 IPv4 への固定・TLS 観測・ヘッダー／クッキー検査・
 // HTTP→HTTPS 転送確認）と、オフライン再生ブローカーへの接続口。
 // 実行時動作は従来の web-passive.mjs と同一に保つ。
-// @types/node が無いため、node:crypto / node:dns/promises / node:http / node:https /
-// node:net / node:tls / node:buffer は文字列指定子の動的読込で最小型に絞り、
-// evaluate.mjs（等級判定）と web-score.mjs
-// （offlineReplayView）も同じ作法で動的読込する（いずれも初期化時に同期APIから使うため
-// top-level await で読む。web-mail.mts / web-reputation-feodo.mts と同じ作法）。
+// node:* は @types/node の静的 import で型を取る。evaluate.mjs（等級判定）と
+// web-score.mjs（offlineReplayView）は従来どおり文字列指定子の動的読込で最小型に絞る
+// （いずれも初期化時に同期APIから使うため top-level await で読む）。
 // 移行済みの own-host.mjs / detect/fingerprints.mjs / web-detailed-response.mjs /
 // web-abort.mjs / web-types.mjs は実行時 import のまま使う。
+import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
+import { Resolver } from 'node:dns/promises';
+import { request as httpRequestImpl } from 'node:http';
+import { request as httpsRequestImpl } from 'node:https';
+import { BlockList, isIPv4 as isIPv4Address } from 'node:net';
+import { checkServerIdentity, connect as tlsConnect } from 'node:tls';
 import { getOwnOrigin } from './own-host.mjs';
 import { NONPUBLIC_CIDRS } from './nonpublic.mjs';
 import { RESPONSE_HEADER_NAMES } from './detect/fingerprints.mjs';
 import { DETAILED_RESPONSE_HEADERS } from './web-detailed-response.mjs';
 import { combineSignals } from './web-abort.mjs';
 import { isRecord } from './web-types.mjs';
-const cryptoSpecifier = 'node:crypto';
-const cryptoModule = await import(cryptoSpecifier);
-const createHashValue = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (typeof createHashValue !== 'function') {
-    throw new TypeError('node:crypto の createHash を取得できませんでした');
-}
-const createHash = createHashValue;
-const dnsSpecifier = 'node:dns/promises';
-const dnsModule = await import(dnsSpecifier);
-const resolverValue = isRecord(dnsModule) ? dnsModule['Resolver'] : undefined;
-if (typeof resolverValue !== 'function') {
-    throw new TypeError('node:dns/promises の Resolver を取得できませんでした');
-}
-const Resolver = resolverValue;
-const httpSpecifier = 'node:http';
-const httpModule = await import(httpSpecifier);
-const requestHttpValue = isRecord(httpModule) ? httpModule['request'] : undefined;
-if (typeof requestHttpValue !== 'function') {
-    throw new TypeError('node:http の request を取得できませんでした');
-}
-const requestHttp = requestHttpValue;
-const httpsSpecifier = 'node:https';
-const httpsModule = await import(httpsSpecifier);
-const requestHttpsValue = isRecord(httpsModule) ? httpsModule['request'] : undefined;
-if (typeof requestHttpsValue !== 'function') {
-    throw new TypeError('node:https の request を取得できませんでした');
-}
-const requestHttps = requestHttpsValue;
-const netSpecifier = 'node:net';
-const netModule = await import(netSpecifier);
-const blockListValue = isRecord(netModule) ? netModule['BlockList'] : undefined;
-if (typeof blockListValue !== 'function') {
-    throw new TypeError('node:net の BlockList を取得できませんでした');
-}
-const BlockList = blockListValue;
-const isIPv4Value = isRecord(netModule) ? netModule['isIPv4'] : undefined;
-if (typeof isIPv4Value !== 'function') {
-    throw new TypeError('node:net の isIPv4 を取得できませんでした');
-}
-const isIPv4 = isIPv4Value;
-const tlsSpecifier = 'node:tls';
-const tlsModule = await import(tlsSpecifier);
-const checkServerIdentityValue = isRecord(tlsModule) ? tlsModule['checkServerIdentity'] : undefined;
-if (typeof checkServerIdentityValue !== 'function') {
-    throw new TypeError('node:tls の checkServerIdentity を取得できませんでした');
-}
-const checkServerIdentity = checkServerIdentityValue;
-const connectTlsValue = isRecord(tlsModule) ? tlsModule['connect'] : undefined;
-if (typeof connectTlsValue !== 'function') {
-    throw new TypeError('node:tls の connect を取得できませんでした');
-}
-const connectTls = connectTlsValue;
-const bufferSpecifier = 'node:buffer';
-const bufferModule = await import(bufferSpecifier);
-const bufferValue = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (typeof bufferValue !== 'function') {
-    throw new TypeError('node:buffer の Buffer を取得できませんでした');
-}
-const bufferIsBufferValue = bufferValue['isBuffer'];
-const bufferAllocValue = bufferValue['alloc'];
-const bufferConcatValue = bufferValue['concat'];
-const bufferFromValue = bufferValue['from'];
-if (typeof bufferIsBufferValue !== 'function' || typeof bufferAllocValue !== 'function'
-    || typeof bufferConcatValue !== 'function' || typeof bufferFromValue !== 'function') {
-    throw new TypeError('node:buffer の Buffer.isBuffer / Buffer.alloc / Buffer.concat / Buffer.from を取得できませんでした');
-}
-const Buffer = bufferValue;
+const requestHttp = httpRequestImpl;
+const requestHttps = httpsRequestImpl;
+const connectTls = tlsConnect;
+const isIPv4 = (value) => typeof value === 'string' && isIPv4Address(value);
 const evaluateSpecifier = './evaluate.mjs';
 const evaluateModule = await import(evaluateSpecifier);
 const evaluateCertValue = isRecord(evaluateModule) ? evaluateModule['evaluateCert'] : undefined;
@@ -263,7 +205,7 @@ async function resolvePublicAddress(host, makeResolver, dnsTimeoutMs, externalSi
             externalSignal?.removeEventListener('abort', onAbort);
     }
     if (!Array.isArray(addresses) || !addresses.length
-        || addresses.some((address) => !isIPv4(address) || NONPUBLIC.check(address, 'ipv4'))) {
+        || addresses.some((address) => typeof address !== 'string' || !isIPv4(address) || NONPUBLIC.check(address, 'ipv4'))) {
         throw new PassiveAuditError('address-not-allowed', '対象の接続先は公開 IPv4 の条件を満たしません。');
     }
     return addresses[0];
@@ -417,7 +359,7 @@ export async function observeSecondModernTls(host, address, firstVersion, dial =
     catch {
         // Not a canonical audit hostname; fail soft like every other refusal below.
     }
-    if (!targetHost || !isIPv4(address) || NONPUBLIC.check(address, 'ipv4')
+    if (!targetHost || typeof address !== 'string' || !isIPv4(address) || NONPUBLIC.check(address, 'ipv4')
         || !['TLSv1.2', 'TLSv1.3'].includes(firstVersion) || signal?.aborted)
         return null;
     const version = firstVersion === 'TLSv1.3' ? 'TLSv1.2' : 'TLSv1.3';
@@ -946,8 +888,10 @@ function requestRoot(host, address, send, { secure, includeHtml = false, onCerti
             hasResponse = true;
             if (secure && onCertificateEvidence && response.socket?.authorized === true) {
                 const peer = response.socket?.getPeerCertificate?.(true);
-                if (Buffer.isBuffer(peer?.raw) && Buffer.isBuffer(peer?.issuerCertificate?.raw)) {
-                    onCertificateEvidence({ leaf: peer?.raw, issuer: peer?.issuerCertificate?.raw, staple: stapleEvidence });
+                const leafRaw = peer?.raw;
+                const issuerRaw = peer?.issuerCertificate?.raw;
+                if (Buffer.isBuffer(leafRaw) && Buffer.isBuffer(issuerRaw)) {
+                    onCertificateEvidence({ leaf: leafRaw, issuer: issuerRaw, staple: stapleEvidence });
                 }
             }
             const { 'set-cookie': setCookie, ...headers } = response.headers;

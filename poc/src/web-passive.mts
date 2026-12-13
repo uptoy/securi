@@ -1,13 +1,19 @@
 // 公開 HTTPS ルートへのパッシブ監査（公開 IPv4 への固定・TLS 観測・ヘッダー／クッキー検査・
 // HTTP→HTTPS 転送確認）と、オフライン再生ブローカーへの接続口。
 // 実行時動作は従来の web-passive.mjs と同一に保つ。
-// @types/node が無いため、node:crypto / node:dns/promises / node:http / node:https /
-// node:net / node:tls / node:buffer は文字列指定子の動的読込で最小型に絞り、
-// evaluate.mjs（等級判定）と web-score.mjs
-// （offlineReplayView）も同じ作法で動的読込する（いずれも初期化時に同期APIから使うため
-// top-level await で読む。web-mail.mts / web-reputation-feodo.mts と同じ作法）。
+// node:* は @types/node の静的 import で型を取る。evaluate.mjs（等級判定）と
+// web-score.mjs（offlineReplayView）は従来どおり文字列指定子の動的読込で最小型に絞る
+// （いずれも初期化時に同期APIから使うため top-level await で読む）。
 // 移行済みの own-host.mjs / detect/fingerprints.mjs / web-detailed-response.mjs /
 // web-abort.mjs / web-types.mjs は実行時 import のまま使う。
+import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
+import { Resolver } from 'node:dns/promises';
+import { request as httpRequestImpl } from 'node:http';
+import { request as httpsRequestImpl } from 'node:https';
+import { BlockList, isIPv4 as isIPv4Address } from 'node:net';
+import { checkServerIdentity, connect as tlsConnect } from 'node:tls';
+import type { PeerCertificate, SecureVersion } from 'node:tls';
 import { getOwnOrigin } from './own-host.mjs';
 import { NONPUBLIC_CIDRS } from './nonpublic.mjs';
 import { RESPONSE_HEADER_NAMES } from './detect/fingerprints.mjs';
@@ -16,41 +22,13 @@ import { combineSignals } from './web-abort.mjs';
 import { isRecord } from './web-types.mjs';
 import type { WebCheck } from './web-types.mjs';
 
-/** バイト列（実行時は node:buffer の Buffer）。 */
-interface BufferBytes extends Uint8Array {
-  toString(encoding?: string): string;
-  subarray(start?: number, end?: number): BufferBytes;
-}
-
-interface BufferCtorLike {
-  isBuffer(value: unknown): boolean;
-  alloc(size: number): BufferBytes;
-  concat(list: readonly Uint8Array[], totalLength?: number): BufferBytes;
-  from(data: string, encoding?: string): BufferBytes;
-  from(data: Uint8Array): BufferBytes;
-}
-
-interface HashLike {
-  update(data: Uint8Array): HashLike;
-  digest(encoding: string): string;
-}
-type CreateHashFn = (algorithm: string) => HashLike;
-
 /** Resolver の最小形（resolve4 と cancel だけを使う）。注入される検証用フェイクもこの形で受ける。 */
 interface ResolverLike {
   resolve4(name: string): Promise<unknown>;
   cancel?: () => void;
 }
-type ResolverCtor = new () => ResolverLike;
 
-interface BlockListLike {
-  addSubnet(address: string, mask: number, family: string): void;
-  check(value: unknown, family: string): boolean;
-}
-type BlockListCtor = new () => BlockListLike;
-type IsIPv4Fn = (value: unknown) => boolean;
-
-type CheckServerIdentityFn = (hostname: string, certificate: unknown) => Error | undefined;
+type CheckServerIdentityFn = (hostname: string, certificate: PeerCertificate) => Error | undefined;
 
 /** 証明書検証エラーを含む送信エラー（コードは文字列でない場合もある）。 */
 interface RequestErrorLike extends Error {
@@ -122,7 +100,7 @@ export interface PassiveResponseLike {
   readonly socket?: TlsSocketLike;
   readonly complete?: boolean;
   destroy(): void;
-  [Symbol.asyncIterator](): AsyncIterator<BufferBytes>;
+  [Symbol.asyncIterator](): AsyncIterator<Buffer>;
 }
 
 /** 送信リクエストの最小形。 */
@@ -146,8 +124,8 @@ interface DialOptions {
   readonly servername: string;
   readonly rejectUnauthorized: boolean;
   readonly checkServerIdentity: CheckServerIdentityFn;
-  readonly minVersion: string;
-  readonly maxVersion: string;
+  readonly minVersion: SecureVersion;
+  readonly maxVersion: SecureVersion;
   readonly signal?: AbortSignal;
 }
 
@@ -192,79 +170,11 @@ type EvaluateFrameFn = (input: {
 }) => GradeEvaluationLike;
 type EvaluateGradeFn = (value: unknown) => GradeEvaluationLike;
 
-const cryptoSpecifier: string = 'node:crypto';
-const cryptoModule: unknown = await import(cryptoSpecifier);
-const createHashValue: unknown = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (typeof createHashValue !== 'function') {
-  throw new TypeError('node:crypto の createHash を取得できませんでした');
-}
-const createHash: CreateHashFn = createHashValue as CreateHashFn;
+const requestHttp: HttpRequestFn = httpRequestImpl;
+const requestHttps: HttpRequestFn = httpsRequestImpl;
+const connectTls: ConnectTlsFn = tlsConnect;
 
-const dnsSpecifier: string = 'node:dns/promises';
-const dnsModule: unknown = await import(dnsSpecifier);
-const resolverValue: unknown = isRecord(dnsModule) ? dnsModule['Resolver'] : undefined;
-if (typeof resolverValue !== 'function') {
-  throw new TypeError('node:dns/promises の Resolver を取得できませんでした');
-}
-const Resolver: ResolverCtor = resolverValue as ResolverCtor;
-
-const httpSpecifier: string = 'node:http';
-const httpModule: unknown = await import(httpSpecifier);
-const requestHttpValue: unknown = isRecord(httpModule) ? httpModule['request'] : undefined;
-if (typeof requestHttpValue !== 'function') {
-  throw new TypeError('node:http の request を取得できませんでした');
-}
-const requestHttp: HttpRequestFn = requestHttpValue as HttpRequestFn;
-
-const httpsSpecifier: string = 'node:https';
-const httpsModule: unknown = await import(httpsSpecifier);
-const requestHttpsValue: unknown = isRecord(httpsModule) ? httpsModule['request'] : undefined;
-if (typeof requestHttpsValue !== 'function') {
-  throw new TypeError('node:https の request を取得できませんでした');
-}
-const requestHttps: HttpRequestFn = requestHttpsValue as HttpRequestFn;
-
-const netSpecifier: string = 'node:net';
-const netModule: unknown = await import(netSpecifier);
-const blockListValue: unknown = isRecord(netModule) ? netModule['BlockList'] : undefined;
-if (typeof blockListValue !== 'function') {
-  throw new TypeError('node:net の BlockList を取得できませんでした');
-}
-const BlockList: BlockListCtor = blockListValue as BlockListCtor;
-const isIPv4Value: unknown = isRecord(netModule) ? netModule['isIPv4'] : undefined;
-if (typeof isIPv4Value !== 'function') {
-  throw new TypeError('node:net の isIPv4 を取得できませんでした');
-}
-const isIPv4: IsIPv4Fn = isIPv4Value as IsIPv4Fn;
-
-const tlsSpecifier: string = 'node:tls';
-const tlsModule: unknown = await import(tlsSpecifier);
-const checkServerIdentityValue: unknown = isRecord(tlsModule) ? tlsModule['checkServerIdentity'] : undefined;
-if (typeof checkServerIdentityValue !== 'function') {
-  throw new TypeError('node:tls の checkServerIdentity を取得できませんでした');
-}
-const checkServerIdentity: CheckServerIdentityFn = checkServerIdentityValue as CheckServerIdentityFn;
-const connectTlsValue: unknown = isRecord(tlsModule) ? tlsModule['connect'] : undefined;
-if (typeof connectTlsValue !== 'function') {
-  throw new TypeError('node:tls の connect を取得できませんでした');
-}
-const connectTls: ConnectTlsFn = connectTlsValue as ConnectTlsFn;
-
-const bufferSpecifier: string = 'node:buffer';
-const bufferModule: unknown = await import(bufferSpecifier);
-const bufferValue: unknown = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (typeof bufferValue !== 'function') {
-  throw new TypeError('node:buffer の Buffer を取得できませんでした');
-}
-const bufferIsBufferValue: unknown = (bufferValue as unknown as { isBuffer: unknown })['isBuffer'];
-const bufferAllocValue: unknown = (bufferValue as unknown as { alloc: unknown })['alloc'];
-const bufferConcatValue: unknown = (bufferValue as unknown as { concat: unknown })['concat'];
-const bufferFromValue: unknown = (bufferValue as unknown as { from: unknown })['from'];
-if (typeof bufferIsBufferValue !== 'function' || typeof bufferAllocValue !== 'function'
-    || typeof bufferConcatValue !== 'function' || typeof bufferFromValue !== 'function') {
-  throw new TypeError('node:buffer の Buffer.isBuffer / Buffer.alloc / Buffer.concat / Buffer.from を取得できませんでした');
-}
-const Buffer: BufferCtorLike = bufferValue as unknown as BufferCtorLike;
+const isIPv4 = (value: unknown): boolean => typeof value === 'string' && isIPv4Address(value);
 
 const evaluateSpecifier: string = './evaluate.mjs';
 const evaluateModule: unknown = await import(evaluateSpecifier);
@@ -356,7 +266,7 @@ const CERTIFICATE_FAILURES = new Map([
 ]);
 const VALID_PROTOCOLS = new Set(['SSLv3', 'TLSv1', 'TLSv1.1', 'TLSv1.2', 'TLSv1.3']);
 const CIPHER_NAME = /^[A-Z0-9][A-Z0-9_-]{0,95}$/;
-const NONPUBLIC: BlockListLike = new BlockList();
+const NONPUBLIC = new BlockList();
 // Exclude whole special-use blocks (canonical ranges: nonpublic.mjs), including globally reachable protocol exceptions.
 for (const [address, mask] of NONPUBLIC_CIDRS) {
   NONPUBLIC.addSubnet(address, mask, 'ipv4');
@@ -447,7 +357,7 @@ async function resolvePublicAddress(
     if (onAbort) externalSignal?.removeEventListener('abort', onAbort);
   }
   if (!Array.isArray(addresses) || !addresses.length
-      || addresses.some((address: unknown) => !isIPv4(address) || NONPUBLIC.check(address, 'ipv4'))) {
+      || addresses.some((address: unknown) => typeof address !== 'string' || !isIPv4(address) || NONPUBLIC.check(address, 'ipv4'))) {
     throw new PassiveAuditError('address-not-allowed', '対象の接続先は公開 IPv4 の条件を満たしません。');
   }
   return addresses[0] as string;
@@ -473,7 +383,7 @@ interface DerPart {
   readonly end: number;
 }
 
-function derPart(bytes: BufferBytes, offset: number, limit: number, tag: number): DerPart | null {
+function derPart(bytes: Buffer, offset: number, limit: number, tag: number): DerPart | null {
   if (offset + 2 > limit || bytes[offset] !== tag) return null;
   let start = offset + 2;
   let length = bytes[offset + 1] as number;
@@ -490,7 +400,7 @@ function derPart(bytes: BufferBytes, offset: number, limit: number, tag: number)
 // Node 22 exposes the DER certificate, but not the signature algorithm property.
 function certificateSignatureName(bytes: unknown): string | null {
   if (!Buffer.isBuffer(bytes)) return null;
-  const buf = bytes as BufferBytes;
+  const buf = bytes;
   const certificate = derPart(buf, 0, buf.length, 0x30);
   if (!certificate || certificate.end !== buf.length) return null;
   const body = derPart(buf, certificate.start, certificate.end, 0x30);
@@ -652,9 +562,9 @@ export async function observeSecondModernTls(
   } catch {
     // Not a canonical audit hostname; fail soft like every other refusal below.
   }
-  if (!targetHost || !isIPv4(address) || NONPUBLIC.check(address, 'ipv4')
+  if (!targetHost || typeof address !== 'string' || !isIPv4(address) || NONPUBLIC.check(address, 'ipv4')
       || !(['TLSv1.2', 'TLSv1.3'] as readonly string[]).includes(firstVersion as string) || signal?.aborted) return null;
-  const version: string = firstVersion === 'TLSv1.3' ? 'TLSv1.2' : 'TLSv1.3';
+  const version: 'TLSv1.2' | 'TLSv1.3' = firstVersion === 'TLSv1.3' ? 'TLSv1.2' : 'TLSv1.3';
   return new Promise<SecondModernTlsResult | null>((resolve) => {
     let socket: DialSocketLike | undefined = undefined;
     let settled = false;
@@ -670,8 +580,8 @@ export async function observeSecondModernTls(
     };
     try {
       socket = dial({
-        host: address as string, family: 4, port: 443, servername: targetHost, rejectUnauthorized: true,
-        checkServerIdentity: (_name: string, cert: unknown) => checkServerIdentity(targetHost as string, cert),
+        host: address, family: 4, port: 443, servername: targetHost, rejectUnauthorized: true,
+        checkServerIdentity: (_name, cert) => checkServerIdentity(targetHost, cert),
         minVersion: version, maxVersion: version,
         ...(signal ? { signal } : {}),
       });
@@ -965,7 +875,7 @@ async function captureHtml(response: PassiveResponseLike, signal: AbortSignal): 
       || (encoding !== undefined && (typeof encoding !== 'string' || encoding.toLowerCase() !== 'identity'))
       || Number(response.headers['content-length']) > MAX_HTML_BYTES) return null;
   try {
-    const chunks: BufferBytes[] = [];
+    const chunks: Buffer[] = [];
     let length = 0;
     for await (const chunk of response) {
       length += chunk.length;
@@ -973,7 +883,7 @@ async function captureHtml(response: PassiveResponseLike, signal: AbortSignal): 
       chunks.push(chunk);
     }
     if (signal.aborted || !response.complete) return null;
-    const bytes: BufferBytes = Buffer.concat(chunks, length);
+    const bytes: Buffer = Buffer.concat(chunks, length);
     // WHATWG encoding determination: a leading BOM is authoritative over the
     // transport charset. Keep it visible downstream as U+FEFF so that
     // inspectPublicHtml credits the declaration; UTF-16 BOMs decode with
@@ -1016,7 +926,7 @@ async function captureErrorSnippet(response: PassiveResponseLike, signal: AbortS
         || typeof type !== 'string' || !ERROR_SNIPPET_TYPES.test(type)
         || (encoding !== undefined && (typeof encoding !== 'string' || encoding.toLowerCase() !== 'identity'))
         || (charset && !/^utf-?8$/i.test(charset))) return none;
-    const chunks: BufferBytes[] = [];
+    const chunks: Buffer[] = [];
     let length = 0;
     let truncated = false;
     for await (const chunk of response) {
@@ -1044,7 +954,7 @@ async function captureErrorSnippet(response: PassiveResponseLike, signal: AbortS
 export interface ScriptResponseResult {
   readonly status: number | null | undefined;
   readonly contentType?: string;
-  readonly body?: BufferBytes;
+  readonly body?: Buffer;
   readonly truncated?: boolean;
 }
 
@@ -1057,7 +967,7 @@ async function readScriptResponse(response: PassiveResponseLike, signal: AbortSi
   if (Number(response.headers['content-length']) > SCRIPT_BYTES) {
     return { status, contentType, body: Buffer.alloc(0), truncated: true };
   }
-  const chunks: BufferBytes[] = [];
+  const chunks: Buffer[] = [];
   let length = 0;
   for await (const chunk of response) {
     length += chunk.length;
@@ -1103,7 +1013,7 @@ export function createPinnedScriptReader(
         hostname: address,
         servername: host,
         rejectUnauthorized: true,
-        checkServerIdentity: (_address: string, certificate: unknown) => checkServerIdentity(host, certificate),
+        checkServerIdentity: (_address, certificate) => checkServerIdentity(host, certificate),
         port: 443,
         family: 4,
         agent: false,
@@ -1132,7 +1042,7 @@ async function captureText(response: PassiveResponseLike, signal: AbortSignal): 
     || (encoding !== undefined && (typeof encoding !== 'string' || encoding.toLowerCase() !== 'identity'))
     || Number(response.headers['content-length']) > TEXT_BYTES) return null;
   try {
-    const chunks: BufferBytes[] = [];
+    const chunks: Buffer[] = [];
     let length = 0;
     for await (const chunk of response) {
       length += chunk.length;
@@ -1199,7 +1109,7 @@ export function createPinnedPageReader(
       hostname: address,
       servername: host,
       rejectUnauthorized: true,
-      checkServerIdentity: (_address: string, certificate: unknown) => checkServerIdentity(host, certificate),
+      checkServerIdentity: (_address, certificate) => checkServerIdentity(host, certificate),
       port: 443,
       family: 4,
       agent: false,
@@ -1226,9 +1136,9 @@ export function createPinnedPageReader(
 
 /** 証明書証跡（リーフと発行元の DER と OCSP staple）。本文は報告に載せない。 */
 export interface CertificateEvidence {
-  readonly leaf: BufferBytes;
-  readonly issuer: BufferBytes;
-  readonly staple?: BufferBytes;
+  readonly leaf: Buffer;
+  readonly issuer: Buffer;
+  readonly staple?: Buffer;
 }
 type CertificateEvidenceFn = (evidence: CertificateEvidence) => void;
 
@@ -1260,7 +1170,7 @@ function requestRoot(
     let hasResponse = false;
     let ocspStapleReceived: boolean | undefined = undefined;
     let ocspStapleSha256: string | undefined = undefined;
-    let stapleEvidence: BufferBytes | undefined = undefined;
+    let stapleEvidence: Buffer | undefined = undefined;
     const req: HttpRequestLike = send({
       // DNS pinning applies to both ports. Keep the registered hostname in Host and SNI.
       hostname: address,
@@ -1268,7 +1178,7 @@ function requestRoot(
         servername: host,
         rejectUnauthorized: true,
         requestOCSP: true,
-        checkServerIdentity: (_address: string, certificate: unknown) => checkServerIdentity(host, certificate),
+        checkServerIdentity: (_address, certificate) => checkServerIdentity(host, certificate),
       } : {}),
       port: secure ? 443 : 80,
       family: 4,
@@ -1282,8 +1192,10 @@ function requestRoot(
       hasResponse = true;
       if (secure && onCertificateEvidence && response.socket?.authorized === true) {
         const peer: PeerCertLike | undefined = response.socket?.getPeerCertificate?.(true);
-        if (Buffer.isBuffer(peer?.raw) && Buffer.isBuffer(peer?.issuerCertificate?.raw)) {
-          onCertificateEvidence({ leaf: peer?.raw as BufferBytes, issuer: peer?.issuerCertificate?.raw as BufferBytes, staple: stapleEvidence });
+        const leafRaw: unknown = peer?.raw;
+        const issuerRaw: unknown = peer?.issuerCertificate?.raw;
+        if (Buffer.isBuffer(leafRaw) && Buffer.isBuffer(issuerRaw)) {
+          onCertificateEvidence({ leaf: leafRaw, issuer: issuerRaw, staple: stapleEvidence });
         }
       }
       const { 'set-cookie': setCookie, ...headers } = response.headers;
@@ -1314,10 +1226,10 @@ function requestRoot(
     });
     if (secure) req.on('socket', (socket: TlsSocketLike) => {
       socket.once?.('OCSPResponse', (staple: unknown) => {
-        if (staple === null || Buffer.isBuffer(staple)) ocspStapleReceived = Boolean((staple as BufferBytes | null)?.length);
-        if (Buffer.isBuffer(staple) && (staple as BufferBytes).length > 0 && (staple as BufferBytes).length <= 64 * 1024) {
-          ocspStapleSha256 = createHash('sha256').update(staple as BufferBytes).digest('hex');
-          if (onCertificateEvidence) stapleEvidence = Buffer.from(staple as BufferBytes);
+        if (staple === null || Buffer.isBuffer(staple)) ocspStapleReceived = Boolean(staple?.length);
+        if (Buffer.isBuffer(staple) && staple.length > 0 && staple.length <= 64 * 1024) {
+          ocspStapleSha256 = createHash('sha256').update(staple).digest('hex');
+          if (onCertificateEvidence) stapleEvidence = Buffer.from(staple);
         }
       });
     });
@@ -1769,7 +1681,7 @@ const leasePattern = /^[a-f0-9]{64}$/;
 
 /** ローカルブローカーへの1要求。 */
 interface BrokerRequestOptions {
-  readonly body?: BufferBytes;
+  readonly body?: Buffer;
   readonly leaseId?: string;
   readonly timeout: number;
   readonly status?: number;
@@ -1789,7 +1701,7 @@ function brokerRequest(path: string, { body = Buffer.alloc(0), leaseId, timeout,
             || (status === 200 && (response.headers['content-type'] as string | undefined)?.split(';')[0] !== 'application/json')) {
           throw new Error('Local diagnostic broker was unavailable.');
         }
-        const chunks: BufferBytes[] = [];
+        const chunks: Buffer[] = [];
         let bytes = 0;
         for await (const chunk of response) {
           bytes += chunk.length;
@@ -1824,7 +1736,7 @@ export async function requestOfflineReplay(
   leaseId: string,
   { signal }: { readonly signal?: AbortSignal } = {},
 ): Promise<unknown> {
-  const body: BufferBytes = Buffer.from(JSON.stringify({ origin: getOwnOrigin(), html, assets }));
+  const body: Buffer = Buffer.from(JSON.stringify({ origin: getOwnOrigin(), html, assets }));
   if (body.length > replayInputLimit) throw new Error('Offline replay fixture exceeded its local limit.');
   const evidence: unknown = await brokerRequest('/replay', { body, leaseId, timeout: 20_000, signal });
   const evidenceView: Record<string, unknown> = isRecord(evidence) ? evidence : {};

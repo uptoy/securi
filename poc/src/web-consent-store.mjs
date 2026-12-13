@@ -41,6 +41,11 @@
  * 診断実行履歴と拒否ログは追記専用シンクへの注入とし、
  * 1 行 = 1 JSON (JSONL) として追記する。
  */
+import { Buffer } from "node:buffer";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { constants as fsConstants, realpathSync as fsRealpathSync } from "node:fs";
+import { open as fsOpen, rename as fsRename, stat as fsStat, unlink as fsUnlink } from "node:fs/promises";
+import { basename as pathBasename, dirname as pathDirname, resolve as pathResolve } from "node:path";
 import { checkConsent, createConsentRecord, createDiagnosisAuditEntry, ensureConsentRecordIntegrity, isHostInConsentScope, normalizeHostName, parseConsentRecord, parseDiagnosisAuditEntry, resolveConsentIntegrityKey, revokeConsent, serializeDiagnosisAuditEntry, ConsentValidationError, checkConsentForDiagnosis, } from "./web-consent.mjs";
 export class ConsentStoreError extends Error {
     code;
@@ -242,17 +247,17 @@ function validatedHex64(value) {
 function timingEqualHex64(a, b) {
     if (!LEDGER_HEX64_RE.test(a) || !LEDGER_HEX64_RE.test(b))
         return false;
-    const ab = consentBufferFrom(a, "hex");
-    const bb = consentBufferFrom(b, "hex");
-    return ab.length === bb.length && consentTimingSafeEqual(ab, bb);
+    const ab = Buffer.from(a, "hex");
+    const bb = Buffer.from(b, "hex");
+    return ab.length === bb.length && timingSafeEqual(ab, bb);
 }
 function computeLedgerHeadWithKey(keyBytes, ledgerId, generation, prevHead, records) {
-    return consentCreateHmac("sha256", keyBytes)
+    return createHmac("sha256", keyBytes)
         .update(`${LEDGER_HEAD_DOMAIN}${ledgerId}:${generation}:${prevHead}:${JSON.stringify(records)}`)
         .digest("hex");
 }
 function computeHeadFileMacWithKey(keyBytes, ledgerId, generation, head) {
-    return consentCreateHmac("sha256", keyBytes)
+    return createHmac("sha256", keyBytes)
         .update(`${LEDGER_HEADFILE_DOMAIN}${ledgerId}:${generation}:${head}`)
         .digest("hex");
 }
@@ -520,7 +525,7 @@ export function serializeConsentLedger(records, integrityKey, options) {
             throw new ConsentValidationError("unknown-field", `options に未知のフィールド "${key}" があります`);
         }
     }
-    const ledgerId = validatedLedgerId(opts["ledgerId"] === undefined ? consentRandomUUID() : opts["ledgerId"]);
+    const ledgerId = validatedLedgerId(opts["ledgerId"] === undefined ? randomUUID() : opts["ledgerId"]);
     if (ledgerId === null) {
         throw new ConsentValidationError("invalid-input", "ledgerId の形式が不正です");
     }
@@ -561,13 +566,6 @@ const GROUP_OTHER_MASK = 0o077;
 function isRecordLike(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-function requireModuleFunction(moduleValue, key, moduleName) {
-    const value = isRecordLike(moduleValue) ? moduleValue[key] : undefined;
-    if (typeof value !== "function") {
-        throw new TypeError(`${moduleName} の ${key} を取得できませんでした`);
-    }
-    return value;
-}
 function requireModuleNumber(moduleValue, key, moduleName) {
     const value = isRecordLike(moduleValue) ? moduleValue[key] : undefined;
     if (typeof value !== "number") {
@@ -575,22 +573,7 @@ function requireModuleNumber(moduleValue, key, moduleName) {
     }
     return value;
 }
-const fsPromisesSpecifier = "node:fs/promises";
-const fsPromisesModule = await import(fsPromisesSpecifier);
-const fsOpen = requireModuleFunction(fsPromisesModule, "open", "node:fs/promises");
-const fsStatFn = requireModuleFunction(fsPromisesModule, "stat", "node:fs/promises");
-const fsRename = requireModuleFunction(fsPromisesModule, "rename", "node:fs/promises");
-const fsUnlink = requireModuleFunction(fsPromisesModule, "unlink", "node:fs/promises");
-const fsSpecifier = "node:fs";
-const fsModuleValue = await import(fsSpecifier);
-const fsConstantsValue = isRecordLike(fsModuleValue)
-    ? fsModuleValue["constants"]
-    : undefined;
-if (!isRecordLike(fsConstantsValue)) {
-    throw new TypeError("node:fs の constants を取得できませんでした");
-}
-/** 台帳パスをキューキーへ正規化するため (AL22)。存在しない場合は例外。 */
-const consentRealpathSync = requireModuleFunction(fsModuleValue, "realpathSync", "node:fs");
+const fsConstantsValue = fsConstants;
 const LEDGER_O_RDONLY = requireModuleNumber(fsConstantsValue, "O_RDONLY", "node:fs");
 const LEDGER_O_WRONLY = requireModuleNumber(fsConstantsValue, "O_WRONLY", "node:fs");
 const LEDGER_O_APPEND = requireModuleNumber(fsConstantsValue, "O_APPEND", "node:fs");
@@ -600,45 +583,9 @@ const LEDGER_O_CREAT = requireModuleNumber(fsConstantsValue, "O_CREAT", "node:fs
 // 防ぐ要の定数のため、欠落した環境では同意台帳を扱わない。
 const LEDGER_O_NOFOLLOW = requireModuleNumber(fsConstantsValue, "O_NOFOLLOW", "node:fs");
 const LEDGER_O_NONBLOCK = requireModuleNumber(fsConstantsValue, "O_NONBLOCK", "node:fs");
-const cryptoSpecifier = "node:crypto";
-const cryptoModule = await import(cryptoSpecifier);
-const consentRandomUUID = requireModuleFunction(cryptoModule, "randomUUID", "node:crypto");
-const consentCreateHmac = requireModuleFunction(cryptoModule, "createHmac", "node:crypto");
-const consentTimingSafeEqual = requireModuleFunction(cryptoModule, "timingSafeEqual", "node:crypto");
-const pathSpecifier = "node:path";
-const pathModule = await import(pathSpecifier);
-const consentDirname = requireModuleFunction(pathModule, "dirname", "node:path");
-const consentBasename = requireModuleFunction(pathModule, "basename", "node:path");
-const consentResolvePath = requireModuleFunction(pathModule, "resolve", "node:path");
-const bufferSpecifier = "node:buffer";
-const bufferModule = await import(bufferSpecifier);
-const bufferCtorValue = isRecordLike(bufferModule)
-    ? bufferModule["Buffer"]
-    : undefined;
-const bufferAllocValue = typeof bufferCtorValue === "function"
-    ? bufferCtorValue["alloc"]
-    : undefined;
-if (typeof bufferAllocValue !== "function") {
-    throw new TypeError("node:buffer の Buffer.alloc を取得できませんでした");
-}
-const consentBufferAlloc = bufferAllocValue;
-const bufferByteLengthValue = typeof bufferCtorValue === "function"
-    ? bufferCtorValue["byteLength"]
-    : undefined;
-if (typeof bufferByteLengthValue !== "function") {
-    throw new TypeError("node:buffer の Buffer.byteLength を取得できませんでした");
-}
-const consentBufferByteLength = bufferByteLengthValue;
-const bufferFromValue = typeof bufferCtorValue === "function"
-    ? bufferCtorValue["from"]
-    : undefined;
-if (typeof bufferFromValue !== "function") {
-    throw new TypeError("node:buffer の Buffer.from を取得できませんでした");
-}
-const consentBufferFrom = bufferFromValue;
 async function assertConsentDirHardened(dirPath, kindLabel = "同意台帳") {
     // ENOENT (ディレクトリ不在) はそのまま伝播する: 自動作成しない。
-    const stat = await fsStatFn(dirPath);
+    const stat = await fsStat(dirPath);
     if (!stat.isDirectory()) {
         throw new ConsentStoreError("invalid-ledger", `${kindLabel}ディレクトリ "${dirPath}" がディレクトリではありません`);
     }
@@ -721,15 +668,15 @@ const ledgerObjectMutationTails = new WeakMap();
  * (AL71。CONSENT_LEDGER_ALIAS_POLICY)。キーは IO 生成時に固定される。
  */
 function consentLedgerQueuePath(ledgerPath) {
-    const resolved = consentResolvePath(ledgerPath);
+    const resolved = pathResolve(ledgerPath);
     try {
-        return consentRealpathSync(resolved);
+        return fsRealpathSync(resolved);
     }
     catch {
         // 台帳ファイルは未作成の場合がある。親ディレクトリで寄せ直す。
     }
     try {
-        return `${consentRealpathSync(consentDirname(resolved))}/${consentBasename(resolved)}`;
+        return `${fsRealpathSync(pathDirname(resolved))}/${pathBasename(resolved)}`;
     }
     catch {
         return resolved;
@@ -778,7 +725,7 @@ function enqueueLedgerMutation(ledger, task) {
  * CONSENT_LEDGER_ALIAS_POLICY を参照。
  */
 export function createFileConsentLedgerIO(ledgerPath) {
-    const dirPath = consentDirname(ledgerPath);
+    const dirPath = pathDirname(ledgerPath);
     const io = {
         async read() {
             let file;
@@ -814,7 +761,7 @@ export function createFileConsentLedgerIO(ledgerPath) {
                 await assertConsentDirHardened(dirPath);
                 if (stat.size === 0)
                     return "";
-                const content = consentBufferAlloc(stat.size);
+                const content = Buffer.alloc(stat.size);
                 let offset = 0;
                 while (offset < content.length) {
                     const { bytesRead } = await file.read(content, offset, content.length - offset, offset);
@@ -833,11 +780,11 @@ export function createFileConsentLedgerIO(ledgerPath) {
             // 上限超えは一時ファイルを作る前に拒否する (rename 前拒否:
             // 既存台帳はそのまま残り、tmp 残骸も残らない)。読込み側の
             // FILE_LEDGER_MAX_BYTES と同じ UTF-8 バイト数で数える (AL52)。
-            if (consentBufferByteLength(text, "utf8") > FILE_LEDGER_MAX_BYTES) {
+            if (Buffer.byteLength(text, "utf8") > FILE_LEDGER_MAX_BYTES) {
                 throw new ConsentStoreError("invalid-ledger", "同意台帳がサイズ上限を超えるため書き込みを拒否しました");
             }
             await assertConsentDirHardened(dirPath);
-            const tempPath = `${ledgerPath}.tmp-${consentRandomUUID()}`;
+            const tempPath = `${ledgerPath}.tmp-${randomUUID()}`;
             let handle;
             try {
                 handle = await fsOpen(tempPath, "wx", 0o600);
@@ -879,7 +826,7 @@ export function createFileConsentLedgerIO(ledgerPath) {
  * 自動作成しない。
  */
 export function createFileConsentAppendSinkIO(path) {
-    const dirPath = consentDirname(path);
+    const dirPath = pathDirname(path);
     return {
         async appendLine(line) {
             await assertConsentDirHardened(dirPath, "同意ログ");
@@ -1035,7 +982,7 @@ export function createConsentStore(deps) {
             }
             // 検証を通った v1 を第 1 世代相当の基底状態にする。実際の
             // 書込みは次世代として、migrateLedger() はそのまま書き直す。
-            const ledgerId = consentRandomUUID();
+            const ledgerId = randomUUID();
             const head = computeConsentLedgerHead(ledgerId, 1, LEDGER_HEAD_GENESIS_PREV, records, integrityKey);
             return {
                 ledgerId,
@@ -1101,7 +1048,7 @@ export function createConsentStore(deps) {
     }
     async function writeNextGeneration(base, records) {
         return writeEnvelope({
-            ledgerId: base.ledgerId ?? consentRandomUUID(),
+            ledgerId: base.ledgerId ?? randomUUID(),
             generation: base.generation + 1,
             prevHead: base.head ?? LEDGER_HEAD_GENESIS_PREV,
         }, records);
