@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { lstat, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,12 +8,21 @@ import { prepareLifecycle } from '../src/web-eol.mjs';
 
 const COMPONENTS = ['bin/portfolio.mjs', 'bin/diagnose-shared.mjs'];
 const FEED_MAX_AGE_MS = MAX_DATA_AGE_DAYS * 86_400_000;
+// product-advisories.json (AF8 stable curated data, poc/data/) is staged
+// beside the retire/kev/eol projections so the bytes ship inside the image,
+// but it stays opt-in at runtime: portfolio.mjs loads it only when
+// PORTFOLIO_AUDIT_PRODUCT_ADVISORIES (+ _SHA256) is set, and no Dockerfile
+// sets either. The 256KiB cap matches prepareProductAdvisories MAX_BYTES.
+// Unlike the projections above it is not freshness-gated in
+// validateReleaseFeeds (the drift gate is unchanged): a stale snapshot
+// degrades to an unverified row at audit time, it never blocks staging.
 const REQUIRED = [
   ['report.html', 'demo', 1 << 20], ['report.pdf', 'demo', 4 << 20],
   ['retire-projection.json', 'data', 512 << 10],
   ['LICENSE-Retire.md', 'data', 64 << 10], ['NOTICE-Retire.md', 'data', 64 << 10],
   ['kev-projection.json', 'data', 512 << 10], ['LICENSE-CISA-KEV.txt', 'data', 64 << 10],
   ['eol-projection.json', 'data', 64 << 10], ['LICENSE-endoflife.date.txt', 'data', 64 << 10],
+  ['product-advisories.json', 'data', 256 << 10],
 ];
 const MODULE_ROOTS = new Set(['bin', 'src']);
 const OPTIONAL_DATA = [['carpathian-ipv4.json', 512 << 10], ['tls-reference.json', 8 << 10]];
@@ -91,7 +101,7 @@ async function collectModules(root) {
   return modules;
 }
 
-function validateReleaseFeeds(files, now) {
+export function validateReleaseFeeds(files, now) {
   function readProjection(name, prepare) {
     try {
       return prepare(JSON.parse(files.get(join('data', name))));
@@ -132,6 +142,19 @@ function validateReleaseFeeds(files, now) {
   if (lifecycle.some(({ generatedAt }) => !isFresh(generatedAt))) {
     throw new Error('EOL release projection generation date is outside the freshness window.');
   }
+
+  // Surface projection coverage loss instead of dropping it silently: the
+  // projection excludes unidentified rules (GHSA-only rules are included, R14-01). A count is
+  // null when the projection did not record it (unknown, not zero).
+  const droppedCount = (value) => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const dropped = retire.dropped ?? {};
+  return {
+    retireDropped: {
+      ghsaOnly: droppedCount(dropped.ghsaOnly),
+      unidentified: droppedCount(dropped.unidentified),
+      invalidRange: droppedCount(dropped.invalidRange),
+    },
+  };
 }
 
 async function main() {
@@ -143,7 +166,7 @@ async function main() {
   for (const [name, group, limit] of REQUIRED) {
     files.set(join(group, name), await verifiedFile(source, join(source, name), limit));
   }
-  validateReleaseFeeds(files, new Date());
+  const { retireDropped } = validateReleaseFeeds(files, new Date());
   for (const [name, limit] of OPTIONAL_DATA) {
     const path = join(source, name);
     const exists = await lstat(path).catch(error => {
@@ -163,7 +186,31 @@ async function main() {
   }
   entries.sort((a, b) => a.name.localeCompare(b.name));
   await writeFile(join(target, 'engine-manifest.json'), JSON.stringify(entries, null, 2), { flag: 'wx', mode: 0o444 });
-  console.log(JSON.stringify({ directory: target, files: entries.length, modules: entries.filter(entry => entry.name.endsWith('.mjs')).length }));
+  console.log(JSON.stringify({
+    directory: target, files: entries.length,
+    modules: entries.filter(entry => entry.name.endsWith('.mjs')).length,
+    retireDropped,
+  }));
 }
 
-main().catch(error => { console.error(error.message); process.exitCode = 1; });
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  let entryPath;
+  try {
+    entryPath = realpathSync(process.argv[1]);
+  } catch {
+    entryPath = resolve(process.argv[1]);
+  }
+  const modulePath = fileURLToPath(import.meta.url);
+  let realModulePath = modulePath;
+  try {
+    realModulePath = realpathSync(modulePath);
+  } catch {
+    // Fall back to the unresolved module path when it cannot be read.
+  }
+  return entryPath === realModulePath;
+}
+
+if (isMainModule()) {
+  main().catch(error => { console.error(error.message); process.exitCode = 1; });
+}
