@@ -19,10 +19,12 @@
  * 実ネットワーク送信は https.request に委譲する。テストでは注入した
  * フェイク送信で検証し、実サイトへは接続しない。
  *
- * 型について: 本プロジェクトには @types/node が無いため、node:* モジュールは
- * 実行時に動的 import し、unknown から実行時検証して構造型へ絞る。
+ * 型について: node:https / node:tls は @types/node の静的 import で受け、
+ * 応答値 (statusCode・headers・chunk 等) は従来どおり実行時検証で絞る。
  * 送信関数と証明書検証関数は注入できる (既定は node:https / node:tls)。
  */
+import { request as httpsRequestDefault } from "node:https";
+import { checkServerIdentity as tlsCheckServerIdentity } from "node:tls";
 import { combineSignals } from "./web-abort.mjs";
 // 非公開帯域の判定は nonpublic.mjs の isPublicIPv4（正本）。
 import { isPublicIPv4 } from "./nonpublic.mjs";
@@ -78,39 +80,6 @@ function normalizePinnedAddress(raw) {
         throw new WebAssetReaderError("asset-endpoint-not-allowed", "公開 IPv4 に固定した許可ホストが必要です。");
     }
     return raw;
-}
-// --- 既定の送信関数・証明書検証関数の遅延読込 (node:* 型なし対策) ---
-let cachedHttpsRequest = null;
-let cachedCheckServerIdentity = null;
-function loadHttpsRequest() {
-    cachedHttpsRequest ??= (async () => {
-        const specifier = "node:https";
-        const mod = await import(specifier);
-        if (!isRecord(mod)) {
-            throw new WebAssetReaderError("asset-request-failed", "HTTPS 送信関数を取得できませんでした。");
-        }
-        const requestFn = mod["request"];
-        if (typeof requestFn !== "function") {
-            throw new WebAssetReaderError("asset-request-failed", "HTTPS 送信関数を取得できませんでした。");
-        }
-        return requestFn;
-    })();
-    return cachedHttpsRequest;
-}
-function loadCheckServerIdentity() {
-    cachedCheckServerIdentity ??= (async () => {
-        const specifier = "node:tls";
-        const mod = await import(specifier);
-        if (!isRecord(mod)) {
-            throw new WebAssetReaderError("asset-request-failed", "証明書検証関数を取得できませんでした。");
-        }
-        const checkFn = mod["checkServerIdentity"];
-        if (typeof checkFn !== "function") {
-            throw new WebAssetReaderError("asset-request-failed", "証明書検証関数を取得できませんでした。");
-        }
-        return checkFn;
-    })();
-    return cachedCheckServerIdentity;
 }
 function invalidRequest(message) {
     return new WebAssetReaderError("asset-request-invalid", message);
@@ -259,21 +228,23 @@ async function readAssetResponse(response, kind, maxBytes, signal) {
     const chunks = [];
     let total = 0;
     for await (const chunk of response) {
-        if (!(chunk instanceof Uint8Array)) {
+        const chunkValue = chunk;
+        if (!(chunkValue instanceof Uint8Array)) {
             safeDestroy(response);
             throw typeMismatch("response chunk has an invalid type");
         }
-        total += chunk.byteLength;
+        total += chunkValue.byteLength;
         if (total > maxBytes) {
             safeDestroy(response);
             throw new WebAssetReaderError("asset-too-large", "asset response exceeds size limit", { status });
         }
-        chunks.push(chunk);
+        chunks.push(chunkValue);
     }
     if (signal.aborted) {
         throw new WebAssetReaderError("asset-request-failed", "asset request timed out", { status });
     }
-    if (response.complete !== true) {
+    const completeValue = response.complete;
+    if (completeValue !== true) {
         throw new WebAssetReaderError("asset-request-failed", "asset response is incomplete", { status });
     }
     if (total === 0) {
@@ -351,15 +322,8 @@ export function createPinnedAssetReader(host, address, options) {
     const factoryOrigin = `https://${pinnedHost}`;
     return async (request) => {
         const parsed = parseAssetRequest(request, factoryOrigin);
-        let httpsRequest;
-        let checkServerIdentity;
-        try {
-            httpsRequest = deps.httpsRequest ?? (await loadHttpsRequest());
-            checkServerIdentity = deps.checkServerIdentity ?? (await loadCheckServerIdentity());
-        }
-        catch (err) {
-            throw requestFailure(err);
-        }
+        const httpsRequest = deps.httpsRequest ?? httpsRequestDefault;
+        const checkServerIdentity = deps.checkServerIdentity ?? tlsCheckServerIdentity;
         const timeoutSignal = AbortSignal.timeout(parsed.timeoutMs);
         const externalSignal = deps.signal;
         const signal = externalSignal

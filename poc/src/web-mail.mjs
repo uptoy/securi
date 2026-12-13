@@ -1,46 +1,17 @@
 // メール認証 DNS（SPF・DMARC・DKIM）の照会と判定。
 // 実行時動作は従来の web-mail.mjs と同一に保つ。
-// @types/node が無いため、node:crypto（createPublicKey）/ node:dns/promises
-// （Resolver）/ node:net（isIP）/ node:buffer（Buffer.from）は文字列指定子の
-// 動的読込で最小型に絞る（inspectDkimKey / inspectMailDns が同期APIのため
-// top-level await で初期化時に読む。web-dns.mts / web-reputation-feodo.mts と
-// 同じ作法）。未移行の evaluate.mjs（evaluateSpf / UNCONFIRMED）も同じ作法で
-// 動的読込し、同期API の reportSpf から使う。移行済みの web-dns.mjs は
-// 実行時 import のまま使う（classifyDnsError）。
+// node:crypto（createPublicKey）/ node:dns/promises（Resolver）/ node:net
+// （isIP）/ node:buffer（Buffer.from）は @types/node の静的 import で受ける。
+// 未移行の evaluate.mjs（evaluateSpf / UNCONFIRMED）は従来どおり文字列指定子の
+// 動的読込で最小型に絞り、同期API の reportSpf から使う（初期化時に top-level
+// await で読む）。移行済みの web-dns.mjs は実行時 import のまま使う
+// （classifyDnsError）。
+import { Buffer } from 'node:buffer';
+import { createPublicKey } from 'node:crypto';
+import { Resolver } from 'node:dns/promises';
+import { isIP } from 'node:net';
 import { classifyDnsError } from './web-dns.mjs';
 import { isRecord } from './web-types.mjs';
-const cryptoSpecifier = 'node:crypto';
-const cryptoModule = await import(cryptoSpecifier);
-const createPublicKeyValue = isRecord(cryptoModule) ? cryptoModule['createPublicKey'] : undefined;
-if (typeof createPublicKeyValue !== 'function') {
-    throw new TypeError('node:crypto の createPublicKey を取得できませんでした');
-}
-const createPublicKey = createPublicKeyValue;
-const dnsSpecifier = 'node:dns/promises';
-const dnsModule = await import(dnsSpecifier);
-const resolverValue = isRecord(dnsModule) ? dnsModule['Resolver'] : undefined;
-if (typeof resolverValue !== 'function') {
-    throw new TypeError('node:dns/promises の Resolver を取得できませんでした');
-}
-const Resolver = resolverValue;
-const netSpecifier = 'node:net';
-const netModule = await import(netSpecifier);
-const isIpValue = isRecord(netModule) ? netModule['isIP'] : undefined;
-if (typeof isIpValue !== 'function') {
-    throw new TypeError('node:net の isIP を取得できませんでした');
-}
-const isIP = isIpValue;
-const bufferSpecifier = 'node:buffer';
-const bufferModule = await import(bufferSpecifier);
-const bufferValue = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (typeof bufferValue !== 'function') {
-    throw new TypeError('node:buffer の Buffer を取得できませんでした');
-}
-const bufferFromValue = bufferValue['from'];
-if (typeof bufferFromValue !== 'function') {
-    throw new TypeError('node:buffer の Buffer.from を取得できませんでした');
-}
-const bufferFrom = bufferFromValue;
 const evaluateSpecifier = './evaluate.mjs';
 const evaluateModule = await import(evaluateSpecifier);
 const evaluateSpfValue = isRecord(evaluateModule) ? evaluateModule['evaluateSpf'] : undefined;
@@ -360,7 +331,7 @@ function dkimTags(text) {
 function inspectDkimKey(type, data) {
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data))
         return { reason: '公開鍵（p）を base64 として解釈できません。' };
-    const der = bufferFrom(data, 'base64');
+    const der = Buffer.from(data, 'base64');
     const canonical = der.toString('base64');
     const expected = data.endsWith('=') ? canonical : canonical.replace(/=+$/, '');
     if (data !== expected)
@@ -375,8 +346,7 @@ function inspectDkimKey(type, data) {
             const key = createPublicKey({ key: der, format: 'der', type: format });
             if (key.asymmetricKeyType !== 'rsa')
                 return { reason: 'k=rsa と公開鍵の種別が一致しません。' };
-            const modulusLength = key.asymmetricKeyDetails?.modulusLength;
-            const bits = typeof modulusLength === 'number' ? modulusLength : undefined;
+            const bits = key.asymmetricKeyDetails?.modulusLength;
             return { label: `RSA ${bits} ビットの公開鍵`, bits };
         }
         catch {

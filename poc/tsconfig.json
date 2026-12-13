@@ -21,6 +21,8 @@
     "allowUnreachableCode": false,
     "allowUnusedLabels": false,
     "forceConsistentCasingInFileNames": true,
+    "types": ["node"],
+    "typeRoots": ["./node_modules/@types"],
     "skipLibCheck": false,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,

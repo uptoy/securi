@@ -1,36 +1,25 @@
 // メール認証 DNS（SPF・DMARC・DKIM）の照会と判定。
 // 実行時動作は従来の web-mail.mjs と同一に保つ。
-// @types/node が無いため、node:crypto（createPublicKey）/ node:dns/promises
-// （Resolver）/ node:net（isIP）/ node:buffer（Buffer.from）は文字列指定子の
-// 動的読込で最小型に絞る（inspectDkimKey / inspectMailDns が同期APIのため
-// top-level await で初期化時に読む。web-dns.mts / web-reputation-feodo.mts と
-// 同じ作法）。未移行の evaluate.mjs（evaluateSpf / UNCONFIRMED）も同じ作法で
-// 動的読込し、同期API の reportSpf から使う。移行済みの web-dns.mjs は
-// 実行時 import のまま使う（classifyDnsError）。
+// node:crypto（createPublicKey）/ node:dns/promises（Resolver）/ node:net
+// （isIP）/ node:buffer（Buffer.from）は @types/node の静的 import で受ける。
+// 未移行の evaluate.mjs（evaluateSpf / UNCONFIRMED）は従来どおり文字列指定子の
+// 動的読込で最小型に絞り、同期API の reportSpf から使う（初期化時に top-level
+// await で読む）。移行済みの web-dns.mjs は実行時 import のまま使う
+// （classifyDnsError）。
+import { Buffer } from 'node:buffer';
+import { createPublicKey } from 'node:crypto';
+import { Resolver } from 'node:dns/promises';
+import { isIP } from 'node:net';
+
 import { classifyDnsError } from './web-dns.mjs';
 import { isRecord } from './web-types.mjs';
 import type { WebCheck } from './web-types.mjs';
 
-/** createPublicKey の戻り値の最小形（RSA 判定と鍵長だけを見る）。 */
-interface PublicKeyLike {
-  readonly asymmetricKeyType?: unknown;
-  readonly asymmetricKeyDetails?: { readonly modulusLength?: unknown };
-}
-type CreatePublicKeyFn = (options: {
-  readonly key: Uint8Array; readonly format: string; readonly type: string;
-}) => PublicKeyLike;
-type IsIpFn = (address: string) => number;
-
-/** バイト列（実行時は node:buffer の Buffer。toString('base64') が働く）。 */
-type BufferBytes = Uint8Array & { toString(encoding: string): string };
-type BufferFromFn = (data: string, encoding: string) => BufferBytes;
-
-/** Resolver の最小形。注入される検証用フェイクもこの形で受ける。 */
+/** Resolver の注入点の形。注入される検証用フェイクもこの形で受ける。 */
 interface MailResolverLike {
-  resolveTxt(name: string): Promise<unknown>;
+  resolveTxt(name: string): Promise<readonly (readonly string[] | string)[]>;
   cancel?: () => void;
 }
-type ResolverCtor = new () => MailResolverLike;
 
 /** evaluateSpf（evaluate.mjs）の戻り値の最小形。 */
 interface SpfEvaluationLike {
@@ -41,42 +30,6 @@ type EvaluateSpfFn = (records: readonly string[] | null, options: {
   readonly dmarcPolicy?: string;
   readonly dmarcUnconfirmed?: boolean;
 }) => SpfEvaluationLike;
-
-const cryptoSpecifier: string = 'node:crypto';
-const cryptoModule: unknown = await import(cryptoSpecifier);
-const createPublicKeyValue: unknown = isRecord(cryptoModule) ? cryptoModule['createPublicKey'] : undefined;
-if (typeof createPublicKeyValue !== 'function') {
-  throw new TypeError('node:crypto の createPublicKey を取得できませんでした');
-}
-const createPublicKey: CreatePublicKeyFn = createPublicKeyValue as CreatePublicKeyFn;
-
-const dnsSpecifier: string = 'node:dns/promises';
-const dnsModule: unknown = await import(dnsSpecifier);
-const resolverValue: unknown = isRecord(dnsModule) ? dnsModule['Resolver'] : undefined;
-if (typeof resolverValue !== 'function') {
-  throw new TypeError('node:dns/promises の Resolver を取得できませんでした');
-}
-const Resolver: ResolverCtor = resolverValue as ResolverCtor;
-
-const netSpecifier: string = 'node:net';
-const netModule: unknown = await import(netSpecifier);
-const isIpValue: unknown = isRecord(netModule) ? netModule['isIP'] : undefined;
-if (typeof isIpValue !== 'function') {
-  throw new TypeError('node:net の isIP を取得できませんでした');
-}
-const isIP: IsIpFn = isIpValue as IsIpFn;
-
-const bufferSpecifier: string = 'node:buffer';
-const bufferModule: unknown = await import(bufferSpecifier);
-const bufferValue: unknown = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (typeof bufferValue !== 'function') {
-  throw new TypeError('node:buffer の Buffer を取得できませんでした');
-}
-const bufferFromValue: unknown = (bufferValue as unknown as { from: unknown })['from'];
-if (typeof bufferFromValue !== 'function') {
-  throw new TypeError('node:buffer の Buffer.from を取得できませんでした');
-}
-const bufferFrom: BufferFromFn = bufferFromValue as BufferFromFn;
 
 const evaluateSpecifier: string = './evaluate.mjs';
 const evaluateModule: unknown = await import(evaluateSpecifier);
@@ -468,19 +421,18 @@ function dkimTags(text: string): { tags: Map<string, string>; first: string | nu
 
 function inspectDkimKey(type: string, data: string): DkimKeyInfo {
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data)) return { reason: '公開鍵（p）を base64 として解釈できません。' };
-  const der = bufferFrom(data, 'base64');
+  const der = Buffer.from(data, 'base64');
   const canonical = der.toString('base64');
   const expected = data.endsWith('=') ? canonical : canonical.replace(/=+$/, '');
   if (data !== expected) return { reason: '公開鍵（p）の base64 の長さまたは末尾が不正です。' };
   if (type === 'ed25519') return der.length === 32 ? { label: 'Ed25519 の公開鍵' }
     : { reason: 'Ed25519 の公開鍵長（32 バイト）と一致しません。' };
   if (type !== 'rsa') return { reason: 'k タグの鍵種別に対応していません。' };
-  for (const format of ['spki', 'pkcs1']) {
+  for (const format of ['spki', 'pkcs1'] as const) {
     try {
       const key = createPublicKey({ key: der, format: 'der', type: format });
       if (key.asymmetricKeyType !== 'rsa') return { reason: 'k=rsa と公開鍵の種別が一致しません。' };
-      const modulusLength: unknown = key.asymmetricKeyDetails?.modulusLength;
-      const bits: number | undefined = typeof modulusLength === 'number' ? modulusLength : undefined;
+      const bits: number | undefined = key.asymmetricKeyDetails?.modulusLength;
       return { label: `RSA ${bits} ビットの公開鍵`, bits };
     } catch {
       // 次の形式を試す。
@@ -595,7 +547,7 @@ export async function inspectMailDns(host: string, {
       expiry,
       abortOutcome,
       Promise.resolve().then(() => resolver.resolveTxt(name + '.'))
-        .then((rows: unknown) => (rows as readonly unknown[]).map((parts: unknown) => (Array.isArray(parts) ? (parts as readonly unknown[]) : [parts]).join('')))
+        .then((rows) => rows.map((parts) => (Array.isArray(parts) ? parts : [parts]).join('')))
         .catch((error: unknown): readonly string[] | null => classifyDnsError(error) === 'no-record' ? [] : null),
     ]);
   };

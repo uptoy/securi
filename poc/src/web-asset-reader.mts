@@ -19,10 +19,15 @@
  * 実ネットワーク送信は https.request に委譲する。テストでは注入した
  * フェイク送信で検証し、実サイトへは接続しない。
  *
- * 型について: 本プロジェクトには @types/node が無いため、node:* モジュールは
- * 実行時に動的 import し、unknown から実行時検証して構造型へ絞る。
+ * 型について: node:https / node:tls は @types/node の静的 import で受け、
+ * 応答値 (statusCode・headers・chunk 等) は従来どおり実行時検証で絞る。
  * 送信関数と証明書検証関数は注入できる (既定は node:https / node:tls)。
  */
+
+import type { ClientRequest, IncomingMessage } from "node:http";
+import { request as httpsRequestDefault } from "node:https";
+import type { RequestOptions } from "node:https";
+import { checkServerIdentity as tlsCheckServerIdentity } from "node:tls";
 
 import type {
   AssetKind,
@@ -43,46 +48,11 @@ const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const SCRIPT_MEDIA_TYPE = /^(?:application|text)\/(?:x-)?(?:javascript|ecmascript)$/;
 const CHARSET_PARAMETER = /;\s*charset\s*=\s*"?([^"\s;]+)/i;
 
-export interface HttpsRequestOptions {
-  readonly hostname: string;
-  readonly servername: string;
-  readonly rejectUnauthorized: boolean;
-  readonly checkServerIdentity: (
-    hostname: string,
-    certificate: unknown,
-  ) => Error | undefined;
-  readonly port: number;
-  readonly family: number;
-  readonly agent: boolean;
-  readonly method: string;
-  readonly path: string;
-  readonly headers: Readonly<Record<string, string>>;
-  readonly maxHeaderSize: number;
-  readonly signal: AbortSignal;
-}
+export type HttpsRequestOptions = RequestOptions;
 
-export interface HttpsResponseLike {
-  readonly statusCode: unknown;
-  readonly headers: unknown;
-  readonly complete: unknown;
-  destroy(): void;
-  [Symbol.asyncIterator](): AsyncIterator<unknown>;
-}
+export type HttpsRequestFn = typeof httpsRequestDefault;
 
-export interface HttpsRequestLike {
-  on(event: "error", listener: (error: Error) => void): void;
-  end(): void;
-}
-
-export type HttpsRequestFn = (
-  options: HttpsRequestOptions,
-  callback: (response: HttpsResponseLike) => void,
-) => HttpsRequestLike;
-
-export type CheckServerIdentityFn = (
-  hostname: string,
-  certificate: unknown,
-) => Error | undefined;
+export type CheckServerIdentityFn = typeof tlsCheckServerIdentity;
 
 export interface CreatePinnedAssetReaderOptions {
   readonly httpsRequest?: HttpsRequestFn;
@@ -152,55 +122,6 @@ function normalizePinnedAddress(raw: unknown): string {
     );
   }
   return raw;
-}
-
-// --- 既定の送信関数・証明書検証関数の遅延読込 (node:* 型なし対策) ---
-
-let cachedHttpsRequest: Promise<HttpsRequestFn> | null = null;
-let cachedCheckServerIdentity: Promise<CheckServerIdentityFn> | null = null;
-
-function loadHttpsRequest(): Promise<HttpsRequestFn> {
-  cachedHttpsRequest ??= (async (): Promise<HttpsRequestFn> => {
-    const specifier: string = "node:https";
-    const mod: unknown = await import(specifier);
-    if (!isRecord(mod)) {
-      throw new WebAssetReaderError(
-        "asset-request-failed",
-        "HTTPS 送信関数を取得できませんでした。",
-      );
-    }
-    const requestFn: unknown = mod["request"];
-    if (typeof requestFn !== "function") {
-      throw new WebAssetReaderError(
-        "asset-request-failed",
-        "HTTPS 送信関数を取得できませんでした。",
-      );
-    }
-    return requestFn as HttpsRequestFn;
-  })();
-  return cachedHttpsRequest;
-}
-
-function loadCheckServerIdentity(): Promise<CheckServerIdentityFn> {
-  cachedCheckServerIdentity ??= (async (): Promise<CheckServerIdentityFn> => {
-    const specifier: string = "node:tls";
-    const mod: unknown = await import(specifier);
-    if (!isRecord(mod)) {
-      throw new WebAssetReaderError(
-        "asset-request-failed",
-        "証明書検証関数を取得できませんでした。",
-      );
-    }
-    const checkFn: unknown = mod["checkServerIdentity"];
-    if (typeof checkFn !== "function") {
-      throw new WebAssetReaderError(
-        "asset-request-failed",
-        "証明書検証関数を取得できませんでした。",
-      );
-    }
-    return checkFn as CheckServerIdentityFn;
-  })();
-  return cachedCheckServerIdentity;
 }
 
 // --- reader リクエストの実行時検証 ---
@@ -293,7 +214,7 @@ function typeMismatch(message: string, status?: number): WebAssetReaderError {
   );
 }
 
-function safeDestroy(response: HttpsResponseLike): void {
+function safeDestroy(response: IncomingMessage): void {
   try {
     response.destroy();
   } catch {
@@ -342,7 +263,7 @@ interface AssetResponseBody {
 }
 
 async function readAssetResponse(
-  response: HttpsResponseLike,
+  response: IncomingMessage,
   kind: AssetKind,
   maxBytes: number,
   signal: AbortSignal,
@@ -403,11 +324,12 @@ async function readAssetResponse(
   const chunks: Uint8Array[] = [];
   let total = 0;
   for await (const chunk of response) {
-    if (!(chunk instanceof Uint8Array)) {
+    const chunkValue: unknown = chunk;
+    if (!(chunkValue instanceof Uint8Array)) {
       safeDestroy(response);
       throw typeMismatch("response chunk has an invalid type");
     }
-    total += chunk.byteLength;
+    total += chunkValue.byteLength;
     if (total > maxBytes) {
       safeDestroy(response);
       throw new WebAssetReaderError(
@@ -416,7 +338,7 @@ async function readAssetResponse(
         { status },
       );
     }
-    chunks.push(chunk);
+    chunks.push(chunkValue);
   }
   if (signal.aborted) {
     throw new WebAssetReaderError(
@@ -425,7 +347,8 @@ async function readAssetResponse(
       { status },
     );
   }
-  if (response.complete !== true) {
+  const completeValue: unknown = response.complete;
+  if (completeValue !== true) {
     throw new WebAssetReaderError(
       "asset-request-failed",
       "asset response is incomplete",
@@ -528,14 +451,9 @@ export function createPinnedAssetReader(
 
   return async (request: AssetReaderRequest): Promise<AssetReaderResult> => {
     const parsed = parseAssetRequest(request, factoryOrigin);
-    let httpsRequest: HttpsRequestFn;
-    let checkServerIdentity: CheckServerIdentityFn;
-    try {
-      httpsRequest = deps.httpsRequest ?? (await loadHttpsRequest());
-      checkServerIdentity = deps.checkServerIdentity ?? (await loadCheckServerIdentity());
-    } catch (err) {
-      throw requestFailure(err);
-    }
+    const httpsRequest: HttpsRequestFn = deps.httpsRequest ?? httpsRequestDefault;
+    const checkServerIdentity: CheckServerIdentityFn =
+      deps.checkServerIdentity ?? tlsCheckServerIdentity;
     const timeoutSignal = AbortSignal.timeout(parsed.timeoutMs);
     const externalSignal = deps.signal;
     const signal = externalSignal
@@ -549,7 +467,7 @@ export function createPinnedAssetReader(
       hostname: pinnedAddress,
       servername: pinnedHost,
       rejectUnauthorized: true,
-      checkServerIdentity: (_hostname: string, certificate: unknown) =>
+      checkServerIdentity: (_hostname, certificate) =>
         checkServerIdentity(pinnedHost, certificate),
       port: 443,
       family: 4,
@@ -565,9 +483,9 @@ export function createPinnedAssetReader(
       signal,
     };
     return new Promise<AssetReaderResult>((resolve, reject) => {
-      let req: HttpsRequestLike;
+      let req: ClientRequest;
       try {
-        req = httpsRequest(requestOptions, (response: HttpsResponseLike): void => {
+        req = httpsRequest(requestOptions, (response: IncomingMessage): void => {
           readAssetResponse(response, parsed.kind, parsed.maxBytes, signal)
             .then(resolve, (err: unknown): void => {
               reject(requestFailure(err));

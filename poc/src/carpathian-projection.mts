@@ -1,49 +1,11 @@
 // Carpathian の脅威フィード（マニフェストとプレーン IP 一覧）を検証し、
 // IPv4 投影に変換する。実行時動作は従来の carpathian-projection.mjs と同一に保つ。
-// @types/node が無いため、node:crypto / node:net / node:buffer は
-// 文字列指定子の動的読込で最小型に絞る。projectCarpathian は同期 API のため
-// 読込はモジュール初期化時に top-level await で行う（tls-reference.mts と同じ作法）。
+// node:crypto / node:net / node:buffer は @types/node の静的 import で受ける。
+import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
+import { isIP } from 'node:net';
+
 import { isRecord } from './web-types.mjs';
-
-interface HashLike {
-  update(data: Uint8Array): HashLike;
-  digest(encoding: string): string;
-}
-type CreateHashFn = (algorithm: string) => HashLike;
-type IsIpFn = (address: string) => number;
-
-interface BufferLike {
-  toString(encoding: string): string;
-}
-type BufferFromFn = (data: Uint8Array) => BufferLike;
-
-const cryptoSpecifier: string = 'node:crypto';
-const cryptoModule: unknown = await import(cryptoSpecifier);
-const createHashValue: unknown = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (typeof createHashValue !== 'function') {
-  throw new TypeError('node:crypto の createHash を取得できませんでした');
-}
-const createHash: CreateHashFn = createHashValue as CreateHashFn;
-
-const netSpecifier: string = 'node:net';
-const netModule: unknown = await import(netSpecifier);
-const isIpValue: unknown = isRecord(netModule) ? netModule['isIP'] : undefined;
-if (typeof isIpValue !== 'function') {
-  throw new TypeError('node:net の isIP を取得できませんでした');
-}
-const isIP: IsIpFn = isIpValue as IsIpFn;
-
-const bufferSpecifier: string = 'node:buffer';
-const bufferModule: unknown = await import(bufferSpecifier);
-const bufferValue: unknown = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (typeof bufferValue !== 'function') {
-  throw new TypeError('node:buffer の Buffer を取得できませんでした');
-}
-const bufferFromValue: unknown = (bufferValue as unknown as { from: unknown })['from'];
-if (typeof bufferFromValue !== 'function') {
-  throw new TypeError('node:buffer の Buffer.from を取得できませんでした');
-}
-const bufferFrom: BufferFromFn = bufferFromValue as BufferFromFn;
 
 /** projectCarpathian の戻り値（凍結しない従来どおりの通常オブジェクト）。 */
 export interface CarpathianProjection {
@@ -116,7 +78,7 @@ function uint(value: unknown): boolean {
 }
 
 function parseBlocklist(manifest: ManifestView, bytes: Uint8Array): { ipv4: string[]; excludedIpv6: number } {
-  if (manifest?.published !== true || manifest.license !== LICENSE || manifest.attribution !== LICENSOR) {
+  if (manifest.published !== true || manifest.license !== LICENSE || manifest.attribution !== LICENSOR) {
     throw new Error('Carpathian manifest publication, license, or attribution changed.');
   }
   const records: ManifestArtifactView[] = (Array.isArray(manifest.artifacts) ? manifest.artifacts : [])
@@ -151,8 +113,9 @@ export function projectCarpathian(manifestBytes: Uint8Array, feedBytes: Uint8Arr
   }
   if (!Number.isFinite(now)) throw new Error('Invalid Carpathian evaluation time.');
   if (sha256(feedBytes) !== recordedHash) throw new Error('Carpathian raw feed SHA-256 mismatch.');
-  const manifest = JSON.parse(bufferFrom(manifestBytes).toString('utf8')) as ManifestView;
-  const generatedAt = generationTime(manifest?.generated_at, now);
+  const parsedManifest: unknown = JSON.parse(Buffer.from(manifestBytes).toString('utf8'));
+  const manifest: ManifestView = isRecord(parsedManifest) ? parsedManifest : {};
+  const generatedAt = generationTime(manifest.generated_at, now);
   const { ipv4, excludedIpv6 } = parseBlocklist(manifest, feedBytes);
   return {
     format: 'carpathian-inbound-ipv4-v1',

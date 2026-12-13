@@ -1,21 +1,10 @@
-// 保存済み TLS 参照証跡（aigent-ace.com のプロトコルと CRL）の検証と凍結。
-// @types/node が無いため、node:crypto は normalize/common.mts と同じく
-// 文字列指定子の動的読込で createHash だけを絞る（初期化時に top-level await）。
+import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
+
+import { getOwnHost } from './own-host.mjs';
+// 保存済み TLS 参照証跡（自社ドメインのプロトコルと CRL）の検証と凍結。
+// node:crypto は @types/node の静的 import で受ける。
 import { isRecord } from './web-types.mjs';
-
-interface HashLike {
-  update(data: string | Uint8Array): HashLike;
-  digest(encoding: string): string;
-}
-type CreateHashFn = (algorithm: string) => HashLike;
-
-const cryptoSpecifier: string = 'node:crypto';
-const cryptoModule: unknown = await import(cryptoSpecifier);
-const createHashValue: unknown = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (typeof createHashValue !== 'function') {
-  throw new TypeError('node:crypto の createHash を取得できませんでした');
-}
-const createHash: CreateHashFn = createHashValue as CreateHashFn;
 
 export type TlsProtocolId = 'SSLv2' | 'SSLv3' | 'TLS1' | 'TLS1_1' | 'TLS1_2' | 'TLS1_3';
 export type TlsProtocolState = 'offered' | 'not-offered' | 'unverified';
@@ -80,9 +69,13 @@ export function prepareTlsReference(bytes: string | Uint8Array, expectedDigest: 
   if (!hash.test((expectedDigest ?? '') as string) || createHash('sha256').update(bytes).digest('hex') !== expectedDigest) {
     throw new Error('TLS reference digest mismatch.');
   }
+  const parsed: unknown = JSON.parse(typeof bytes === 'string' ? bytes : Buffer.from(bytes).toString('utf8'));
+  if (!isRecord(parsed)) {
+    throw new Error('Invalid TLS reference.');
+  }
   const { host, observedAt, leafSha256, protocols, crl, intermediateCrl } =
-    JSON.parse(bytes as string) as TlsReferenceView;
-  if (host !== 'aigent-ace.com' || !hash.test((leafSha256 ?? '') as string) || !Number.isFinite(instant(observedAt))
+    parsed as TlsReferenceView;
+  if (host !== getOwnHost() || !hash.test((leafSha256 ?? '') as string) || !Number.isFinite(instant(observedAt))
       || !protocols || Object.keys(protocols as Record<string, unknown>).length !== identifiers.length
       || identifiers.some((id) => !Object.hasOwn(protocols as Record<string, unknown>, id)
         || !states.includes((protocols as Record<string, unknown>)[id] as TlsProtocolState))
@@ -103,9 +96,10 @@ export function prepareTlsReference(bytes: string | Uint8Array, expectedDigest: 
 }
 
 function isCrlEvidence(crl: unknown): boolean {
-  const view = crl as CrlEvidenceView | null;
-  return revocationStates.has(view?.status) && hash.test((view?.sha256 ?? '') as string)
-    && instant(view?.verifiedAt) < instant(view?.expiresAt);
+  if (!isRecord(crl)) return false;
+  const view = crl as CrlEvidenceView;
+  return revocationStates.has(view.status) && hash.test((view.sha256 ?? '') as string)
+    && instant(view.verifiedAt) < instant(view.expiresAt);
 }
 
 function freezeCrlEvidence({ status, sha256, verifiedAt, expiresAt }: CrlEvidenceView): TlsCrlEvidence {
