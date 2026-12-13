@@ -1,5 +1,7 @@
 # オフライン・ブラウザー再生
 
+> 本書のイメージ（`securi-browser-replay:local`）はローカル検証用であり、現行本番イメージ（`securi-portfolio:sakura-replay`、crawl5）ではない。インフラの正本は [INFRASTRUCTURE](../../../../docs/operations/INFRASTRUCTURE.md) である。
+
 承認済みの保存済みフィクスチャ、または合成フィクスチャを Chromium で短時間再生するローカル向けワーカーです。独立したコンテナで JSON を標準入力から読み、観測結果の JSON 1 行を標準出力に返します。
 
 ## 入出力
@@ -20,7 +22,8 @@ replay_base=mcr.microsoft.com/playwright@sha256:3bed4b1a12f2338642f3d8cba28e291d
 docker image inspect "$replay_base" >/dev/null &&
   docker build --platform linux/amd64 --target browser-replay --pull=false --network none \
     --build-context playwright_core="$PWD/node_modules/playwright-core" \
-    -t securi-browser-replay:local "$replay_dir"
+    -f "$replay_dir/Dockerfile" \
+    -t securi-browser-replay:local securi/poc
 ```
 
 ```sh

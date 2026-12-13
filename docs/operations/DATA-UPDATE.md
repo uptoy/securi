@@ -1,5 +1,7 @@
 # DATA-UPDATE (D13原簿が詳細)
 
+インフラの正本は [INFRASTRUCTURE](INFRASTRUCTURE.md) である。本書はデータ投影の生成手順のみを置く（イメージ名・サービス名・ポートは転記しない）。
+
 対象: KEV / EOL / Retire投影 / 製品アドバイザリ / Carpathian。
 - KEV: refreshKev (fetchImpl明示) → SOURCE.json各欄更新 → bin/project-web-kev.mjs で投影再生成 → verify-release-feeds/stage-engine検証。実行CLIはbinに無い (D13-02)。
 - EOL: bin/fetch-eol.mjs は data/eol-projection.json のみ更新する。data/eol/projection.json とSOURCE.jsonは手で同期する。期限基準はgeneratedAt+45日 (D13-03)。

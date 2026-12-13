@@ -1,10 +1,12 @@
-# Cloud Run 限定閲覧版
+# Cloud Run 限定閲覧版（履歴）
 
-対象は既存の AIGENT ACE プロジェクト `aigent-ace-1787626221131`。リージョンは東京 `asia-northeast1`、サービスと Docker リポジトリの候補名は `portfolio`。Mac で作成した架空データの HTML・PDF をローカルでビルドし、限定配信用イメージに同梱する。
+> **履歴文書**: 本書の Cloud Run 配信（サービス候補名 `portfolio`、イメージ `portfolio-cloud-run:*`）は旧配信であり、現行の公開先ではない。現行本番はさくらVPS（crawl5、`securi-portfolio:sakura-replay`）で、正本は [docs/operations/INFRASTRUCTURE.md](../../../docs/operations/INFRASTRUCTURE.md) である。本書はビルド手順と実測の履歴証跡として保持する。手順を実行可能形のまま残しているため、利用前に履歴であることを確認すること（D18-02 / D18-10）。
+
+対象（履歴）は既存の AIGENT ACE プロジェクト `aigent-ace-1787626221131`。リージョンは東京 `asia-northeast1`、サービスと Docker リポジトリの候補名は `portfolio` であった。Mac で作成した架空データの HTML・PDF をローカルでビルドし、限定配信用イメージに同梱する構成だった。
 
 ## ローカルのビルド
 
-空のステージングディレクトリに Dockerfile、`bin/portfolio.mjs`、`node bin/build-portfolio-demo.mjs` で生成した `report.html`・`report.pdf`、IAP の公開検証鍵 `iap-public.jwks.json` を配置する。鍵の公式取得先は `https://www.gstatic.com/iap/verify/public_key-jwk`。ローカル試験には合成鍵の公開部分を使用する。
+空のステージングディレクトリに Dockerfile、`bin/portfolio.mjs`、`node bin/build-portfolio-demo.mjs`（PDF は `src/web-report.mjs` の製品レンダラーで生成し、Chrome で印刷しない）で生成した `report.html`・`report.pdf`、IAP の公開検証鍵 `iap-public.jwks.json` を配置する。鍵の公式取得先は `https://www.gstatic.com/iap/verify/public_key-jwk`。ローカル試験には合成鍵の公開部分を使用する。
 
 `docker build --platform linux/amd64 -t portfolio-cloud-run:local <ステージングディレクトリ>` でビルドする。アプリは既定でコンテナ内部の `0.0.0.0:$PORT` にバインドする。IAP の公開署名鍵は更新し、新しい鍵と従来鍵が重なる期間にリビジョンを差し替える。鍵が見つからない場合は拒否する。 [Cloud Run コンテナ要件](https://docs.cloud.google.com/run/docs/container-contract) · [IAP 署名検証仕様](https://docs.cloud.google.com/iap/docs/signed-headers-howto)
 
@@ -48,7 +50,7 @@ Basic 認証版のビルドコンテキストは「拡張診断のビルド」�
 
 - 月100・1,000・10,000件の試算、支出上限の反映遅延と超過課金のリスク、実測の手順は [費用試算（r2）](../../research/cost-model-r2.md) にまとめた。1件あたり2秒と15秒の2つの場合で試算しており、上の10秒の試算より新しい。
 - 月100円の上限の扱いは、文書間で「通知用」と「支出上限 CONFIGURED」の記録が食い違う。再デプロイの前に、対象・動作・判定の基準と遅延をコンソールで確認する。
-- `artifact-cleanup.json` の自動整理は、パッケージ名が `viewer` で始まるイメージだけを対象にする。実際のイメージ名との一致を確認する。
+- `artifact-cleanup.json` の自動整理は、パッケージ名が `viewer` で始まるイメージだけを対象にする。対象 prefix `viewer` は本書の `portfolio-cloud-run:*` にも現行本番の `securi-portfolio:sakura-replay` にも一致しないため現行イメージには効かない（[INFRASTRUCTURE §6](../../../docs/operations/INFRASTRUCTURE.md)）。使う前に prefix の実態確認と修正が要る。
 - Nuclei・ZAP・Wapiti・testssl.sh・Trivy・Nikto はこのイメージに入れない。
 - Cloud Run の診断ルートは受動的な確認だけを行う。
   - 対象は、登録済みホストと所有確認済みホスト。
@@ -98,20 +100,52 @@ Carpathian 照合を提供する場合は、検証済みの `carpathian-ipv4.jso
 
 空のステージングディレクトリに、`Dockerfile.basic` の `base` ステージの各 `COPY` で指定されたファイルを配置する。
 
-| ステージング内の位置 | ファイル |
-|---|---|
-| 直下 | `deploy/cloud-run/Dockerfile.basic`、`bin/portfolio.mjs`、合成データの `report.html`・`report.pdf` |
-| 直下 | `src/` から Dockerfile に列挙された `.mjs`（サブディレクトリ付きの指定を除く） |
-| `detect/` | `src/detect/fingerprints.mjs` |
-| 直下 | `retire-projection.json`・`LICENSE-Retire.md`・`NOTICE-Retire.md` |
+`Dockerfile.basic` の COPY 全件に対応するステージング配置は次のとおり。`base` の COPY に加え、`feeds` / `full` ターゲットの COPY も含める。
+
+| ステージング内の位置 | ファイル | 備考 |
+|---|---|---|
+| 直下 | `deploy/cloud-run/Dockerfile.basic`、`bin/portfolio.mjs`、`bin/diagnose-shared.mjs`、合成データの `report.html`・`report.pdf` | `base` |
+| 直下 | `src/` から Dockerfile に列挙された `.mjs`（サブディレクトリ付きの指定を除く） | `base` |
+| `detect/` | `src/detect/fingerprints.mjs` | `base` |
+| `normalize/` | `src/normalize/common.mjs` | `base` |
+| 直下 | `retire-projection.json`・`LICENSE-Retire.md`・`NOTICE-Retire.md` | `base` |
+| `fonts/` | `fonts/NotoSansJP-Regular-subset.ttf`・`fonts/cidmap.json`・`fonts/OFL.txt`（取得元は `poc/data/fonts/`） | `base`。`/app/data/fonts/` へ COPY される |
+| 直下 | `kev-projection.json`、`eol-projection.json`、`LICENSE-endoflife.date.txt` | `feeds` 以降 |
+| 直下 | `LICENSE-CISA-KEV.txt`（取得元は `poc/data/kev/`） | `feeds` 以降。`kev-projection.json` と対で配置する |
+| 直下 | `product-advisories.json` | `feeds` 以降の COPY に含まれる。ただし読込用 env（`PORTFOLIO_AUDIT_PRODUCT_ADVISORIES` / `_SHA256`）は Dockerfile に設定されず、ファイル同梱のみで機能は opt-in のままである |
+| 直下 | `carpathian-ipv4.json` | `full` 専用。外部取得・投影が前提でリポジトリ単体には無い（下記「full ターゲットの生成手順」） |
 
 `bin/project-web-advisories.mjs` に、版確認済み Retire.js の `jsrepository-v6.json`、40桁のコミットID、出力パス、そのコミットの検証済み日時（ISO 8601）を順に指定して `retire-projection.json` を生成する。投影には版の識別パターン・照合用ハッシュ・CVE ID・影響範囲を収録する。Web 診断は取得済み HTML 内の参照名を照合する。同じコミットの `LICENSE.md` と `NOTICE.md` を `LICENSE-Retire.md`、`NOTICE-Retire.md` としてステージングに追加する。`PORTFOLIO_AUDIT_DKIM` は登録ホスト別に既知の DKIM セレクタ（最大3件）を設定する任意の JSON。
 
 既定のターゲットでは KEV・EOL の投影をステージングに含めず、起動時は両方とも未照合になる。投影を同梱しないイメージに切り替える場合は、イメージ内の旧パスを指している `PORTFOLIO_AUDIT_KEV`・`PORTFOLIO_AUDIT_EOL` の設定を解除する。
 
-両データの同梱を承認したリリースでのみ、ステージングの直下に検証済みの `kev-projection.json`・`eol-projection.json` と、対応する `LICENSE-CISA-KEV.txt`・`LICENSE-endoflife.date.txt` を配置し、ビルド時に `--target feeds` を指定する。起動時に `/app/data/` の各投影を読み込む。投影の元ファイルはステージングに含めない。データの鮮度と SHA-256 の検証結果をリリース記録に残す。
+両データの同梱を承認したリリースでのみ、ステージングの直下に検証済みの `kev-projection.json`・`eol-projection.json` と、対応する `LICENSE-CISA-KEV.txt`（取得元は `poc/data/kev/`）・`LICENSE-endoflife.date.txt`、`product-advisories.json` を配置し（上表参照）、ビルド時に `--target feeds` を指定する。起動時に `/app/data/` の各投影を読み込む。投影の元ファイルはステージングに含めない。データの鮮度と SHA-256 の検証結果をリリース記録に残す。
 
-Carpathian の同梱を承認したリリースでは、`feeds` の入力に検証済みの `carpathian-ipv4.json` を追加し、`--target full --build-arg CARPATHIAN_SHA256=<投影の確認済みSHA-256>` でビルドする。ビルドと起動の両方で投影のハッシュを照合する。投影のみを同梱し、帰属・ライセンス・加工内容は投影と照合結果に記録する。提供元の生成日時から 2 時間を超えた投影は未照合として表示する。[Carpathian の利用条件](https://carpathian.ai/threat-intelligence) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+`full` ターゲットは外部の鮮度付き入力を前提とするため、リポジトリ単体ではビルドできない。`carpathian-ipv4.json` はリポジトリに同梱されておらず、生成から2時間以内の投影と `CARPATHIAN_SHA256` ビルド引数（必須）が要る。本番フローでは `full` は未使用であり、現行経路は共通エンジン（`Dockerfile.engine`）が主である（INFRASTRUCTURE §8）。
+
+#### full ターゲットの生成手順
+
+`securi/poc` から次を順に実行し、生成後2時間以内にビルドする。
+
+```sh
+# 1. manifest と blocklist を取得する（固定オリジン。取得先はコードで固定）
+curl -fsS -o manifest.json https://api.carpathian.ai/public/threat-intel/manifest
+curl -fsS -o blocklist.txt https://api.carpathian.ai/public/threat-intel/blocklist.txt
+# 2. 原本（blocklist.txt）の SHA-256 を記録する
+shasum -a 256 blocklist.txt   # 出力の先頭列が <原本SHA-256>
+# 3. 投影を生成する（出力先は未作成ファイルであること）
+node bin/project-web-carpathian.mjs project manifest.json blocklist.txt <原本SHA-256> carpathian-ipv4.json
+# 4. 投影を検証する（CLI 出力が投影の SHA-256 を返す）
+node bin/project-web-carpathian.mjs verify manifest.json blocklist.txt <原本SHA-256> carpathian-ipv4.json
+# 5. 生成後2時間以内に、投影の SHA-256 を --build-arg に渡してビルドする
+docker build --platform linux/amd64 --network none --target full \
+  --build-arg CARPATHIAN_SHA256=<投影のSHA-256> \
+  -f <ステージングディレクトリ>/Dockerfile.basic -t portfolio-cloud-run:r2-full-local <ステージングディレクトリ>
+```
+
+Carpathian の同梱を承認したリリースでは、`feeds` の入力に検証済みの `carpathian-ipv4.json` を追加し、上記手順で `--target full` ビルドする。ビルドと起動の両方で投影のハッシュを照合する。投影のみを同梱し、帰属・ライセンス・加工内容は投影と照合結果に記録する。提供元の生成日時から 2 時間を超えた投影は未照合として表示する。[Carpathian の利用条件](https://carpathian.ai/threat-intelligence) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
+**直接ビルドはできない**: コンテキストを `poc/deploy/cloud-run` のまま `docker build -f Dockerfile.basic .` と実行しても失敗する（Docker 実測で確認済み）。`Dockerfile.basic` の COPY は平坦ステージング前提であり（`portfolio.mjs`、`src/` の `.mjs`、`report.html`・`report.pdf`、投影 JSON 等がコンテキスト直下にあることが前提）、`poc/deploy/cloud-run/` 直下にはこれらのファイルが存在しないため COPY が解決できない。正しい手順は、上表のとおり平坦ステージングを別ディレクトリに組み立ててからビルドすることである。
 
 固定ベースイメージがローカルにある場合は、`docker build --platform linux/amd64 --network none -f <ステージングディレクトリ>/Dockerfile.basic -t portfolio-cloud-run:r2-local <ステージングディレクトリ>` で起動確認用のイメージを作る。コンテナを `--network none` で起動し、`PORT=8080`、合成の Basic 認証設定、`PORTFOLIO_AUDIT_HOSTS=site.example` と `PORTFOLIO_AUDIT_ORIGIN=https://portfolio.example` を渡す。コンテナ内のループバックから未認証の 401、認証済みダッシュボードの 200、見本 PDF の GET・HEAD を確認する。ローカルで任意データの経路を試す場合は、合成投影を読み取り専用で個別にマウントし、対応する環境変数にコンテナ内のパスを渡す。
 

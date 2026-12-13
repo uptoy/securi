@@ -1,5 +1,7 @@
 # M1 Mac の限定閲覧サービス
 
+> **範囲の注意**: 本書は M1 限定閲覧テンプレート（subset）の手順である。`poc/deploy/` 全体の現行本番はさくらVPS（crawl5、`securi-portfolio:sakura-replay`）であり、正本は [docs/operations/INFRASTRUCTURE.md](../../docs/operations/INFRASTRUCTURE.md) である。さくら現場の入口は [sakura/README](sakura/README.md)、Cloud Run 資料は履歴（[cloud-run/README](cloud-run/README.md) 冒頭参照）。イメージ名・サービス名・ポートの出典は INFRASTRUCTURE に一本化されているため、本書の `8787` を本番診断のポートと混同しないこと。
+
 このディレクトリには実配置前に確認する LaunchDaemon テンプレートを置く。閲覧サービスは M1 上の `127.0.0.1:8787` から承認済みの HTML と PDF を読み出す。Cloudflare の外部経路は公開承認までは設定・起動しない。
 
 ## ローカル設置と起動確認

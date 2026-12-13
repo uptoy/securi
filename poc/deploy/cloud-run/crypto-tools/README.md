@@ -1,5 +1,7 @@
 # 失効証跡のローカル検証コンテナ
 
+> 本書のイメージ（`portfolio-crypto-tools:local` 等）は検証用であり、現行本番イメージ（`securi-portfolio:sakura-replay`、crawl5）ではない。インフラの正本は [INFRASTRUCTURE](../../../../docs/operations/INFRASTRUCTURE.md)、Cloud Run の実測記録は履歴である。
+
 ## Cloud Run での合成フィクスチャ検証
 
 `Dockerfile.fixture` は既存の検証イメージを継承し、期限付きの合成公開証明書・署名済み応答だけを追加する。外部照会や任意入力は扱わない。専用の IAM 限定サービス `portfolio-crypto-fixture` で、匿名アクセスは403、認証済みの固定フィクスチャは200。リビジョン `portfolio-crypto-fixture-00002-mpr` で OCSP・CRL とも正常、失効、不正 DER の3件すべてが期待どおりだった。各検証プロセスの時間は4〜26 ms。課金対象時間と実請求額は未確認。[証跡](../../../out/cloud-crypto-fixture-ya5dkpnp/check.json)

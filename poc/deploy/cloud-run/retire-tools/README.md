@@ -1,5 +1,7 @@
 # Retire.js 専用ローカルイメージ
 
+> 本書のイメージ（`portfolio-retire-tools:local` 等）はローカル検証用であり、現行本番イメージ（`securi-portfolio:sakura-replay`、crawl5）ではない。インフラの正本は [INFRASTRUCTURE](../../../../docs/operations/INFRASTRUCTURE.md)、Cloud Run の実測記録は履歴である。
+
 ## 承認済み JavaScript の Cloud Run 実行
 
 ローカルと同じ `engine-retire.mjs` を、Node の権限モデルで Retire.js 子プロセスにネットワーク権限を付けずに起動できる固定 Node 26 イメージで動かす。Cloud Run ワーカーへは、管理者が承認した保存済みの同一オリジン JavaScript と、ファイル名・SHA-256・保存アーカイブ名を指定するマニフェストだけを渡す。IAM 限定の `POST /approved-scripts` は固定入力だけを実行する。対象サイトからの取得、ブラウザーでの実行、公開診断の採点には使わない。

@@ -1355,7 +1355,7 @@
     "poc/src/web-consent-store.mts"
    ],
    "track": "code",
-   "status": "open",
+   "status": "duplicate of R09-06 (triage P2 tranche 2026-12-14)",
    "review": "open"
   },
   {
@@ -1370,7 +1370,7 @@
     "poc/src/web-audit-routes.mts"
    ],
    "track": "code",
-   "status": "open",
+   "status": "duplicate of R07-02 (triage P2 tranche 2026-12-14)",
    "review": "open"
   },
   {
@@ -1849,7 +1849,7 @@
     "poc/src/web-assets.mts"
    ],
    "track": "code",
-   "status": "open",
+   "status": "fixed: composite mask maskSecretValues(maskSecrets(...)) applied broadly incl. PDF annotations and evidence PDF; triage-measured no Basic/Bearer residue (P2 tranche 2026-12-14)",
    "review": "open"
   },
   {
@@ -2927,7 +2927,7 @@
     "poc/src/web-consent-store.mts"
    ],
    "track": "code",
-   "status": "open",
+   "status": "fixed: consent store sync+rename+directory fsync wired via hardened IO in portfolio; triage-confirmed (P2 tranche)",
    "review": "open"
   },
   {
