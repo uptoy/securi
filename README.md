@@ -2,7 +2,7 @@
 
 既存のOSSセキュリティツールをローカルで動かし、その結果を比較・検証するためのワークスペースです。独自の診断エンジン（`poc/`）と、各OSSの導入記録・検証結果をまとめています。
 
-- **対象（検証の範囲）**：自社サイト `aigent-ace.com` と、ローカルの検証環境（Juice Shop など）だけ。第三者のサイトは、同意を得てから対象にします。
+- **対象（検証の範囲）**：自社サイト `[自社ドメイン]` と、ローカルの検証環境（Juice Shop など）だけ。第三者のサイトは、同意を得てから対象にします。
 - **外部の有料APIは使いません。** 能動的な検査（ZAP、ポートスキャン）は検証環境だけで実行します。
 
 ## 構成
@@ -22,9 +22,9 @@
 | ツール | 場所 | 版・コミット | 状態 |
 |---|---|---|---|
 | Web-Check | `web-check/` | `d7b2ea8`（MIT） | 待ち受けを `127.0.0.1` に変更（承認済み）。headers と healthz の応答を確認。停止済み |
-| WhatWeb | `WhatWeb/` | `d279d930`（GPL-2.0）、版 0.6.4 | 実行確認済み（aigent-ace.com に1回のリクエスト） |
+| WhatWeb | `WhatWeb/` | `d279d930`（GPL-2.0）、版 0.6.4 | 実行確認済み（[自社ドメイン] に1回のリクエスト） |
 | Retire.js | `retire.js/`、`tools/retire/`（CLI） | `4325385`（Apache-2.0）、CLI 6.1.2 | 自社トップの同一オリジン JS 16 件を検査。既知の脆弱性なし（陽性対照で検出を確認） |
-| HTTP Observatory | `http-observatory/` | `8b59e6e`（MPL-2.0、アーカイブ済み） | 単発スキャン済み（aigent-ace.com）。評価 A+（参考値）。OSS の `Dockerfile` は失敗するため、検証用の `tools/httpobs/Dockerfile.local` を使用 |
+| HTTP Observatory | `http-observatory/` | `8b59e6e`（MPL-2.0、アーカイブ済み） | 単発スキャン済み（[自社ドメイン]）。評価 A+（参考値）。OSS の `Dockerfile` は失敗するため、検証用の `tools/httpobs/Dockerfile.local` を使用 |
 | testssl.sh | `tools/testssl.sh`（vendored） | 3.3dev | 導入済み。自社ホストの TLS 詳細診断を1回実行 |
 | webappanalyzer | 未導入 | — | 対象外 |
 
@@ -46,7 +46,7 @@ tools/fetch-vendored.sh             # nuclei-templates、juice-shop、testssl.sh
 ### WhatWeb
 
 ```bash
-ruby WhatWeb/whatweb --no-errors https://aigent-ace.com
+ruby WhatWeb/whatweb --no-errors https://[自社ドメイン]
 ```
 
 - 既定の aggression は 1（stealthy）。対象1つにつき GET を1回送り、リダイレクトに従います。
@@ -60,7 +60,7 @@ PORT=3001 DISABLE_GUI=true \
 API_ENABLED_CHECKS="get-ip,headers,hsts,http-security,ssl,cookies,mixed-content,mail-config,dns,caa-records,dnssec,redirects,security-txt,robots-txt" \
 node server.js
 # 別のターミナルで
-curl "http://127.0.0.1:3001/api/headers?url=https://aigent-ace.com"
+curl "http://127.0.0.1:3001/api/headers?url=https://[自社ドメイン]"
 ```
 
 - `API_ENABLED_CHECKS` で、外部APIを使う検査（Shodan、Google、CertSpotter など）と、能動的な検査（ports、trace-route）を除外しています。
@@ -90,7 +90,7 @@ OSS 本体の `Dockerfile` は `poetry install` が失敗するため、単発�
 # 1回だけ：イメージを作成（build context は OSS の作業ツリー）
 docker build -f tools/httpobs/Dockerfile.local -t aigent-httpobs-local http-observatory
 # スキャン（公開ポートなし、DB なし、終了後に破棄）
-docker run --rm aigent-httpobs-local --format json aigent-ace.com > results/<日付>/http-observatory-aigent-ace.json
+docker run --rm aigent-httpobs-local --format json [自社ドメイン] > results/<日付>/http-observatory-aigent-ace.json
 ```
 
 - 結果（2026-12-12）：grade A+、score 100、テスト 10 件中 9 件合格（SRI のみ不合格、-5）。
@@ -113,7 +113,7 @@ npm run typecheck # tsc --noEmit
 | 対象 | 許可する処理 | 拒否する処理 |
 |---|---|---|
 | 検証環境（Juice Shop、ローカルのみ） | detail（Nuclei、Wapiti、ZAP。Nikto はオプトイン） | 他のポート、他のホスト |
-| `aigent-ace.com`、`www.aigent-ace.com` | simple（読み取り）、tls（1回） | detail（能動的ツール）。別途承認が必要 |
+| `[自社ドメイン]`、`[自社ドメイン]` | simple（読み取り）、tls（1回） | detail（能動的ツール）。別途承認が必要 |
 | その他のドメイン | なし | すべて拒否。別途承認が必要 |
 
 - 1回の実行で対象は1つです。リストや一括の入力は受け付けません。

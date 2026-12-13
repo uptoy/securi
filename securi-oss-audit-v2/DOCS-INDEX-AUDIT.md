@@ -59,7 +59,7 @@ these six facts (not a claim that the file is free of other drift).
 | File | Lines | Title (first heading, shortened) | Stale flags |
 |---|---:|---|---|
 | `README.md` (root) | 117 | securi/: local OSS diagnostic lab | — (dated 2026-12-12 lab record; see §P3) |
-| `RESUME.md` (root) | 357 | State file: aigent-ace.com tools (poc) | TS, SUITE, DIG |
+| `RESUME.md` (root) | 357 | State file: [自社ドメイン] tools (poc) | TS, SUITE, DIG |
 | `REMAINING-2026-12-13.md` (root) | 267 | Remaining tasks (re-verified 2026-12-13) | TS, CAND, SUITE, DIG |
 | `REPORT_DESIGN.md` (root) | 151 | Diagnostic report design (draft) | — |
 | `securi-oss-audit-v2/00-GOAL.md` | 13 | Securi: full OSS inventory goal | — |

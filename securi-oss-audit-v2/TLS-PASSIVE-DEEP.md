@@ -14,9 +14,9 @@ target was contacted for this audit.
   feeds them, `poc/src/web-passive.mjs` `tlsObservation()`.
 - Prior testssl artifact: exactly **one** `testssl.json` exists under
   `poc/out` —
-  `poc/out/tls-aigent-ace.com_-20261212-184814/tool-outputs/testssl.json`
+  `poc/out/tls-[自社ドメイン]_-20261212-184814/tool-outputs/testssl.json`
   (211 flat entries, `scanTime` present, run 2026-12-12, host
-  `aigent-ace.com:443`). Correction to the task premise: this artifact is
+  `[自社ドメイン]:443`). Correction to the task premise: this artifact is
   **not loopback**; no loopback `testssl.json` exists in `poc/out` per
   `LAB-BINARIES.md` §testssl (vendored `tools/testssl.sh/testssl.sh`
   3.3dev, Homebrew Bash 5.3.20 present). The artifact is complete, so no
@@ -78,7 +78,7 @@ Consumers:
 |---|---|---|
 | `tls-negotiated` (`web-passive.mjs:663`) | one handshake | version ∈{1.2,1.3} → observed, cipher name displayed only |
 | `tls-certificate` (`web-passive.mjs:650`) | one handshake | verdicts on verification failure class + leaf expiry; issuer string shown |
-| `tls-protocols` (`web-tls-checks.mjs:147`) | handshake 1 + `observeSecondModernTls` | **only** when both TLS 1.2 and 1.3 connect; second handshake is host-locked to `aigent-ace.com`, detailed mode only (`web-passive.mjs:204`, `web-audit.mjs:545`) |
+| `tls-protocols` (`web-tls-checks.mjs:147`) | handshake 1 + `observeSecondModernTls` | **only** when both TLS 1.2 and 1.3 connect; second handshake is host-locked to `[自社ドメイン]`, detailed mode only (`web-passive.mjs:204`, `web-audit.mjs:545`) |
 | `tls-cipher-suites` (`web-tls-checks.mjs:164`) | same pair | lists the two negotiated names; offered-set explicitly unverified |
 | `tls-negotiated-cipher-policy` (`web-tls-checks.mjs:324`) | same pair, detailed, non-publicHtml | flags a negotiated name outside ECDHE+AEAD (1.2) / AEAD (1.3) |
 | `tls-cert-signature-algorithm` (`web-tls-checks.mjs:258`) | leaf DER OID | **publicHtml detailed only** (`web-audit.mjs:565`); MD5/SHA-1 → review |
@@ -89,7 +89,7 @@ Consumers:
 
 `tls-reference.mjs` consumes nothing from a live handshake: it validates
 a digest-pinned stored JSON for the single hard-coded host
-(`tls-reference.mjs:28`, `aigent-ace.com`) holding leaf SHA-256, six
+(`tls-reference.mjs:28`, `[自社ドメイン]`) holding leaf SHA-256, six
 protocol states (rendered as reference info by `web-score.mjs`
 `tlsReferenceView`, never as checks), and CRL evidence ≤7 days old.
 Its only live binding is leaf-SHA256 equality + freshness
@@ -117,7 +117,7 @@ caller-side verifier (`poc/bin/verify-ocsp-offline.c`) to supply
 
 ## Per-field verdicts
 
-Artifact example values are from the 2026-12-12 `aigent-ace.com` run
+Artifact example values are from the 2026-12-12 `[自社ドメイン]` run
 (e.g. `TLS1_3: offered`, `cert_keySize: RSA 2048 bits`,
 `certificate_transparency: yes (certificate extension)`).
 
@@ -232,7 +232,7 @@ chain and dedupe by fingerprint; the legacy chain overcounts.
    observation of selection alone is not.)
 4. **Generalize the second modern handshake.** `observeSecondModernTls`
    is two ordinary verified handshakes with no weak offers; lifting
-   the `aigent-ace.com` lock (`web-passive.mjs:204`) makes
+   the `[自社ドメイン]` lock (`web-passive.mjs:204`) makes
    `tls-protocols`/`tls-cipher-suites` meaningful for any URL. This
    exceeds the strict one-handshake bound — adopt explicitly as a
    two-handshake passive bound, or not at all. FP LOW.
@@ -278,6 +278,6 @@ and should be preserved.
 [web-revocation.mjs](/Users/m1/Desktop/securi/poc/src/web-revocation.mjs:550),
 [web-audit.mjs](/Users/m1/Desktop/securi/poc/src/web-audit.mjs:545),
 [TLS-GAP.md](/Users/m1/Desktop/securi/securi-oss-audit-v2/TLS-GAP.md:1),
-[testssl.json artifact](/Users/m1/Desktop/securi/poc/out/tls-aigent-ace.com_-20261212-184814/tool-outputs/testssl.json)
+[testssl.json artifact](/Users/m1/Desktop/securi/poc/out/tls-[自社ドメイン]_-20261212-184814/tool-outputs/testssl.json)
 
 

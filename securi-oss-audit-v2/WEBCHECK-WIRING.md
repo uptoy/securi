@@ -262,7 +262,7 @@ Routes only need to forward settings.
 2. `poc/bin/diagnose-shared.mjs:15` calls `createWebAudit(settings)` directly.
    It reuses the same settings object, so no change is needed there
    beyond whatever `loadPortfolioAuditSettings` returns.
-   This path always targets `https://aigent-ace.com/` (`diagnose-shared.mjs:8`),
+   This path always targets `https://[自社ドメイン]/` (`diagnose-shared.mjs:8`),
    which is the own-host detailed tier.
 
 ## 4. Data flow

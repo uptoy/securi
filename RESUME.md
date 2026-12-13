@@ -1,4 +1,4 @@
-# 状態ファイル：aigent-ace.com 診断ツール（securi/poc）
+# 状態ファイル：[自社ドメイン] 診断ツール（securi/poc）
 
 > **履歴について:** このあとの先頭の節々は Cloud Run 時代（r2/r3）の履歴です。現在の本番はさくらVPSの [https://securi.aigent-works.com/](https://securi.aigent-works.com/) です。最新の状態は後段の「さくらのVPSでの再起動・独立診断検証」以降の節を参照してください。
 
@@ -169,7 +169,7 @@ Basic 認証付きの `/` 入力画面と `/results/:id` 進捗・結果・HTML/
 
 ## 人の判断が残るもの
 
-- 本番（aigent-ace.com）への能動的診断（承認しない、と決定済み。変更なし）。
+- 本番（[自社ドメイン]）への能動的診断（承認しない、と決定済み。変更なし）。
 - 営業資料の送付・公開（承認しない、と決定済み）。
 - 外部 AI へのコード送信の規約・機密性の確認（禁止のまま。確認するまで送らない）。
 - CISA KEV・NVD・Nikto の商用条件（担当 S4 の結果で判断。確認できなければ除外）。
@@ -180,7 +180,7 @@ Basic 認証付きの `/` 入力画面と `/results/:id` 進捗・結果・HTML/
 
 - 最新の通常配信は `portfolio-aia-fe591a` が100%。切り戻し先は `portfolio-cp-clean-f3809b`。同一イメージの配信率0%候補で、OCSP 照会先の記載なし、A・91点、28/39項目判定済みが Web・HTML・PDF で一致した。切り替え後に正規URLの匿名401と一時タグの除去を確認。[検証結果](poc/out/cloud-ocsp-aia-u4ov9xbw/candidate.json)
 - Cloud Run の通常配信は `portfolio-cp-clean-f3809b` が100%。切り戻し先は `portfolio-r3-b0a50f`。
-- 共通イメージは `sha256:7455f51cb7b76808360cd642710d0163c357b85a1347331d04aca0757f53a3b0`。一時認証の配信率0%候補で aigent-ace.com を診断し、Web・HTML・PDF の主要指標が A・91点、28/39項目判定済み、71.8%で一致した。[検証結果](poc/out/cloud-shared-parity-rhqtnvpz/verification.json)
+- 共通イメージは `sha256:7455f51cb7b76808360cd642710d0163c357b85a1347331d04aca0757f53a3b0`。一時認証の配信率0%候補で [自社ドメイン] を診断し、Web・HTML・PDF の主要指標が A・91点、28/39項目判定済み、71.8%で一致した。[検証結果](poc/out/cloud-shared-parity-rhqtnvpz/verification.json)
 - 本番切替後は匿名のPDF取得が401、一時認証のタグURLが404。既存招待資格情報による正規URLでの再診断は未実施。
 - PlaywrightのCloud Run隔離実行、残存OSSの統合、実請求額の検証は別に残る。
 
@@ -199,7 +199,7 @@ Basic 認証付きの `/` 入力画面と `/results/:id` 進捗・結果・HTML/
 
 - Playwright 連携後に再起動し、`securi-replay` の専用ソケット（UID 1000、0600）が公開アプリより先に有効になったことを確認。通信制限、Caddy、4 GiB Swap も自動復旧。正規 HTTPS は匿名401、認証後は A・90点・26/38項目で Web・HTML・PDF が一致し、再生結果も資産4件・実行時スクリプト起点1件・Cookie0件で一致。[起動証跡](poc/out/sakura-replay-reboot.mJYgDo/startup.txt) · [再診断結果](poc/out/sakura-replay-reboot.mJYgDo/verification.json)
 
-- さくらVPSの公開フォームに簡易（既定）・詳細モードを反映。詳細は登録済みの `aigent-ace.com` 限定。正規 HTTPS の検証で未認証401、簡易 A・90点・25/38、詳細 A・90点・26/38 が Web・HTML・PDF で一致。詳細には保存TLS測定、同じリーフに対応する署名済みCRLの「未掲載」、隔離Playwrightを参考表示した。期限切れまたはリーフ不一致の場合は証跡を表示しない。[簡易](poc/out/sakura-public-modes.pPmiWU/simple.json) · [詳細](poc/out/sakura-public-modes.pPmiWU/detailed.json)
+- さくらVPSの公開フォームに簡易（既定）・詳細モードを反映。詳細は登録済みの `[自社ドメイン]` 限定。正規 HTTPS の検証で未認証401、簡易 A・90点・25/38、詳細 A・90点・26/38 が Web・HTML・PDF で一致。詳細には保存TLS測定、同じリーフに対応する署名済みCRLの「未掲載」、隔離Playwrightを参考表示した。期限切れまたはリーフ不一致の場合は証跡を表示しない。[簡易](poc/out/sakura-public-modes.pPmiWU/simple.json) · [詳細](poc/out/sakura-public-modes.pPmiWU/detailed.json)
 
 - さくらのVPSで公開診断と管理者診断が同一の `diagnostic.lock` を使う構成を配信。公開診断は対象通信前に取得し、HTML/PDF用モデルの作成後に解放する。Playwright は取得済みリース内で実行する。管理者がロックを保持すると公開診断が開始されないことを正規 HTTPS で確認し、解放後の詳細診断と3形式の一致も確認済み。[排他の証跡](poc/out/sakura-public-lease.78m6mB/contention.json)
 
@@ -263,7 +263,7 @@ Basic 認証付きの `/` 入力画面と `/results/:id` 進捗・結果・HTML/
 ### モード別の診断対象・比較表の本番反映（2026-12-13 JST）
 
 - さくらVPSの本番を `sha256:eb18db20960938f334bfc8a18e360d6d249101b2c8d65c174d105355ad082a08` に切り替えた。旧版を `securi-mode-rollback` に保持。4サービス稼働、アプリのループバック限定、匿名PDF401、異なるOrigin403、未許可ドメイン400を確認。既存の通信隔離と共通ロックを保持。[本番状態](poc/out/sakura-modes-v2-production.3ncEQb/runtime.txt)
-- `aigent-ace.com` 実測は簡易19/24対象・79.2%、詳細39/50対象・78.0%。両方とも対象外1件、総合A・90点。Web・HTML・PDFで同じ判定を確認した。[簡易](poc/out/sakura-modes-v2-production.3ncEQb/simple.json) · [詳細](poc/out/sakura-modes-v2-production.3ncEQb/detailed.json)
+- `[自社ドメイン]` 実測は簡易19/24対象・79.2%、詳細39/50対象・78.0%。両方とも対象外1件、総合A・90点。Web・HTML・PDFで同じ判定を確認した。[簡易](poc/out/sakura-modes-v2-production.3ncEQb/simple.json) · [詳細](poc/out/sakura-modes-v2-production.3ncEQb/detailed.json)
 - フォームと両PDFの物理1ページ目で、指定の比較表14行を照合。簡易PDFは4ページ、詳細PDFは26ページを画像化して目視した。本番ブラウザーは1440px・390pxで横方向のはみ出しなし。回帰テスト524件が合格。[受け入れ証跡](poc/out/sakura-modes-v2-production.3ncEQb/acceptance.json) · [簡易PDF](poc/out/sakura-modes-v2-production.3ncEQb/simple.pdf) · [詳細PDF](poc/out/sakura-modes-v2-production.3ncEQb/detailed.pdf)
 - 詳細でTLS 1.2・1.3の接続と合意された暗号方式、および隔離再生の実行を確認。承認された中間証明書のCRL取得はHTTPS接続1回でTLSハンドシェイクエラーとなり、未確認を維持。リーフの保存CRLは証明書が一致した場合に適用する。OCSPの署名済み応答がなく失効状態は未確認。診断毎のオンラインCA照会と全暗号スイートの列挙は未実施。[CRL取得結果](poc/out/approved-intermediate-crl.43pf4V/result.txt) ※追記で訂正（末尾の追記節を参照）。
 - 公開サービスのコンテナピークは143.9 MiB、Swap使用ピークは0。ホストの4 GiB Swapを維持。[実測値](poc/out/sakura-modes-v2-production.3ncEQb/resources.txt)
@@ -273,14 +273,14 @@ Basic 認証付きの `/` 入力画面と `/results/:id` 進捗・結果・HTML/
 
 - さくらVPS本番にドメイン名・URLの入力を追加した。未登録ドメインでは HTTPS HEAD と公開DNSに限定し、登録済みドメインでは従来どおり簡易・詳細を使う。Basic認証、共有ロック、公開IPのみへの接続制限は既存経路を再利用。入力を起点に所有権確認や詳細診断を有効化する経路は追加していない。
 - 本番で `example.com` をスキームなしで入力してHTTPS応答200、診断完了、HTML・PDF生成を確認。未認証401、異なるOrigin403、内部アドレス・未登録詳細・所有権確認を経ない拡張モード400。関連の回帰テストを含む525件が合格。[本番結果](poc/out/sakura-public-lookup.zjAo1Y/verification.json)
-- 任意入力の反映後も、登録済みの `aigent-ace.com` は簡易19/24・79.2%、詳細39/50・78.0%、共通A・90点で、Web・HTML・PDFが一致した。PC幅1440pxとモバイル幅390pxの画面に横方向のはみ出しなし。[登録済みドメインの再検証](poc/out/sakura-public-lookup.zjAo1Y/registered/)
+- 任意入力の反映後も、登録済みの `[自社ドメイン]` は簡易19/24・79.2%、詳細39/50・78.0%、共通A・90点で、Web・HTML・PDFが一致した。PC幅1440pxとモバイル幅390pxの画面に横方向のはみ出しなし。[登録済みドメインの再検証](poc/out/sakura-public-lookup.zjAo1Y/registered/)
 - 任意の公開ドメインで詳細を選択できる版を本番へ反映。外部ホストの詳細は既存の公開HEAD・DNS経路で追加ヘッダーとメール認証を確認する。所有権検証を経ない拡張モード、予約IPおよび別Originを拒否。さくらVPS本番の未登録 `example.com` で簡易10項目、詳細24項目、両モードのHTMLとPDF生成を確認。回帰テスト526件が合格。[本番検証](poc/out/sakura-unregistered-production.34KH8B/verification.json)
 
 ### 一般公開ドメインの診断範囲拡張（2026-12-13 JST）
 
 - さくらVPS本番を `sha256:81d6ef007f8ce12bcec6554ac7ad6d3ec61b1cd7978ca7baf4872dd988258d86` に切り替えた。直前版は停止状態で保持。公開IPへの固定HTTPSルートGET 1回と公開DNSに限定し、Basic認証と共通ロックを維持。未認証401、異なるOrigin403、ループバック・メタデータIP・非標準ポート・許可されていない拡張モード400を本番で確認。[本番記録](poc/out/sakura-public-evidence-production.oq4fr7/runtime.txt)
 - 同じ合成応答をネットワーク無効のVPSコンテナに入力した改善前後比較。簡易は10→23項目・判定済み9→12、詳細は24→50項目・判定済み11→25。改善後は各モード1回だけ固定HTTPSルートのGETを発行する構成を模擬リクエストで確認。Cookie名・値・Path実値の非出力も確認。[項目一覧とカバー率](poc/out/sakura-public-evidence-production.oq4fr7/item-comparison.md)
-- 正規URLからの `example.com` は簡易24項目（対象23、判定済み13、56.5%）、詳細51項目（対象49、判定済み30、61.2%）。登録済み `aigent-ace.com` は簡易19/24、詳細39/50、共通A・90点。Web・HTML・PDFの集計が一致。公開・登録済みの両経路で1440pxと390pxの画面を確認。全回帰テスト534件が合格。[本番実測](poc/out/sakura-public-evidence-production.oq4fr7/verification.json)
+- 正規URLからの `example.com` は簡易24項目（対象23、判定済み13、56.5%）、詳細51項目（対象49、判定済み30、61.2%）。登録済み `[自社ドメイン]` は簡易19/24、詳細39/50、共通A・90点。Web・HTML・PDFの集計が一致。公開・登録済みの両経路で1440pxと390pxの画面を確認。全回帰テスト534件が合格。[本番実測](poc/out/sakura-public-evidence-production.oq4fr7/verification.json)
 - アプリcgroupのメモリピーク145.1 MiB、Swapピーク0、ホストの4 GiB Swapを維持。一般ドメインでは追加資産の取得・実行、CAへの新規照会を行わない。対象に結び付く有効な署名済み失効証跡がなければ未確認。現行の照合データにないCVSS・ベンダー修正版は推定しない。[リソース](poc/out/sakura-public-evidence-production.oq4fr7/resources.txt)
 
 ### 初訪問者向けのフォームと評価基準（2026-12-13 JST）

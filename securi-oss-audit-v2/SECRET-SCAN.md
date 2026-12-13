@@ -161,7 +161,7 @@ credential assignments (sole `poc/src/` hit is the O2 comment).
 
 | file:line | pattern | class | prefix4 | len | masked context (truncated) |
 |---|---|---|---|---:|---|
-| `poc/research/A7-review.md:51` | `url-basic-auth` | PLACEHOLDER | `secr` | 6 | - 旧版は `https://user:secr***@aigent-ace.com/` を own と判定した（RED で確認）。新版は refused で、理由は「認証情報を含む URL は扱いません」。結果オブジェクトにも値を残さない（テストで確認）。 |
+| `poc/research/A7-review.md:51` | `url-basic-auth` | PLACEHOLDER | `secr` | 6 | - 旧版は `https://user:secr***@[自社ドメイン]/` を own と判定した（RED で確認）。新版は refused で、理由は「認証情報を含む URL は扱いません」。結果オブジェクトにも値を残さない（テストで確認）。 |
 | `poc/research/S7-report-r2.md:86` | `url-basic-auth` | PLACEHOLDER | `3000` | 4 | - `3000***.*` は、`http://127.0.0.1:30001/` と `http://127.0.0.1:3000@別ホスト/` にも一致していた。spider がこうしたリンクを見つけると、範囲外がコンテキストに入り得た。ポートの直後で区切るように直した。 |
 | `poc/src/modes.mjs:283` | `url-basic-auth` | PLACEHOLDER | `3000` | 4 | // 「3000***.*」では http://127.0.0.1:30001/ や http://127.0.0.1:3000@別ホスト/ も一致してしまうため。 |
 | `poc/test/S7-active-scope.test.mjs:68` | `url-basic-auth` | TEST-FIXTURE | `3000` | 4 | for (const url of ['http://127.0.0.1:3000***1/', 'http://127.0.0.1:3000@evil.example/', 'http://127.0.0.1:3000.evil.example/', |
@@ -175,8 +175,8 @@ credential assignments (sole `poc/src/` hit is the O2 comment).
 | `poc/test/lab-nuclei-runner.test.mjs:536` | `url-basic-auth` | TEST-FIXTURE | `pass` | 4 | const r = await runCli(['--target', 'http://user:pass***@127.0.0.1:8080/', '--allow-host', '127.0.0.1', '--tag', 'wordpress']); |
 | `poc/test/lab-wapiti-runner.test.mjs:70` | `url-basic-auth` | TEST-FIXTURE | `pass` | 4 | () => parseTargetUrl('http://user:pass***@lab.example.local/'), |
 | `poc/test/normalize-semgrep.test.mjs:217` | `jwt` | TEST-FIXTURE | `eyJh` | 155 | const JWT = 'eyJh***'; |
-| `poc/test/policy.test.mjs:92` | `url-basic-auth` | TEST-FIXTURE | `secr` | 6 | const withPassword = classifyTarget('https://user:secr***@aigent-ace.com/'); |
-| `poc/test/policy.test.mjs:136` | `url-basic-auth` | TEST-FIXTURE | `secr` | 6 | assert.equal(policy.redactUrl('https://user:secr***@aigent-ace.com/x?y=1'), 'https://aigent-ace.com/x'); |
+| `poc/test/policy.test.mjs:92` | `url-basic-auth` | TEST-FIXTURE | `secr` | 6 | const withPassword = classifyTarget('https://user:secr***@[自社ドメイン]/'); |
+| `poc/test/policy.test.mjs:136` | `url-basic-auth` | TEST-FIXTURE | `secr` | 6 | assert.equal(policy.redactUrl('https://user:secr***@[自社ドメイン]/x?y=1'), 'https://[自社ドメイン]/x'); |
 | `poc/test/policy.test.mjs:137` | `url-basic-auth` | TEST-FIXTURE | `secr` | 6 | assert.doesNotMatch(policy.redactUrl('https://user:secr***@bad host/'), /secret/); |
 | `poc/test/web-advisories-detection.test.mjs:129` | `url-basic-auth` | TEST-FIXTURE | `pass` | 4 | 'https://user:pass***@owner.example/jquery-1.2.3.js', |
 | `poc/test/web-advisories-detection.test.mjs:181` | `url-basic-auth` | TEST-FIXTURE | `pass` | 4 | 'https://owner.example:8443/c.js', 'https://cdn.example/d.js', 'https://user:pass***@owner.example/e.js', |

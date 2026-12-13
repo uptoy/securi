@@ -23,7 +23,7 @@ For each: current default, safety (SSRF / loopback / permission), license,
 | 1 | Web-Check bridge | OFF (`=0` in every image/installer) | Yes — bridge+adapter in basic allowlist | Sidecar: 512m cap, 2.14GB virtual disk | **No amd64 sidecar image** (SIGILL under QEMU on this M1); no sidecar wired in any deploy |
 | 2 | Offline CRL (`modes.mjs`) | OFF and unreachable (no caller passes a manifest) | **No** — `modes.mjs`, `web-revocation.mjs`, `revocation-process.mjs` all excluded | Trivial (≤8MiB evidence, one ≤15s subprocess) | **Verifier binary absent** (`/usr/local/bin/verify-crl-offline` missing); approval (m) pending; production wiring is a separate project |
 | 3 | Audit crawl | OFF (env unset everywhere) | Yes — `web-crawl.mjs` in basic allowlist | In-app only; ≤10 pages, ≤90s budget | None technical; VPS production switch needs approval (b) |
-| 4 | TLS reference | OFF in base images (env unset, no data file) | Yes — `tls-reference.mjs`; **no** `tls-reference.json` in staged `/app/data` | Negligible CPU/RAM; weekly evidence-regeneration toil (7-day validity) | Fresh pinned evidence file + SHA-256 pair; host hard-coded to `aigent-ace.com` |
+| 4 | TLS reference | OFF in base images (env unset, no data file) | Yes — `tls-reference.mjs`; **no** `tls-reference.json` in staged `/app/data` | Negligible CPU/RAM; weekly evidence-regeneration toil (7-day validity) | Fresh pinned evidence file + SHA-256 pair; host hard-coded to `[自社ドメイン]` |
 | 5 | Replay socket | OFF in code/base images; **ON by design** in the Sakura replay installer | Client code yes (`web-passive.mjs`); broker+worker are host-side, not in app image | Worker cap 512m (observed peak ≤ ~314MiB); image 3.35GB virtual disk | Needs broker service + pinned worker image + socket mount; impossible on Cloud Run (no Docker socket) |
 
 Recommendation order (value ÷ risk ÷ cost): **crawl → TLS reference →
@@ -356,7 +356,7 @@ no fetcher, so there is no automation story today.
   (adapt the crypto-tools build stage); rebuild + stage; approval (b);
   operate a weekly evidence-refresh cadence. Decide explicitly whether
   this replaces or complements the §4 TLS-reference CRL evidence for
-  `aigent-ace.com` before building both.
+  `[自社ドメイン]` before building both.
 
 ## 3. PORTFOLIO_AUDIT_CRAWL
 
@@ -401,7 +401,7 @@ no fetcher, so there is no automation story today.
   HTML ≤512KiB, text ≤1MiB (`PAGE_*`/`TEXT_BYTES`,
   [web-passive.mjs](/Users/m1/Desktop/securi/poc/src/web-passive.mjs:445)).
 - The target itself is allowlist-bound upstream (`validatePassiveTarget`,
-  detailed mode restricted to `aigent-ace.com` for non-public calls).
+  detailed mode restricted to `[自社ドメイン]` for non-public calls).
 - Residual, accepted-by-design costs: up to 10 extra sequential GETs against
   the target server per detailed diagnosis (robots-respecting, no
   parallelism), and crawl rows are `scoreable: false`
@@ -469,7 +469,7 @@ assuming env-only enablement there.
 
 - `prepareTlsReference` requires the file's SHA-256 to equal the env pin
   exactly (mismatch = startup throw), then validates shape: host must be
-  exactly `aigent-ace.com`, leaf fingerprint is a SHA-256 hex, all six
+  exactly `[自社ドメイン]`, leaf fingerprint is a SHA-256 hex, all six
   protocol states present from the closed vocabulary, CRL evidence status
   in {`verified-not-listed`, `verified-revoked`} with verified<expiry
   ([tls-reference.mts](/Users/m1/Desktop/securi/poc/src/tls-reference.mts:79)).
@@ -488,10 +488,10 @@ assuming env-only enablement there.
   [portfolio.mjs](/Users/m1/Desktop/securi/poc/bin/portfolio.mjs:388));
   stale/mismatched evidence = silent drop at audit time. The loud-at-startup
   half means a botched stage blocks the app — stage carefully.
-- **Single-host hard-coding is the sharp edge:** `host !== 'aigent-ace.com'`
+- **Single-host hard-coding is the sharp edge:** `host !== '[自社ドメイン]'`
   is a validation failure in `tls-reference.mts:85`. Enabling this for any
   other host is a code change (plus the audit-side matcher already compares
-  generically). Treat "TLS reference" as an `aigent-ace.com`-only feature
+  generically). Treat "TLS reference" as an `[自社ドメイン]`-only feature
   until that line is deliberately generalized.
 
 ### 4.3 License
@@ -526,7 +526,7 @@ itself off (reference dropped) — safe, but easy to lose track of.
 ### 4.6 Concrete enable path
 
 1. Generate the reference with the approved TLS probe: six protocol states
-   for `aigent-ace.com:443`, observed leaf SHA-256, CRL evidence (status,
+   for `[自社ドメイン]:443`, observed leaf SHA-256, CRL evidence (status,
    CRL SHA-256, verifiedAt, expiresAt; intermediate entry optional).
 2. `sha256sum` the JSON; stage it at `/app/data/tls-reference.json`
    (≤8KiB) in a rebuilt image **or** bind-mount it read-only.

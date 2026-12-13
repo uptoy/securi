@@ -6,7 +6,7 @@
 
 ## 0. 作業の範囲と遵守事項
 
-- 対象（Juice Shop の 127.0.0.1:3000、aigent-ace.com）へは接続していない。テストは 127.0.0.1 のポート 0 のテスト用サーバーと、予約済みの .invalid 名だけを使った。
+- 対象（Juice Shop の 127.0.0.1:3000、[自社ドメイン]）へは接続していない。テストは 127.0.0.1 のポート 0 のテスト用サーバーと、予約済みの .invalid 名だけを使った。
 - detail・simple・tls・internal のモードは実行していない。ZAP・Wapiti・Nuclei・Nikto・Chrome（PDF）・testssl・Trivy も実行していない（外部へ通信しうるため）。
 - 既存の成果物（securi/results/2026-12-12/、out/ の既存の実行結果）は変更・削除していない。計測と検査の出力は out/_a7/ に限った。
 - 所有外のファイル（bin/diagnose.mjs、src/modes.mjs、src/evaluate.mjs、src/render.mjs、src/normalize/*）は読むだけ。改善案は §8 に修正前後の差分として書いた。
@@ -23,7 +23,7 @@
    - 中：PDF 工程（Chrome）の通信が egress.json に記録されない（diagnose.mjs:182・185）。
 5. 性能：正規化と描画は、いずれも 1 ミリ秒前後。プロセス全体では Node の起動（約 40 ms）が支配的。採取 1 回（ps と lsof）は約 46 ms（§9）。
 6. 契約の変更（main が実行前に把握すること）：
-   - fetchPage は、www と apex の間の転送も拒否する（旧版のコメントは「許可の範囲の中の転送」を追うとしていた）。README §2 は www を simple の対象に挙げている。www が apex へ転送するサイトなら、`--target https://www.aigent-ace.com/` は中止する。対象へ接続せずには確かめられない。現行の aigent-ace.com は転送しない（request-log で確認）。採否は main が決める。
+   - fetchPage は、www と apex の間の転送も拒否する（旧版のコメントは「許可の範囲の中の転送」を追うとしていた）。README §2 は www を simple の対象に挙げている。www が apex へ転送するサイトなら、`--target https://[自社ドメイン]/` は中止する。対象へ接続せずには確かめられない。現行の [自社ドメイン] は転送しない（request-log で確認）。採否は main が決める。
    - probeCert と probeDns の既定の allowKinds は ['own']。
    - DKIM セレクタの形式が不正なら、問い合わせの前に例外にする（旧版は問い合わせていた）。
    - runTool は timeoutMs（正の数）を必須とする。未指定は例外（旧版は即時に停止させた）。
@@ -48,9 +48,9 @@
 
 ### 3.1 対象の制限（policy.mjs）
 
-- 旧版は `https://user:secret@aigent-ace.com/` を own と判定した（RED で確認）。新版は refused で、理由は「認証情報を含む URL は扱いません」。結果オブジェクトにも値を残さない（テストで確認）。
-- 旧版は `https://aigent-ace.com:8443/` を own と判定した。probeCert は 443 固定のため、指定と実際の接続先がずれる。新版は refused（自社は既定ポートのみ）。`https://aigent-ace.com:80/` も同じく拒否。
-- 旧版で正しく判定されていたもの（テストで固定）：大文字の自社名は own（`AIGENT-ACE.COM`）、末尾ドット（`aigent-ace.com.`、`localhost.`）は refused、`[::1]` と `[::ffff:127.0.0.1]` は refused、キリル文字の偽装（xn--igent-ace-zyh.com）は refused。
+- 旧版は `https://user:secret@[自社ドメイン]/` を own と判定した（RED で確認）。新版は refused で、理由は「認証情報を含む URL は扱いません」。結果オブジェクトにも値を残さない（テストで確認）。
+- 旧版は `https://[自社ドメイン]:8443/` を own と判定した。probeCert は 443 固定のため、指定と実際の接続先がずれる。新版は refused（自社は既定ポートのみ）。`https://[自社ドメイン]:80/` も同じく拒否。
+- 旧版で正しく判定されていたもの（テストで固定）：大文字の自社名は own（`AIGENT-ACE.COM`）、末尾ドット（`[自社ドメイン].`、`localhost.`）は refused、`[::1]` と `[::ffff:127.0.0.1]` は refused、キリル文字の偽装（xn--igent-ace-zyh.com）は refused。
 - 見込み文の検査は、旧版では全角（ＣＶＳＳ）・空白（危 険）・ゼロ幅文字（危＋U+200B＋険）で回避でき、KEV は検査していなかった（RED）。新版は、正規化した文字列と、空白類を除いた文字列の両方で検査する。
 
 ### 3.2 通信（probe.mjs）
@@ -99,7 +99,7 @@
 ### 3.6 決定事項（main の判断が必要なもの）
 
 - (a) 検証環境（lab）のポートは限定しない。安全境界は、ホストが 127.0.0.1（または localhost）であること。テスト用サーバーがポート 0 のため。Juice Shop の既定 3000 だけに限るなら、policy に LAB_PORTS を足し、テストの前提（ポート 0）を変える。
-- (b) 自社内の別名（apex と www）の転送は拒否する（「別のホスト」の要求どおり）。現行サイトは転送しない（request-log：http://aigent-ace.com/ は 301 で https://aigent-ace.com/ へ、同じホスト）。apex と www の転送を許すなら、許可するホストの組を明示する設計にする。
+- (b) 自社内の別名（apex と www）の転送は拒否する（「別のホスト」の要求どおり）。現行サイトは転送しない（request-log：http://[自社ドメイン]/ は 301 で https://[自社ドメイン]/ へ、同じホスト）。apex と www の転送を許すなら、許可するホストの組を明示する設計にする。
 - (c) 証明書の検証は外さない。期限日を読むために rejectUnauthorized: false とする案は、検証を外すため採らなかった（セキュリティ上の懸念。作業中のフック警告と同じ理由）。期限切れや信頼されない証明書は、validTo が null で、error に理由（例：CERT_HAS_EXPIRED、DEPTH_ZERO_SELF_SIGNED_CERT）が入る。evaluate.mjs は error を D 判定にする（既存の挙動）。
 - (d) detached の子プロセス：ターミナルの Ctrl-C は子へ届かなくなる。diagnose.mjs の SIGINT・SIGTERM の処理は process.exit を呼ぶので、exec の exit フックが子を止める（単体テストで exit の経路を確認。CLI 全体での実機確認は未実施）。親が SIGKILL で終わると、子は残る（残存リスク、§7）。実測では、SIGINT の処理を持たない親も子を残した（§7）。diagnose.mjs の処理がある限り CLI では止まるが、runTool を直接使う呼び出し元は止まらない。
 

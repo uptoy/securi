@@ -88,7 +88,7 @@ This is the only wired offline CRL today, and the model to follow:
 
 - [tls-reference.mjs](/Users/m1/Desktop/securi/poc/src/tls-reference.mjs:15)
   `prepareTlsReference(bytes, expectedDigest)` verifies a SHA-256 digest
-  pin, then requires host `aigent-ace.com` (hard-coded), a leaf SHA-256,
+  pin, then requires host `[自社ドメイン]` (hard-coded), a leaf SHA-256,
   six protocol states, and CRL evidence
   `{ status, sha256, verifiedAt, expiresAt }` for the leaf and optionally
   one intermediate (distinct from the leaf). `status` is only
@@ -329,7 +329,7 @@ adapter run time. Tests inject fixed dates; production passes the run's
 
 Step 1 (this design) wires TLS mode for any host *that has operator
 evidence files*; hosts without files behave exactly as today. The
-hard-coded `aigent-ace.com` restriction in `tls-reference.mjs` and
+hard-coded `[自社ドメイン]` restriction in `tls-reference.mjs` and
 `web-audit.mjs` is **not** lifted by this step — lifting it changes the
 detailed-web-mode trust story and needs its own approval. A later step
 can replace the pinned summary JSON
@@ -434,7 +434,7 @@ no OpenSSL CA ceremony):
    and delta CRLs.
 3. **Peer binding.** Operator PEMs + manifest hashes (v1) vs. capturing
    the verified peer chain inside `runTls` (safer, more code, needs host
-   policy generalised beyond `aigent-ace.com` by approval).
+   policy generalised beyond `[自社ドメイン]` by approval).
 4. **Roots provenance.** Which bundle, pinned how? The archived path
    records `rootsSha256`; TLS mode should require the digest in the
    manifest rather than the system default store, so results are

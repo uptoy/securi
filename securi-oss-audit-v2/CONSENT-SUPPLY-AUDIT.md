@@ -322,7 +322,7 @@ In `loadPortfolioAuditSettings` (after line 348), mirror
   async getters, so no watch change is needed.
 - Keep the factory parameter for single-host callers
   (`diagnose-shared`, capture fixture) where a host-pinned getter such
-  as `() => store.loadByHost('aigent-ace.com', Date.now())` is correct.
+  as `() => store.loadByHost('[自社ドメイン]', Date.now())` is correct.
 - Optional, decide explicitly (§8): pass
   `diagnosisKind: 'passive-check'` at line 350–354 so
   `allowedDiagnosisKinds` is enforced. Today it is not.

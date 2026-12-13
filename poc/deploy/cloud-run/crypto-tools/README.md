@@ -18,7 +18,7 @@
 
 ### 通常の HTTPS 接続を証跡に使う場合
 
-`node bin/capture-revocation-peer.mjs <新規出力ディレクトリ>` は登録済みの `aigent-ace.com` に通常の検証付き HTTPS HEAD を1回送り、リーフと発行元の公開証明書、観測日時、両証明書の SHA-256 を保存する。stapling 応答があれば上限内の DER も保存する。現行実測では応答を受信しなかった。[観測証跡](../../../out/peer-revocation.HlZHRZ/capture/capture.json)
+`node bin/capture-revocation-peer.mjs <新規出力ディレクトリ>` は登録済みの `[自社ドメイン]` に通常の検証付き HTTPS HEAD を1回送り、リーフと発行元の公開証明書、観測日時、両証明書の SHA-256 を保存する。stapling 応答があれば上限内の DER も保存する。現行実測では応答を受信しなかった。[観測証跡](../../../out/peer-revocation.HlZHRZ/capture/capture.json)
 
 承認済みの信頼ルート束と署名済みの応答を用意した場合は、`Dockerfile.approved` の `captured` ターゲットを使う。コンテキストに `capture.json`、`leaf.pem`、`issuer.pem`、`roots.pem`、`response.der` と `manifest.json` を置く。マニフェストは `capture: true`、`kind`、`sourceSha256`（承認済み `capture.json` の SHA-256）を指定する。照合はその接続で観測したリーフ証明書に限る。
 

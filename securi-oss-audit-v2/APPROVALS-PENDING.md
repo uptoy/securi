@@ -72,7 +72,7 @@ Approve (a): disposition = 〈vendor|submodule|exclude+fetch。混在時はデ�
 Approve (b): deploy 〈候補digest または "build from current tree on M1, then deploy"〉 to securi.aigent-works.com, rollback = 〈現行イメージ／コンテナ名〉, window 〈日時〉 approved.
 ```
 
-承認後の実施手順は、(0) G0: 固定したSSHホスト鍵指紋 `SHA256:nzfmwxw9r38vMDWkYphYuqmoyVwsWnLYRhpBVwZ312E` との照合（この指紋が自分の固定したものか確認してください。未確認の間は停止）、読み取り専用在庫、匿名401とループバック待ち受けの確認 → (1) 現行digestを記録し現行コンテナを停止ロールバックとして保全 → (2) 候補のビルドと検証（M1の linux/amd64 ビルド、ネットワーク無効な新規コンテナでのオフライン合成実行、共有ロック下で直列化）→ (3) G2実測: `aigent-ace.com` への簡易診断と詳細診断を各3回以上、§5基準を満たすこと（上限変更のないイメージ切替でも認証付きのWeb／HTML／PDF一致確認が必要）→ (4) 承認時間帯に10分静止後に切り替え、匿名401・認証付き診断・HTML／PDF一致・別Origin 403・未登録ドメインの扱いを確認 → (5) ロールバックコンテナの存在を確認し、digest・ピーク値・証拠パスを記録。再起動確認（G5）は別承認です。
+承認後の実施手順は、(0) G0: 固定したSSHホスト鍵指紋 `SHA256:nzfmwxw9r38vMDWkYphYuqmoyVwsWnLYRhpBVwZ312E` との照合（この指紋が自分の固定したものか確認してください。未確認の間は停止）、読み取り専用在庫、匿名401とループバック待ち受けの確認 → (1) 現行digestを記録し現行コンテナを停止ロールバックとして保全 → (2) 候補のビルドと検証（M1の linux/amd64 ビルド、ネットワーク無効な新規コンテナでのオフライン合成実行、共有ロック下で直列化）→ (3) G2実測: `[自社ドメイン]` への簡易診断と詳細診断を各3回以上、§5基準を満たすこと（上限変更のないイメージ切替でも認証付きのWeb／HTML／PDF一致確認が必要）→ (4) 承認時間帯に10分静止後に切り替え、匿名401・認証付き診断・HTML／PDF一致・別Origin 403・未登録ドメインの扱いを確認 → (5) ロールバックコンテナの存在を確認し、digest・ピーク値・証拠パスを記録。再起動確認（G5）は別承認です。
 
 **先送りした場合のリスク:** 本番は旧イメージのままとなり、Phase 2の資産配線と第6項の表示変更は反映されません。逆に、悪い候補を切り替えると唯一の公開入口が停止または露出します（健全な状態は匿名401のみ。G0の停止条件）。ロールバック用コンテナはディスクを圧迫するため、ビルド後と保全合計で空き10GiB以上かつ20%以上を維持してください。薄い層の候補はベースイメージのサイズだけで判断できません。
 
@@ -174,7 +174,7 @@ Approve (e2): root LICENSE = 〈選択〉, copyright holder = 〈氏名〉.
 Approve (f): prospect-facing grades = 〈yes|no〉, thresholds §3 = 〈as-is|修正内容〉, §9 CSP-A = 〈confirm|revert〉, §9 SRI-reference = 〈confirm|revert〉, wording ceiling §6 = 〈accept|追加表現〉. Implementation of REPORT_DESIGN approved.
 ```
 
-承認後は、`REPORT_DESIGN.md` の状態を草案から承認済み（日付と修正内容つき）に更新し、承認行のみを実装して、交差検証用fixtures（`securi/results/2026-12-12/http-observatory-aigent-ace.json`、`retire-aigent-ace.json`）と `aigent-ace.com` でのWeb／HTML／PDF一致で検証します。本番反映は第2項（G1→G2→G3）経由です。一部だけ承認された場合は、承認行だけを実装し、残りは未実装と明記します。
+承認後は、`REPORT_DESIGN.md` の状態を草案から承認済み（日付と修正内容つき）に更新し、承認行のみを実装して、交差検証用fixtures（`securi/results/2026-12-12/http-observatory-aigent-ace.json`、`retire-aigent-ace.json`）と `[自社ドメイン]` でのWeb／HTML／PDF一致で検証します。本番反映は第2項（G1→G2→G3）経由です。一部だけ承認された場合は、承認行だけを実装し、残りは未実装と明記します。
 
 **先送りした場合のリスク:** 新しい等級／レーダー表示だけが止まります。現行本番の採点（A／90点方式の記録）は影響を受けません。ただし草案どおり承認するとproprietary基準が顧客向けに固定され、等級が安全保証と誤読されると責任問題になります。発行済み報告書は後から再等級しない扱いが前提で、閾値変更後は黙って書き換えず訂正の伝達が必要です。
 

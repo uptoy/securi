@@ -1,8 +1,8 @@
-# securi/poc — aigent-ace.com 診断ツール（PoC）
+# securi/poc — [自社ドメイン] 診断ツール（PoC）
 
 ## 本番公開版
 
-現行の正規URLは https://securi.aigent-works.com/ です。入口は Caddy と Basic 認証です。トップの許可対象は aigent-ace.com のみ。入力フォーム、結果画面、HTML・PDF に対応します。旧 Cloud Run 版は履歴であり、現行の公開先ではありません。
+現行の正規URLは https://securi.aigent-works.com/ です。入口は Caddy と Basic 認証です。トップの許可対象は [自社ドメイン] のみ。入力フォーム、結果画面、HTML・PDF に対応します。旧 Cloud Run 版は履歴であり、現行の公開先ではありません。
 
 公開設定チェックを有効にした環境では、登録されていない公開ドメインにも HTTPS の証明書・ヘッダーと公開DNSの簡易チェックを実行できます。通常診断は登録済みホスト、または DNS TXT を使って所有権を確認したホストで利用できます。入力URLは同じホストのHTTPSルートに正規化します。設定方法は [Cloud Run の配置手順](deploy/cloud-run/README.md) を参照してください。
 
@@ -13,7 +13,7 @@
 
 ローカルでは `node bin/diagnose-shared.mjs <新しい出力ディレクトリ>` で、Cloud Run の Web 管理画面と同じ診断エンジンと環境変数設定を使用できます。保存済み TLS 詳細と隔離 Chromium の参考所見を別に検証する場合は `bin/diagnose-offline.mjs` を使用します。[共通化の計測結果](research/R4-SHARED-ENGINE-VERIFICATION.md)
 
-自社サイト `aigent-ace.com` をローカルの入力フォームから2回診断し、いずれも HTTPS 200、A・90点を得ました。実測・画面・HTML・PDF・未確認事項は [r2 実サイト検証](research/R2-LIVE-VERIFICATION.md) を参照してください。
+自社サイト `[自社ドメイン]` をローカルの入力フォームから2回診断し、いずれも HTTPS 200、A・90点を得ました。実測・画面・HTML・PDF・未確認事項は [r2 実サイト検証](research/R2-LIVE-VERIFICATION.md) を参照してください。
 
 Basic 認証後のトップ `/` に登録済み URL の入力欄を表示します。`/results/:id` に進捗、総合所見、設定別結果、改善方法、HTML・PDF の取得リンクを表示します。登録対象の通常診断は公開 HTTPS ルートの GET、HTTP 転送確認の HEAD、公開 DNS を使います。取得できなかった版、外部資料未設定の照合、TLS 詳細は未確認とします。[Cloud Run 設定](deploy/cloud-run/README.md)
 
@@ -39,8 +39,8 @@ Node.js 22 以上で `node bin/build-portfolio-demo.mjs <未作成の出力デ�
 
 | モード | 対象 | 内容 | 位置づけ |
 |---|---|---|---|
-| simple | 自社（aigent-ace.com） | HTTP ヘッダ、TLS 証明書、HTTPS への転送、混在コンテンツ、DNS の公開レコード（SPF・DMARC・CAA）、同一オリジンの JS（Retire.js）、既存の HTTP Observatory 結果の参照 | 営業・初期調査。読み取りのみ |
-| tls | 自社（aigent-ace.com） | testssl.sh による TLS の詳細診断 | 1 回のみ実行する |
+| simple | 自社（[自社ドメイン]） | HTTP ヘッダ、TLS 証明書、HTTPS への転送、混在コンテンツ、DNS の公開レコード（SPF・DMARC・CAA）、同一オリジンの JS（Retire.js）、既存の HTTP Observatory 結果の参照 | 営業・初期調査。読み取りのみ |
+| tls | 自社（[自社ドメイン]） | testssl.sh による TLS の詳細診断 | 1 回のみ実行する |
 | detail | 検証環境（http://127.0.0.1:3000/、Juice Shop） | Nuclei、Wapiti、ZAP（Nikto はオプトイン）による能動的診断 | 本番には実行しない |
 | internal | このリポジトリ（依存関係） | Trivy（脆弱性のみ。secret 検査は無効） | 内部診断 |
 
@@ -53,14 +53,14 @@ Node.js 22 以上で `node bin/build-portfolio-demo.mjs <未作成の出力デ�
 | 対象 | 許可する処理 | 拒否する処理 |
 |---|---|---|
 | http://127.0.0.1:3000/（Juice Shop） | detail（Nuclei、Wapiti、ZAP。Nikto はオプトイン） | 他のポート、localhost（名前）、他のホスト |
-| aigent-ace.com、www.aigent-ace.com | simple（読み取り）、tls（1 回） | detail（能動的ツール）。別途承認が必要。自社の既定以外のポート |
+| [自社ドメイン]、[自社ドメイン] | simple（読み取り）、tls（1 回） | detail（能動的ツール）。別途承認が必要。自社の既定以外のポート |
 | その他のドメイン | なし | すべて拒否。別途承認が必要 |
 
 - 1 回の実行で対象は 1 つ。リストや一括の入力は受け付けない。
 - 認証情報（ユーザー名・パスワード）を含む URL は、ホストが正しくても拒否する。
 - detail の実行前に、次を確かめる：待ち受けが 127.0.0.1 と [::1] だけであること（lsof の NAME 列の完全一致）、Juice Shop の版の応答（GET /rest/admin/application-version）が 20.5.0 であること。どれかを満たさなければ拒否する。
 - 管理画面・非公開ファイルの探索は行わない。Wapiti の backup・buster・file・nikto、Nuclei の exposure・panel は無効にする。
-- 能動的診断は、検証環境以外には実行しない。自社の本番（aigent-ace.com）への能動的診断は、人の別途承認を待つ。
+- 能動的診断は、検証環境以外には実行しない。自社の本番（[自社ドメイン]）への能動的診断は、人の別途承認を待つ。
 - 対象へのアクセスと重い処理は、ロック（out/.target-lock）を取って直列に行う。ロックの持ち主が無くなっていれば（異常終了の残り）、解放して取り直す。持ち主が分からないロックは消さない。待ち時間は 2 時間が上限。
 
 ## 3. 検証環境（Juice Shop）の起動
@@ -141,8 +141,8 @@ ZAP は、アラートの箇所（instances）ごとに指摘にする。信頼�
 
 ```sh
 cd securi/poc
-node bin/diagnose.mjs --mode simple   --target https://aigent-ace.com/     # 自社の読み取り（簡易診断）
-node bin/diagnose.mjs --mode tls      --target https://aigent-ace.com/     # 自社の TLS 詳細（testssl.sh、1 回）
+node bin/diagnose.mjs --mode simple   --target https://[自社ドメイン]/     # 自社の読み取り（簡易診断）
+node bin/diagnose.mjs --mode tls      --target https://[自社ドメイン]/     # 自社の TLS 詳細（testssl.sh、1 回）
 node bin/diagnose.mjs --mode detail   --target http://127.0.0.1:3000/      # 検証環境（Juice Shop）の能動的診断
 node bin/diagnose.mjs --mode detail   --target http://127.0.0.1:3000/ --tools nuclei,wapiti,zap,nikto   # Nikto を含める（オプトイン）
 node bin/diagnose.mjs --mode internal --repo ../..                         # 依存関係（Trivy、脆弱性のみ）
@@ -244,6 +244,6 @@ Basic 認証の現行パスワードは推測されやすいため、変更す�
 
 モード別カバー率は対象外を除いた診断対象のうち、判定済みの割合です。詳細固有の所見は別枠に表示し、共通スコアは同じ基準です。診断フォームと両PDFの1ページ目で、簡易・詳細の確認範囲を比較できます。
 
-任意入力を有効にするさくらVPSの設定は `PORTFOLIO_AUDIT_PUBLIC_LOOKUP=1` です。公開ドメインは登録なしで簡易・詳細を選べます。スキームなしのドメイン名も入力できます。一般の公開ドメインでは、検証済みの公開IPv4へのHTTPSルートGET 1回と公開DNSを使います。取得したHTMLは静的に読み取り、CMS・JavaScriptの参照、Cookie属性、混在コンテンツを確認します。詳細では追加ヘッダーと証明書情報を確認します。リダイレクト追従、外部資産へのアクセス、HTML内のコード実行、新規CA照会は行いません。aigent-ace.com 固有の隔離ブラウザー再生や保存済み証跡の照合は、従来の経路で行います。
+任意入力を有効にするさくらVPSの設定は `PORTFOLIO_AUDIT_PUBLIC_LOOKUP=1` です。公開ドメインは登録なしで簡易・詳細を選べます。スキームなしのドメイン名も入力できます。一般の公開ドメインでは、検証済みの公開IPv4へのHTTPSルートGET 1回と公開DNSを使います。取得したHTMLは静的に読み取り、CMS・JavaScriptの参照、Cookie属性、混在コンテンツを確認します。詳細では追加ヘッダーと証明書情報を確認します。リダイレクト追従、外部資産へのアクセス、HTML内のコード実行、新規CA照会は行いません。[自社ドメイン] 固有の隔離ブラウザー再生や保存済み証跡の照合は、従来の経路で行います。
 
 診断項目ごとの出典・適用範囲は [参照規格の索引](research/STANDARDS-INDEX.md)、採点対象・配点・カバー率は [Securiの採点方法](research/standards-scoring.md) を参照してください。

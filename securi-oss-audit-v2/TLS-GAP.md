@@ -111,7 +111,7 @@ and none of them performs a live CA query by default.
 3. **Offline saved-evidence path (detailed web mode)** —
    `detailedTlsRevocationChecks` (`poc/src/web-tls-checks.mjs:300`) matches
    the observed leaf/intermediate fingerprints against a **pinned,
-   single-host** reference (`aigent-ace.com` hard-coded,
+   single-host** reference (`[自社ドメイン]` hard-coded,
    `poc/src/tls-reference.mjs:20`) whose CRL evidence must be
    signature-verified, in-window, and ≤7 days from verification
    (`poc/src/tls-reference.mjs:46`); wired at `poc/src/web-audit.mjs:549`.

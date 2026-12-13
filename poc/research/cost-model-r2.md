@@ -156,7 +156,7 @@ RESUME.md 41 行の測り方（ローカルの Linux コンテナ、1 CPU・512 
    - 層の内訳は `docker history portfolio-basic:measure` で確認する。
 2. **起動**
    - `docker run --platform linux/amd64 --cpus=1 --memory=512m --memory-swap=512m -p 127.0.0.1:18080:8080` で起動する。
-   - 環境変数は PORT=8080、PORTFOLIO_RUNTIME=cloud-run、PORTFOLIO_AUDIT_HOSTS=aigent-ace.com、PORTFOLIO_AUDIT_ORIGIN=http://127.0.0.1:18080。
+   - 環境変数は PORT=8080、PORTFOLIO_RUNTIME=cloud-run、PORTFOLIO_AUDIT_HOSTS=[自社ドメイン]、PORTFOLIO_AUDIT_ORIGIN=http://127.0.0.1:18080。
    - 資格情報は測定用に乱数で作り、権限 0600 の env ファイルで渡す。値をログ・報告に残さない。
 3. **冷起動**：`docker run` から、GET / が 401 を返すまでの時間を 50 ms 間隔の curl で測る。
 4. **各回の前後の計数**（`docker exec <コンテナ> cat ...`）

@@ -24,7 +24,7 @@ except where noted as the existing non-passive counterpart.
 | Detailed asset fetch | `assetBudgetForMode` detailed-only `web-audit.mjs:70` | Same-origin script+stylesheet bodies (public 4+4/1MiB, own-host 8+8/2MiB) → `buildWebAssetChecksFromFetch` `web-audit.mjs:498`: `js-library-versions`, `asset-external-references`, `js-dangerous-api-candidates`, `asset-secret-masking` (`web-asset-checks.mts:36`). Fetch errors are swallowed to `[]` (:517) — rows vanish instead of going unverified. |
 | Own-host script content | `inspectOwnScripts && detailed && retire` `web-audit.mjs:462` (default `false`, :219) | Retire.js content/hash/license-header identification via `collectScriptEvidence`. Off unless the operator enables it. |
 | Crawl | `inspectCrawl` default `false` `web-audit.mjs:220,524`; budget detailed-only `web-crawl.mjs:2` | `robots-txt`, `sitemap-xml`, `subpage-headers` (presence of HSTS/CSP/nosniff on ≤6–10 subpages). |
-| Second modern TLS | `inspectModernTls && detailed` `web-audit.mjs:545` (default `false`) | One extra verified handshake at the other of TLS 1.2/1.3 — but hard-gated to `aigent-ace.com` (`web-passive.mjs:204`). |
+| Second modern TLS | `inspectModernTls && detailed` `web-audit.mjs:545` (default `false`) | One extra verified handshake at the other of TLS 1.2/1.3 — but hard-gated to `[自社ドメイン]` (`web-passive.mjs:204`). |
 | Web-Check bridge | `inspectWebCheck` default `false`, detailed-only `web-audit.mjs:82,390` | External local service rows. Public detailed: `dns`, `caa-records`, `mail-config`, `hsts`, `http-security`, `ssl`, `security-txt` (:83). Own-host detailed adds `headers`, `redirects`, `mixed-content`, `robots-txt`, `sitemap`, `breaches-local-filter` (`web-check-bridge.mts:44`). Not native passive coverage; unconfigured bridge synthesizes unconfirmed rows (`web-audit.mjs:425`). |
 
 Simple-mode display (`web-mode-policy.mts:5` `SIMPLE_IDS`) withholds the
@@ -101,7 +101,7 @@ implementation where marked).
    "この応答に宣言はありません" (`web-detailed-response.mjs:137`). Correct as
    inventory, dangerous if scored. They are `scoreable:false` (:131) — keep.
 2. **Two TLS asymmetries.** (a) Second-handshake proof of TLS 1.2+1.3 works only
-   for `aigent-ace.com` (`web-passive.mjs:204`); every other host's
+   for `[自社ドメイン]` (`web-passive.mjs:204`); every other host's
    `tls-protocols` is unverified even in detailed mode. (b) Signature-algorithm
    row is detailed-*public* only, cipher-policy row is detailed-*own* only
    (`web-audit.mjs:564`). Both look like wiring accidents, not policy.
@@ -169,7 +169,7 @@ new sending behaviour beyond what detailed mode already does.
 ### P1 — small, same-shape additions (DNS-only or detailed-gated pinned GETs)
 
 - **P1-1 Generalize the second modern-TLS handshake.** Remove/replace the
-  `host !== 'aigent-ace.com'` gate (`web-passive.mjs:204`) for the existing
+  `host !== '[自社ドメイン]'` gate (`web-passive.mjs:204`) for the existing
   `inspectModernTls && detailed` call site (`web-audit.mjs:545`): same pinned
   IPv4, SNI + `rejectUnauthorized`, other-of-{1.2,1.3} only. Unlocks
   `tls-protocols` + `tls-cipher-suites` pairs + cipher-policy for all hosts.

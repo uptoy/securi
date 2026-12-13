@@ -170,7 +170,7 @@ labelled as such and must not be quoted as VPS measurements.
 
 ### 2.2 Replay worker peaks
 
-- VPS live replay of captured `aigent-ace.com` HTML plus 4 same-origin JS
+- VPS live replay of captured `[自社ドメイン]` HTML plus 4 same-origin JS
   assets: max 106.0 MiB (`RESUME.md:194`).
 - VPS synthetic-page replay after reboot: peak 229.8 MiB (`RESUME.md:188`).
 - Local isolated container, synthetic input: peak about 256 MiB
@@ -227,7 +227,7 @@ section 4 is designed to close items 1-9 without active scanning. Items
 3. Idle footprint: OS plus Docker daemon plus Caddy plus egress plus broker
    plus idle application, with no diagnosis running.
 4. Per-mode application peaks: simple vs detailed, registered host
-   (`aigent-ace.com`) vs unregistered public domain, with and without crawl,
+   (`[自社ドメイン]`) vs unregistered public domain, with and without crawl,
    including HTML/PDF generation. Existing samples do not label the mode
    precisely enough to reuse.
 5. Worst-case serial stack: application peak while holding the lease plus a
@@ -406,7 +406,7 @@ result as local evidence.
 ### Step 6 — Single approved-target live diagnoses (gate G2)
 
 Only after Steps 1-5 pass. Use only the already-approved registered host
-`aigent-ace.com` through the normal authenticated production form (simple
+`[自社ドメイン]` through the normal authenticated production form (simple
 mode first, then detailed mode, never together). Before each run record
 `memory.current`, `memory.swap.current`, and `cpu.stat` for the production
 cgroup; after completion (Web, HTML, and PDF all consistent) record them
@@ -427,7 +427,7 @@ computed. This closes unknown item 5.
 An unregistered public domain may be used only if it is already covered by
 the standing approval that covers the recorded `example.com` runs
 (`RESUME.md:273`-`275`, `RESUME.md:281`). If that standing approval is in
-any doubt, stay with `aigent-ace.com` and mark general-domain peaks
+any doubt, stay with `[自社ドメイン]` and mark general-domain peaks
 `UNKNOWN`.
 
 ### Step 7 — Retention and repeat-baseline check (read-only plus Step 6 repeats)
@@ -557,7 +557,7 @@ No unauthorised capacity increase, secret change, or external transmission
   containers. Forbids: pulling new images (see G4), touching the production
   container, any external target.
 - G2 — Approved-target live measurement (Steps 6-7). Requires: G1 pass.
-  Allows: sequential diagnoses of `aigent-ace.com` in simple then detailed
+  Allows: sequential diagnoses of `[自社ドメイン]` in simple then detailed
   mode (at least three runs each), plus an unregistered domain only under
   the standing approval noted in Step 6. Forbids: parallel diagnoses,
   non-approved targets, active scanning, configuration changes to force
