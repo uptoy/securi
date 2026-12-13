@@ -128,7 +128,11 @@ export function parsePublicAuditTarget(raw) {
     if (!match || match[0] !== raw) {
         throw new PassiveAuditError('invalid-target', '公開 HTTPS のルート URL を入力してください。');
     }
-    const host = match[1].toLowerCase();
+    const hostRaw = match[1];
+    if (hostRaw === undefined) {
+        throw new PassiveAuditError('invalid-target', '公開 HTTPS のルート URL を入力してください。');
+    }
+    const host = hostRaw.toLowerCase();
     const lastLabel = host.split('.').at(-1);
     // WHATWG rewrites numeric hosts (including octal/hex spellings) into IP literals.
     if (host.length > 253 || !/[a-z]/i.test(lastLabel) || isIPv4(host)) {
@@ -711,7 +715,7 @@ async function captureErrorSnippet(response, signal) {
 }
 async function readScriptResponse(response, signal) {
     const status = response.statusCode;
-    const contentType = String(response.headers['content-type'] ?? '').split(';', 1)[0].trim();
+    const contentType = (String(response.headers['content-type'] ?? '').split(';', 1)[0] ?? '').trim();
     const encoding = response.headers['content-encoding'];
     if (status !== 200 || (encoding !== undefined && encoding.toLowerCase() !== 'identity'))
         return { status };

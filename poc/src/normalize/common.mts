@@ -51,7 +51,7 @@ export function isKnownSeverity(value: unknown): boolean {
 
 export function normalizeSeverity(value: unknown): FindingSeverity {
   const key = String(value ?? '').trim().toLowerCase();
-  return Object.hasOwn(SEVERITY_ALIASES, key) ? SEVERITY_ALIASES[key] : 'info';
+  return Object.hasOwn(SEVERITY_ALIASES, key) ? SEVERITY_ALIASES[key] ?? 'info' : 'info';
 }
 
 export function maxSeverity(a: FindingSeverity, b: FindingSeverity): FindingSeverity {
@@ -74,11 +74,182 @@ export function joinTarget(base: string | undefined, path: string | undefined): 
   }
 }
 
+// PEM の PRIVATE KEY ブロックの本文まで伏せる（web-assets の AK291 と同じ線形スキャン）。
+// 旧来の見出しだけの正規表現は、ラベルに届かない BEGIN の反復で二次時間になるため使わない。
+// ラベルを一度だけ集め、BEGIN/END からラベルへの到達は breaker-free な連続で判定するので、各文字は定数回だけ見る。
+// 見出し空白は NBSP 等の Unicode 空白も含め（AL39/AL66、web-assets と同等）、英数字に挟まれた
+// 単一の '-'・'_' は接頭辞単語の一部としてブレイカーにしない。ダッシュの連なりはブレイカーのままで、
+// CERTIFICATE などの公開ブロックは変えない。END の無い BEGIN は終端まで伏せる（fail-closed）。
+interface PemPrivateKeyLabel {
+  readonly start: number;
+  /** End of KEY plus any trailing dashes. */
+  readonly end: number;
+}
+
+interface PemHeaderMatch {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** 見出し空白: ASCII 空白に加え NBSP 等の Unicode 空白も含める (AL39/AL66、web-assets と同等)。 */
+function isPemHeaderWhitespaceCode(code: number): boolean {
+  return (
+    code === 32 ||
+    code === 9 ||
+    code === 10 ||
+    code === 11 ||
+    code === 12 ||
+    code === 13 ||
+    code === 160 ||
+    code === 5760 ||
+    (code >= 8192 && code <= 8202) ||
+    code === 8239 ||
+    code === 8287 ||
+    code === 12288 ||
+    code === 65279
+  );
+}
+
+function isPemAlnumCode(code: number): boolean {
+  return (
+    (code >= 48 && code <= 57) ||
+    (code >= 65 && code <= 90) ||
+    (code >= 97 && code <= 122)
+  );
+}
+
+function isPemBreakerAt(text: string, index: number): boolean {
+  const code = text.charCodeAt(index);
+  if (isPemAlnumCode(code) || isPemHeaderWhitespaceCode(code)) return false;
+  // A single '-' or '_' flanked by alphanumerics is part of a prefix
+  // word (e.g. FOO-BAR), not a breaker. Dash runs (framing) stay
+  // breakers, which keeps CERTIFICATE blocks intact.
+  if (
+    (code === 45 || code === 95) &&
+    index > 0 &&
+    index + 1 < text.length &&
+    isPemAlnumCode(text.charCodeAt(index - 1)) &&
+    isPemAlnumCode(text.charCodeAt(index + 1))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/** PRIVATE<sep>*KEY labels (guard + trailing dashes), in text order. */
+function findPemPrivateKeyLabels(text: string): PemPrivateKeyLabel[] {
+  const labels: PemPrivateKeyLabel[] = [];
+  const privateRe = /PRIVATE/gi;
+  const keyRe = /KEY(?![A-Za-z0-9])/iy;
+  let match: RegExpExecArray | null;
+  while ((match = privateRe.exec(text)) !== null) {
+    const start = match.index;
+    if (start === 0 || !isPemHeaderWhitespaceCode(text.charCodeAt(start - 1))) continue;
+    let i = start + match[0].length;
+    while (i < text.length) {
+      const code = text.charCodeAt(i);
+      if (code === 45 || code === 95 || isPemHeaderWhitespaceCode(code)) i += 1;
+      else break;
+    }
+    keyRe.lastIndex = i;
+    if (keyRe.exec(text) === null) continue;
+    let end = i + 3;
+    while (end < text.length && text.charAt(end) === '-') end += 1;
+    labels.push({ start, end });
+  }
+  return labels;
+}
+
+/** nextBreaker[i] = first breaker index at or after i (text.length if none). */
+function pemNextBreaker(text: string): Int32Array {
+  const next = new Int32Array(text.length + 1);
+  let found = text.length;
+  next[text.length] = found;
+  for (let i = text.length - 1; i >= 0; i -= 1) {
+    if (isPemBreakerAt(text, i)) found = i;
+    next[i] = found;
+  }
+  return next;
+}
+
+/** Last label with start in (afterPos, beforePos), or null. */
+function lastPemLabelBefore(
+  labels: readonly PemPrivateKeyLabel[],
+  afterPos: number,
+  beforePos: number,
+): PemPrivateKeyLabel | null {
+  let lo = 0;
+  let hi = labels.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    const midLabel = labels[mid];
+    if (midLabel !== undefined && midLabel.start < beforePos) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo === 0) return null;
+  const label = labels[lo - 1];
+  return label !== undefined && label.start > afterPos ? label : null;
+}
+
+/** First BEGIN/END header at or after fromIndex (leading dashes clamped to fromIndex). */
+function findPemHeader(
+  text: string,
+  keywordRe: RegExp,
+  fromIndex: number,
+  labels: readonly PemPrivateKeyLabel[],
+  nextBreaker: Int32Array,
+): PemHeaderMatch | null {
+  keywordRe.lastIndex = fromIndex;
+  let match: RegExpExecArray | null;
+  while ((match = keywordRe.exec(text)) !== null) {
+    const keywordEnd = match.index + match[0].length;
+    if (keywordEnd >= text.length || !isPemHeaderWhitespaceCode(text.charCodeAt(keywordEnd))) {
+      continue;
+    }
+    const breaker = nextBreaker[keywordEnd];
+    if (breaker === undefined) continue;
+    const label = lastPemLabelBefore(labels, match.index, breaker);
+    if (label === null) continue;
+    let start = match.index;
+    while (start > fromIndex && text.charCodeAt(start - 1) === 45) start -= 1;
+    return { start, end: label.end };
+  }
+  return null;
+}
+
+function maskPemPrivateKeyBlocks(text: string): string {
+  const labels = findPemPrivateKeyLabels(text);
+  if (labels.length === 0) return text;
+  const nextBreaker = pemNextBreaker(text);
+  const beginRe = /BEGIN/gi;
+  const endRe = /END/gi;
+  let maskedText = '';
+  let copiedUpTo = 0;
+  let searchFrom = 0;
+  for (;;) {
+    const begin = findPemHeader(text, beginRe, searchFrom, labels, nextBreaker);
+    if (begin === null) break;
+    const end = findPemHeader(text, endRe, begin.end, labels, nextBreaker);
+    if (end === null) {
+      // END のない BEGIN: 本文が平文のまま残らないよう終端まで伏せる。
+      maskedText += text.slice(copiedUpTo, begin.start) + '[redacted]';
+      copiedUpTo = text.length;
+      break;
+    }
+    maskedText += text.slice(copiedUpTo, begin.start) + '[redacted]';
+    copiedUpTo = end.end;
+    searchFrom = end.end;
+  }
+  maskedText += text.slice(copiedUpTo);
+  return maskedText;
+}
+
 // 証拠に秘密らしい値が入っても、報告書に残さない。
 // Authorization はスキーム語（Bearer など）の後の値を伏せる。
 // Cookie は「名前=値」の組の値だけを伏せ、名前と後ろの注記（「（件数 …）」など）は残す。名前だけの証拠（Set-Cookie: token）は変えない。
+// PEM の PRIVATE KEY ブロックは最初に本文まで伏せる（END がなければ終端まで）。
 export function redact(text: unknown): string {
-  return String(text ?? '')
+  return maskPemPrivateKeyBlocks(String(text ?? ''))
     .replace(/(authorization\s*[:=]\s*(?:(?:bearer|basic|token|digest)\s+)?)\S+/gi, '$1[redacted]')
     .replace(/(cookie\s*[:=]\s*)((?:[^\s;=（]+=[^\s;（]+(?:;\s*)?)+)/gi, (_match: string, head: string, pairs: string) => `${head}${pairs.replace(/=[^\s;（]+/g, '=[redacted]')}`)
     .replace(/(password|passwd|token|secret|api[_-]?key)(\s*[:=]\s*)\S+/gi, '$1$2[redacted]');
@@ -184,7 +355,7 @@ const CWE_CATEGORY: Readonly<Record<string, string>> = Object.freeze({
 
 export function classifyFromCwe(cweid: unknown): string | null {
   const key = String(cweid ?? '').trim();
-  return Object.hasOwn(CWE_CATEGORY, key) ? CWE_CATEGORY[key] : null;
+  return Object.hasOwn(CWE_CATEGORY, key) ? CWE_CATEGORY[key] ?? null : null;
 }
 
 // ---- 指摘の作成と統合 ----
@@ -223,7 +394,8 @@ function scopeOf(target: unknown): string {
 // 注入の欄（パラメータ名）。ツールが出す [param: X] の印を優先する。無ければ対象 URL の問い合わせのキー（値は使わない）。
 function paramOf(evidence: unknown, target: unknown): string {
   const marker = /\[param: ([^\]]+)\]/.exec(String(evidence ?? ''));
-  if (marker) return marker[1].trim();
+  const markerValue = marker?.[1];
+  if (markerValue !== undefined) return markerValue.trim();
   const url = parsedTarget(target);
   if (!url) return '';
   const route = url.hash.startsWith('#/') ? url.hash.slice(1) : '';
@@ -243,7 +415,7 @@ function scopeWithParam(category: string, target: unknown, evidence: unknown): s
 function componentOf(title: unknown, explicit: unknown): string {
   if (explicit) return String(explicit).toLowerCase();
   const match = /^(\S+)\s+\S+/.exec(String(title ?? '').trim());
-  return (match ? match[1] : normalizeTitle(title)).toLowerCase();
+  return (match ? match[1] ?? normalizeTitle(title) : normalizeTitle(title)).toLowerCase();
 }
 
 interface DedupeKeyParts {

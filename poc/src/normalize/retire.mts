@@ -6,6 +6,7 @@
 // - report は未信頼の Retire.js JSON として unknown で受け、実行時に絞ってから使う（境界の検証）。
 //   欠けた欄や想定外の型は、従来の ?? による既定値と同じ扱いに寄せる。
 //   ただし対象（target）と CVE は文字列だけを採用する（従来は真値の非文字列や入れ子の配列もそのまま渡った）。
+//   対象が文字列で得られない指摘は、捨てずに空の対象で未確認にする。
 //   data / results / vulnerabilities が配列でなければ 0 件にする（従来は反復できない値で例外になった）。
 // - Finding / makeFinding / CONFIDENCE は着地済みの normalize/common.mts から取る
 //   （実行時 import は './common.mjs' のまま。NodeNext では common.mts へ解決される）。
@@ -113,10 +114,16 @@ function sourceLabel(version: unknown): string {
 }
 
 // 相対パスと絶対パスの違いで対応を落とさないよう、両方を resolve して比べる。
+// 対応表の値は文字列だけを採る（数値・オブジェクト・配列・null は落として次の候補に寄せる）。
 function urlLookup(urlByFile: unknown = {}): (path: unknown) => string | undefined {
-  const entries: Array<readonly [string, string]> = isRecord(urlByFile) ? Object.entries(urlByFile) as Array<readonly [string, string]> : [];
+  const rawEntries: Array<readonly [string, unknown]> = isRecord(urlByFile) ? (Object.entries(urlByFile) as Array<readonly [string, unknown]>) : [];
+  const entries: Array<readonly [string, string]> = rawEntries.filter((entry): entry is readonly [string, string] => typeof entry[1] === 'string');
   const byPath = new Map(entries.map(([path, url]): readonly [string, string] => [resolve(path), url]));
-  return (path: unknown): string | undefined => (typeof path === 'string' && path ? byPath.get(resolve(path)) : undefined);
+  return (path: unknown): string | undefined => {
+    if (typeof path !== 'string' || !path) return undefined;
+    const url = byPath.get(resolve(path));
+    return url ? url : undefined;
+  };
 }
 
 // meta.urlByFile（ローカルのパス → 取得元の URL）があれば、対象はその URL にする。無ければファイル名だけ。
@@ -127,7 +134,11 @@ export function normalizeRetire(report: unknown, meta: RetireMeta = {}): Finding
   const reportRecord = asRecord(report);
   for (const file of childRecords(reportRecord, 'data')) {
     const filePath: unknown = file['file'];
-    const target: string = urlOf(filePath) ?? (typeof filePath === 'string' && filePath ? basename(filePath) : metaRecord.target ?? '');
+    // 対象は文字列だけを採る（非文字列の meta.target は落として空に寄せる）。
+    const metaTarget: string = typeof metaRecord.target === 'string' ? metaRecord.target : '';
+    const target: string = urlOf(filePath) ?? (typeof filePath === 'string' && filePath ? basename(filePath) : metaTarget);
+    // 対象が空の指摘は捨てずに未確認にする（版不明の検出と同じく、黙って「指摘なし」にしない）。
+    const confidence = target ? CONFIDENCE.estimated : CONFIDENCE.unverified;
     for (const result of childRecords(file, 'results')) {
       const rawVersion: unknown = result['version'];
       const version: string = typeof rawVersion === 'string' ? rawVersion.trim() : '';
@@ -137,17 +148,18 @@ export function normalizeRetire(report: unknown, meta: RetireMeta = {}): Finding
         const identifiers = asRecord(vulnerability['identifiers']);
         const cve = cveIdsOf(identifiers);
         const summary: string = stringField(identifiers, 'summary') ?? '';
+        const severity = stringField(vulnerability, 'severity');
         out.push(
           makeFinding({
             tool: 'retire',
             source: sourceLabel(reportRecord['version'] ?? metaRecord.version),
-            mode: metaRecord.mode,
+            ...(metaRecord.mode !== undefined ? { mode: metaRecord.mode } : {}),
             category: 'js-lib',
             title: `${component} ${version}`.trim(),
-            severity: stringField(vulnerability, 'severity'),
+            ...(severity !== undefined ? { severity } : {}),
             target,
             evidence: `${component} ${version}（検出: ${stringField(result, 'detection') ?? '署名'}。${summary}）`,
-            confidence: CONFIDENCE.estimated,
+            confidence,
             cve,
             remediation: remediationFor({ component, version, below: vulnerability['below'], summary }),
             dedupe_key: retireDedupeKey({ component, version, cve, identifiers, index }),

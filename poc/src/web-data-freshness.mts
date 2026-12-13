@@ -104,8 +104,8 @@ function isValidDuration(value: number | undefined): boolean {
 }
 
 interface ResolvedOptions {
-  staleAfterMs?: number;
-  expiredAfterMs?: number;
+  staleAfterMs?: number | undefined;
+  expiredAfterMs?: number | undefined;
   clockSkewToleranceMs: number;
 }
 

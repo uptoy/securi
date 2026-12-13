@@ -136,7 +136,7 @@ function mxResult(outcome: LookupOutcome): DnsResultFields {
     status: 'observed', observedValue: 'MX 0 件',
     evidence: 'MX レコードはありません。SMTP では宛先名の A・AAAA への代替配送があり得るため、受信の有無は未確認です。受信しない場合は Null MX で明示できます。',
   };
-  if (nullTargets.length && (records.length !== 1 || records[0].priority !== 0)) return {
+  if (nullTargets.length && (records.length !== 1 || records[0]?.priority !== 0)) return {
     status: 'review', observedValue: `MX ${records.length} 件（Null MX の形式が不一致）`,
     evidence: '配送先が空の MX が、優先度 0 の単独レコードではありません。RFC 7505 の Null MX として解釈できません。',
     recommendation: 'メールを受信しない場合は優先度 0 の Null MX だけを残し、受信する場合は空の配送先を削除してください。',

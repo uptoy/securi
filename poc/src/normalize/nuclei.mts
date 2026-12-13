@@ -122,13 +122,14 @@ function toFinding(row: NucleiRow, meta: NucleiMeta): Finding {
   const templateRaw: unknown = row['template-id'];
   const matchedRaw: unknown = row['matched-at'];
   const urlRaw: unknown = row['url'];
+  const severity = stringField(info, 'severity');
   return makeFinding({
     tool: 'nuclei',
     source: sourceOf(meta.version),
     mode: meta.mode,
     category: categoryOf(row, info),
     title: nameRaw ? String(nameRaw) : templateRaw ? String(templateRaw) : 'nuclei',
-    severity: stringField(info, 'severity'),
+    ...(severity !== undefined ? { severity } : {}),
     target: matchedRaw ? String(matchedRaw) : urlRaw ? String(urlRaw) : '',
     evidence: evidenceOf(row),
     confidence: CONFIDENCE.estimated,

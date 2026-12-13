@@ -105,7 +105,9 @@ export function evaluateHsts(value: unknown): GradeResult {
     if (!part.trim()) continue;
     const match = /^([a-zA-Z0-9_-]+)(?:\s*=\s*([a-zA-Z0-9_.-]+|"[^"\x00-\x1f\x7f]*"))?$/.exec(part.trim());
     if (!match) return { grade: 'D', status: `解釈できない値: ${value}` };
-    const name = match[1].toLowerCase();
+    const nameRaw = match[1];
+    if (nameRaw === undefined) return { grade: 'D', status: `解釈できない値: ${value}` };
+    const name = nameRaw.toLowerCase();
     if (directives.has(name)) return { grade: 'D', status: `解釈できない値: ${value}` };
     directives.set(name, match[2]);
   }
@@ -130,6 +132,7 @@ export function parseCsp(value: unknown): Record<string, string[]> {
     const tokens = part.split(/[ \t\n\f\r]+/).filter(Boolean);
     if (tokens.length === 0) continue;
     const [name, ...sources] = tokens;
+    if (name === undefined) continue;
     const key = name.toLowerCase();
     // 重複したディレクティブは先頭が有効で、2つ目以降は無視する（web-passive と同じ）。
     if (!Object.hasOwn(directives, key)) directives[key] = sources;
@@ -180,7 +183,9 @@ function scriptResolutions(value: unknown): ScriptResolution[] {
   for (const policy of value.split(/[;,]/)) {
     const match = /^[ \t\n\f\r]*([a-z][a-z0-9-]*)(?:[ \t\n\f\r]+([\s\S]*))?$/i.exec(policy);
     if (!match) continue;
-    const name = match[1].toLowerCase();
+    const nameRaw = match[1];
+    if (nameRaw === undefined) continue;
+    const name = nameRaw.toLowerCase();
     if (directives.has(name)) continue;
     directives.set(name, new Set(
       (match[2] ?? '').split(/[ \t\n\f\r]+/).filter(Boolean).map((token) => token.toLowerCase())));
@@ -250,7 +255,7 @@ export function evaluateCsp(value: unknown): CspResult {
     const lower = source.toLowerCase();
     if (lower === "'unsafe-eval'") return true;
     if (lower !== "'unsafe-inline'") return false;
-    return !hasValidNonceOrHash(directives[name].map((token) => token.toLowerCase()));
+    return !hasValidNonceOrHash((directives[name] ?? []).map((token) => token.toLowerCase()));
   });
   const wildcards = allSources.filter(({ source }) => isWildcardToken(source.toLowerCase()));
   const resolutions = scriptResolutions(text);
@@ -350,7 +355,7 @@ const VALID_SAMESITE = new Set(['strict', 'lax', 'none']);
 // 空名・空白や制御文字を含む名・区切り文字を含む名はこの形にならない（判読不能）。
 const COOKIE_NAME_TOKEN = /^[ \t]*([!#$%&'*+.\w`|~-]+)[ \t]*=/;
 
-export function evaluateCookies(setCookies: unknown, { isHttps: _isHttps }: { isHttps?: boolean }): GradeResult {
+export function evaluateCookies(setCookies: unknown, { isHttps: _isHttps }: { isHttps?: boolean | undefined }): GradeResult {
   // 値が無い（取得していない）ことは「Set-Cookie なし」と区別する。空の配列だけを対象外にする。
   if (setCookies == null || !Array.isArray(setCookies)) return { grade: UNCONFIRMED, status: 'Set-Cookie を確認できず（応答を取得していない）' };
   if (setCookies.length === 0) return { grade: NOT_APPLICABLE, status: 'Set-Cookie なし' };
@@ -369,6 +374,10 @@ export function evaluateCookies(setCookies: unknown, { isHttps: _isHttps }: { is
     }
     const text = cookie;
     const name = nameMatch[1];
+    if (name === undefined) {
+      unreadable += 1;
+      continue;
+    }
     // 属性は web-passive parseCookieFlags と同じ読み方（区切り・前後空白・最後の SameSite が有効）。
     // HttpOnly の有無は要確認の条件に含まれないため、等級には影響しない。
     const [, ...attributes] = text.split(';');
@@ -443,15 +452,23 @@ export function evaluateDmarc(records: unknown): DmarcResult {
   // タグの重複と "=" の無い断片は構文エラー（web-mail の dmarcTags と同じ。末尾の値で黙って上書きしない）。
   const tags = new Map<string, string>();
   let malformed = false;
-  for (const part of matches[0].split(';').map((t) => t.trim()).filter(Boolean)) {
+  const dmarcRecord = matches[0];
+  if (dmarcRecord === undefined) return { grade: 'C', status: 'DMARC レコードなし', policy: null };
+  for (const part of dmarcRecord.split(';').map((t) => t.trim()).filter(Boolean)) {
     const match = /^([A-Za-z]+)\s*=\s*(.*)$/s.exec(part);
     if (!match) {
       malformed = true;
       continue;
     }
-    const name = match[1].toLowerCase();
+    const nameRaw = match[1];
+    const valueRaw = match[2];
+    if (nameRaw === undefined || valueRaw === undefined) {
+      malformed = true;
+      continue;
+    }
+    const name = nameRaw.toLowerCase();
     if (tags.has(name)) malformed = true;
-    tags.set(name, match[2].trim().toLowerCase());
+    tags.set(name, valueRaw.trim().toLowerCase());
   }
   if (malformed) return { grade: 'D', status: 'DMARC レコードの構文が不正（タグの重複または区切り）', policy: null };
   const policies = ['none', 'quarantine', 'reject'];
@@ -482,7 +499,8 @@ export function evaluateDmarc(records: unknown): DmarcResult {
   const declared = pPresent ? p : 'none';
   const index = policies.indexOf(declared);
   const effective = policies[testMode === 'y' || pct < 100 ? Math.max(0, index - 1) : index];
-  const grade: Grade = ({ reject: 'S', quarantine: 'A', none: 'B' } as Record<string, Grade>)[effective];
+  if (effective === undefined) return { grade: 'D', status: 'DMARC レコードの構文が不正（p の値）', policy: null };
+  const grade: Grade = ({ reject: 'S', quarantine: 'A', none: 'B' } as Record<string, Grade>)[effective] ?? 'D';
   const note = testMode === 'y' ? '（試験モードのため実効方針は一段階下）'
     : pct < 100 ? `（pct=${pct} のため実効方針は一段階下）` : '';
   return { grade, status: `p=${declared}${pPresent ? '' : '（p の省略時の扱い）'}${note}`, policy: effective };
@@ -497,7 +515,9 @@ export function evaluateSpf(records: unknown, { dmarcPolicy, dmarcUnconfirmed = 
   const matches = ((records ?? []) as string[]).filter((r) => /^v=spf1(?: |$)/i.test(r));
   if (matches.length === 0) return { grade: 'C', status: 'SPF レコードなし' };
   if (matches.length > 1) return { grade: 'D', status: 'SPF レコードが複数あり（構文エラー扱い）' };
-  const text = matches[0].trim();
+  const spfRecord = matches[0];
+  if (spfRecord === undefined) return { grade: 'C', status: 'SPF レコードなし' };
+  const text = spfRecord.trim();
   // 機構の名前だけを見る（web-mail analyzeSpf の未知機構判定のうち語彙の部分）。
   // 引数の妥当性や照会数は数えない（include:x のような値は従来どおり通す）。
   // 空の redirect・exp は値の無い修飾子として未知に数える（web-mail と同じ）。
@@ -508,7 +528,9 @@ export function evaluateSpf(records: unknown, { dmarcPolicy, dmarcUnconfirmed = 
   for (const term of text.split(/ +/).slice(1).filter(Boolean)) {
     const modifier = /^([A-Za-z][A-Za-z0-9_.-]*)=/.exec(term);
     if (modifier) {
-      const name = modifier[1].toLowerCase();
+      const modifierName = modifier[1];
+      if (modifierName === undefined) continue;
+      const name = modifierName.toLowerCase();
       if ((name === 'redirect' || name === 'exp') && term.length === modifier[0].length) {
         return { grade: 'D', status: `${text}（値の無い ${name} 修飾子があるため構文エラー扱い）` };
       }
@@ -590,9 +612,15 @@ export function evaluateDkim({ selector, records }: { selector?: unknown; record
         invalid = true;
         continue;
       }
-      first ??= match[1];
-      if (tags.has(match[1])) invalid = true;
-      tags.set(match[1], match[2].trim());
+      const tagName = match[1];
+      const tagValue = match[2];
+      if (tagName === undefined || tagValue === undefined) {
+        invalid = true;
+        continue;
+      }
+      first ??= tagName;
+      if (tags.has(tagName)) invalid = true;
+      tags.set(tagName, tagValue.trim());
     }
     return { tags, first, invalid };
   });
@@ -610,7 +638,11 @@ export function evaluateDkim({ selector, records }: { selector?: unknown; record
     }
     return { grade: 'C', status: `セレクタ ${selector} の公開鍵なし` };
   }
-  const { tags, invalid } = keys[0];
+  const keyRecord = keys[0];
+  if (keyRecord === undefined) {
+    return { grade: 'C', status: `セレクタ ${selector} の公開鍵なし` };
+  }
+  const { tags, invalid } = keyRecord;
   if (invalid || !tags.has('p')) {
     return { grade: 'D', status: `セレクタ ${selector} の公開鍵レコードの構文が不正（タグの重複・区切り、または p タグなし）` };
   }
@@ -628,11 +660,11 @@ export function evaluateDkim({ selector, records }: { selector?: unknown; record
     return { grade: 'D', status: `セレクタ ${selector} の公開鍵を解釈できない` };
   }
   // t・h・s タグの値を見る（web-mail interpretDkimRecord の問題判定と同じ）。
-  const tagList = (name: string) => tags.get(name)?.split(':').map((value) => value.trim().toLowerCase());
+  const tagList = (name: string) => tags.get(name)?.split(':').map((value: string) => value.trim().toLowerCase());
   const hTags = tagList('h');
   const sTags = tagList('s');
   const tTags = tagList('t');
-  if ((hTags && !hTags.includes('sha256')) || (sTags && !sTags.some((value) => value === '*' || value === 'email')) || tTags?.includes('y')) {
+  if ((hTags && !hTags.includes('sha256')) || (sTags && !sTags.some((value: string) => value === '*' || value === 'email')) || tTags?.includes('y')) {
     return { grade: 'D', status: `セレクタ ${selector} の公開鍵レコードの構文が不正（t・h・s タグの値）` };
   }
   return { grade: 'S', status: `セレクタ ${selector} の公開鍵あり` };
@@ -744,8 +776,8 @@ export interface RetireLike {
 }
 
 export interface JsScanOptions {
-  sameOriginCount?: number;
-  fetchedCount?: number;
+  sameOriginCount?: number | undefined;
+  fetchedCount?: number | undefined;
   error?: unknown;
 }
 
@@ -906,7 +938,7 @@ function countGrades(members: EvaluationItem[]): GradeCounts {
   const counts: GradeCounts = { S: 0, A: 0, B: 0, C: 0, D: 0, [UNCONFIRMED]: 0 };
   for (const m of members) {
     if (m.grade in counts) counts[m.grade] += 1;
-    else if (m.grade !== NOT_APPLICABLE) counts[UNCONFIRMED] += 1;
+    else if (m.grade !== NOT_APPLICABLE) counts[UNCONFIRMED] = (counts[UNCONFIRMED] ?? 0) + 1;
   }
   return counts;
 }

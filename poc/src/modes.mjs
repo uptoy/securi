@@ -170,11 +170,8 @@ export async function openModesConsentGate({ consentRecord, host, diagnosisKind 
     }
     const watch = createConsentWatch({
         // 明示的な null は同意ソースとしてそのまま渡し、失敗側に倒す（冒頭コメントの従来どおり）。
-        record: consentRecord, host: host, diagnosisKind,
-        ...(consentIntervalMs !== undefined ? { intervalMs: consentIntervalMs } : {}),
-        ...(consentNowFn !== undefined ? { nowFn: consentNowFn } : {}),
-        ...(consentSetTimeoutFn !== undefined ? { setTimeoutFn: consentSetTimeoutFn } : {}),
-        ...(consentClearTimeoutFn !== undefined ? { clearTimeoutFn: consentClearTimeoutFn } : {}),
+        record: consentRecord, host: host, diagnosisKind, intervalMs: consentIntervalMs,
+        nowFn: consentNowFn, setTimeoutFn: consentSetTimeoutFn, clearTimeoutFn: consentClearTimeoutFn,
     });
     await watch.start();
     try {
@@ -308,7 +305,7 @@ async function runRetireOn(jsDir, runDir, { signal } = {}) {
         args: ['--path', jsDir, '--jsrepo', TOOLS.retireRepository, '-v', '--outputformat', 'json', '--outputpath', outputFile, '--cachedir', cacheDir, '--exitwith', '0'],
         cwd: POC_ROOT,
         timeoutMs: 300000,
-        ...(signal !== undefined ? { signal } : {}),
+        signal,
         stdoutFile: join(runDir, 'tool-logs/retire.stdout'),
         stderrFile: join(runDir, 'tool-logs/retire.stderr'),
     }).catch((error) => ({ label: 'retire', error: errorMessage(error), exitCode: null, timedOut: false, egress: [], durationMs: 0 }));
@@ -450,6 +447,8 @@ function offlineDerLengthOk(der) {
     if (der.length < 2 || der[0] !== 0x30)
         return false;
     const encodedLength = der[1];
+    if (encodedLength === undefined)
+        return false;
     const lengthBytes = encodedLength & 0x80 ? encodedLength & 0x7f : 0;
     if (encodedLength === 0x80 || lengthBytes > 4 || der.length < 2 + lengthBytes)
         return false;
@@ -495,11 +494,17 @@ function canonicalIssuerName(rendered) {
 const OPENSSL_MONTHS = Object.freeze({ Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 });
 function parseOpensslDate(value) {
     const match = /^([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})\s+GMT$/.exec(String(value ?? '').trim());
-    if (!match || !(match[1] in OPENSSL_MONTHS))
+    if (!match)
         return null;
-    const [, mon, day, hour, minute, second, year] = match;
-    const date = new Date(Date.UTC(Number(year), OPENSSL_MONTHS[mon], Number(day), Number(hour), Number(minute), Number(second)));
-    const exact = date.getUTCFullYear() === Number(year) && date.getUTCMonth() === OPENSSL_MONTHS[mon]
+    const monthName = match[1];
+    if (monthName === undefined || !(monthName in OPENSSL_MONTHS))
+        return null;
+    const monthValue = OPENSSL_MONTHS[monthName];
+    if (monthValue === undefined)
+        return null;
+    const [, , day, hour, minute, second, year] = match;
+    const date = new Date(Date.UTC(Number(year), monthValue, Number(day), Number(hour), Number(minute), Number(second)));
+    const exact = date.getUTCFullYear() === Number(year) && date.getUTCMonth() === monthValue
         && date.getUTCDate() === Number(day) && date.getUTCHours() === Number(hour)
         && date.getUTCMinutes() === Number(minute) && date.getUTCSeconds() === Number(second);
     return exact ? date.toISOString() : null;
@@ -533,9 +538,10 @@ function parseCrlText(text) {
                 const serial = /^\s*Serial Number:\s*(\S+)\s*$/.exec(line);
                 if (serial) {
                     flush();
-                    if (!/^[0-9A-Fa-f:]+$/.test(serial[1]))
+                    const serialValue = serial[1];
+                    if (serialValue === undefined || !/^[0-9A-Fa-f:]+$/.test(serialValue))
                         malformed = true;
-                    entry = { serialNumber: serial[1] };
+                    entry = { serialNumber: serialValue ?? '' };
                     continue;
                 }
                 const revoked = /^\s*Revocation Date:\s*(.+?)\s*$/.exec(line);
@@ -858,7 +864,8 @@ export async function loadOfflineCrlRevocation(manifest, { now = new Date(), hos
                 now, host: effectiveHost, opensslCommand, runVerifier: effectiveRunner, verifierLabel,
             }));
     }
-    return results.length === 1 ? results[0] : results;
+    const singleResult = results.length === 1 ? results[0] : undefined;
+    return singleResult !== undefined ? singleResult : results;
 }
 export async function runTls({ target, runDir, offlineRevocation, consentStore, consentRecord, consentIntervalMs, consentNowFn, consentSetTimeoutFn, consentClearTimeoutFn }) {
     const targetInfo = classifyTarget(target);
@@ -888,7 +895,7 @@ export async function runTls({ target, runDir, offlineRevocation, consentStore, 
             stdoutFile: join(runDir, 'tool-logs/testssl.stdout'),
             stderrFile: join(runDir, 'tool-logs/testssl.stderr'),
             sampleEveryMs: 1000,
-            ...(gate.signal !== undefined ? { signal: gate.signal } : {}),
+            signal: gate.signal,
         });
         gate.assertConsent();
         const { value: entries, error: outputError } = await readJsonDetailed(outputFile);
@@ -1110,7 +1117,7 @@ async function runLabTool(tool, { target, runDir, signal, zapScript, zapPlanTemp
             args: labToolArgs('nuclei', { target, file }),
             cwd: POC_ROOT,
             timeoutMs: 1800000,
-            ...(signal !== undefined ? { signal } : {}),
+            signal,
             ...logs('nuclei'),
         });
         const text = await readText(file);
@@ -1129,7 +1136,7 @@ async function runLabTool(tool, { target, runDir, signal, zapScript, zapPlanTemp
             args: labToolArgs('wapiti', { target, file, sessionDir }),
             cwd: POC_ROOT,
             timeoutMs: 1200000,
-            ...(signal !== undefined ? { signal } : {}),
+            signal,
             ...logs('wapiti'),
         });
         const report = await readJsonOrNull(file);
@@ -1193,7 +1200,7 @@ async function runLabTool(tool, { target, runDir, signal, zapScript, zapPlanTemp
             cwd: POC_ROOT,
             env: { JAVA_HOME: TOOLS.javaHome },
             timeoutMs: 1800000,
-            ...(signal !== undefined ? { signal } : {}),
+            signal,
             ...logs('zap'),
         });
         const report = await readJsonOrNull(join(reportDir, 'zap-report.json'));
@@ -1215,7 +1222,7 @@ async function runLabTool(tool, { target, runDir, signal, zapScript, zapPlanTemp
             args: labToolArgs('nikto', { target, file }),
             cwd: join(SECURI_ROOT, 'tools/nikto/program'),
             timeoutMs: 1200000,
-            ...(signal !== undefined ? { signal } : {}),
+            signal,
             ...logs('nikto'),
         });
         const reports = await readJsonOrNull(file);

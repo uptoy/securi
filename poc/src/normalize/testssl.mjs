@@ -113,7 +113,7 @@ export function normalizeTestssl(entries, meta = {}) {
         out.push(makeFinding({
             tool: 'testssl',
             source: sourceLabel(meta.version),
-            mode: meta.mode,
+            ...(meta.mode !== undefined ? { mode: meta.mode } : {}),
             category: 'tls',
             title: `${e.id}: ${short(String(e.finding ?? ''), 120)}`,
             severity: SEVERITY_MAP[sev],
@@ -137,7 +137,7 @@ export function normalizeTestssl(entries, meta = {}) {
         out.push(makeFinding({
             tool: 'testssl',
             source: sourceLabel(meta.version),
-            mode: meta.mode,
+            ...(meta.mode !== undefined ? { mode: meta.mode } : {}),
             category: 'tls',
             title: `実行の状態：${title[status.state]}`,
             severity: 'info',

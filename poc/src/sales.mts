@@ -152,7 +152,7 @@ export const SALES_ID_SOURCES: Readonly<Record<string, readonly string[]>> = Obj
 });
 
 // 改善の優先度は、words で示す（数字や S〜D の記号は使わない）。決め方は SALES_TEXT.priorityRule。
-export const SALES_PRIORITY: Readonly<Record<string, string>> = Object.freeze({ first: '先に検討', planned: '計画的に', optional: '任意' });
+export const SALES_PRIORITY: Readonly<Record<'first' | 'planned' | 'optional', string>> = Object.freeze({ first: '先に検討', planned: '計画的に', optional: '任意' });
 const PRIORITY_VALUES: readonly string[] = Object.freeze(Object.values(SALES_PRIORITY));
 
 // 営業向けの文面に使わない語。政策の禁止語（BANNED_PHRASES）に加えて、不安を煽る語と、内部の評価を示す語。
@@ -264,7 +264,7 @@ const READ_METHODS: Readonly<Record<string, readonly string[]>> = Object.freeze(
 
 function hostOf(entry: SalesRequestLogEntry): string {
   if (entry.kind === 'http') return new URL(entry.target).hostname;
-  if (entry.kind === 'tls') return entry.target.split(':')[0];
+  if (entry.kind === 'tls') return entry.target.split(':')[0] ?? '';
   return entry.target;
 }
 
@@ -348,7 +348,7 @@ function spfFinding(item: SalesItem): SalesFinding {
     unknown: '実際の送信の認証結果（受信側での判定）と、SPF の参照数の上限（10 回）を超えていないか。',
     improvement: '利用している送信サービス（社内のメール、委託先の配信、フォームの通知など）をすべて洗い出し、SPF の記録に過不足がないかを確かめます。そのうえで、必要な場合に末尾を -all（拒否）へ変えます。洗い出しが不十分なまま変えると、正当なメールが認証に失敗するおそれがあるため、順番を守ります。',
     impact: '送信元が明確になるほど、受信側が偽装されたメールを判断しやすくなります。効果の大きさは受信側の対応に依存するため、この報告書では効果を約束しません。',
-    priority: SALES_PRIORITY['planned'],
+    priority: SALES_PRIORITY.planned,
     sourceKeys: ['rfc7208'],
   };
 }
@@ -364,7 +364,7 @@ function dmarcFinding(item: SalesItem): SalesFinding {
     unknown: '集計レポートの送信先（rua）の設定、正当な送信元がすべて SPF か DKIM で認証されているか、実際の受信結果。',
     improvement: 'まず集計レポート（rua）を受け取る設定にし、正当な送信元がすべて認証されていることを確かめます。そのうえで quarantine（隔離）へ移し、問題がなければ reject（拒否）へ段階的に移します。最初から reject にすると、正当なメールが届かなくなるおそれがあるため、段階的な移行を勧めます。',
     impact: '取引先や社員になりすました送信に対して、受信側が判断する材料が増えます。効果は受信側の対応に依存し、この報告書では効果を約束しません。',
-    priority: SALES_PRIORITY['first'],
+    priority: SALES_PRIORITY.first,
     sourceKeys: ['rfc7489', 'rfc7208'],
   };
 }
@@ -383,7 +383,7 @@ function cspFinding(item: SalesItem): SalesFinding {
     unknown: '広い読み込み元の指定が、どのディレクティブにあるか（件数だけ確認）。ブラウザで表示した後に起きる実際の違反。',
     improvement: "インラインのスタイルを外部のスタイルシートへ移すか、nonce や hash で許可する形へ段階的に移し、style-src から 'unsafe-inline' を外すことを検討します。広い読み込み元の指定は、実際に使っている提供元だけに絞ります。変更のたびに、表示の崩れがないかを確かめます。",
     impact: 'CSP は、ブラウザ側で読み込みを制限する追加の防御です。スタイル側の許可が広いと、この防御の範囲が狭まります。スクリプト側の指定は今回の範囲では広くないため、影響は限定的と考えられます。',
-    priority: SALES_PRIORITY['planned'],
+    priority: SALES_PRIORITY.planned,
     sourceKeys: ['mdnCsp'],
   };
 }
@@ -391,7 +391,7 @@ function cspFinding(item: SalesItem): SalesFinding {
 // Permissions-Policy の値に同じ指定が二度現れていれば指摘にする。値は、取得時の連結で二回分になっている。
 function permissionsPolicyFinding(value: string | undefined): SalesFinding | null {
   if (value === undefined || value.startsWith('なし')) return null;
-  const names: string[] = value.split(',').map((part: string) => part.trim().split('=')[0]);
+  const names: string[] = value.split(',').map((part: string) => part.trim().split('=')[0] ?? '');
   const duplicated: string[] = [...new Set(names.filter((n: string, i: number) => names.indexOf(n) !== i))];
   if (duplicated.length === 0) return null;
   if (!duplicated.every((n: string) => names.filter((m: string) => m === n).length === 2)) {
@@ -406,7 +406,7 @@ function permissionsPolicyFinding(value: string | undefined): SalesFinding | nul
     unknown: 'ヘッダが実際に何行送られているか（送信の回数）、どの仕組み（サーバーの設定、テーマ、プラグイン）が出しているか、ブラウザごとの解釈への影響。',
     improvement: 'どの仕組みが出しているかを確かめ、出力元を一か所に統一します。',
     impact: '同じ指定が重なっても、直接の不具合になるとは限りません。設定の管理を分かりやすくするための確認です。',
-    priority: SALES_PRIORITY['optional'],
+    priority: SALES_PRIORITY.optional,
     sourceKeys: ['mdnPermissionsPolicy'],
   };
 }
@@ -422,7 +422,7 @@ function caaFinding(value: string | undefined): SalesFinding {
     unknown: '利用中の認証局と、証明書の更新の方法。',
     improvement: '利用中の認証局を確かめ、その認証局だけを許可する CAA レコードを設定します。更新の手順を確かめてから設定します。',
     impact: '許可していない認証局による証明書の発行を、仕組みの上で止められるようになります。設定を誤ると証明書の更新が止まることがあるため、事前の確認が前提です。',
-    priority: SALES_PRIORITY['optional'],
+    priority: SALES_PRIORITY.optional,
     sourceKeys: ['rfc8659'],
   };
 }
@@ -558,13 +558,17 @@ export function salesLabFromDetail({ findings }: { findings: SalesLabFindingInpu
   }
   const rows: SalesLabRow[] = Object.keys(SALES_LAB_CATEGORIES)
     .filter((category: string) => counts.has(category))
-    .map((category: string): SalesLabRow => ({
-      title: SALES_LAB_CATEGORIES[category].title,
-      count: counts.get(category) as number,
-      inference: SALES_TEXT.labInference,
-      improvement: SALES_LAB_CATEGORIES[category].improvement,
-      sourceKeys: [...SALES_LAB_CATEGORIES[category].sourceKeys],
-    }));
+    .map((category: string): SalesLabRow => {
+      const labCategory = SALES_LAB_CATEGORIES[category];
+      if (labCategory === undefined) throw new Error(`未対応の区分です: ${category}`);
+      return {
+        title: labCategory.title,
+        count: counts.get(category) ?? 0,
+        inference: SALES_TEXT.labInference,
+        improvement: labCategory.improvement,
+        sourceKeys: [...labCategory.sourceKeys],
+      };
+    });
   return {
     title: SALES_TEXT.labTitle,
     note: SALES_TEXT.labNote,
@@ -575,7 +579,11 @@ export function salesLabFromDetail({ findings }: { findings: SalesLabFindingInpu
 
 function linkList(keys: readonly string[]): string {
   return keys
-    .map((key: string) => `<a href="${esc(SALES_SOURCES[key].url)}">${esc(SALES_SOURCES[key].label)}</a>`)
+    .map((key: string) => {
+      const source = SALES_SOURCES[key];
+      if (source === undefined) throw new Error(`未知の一次資料キーです: ${key}`);
+      return `<a href="${esc(source.url)}">${esc(source.label)}</a>`;
+    })
     .join('<br>');
 }
 
@@ -609,7 +617,11 @@ function labSection(lab: SalesLab): string {
 function bibliographySection(keys: ReadonlySet<string>, number: number): string {
   const rows: string = [...keys]
     .sort()
-    .map((key: string) => `<tr><td>${esc(SALES_SOURCES[key].label)}</td><td><a href="${esc(SALES_SOURCES[key].url)}">${esc(SALES_SOURCES[key].url)}</a></td></tr>`)
+    .map((key: string) => {
+      const source = SALES_SOURCES[key];
+      if (source === undefined) throw new Error(`未知の一次資料キーです: ${key}`);
+      return `<tr><td>${esc(source.label)}</td><td><a href="${esc(source.url)}">${esc(source.url)}</a></td></tr>`;
+    })
     .join('');
   return `<section class="biblio">
 <h2>${number}. 一次資料</h2>

@@ -6,8 +6,8 @@
 // - id <-> id: そのまま
 // - category <-> classification: 文字列のまま（分類文字列を書き換えない）
 // - confidence: Finding 側の日本語ラベル <-> DiagnosticFinding 側の英語キー。
-//   対応は normalize/common.mts の CONFIDENCE（キー -> ラベル）を再利用し、
-//   その逆引きでラベルからキーへ寄せる。
+//   キー -> ラベルは normalize/common.mts の CONFIDENCE を再利用し、
+//   ラベル -> キーは web-types.mts の CONFIDENCE_KEY_BY_LABEL（正本）を使う。
 // - remediation <-> remediation: そのまま
 //
 // 写さない欄（明示的に捨てる。推測で埋めない）:
@@ -37,7 +37,7 @@
 //   例外は投げない（分類が空欄・確度ラベルが未知・assetId が空欄など）。
 
 import { CONFIDENCE } from './normalize/common.mjs';
-import { isRecord, parseDiagnosticFinding } from './web-types.mjs';
+import { CONFIDENCE_KEY_BY_LABEL, isRecord, parseDiagnosticFinding } from './web-types.mjs';
 import type {
   Confidence,
   ConfidenceKey,
@@ -47,26 +47,13 @@ import type {
 } from './web-types.mts';
 
 /**
- * 確度ラベル -> キーの逆引き。normalize/common.mts の CONFIDENCE から組み立てる。
- * parseDiagnosticFinding と同じく英語キー自身も受ける（キー -> キーの恒等写像）。
- */
-const CONFIDENCE_KEY_BY_LABEL: Readonly<Record<string, ConfidenceKey>> = (() => {
-  const byLabel: Record<string, ConfidenceKey> = {};
-  for (const [key, label] of Object.entries(CONFIDENCE) as [ConfidenceKey, Confidence][]) {
-    byLabel[label] = key;
-    byLabel[key] = key;
-  }
-  return Object.freeze(byLabel);
-})();
-
-/**
  * 確度ラベルからキーを引く内部ヘルパー。未知のラベル・非文字列は null。
  * 公開ヘルパーはこれを TypeError へ寄せ、findingToDiagnostic は null のまま使う。
  */
 function confidenceKeyFromLabel(label: unknown): ConfidenceKey | null {
   if (typeof label !== 'string') return null;
   const trimmed = label.trim();
-  return Object.hasOwn(CONFIDENCE_KEY_BY_LABEL, trimmed) ? CONFIDENCE_KEY_BY_LABEL[trimmed] : null;
+  return Object.hasOwn(CONFIDENCE_KEY_BY_LABEL, trimmed) ? CONFIDENCE_KEY_BY_LABEL[trimmed] ?? null : null;
 }
 
 /**

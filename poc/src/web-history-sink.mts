@@ -490,12 +490,13 @@ function lastPemLabelBefore(
   let hi = labels.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (labels[mid].start < beforePos) lo = mid + 1;
+    const midLabel = labels[mid];
+    if (midLabel !== undefined && midLabel.start < beforePos) lo = mid + 1;
     else hi = mid;
   }
   if (lo === 0) return null;
   const label = labels[lo - 1];
-  return label.start > afterPos ? label : null;
+  return label !== undefined && label.start > afterPos ? label : null;
 }
 
 /**
@@ -521,7 +522,9 @@ function findPemHeader(
     ) {
       continue;
     }
-    const label = lastPemLabelBefore(labels, match.index, nextBreaker[keywordEnd]);
+    const breaker = nextBreaker[keywordEnd];
+    if (breaker === undefined) continue;
+    const label = lastPemLabelBefore(labels, match.index, breaker);
     if (label === null) continue;
     let start = match.index;
     while (start > fromIndex && text.charCodeAt(start - 1) === 45) start -= 1;

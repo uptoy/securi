@@ -294,7 +294,7 @@ function decodeAttribute(ref: string): string | undefined {
       unsupportedEntity ||= character === undefined;
       return character ?? entity;
     }
-    const hex = numeric[0].toLowerCase() === 'x';
+    const hex = numeric[0]?.toLowerCase() === 'x';
     const codePoint = hex ? Number.parseInt(numeric.slice(1), 16) : Number.parseInt(numeric, 10);
     return codePoint > 0 && codePoint <= 0x10ffff && (codePoint < 0xd800 || codePoint > 0xdfff)
       ? String.fromCodePoint(codePoint) : '�';
@@ -382,7 +382,7 @@ function sriAttributes(attrs: Map<string, string>): SriAttributes {
 
 function recordScript(found: StaticInventory, attrs: Map<string, string>, content: string | null): void {
   const scriptType = decodeAttribute(attrs.get('type') ?? '')?.trim().toLowerCase();
-  const mime = scriptType?.split(';')[0].trim();
+  const mime = scriptType?.split(';')[0]?.trim();
   const module = scriptType === 'module';
   if (mime !== 'module' ? mime === undefined || !SCRIPT_TYPES.has(mime) : !module) {
     found.inertScripts += 1;
@@ -558,7 +558,7 @@ function scanMarkup(html: string): StaticInventory {
   let token: RegExpExecArray | null; // secretscan:allow type annotation, not a credential
   while ((token = scanner.exec(html)) !== null) {
     const [, end, rawTag, rawAttrs] = token;
-    if (!rawTag) continue;
+    if (!rawTag || rawAttrs === undefined) continue;
     const tag = rawTag.toLowerCase();
     const selfClosing = /\/\s*$/.test(rawAttrs);
     if (!trackDepth(depth, tag, Boolean(end), selfClosing) || end) continue;

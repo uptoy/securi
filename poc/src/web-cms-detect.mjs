@@ -1,3 +1,5 @@
+// NOT-WIRED (quarantine, 監査 G8): web-audit.mjs / web-signals.mjs /
+// ルートからは参照されていない隔離資産。本番 CMS 検出は web-signals.mjs が担う。
 // 公開HTML・応答ヘッダー・資産URL参照から CMS／フレームワーク／サーバー製品を複数証拠で識別する純粋関数。
 // 入力は呼び出し側が集めた素データのみ受け取り、ネットワーク取得はしない。
 // 版は明示宣言（meta generator・製品ヘッダー等）だけを候補とし、資産URLのクエリ（例: ?ver=）は版として扱わない。
@@ -23,15 +25,17 @@ const PRODUCTS = [
         generator: [/^Drupal(?=\s|$)(?:\s+(\d\S*))?/i],
         headerPresent: ['x-drupal-cache', 'x-drupal-dynamic-cache'],
         assetPaths: [
-            /\/sites\/(?:default|all)\/(?:files|themes|modules)\//i,
+            /\/sites\/(?:default|all)\/(?:themes|modules)\//i,
             /\/(?:core\/misc|misc)\/drupal(?:\.init)?(?:\.min)?\.js$/i,
         ],
+        genericAssetPaths: [/\/sites\/(?:default|all)\/files\//i],
         cookieNames: [/^S?SESS[a-z0-9_-]{8,}$/i],
     },
     {
         id: 'joomla', name: 'Joomla!', kind: 'cms',
         generator: [/^Joomla!(?=\s|$)(?:\s+-\s+(\d\S*))?/i, /^Joomla!\s+(\d\S*)/i],
-        assetPaths: [/\/media\/jui\//i, /\/media\/system\/js\//i, /\/components\/com_[a-z0-9_]+\//i],
+        assetPaths: [/\/media\/jui\//i],
+        genericAssetPaths: [/\/media\/system\/js\//i, /\/components\/com_[a-z0-9_]+\//i],
     },
     {
         id: 'movable-type', name: 'Movable Type', kind: 'cms',
@@ -396,14 +400,26 @@ function applyAssets(accs, assetUrls, page) {
         if (!pathname)
             continue;
         for (const rule of ALL_PRODUCTS) {
-            if (!rule.assetPaths?.some(pattern => pattern.test(pathname)))
+            const structural = rule.assetPaths?.some(pattern => pattern.test(pathname)) ?? false;
+            const generic = rule.genericAssetPaths?.some(pattern => pattern.test(pathname)) ?? false;
+            if (!structural && !generic)
                 continue;
             const remote = sameOrigin === false;
-            addEvidence(accFor(accs, rule), {
-                code: remote ? 'asset-path-remote' : 'asset-path',
-                label: remote ? '他オリジンの製品パス参照（間接的）' : '製品固有の資産パス参照',
-                source: 'asset', strength: remote ? 'hint' : 'structural', detail: pathname,
-            });
+            if (structural) {
+                addEvidence(accFor(accs, rule), {
+                    code: remote ? 'asset-path-remote' : 'asset-path',
+                    label: remote ? '他オリジンの製品パス参照（間接的）' : '製品固有の資産パス参照',
+                    source: 'asset', strength: remote ? 'hint' : 'structural', detail: pathname,
+                });
+            }
+            // 汎用パスは同一オリジンでも hint とし、単独では低確度に留める（fingerprints の genericPath 相当）。
+            if (generic) {
+                addEvidence(accFor(accs, rule), {
+                    code: remote ? 'asset-path-remote' : 'generic-asset-path',
+                    label: remote ? '他オリジンの製品パス参照（間接的）' : '同一オリジンの汎用的な製品パス参照',
+                    source: 'asset', strength: 'hint', detail: pathname,
+                });
+            }
         }
     }
 }

@@ -156,7 +156,10 @@ export function prepareFeodoSnapshot(data, collectedAt, expectedDigest) {
     }
     const timestamp = lines.map(line => /^# Last updated: (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) UTC\s*#?\s*$/.exec(line))
         .filter((match) => match !== null);
-    const publishedAt = timestamp.length === 1 ? `${timestamp[0][1]}T${timestamp[0][2]}Z` : null;
+    const stamp = timestamp.length === 1 ? timestamp[0] : undefined;
+    const stampDate = stamp?.[1];
+    const stampTime = stamp?.[2];
+    const publishedAt = stampDate !== undefined && stampTime !== undefined ? `${stampDate}T${stampTime}Z` : null;
     const published = Date.parse(publishedAt ?? '');
     const declared = /^# END (\d{1,6}) entries?\s*$/.exec(lines.at(-1));
     const ips = lines.filter(line => line && !line.startsWith('#')).map(line => line.trim());

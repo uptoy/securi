@@ -47,12 +47,12 @@ function stringField(record: Record<string, unknown>, key: string): string | und
 
 function severityOf(level: unknown): FindingSeverity {
   const key = String(level);
-  return Object.hasOwn(WAPITI_LEVEL, key) ? WAPITI_LEVEL[key] : 'info';
+  return Object.hasOwn(WAPITI_LEVEL, key) ? WAPITI_LEVEL[key] ?? 'info' : 'info';
 }
 
 // 送った要求の 1 行目（メソッド・経路・クエリ）だけを取る。ヘッダは取らない（Cookie や認証の値を証拠に残さないため）。
 function requestLineOf(httpRequest: unknown): string {
-  return String(httpRequest ?? '').split(/\r?\n/, 1)[0].trim();
+  return (String(httpRequest ?? '').split(/\r?\n/, 1)[0] ?? '').trim();
 }
 
 // 証拠：Wapiti の説明文、対象のパラメータ、送った要求の 1 行目。

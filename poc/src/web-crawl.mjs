@@ -27,17 +27,21 @@ function normalizePageUrl(raw, origin) {
 export function extractSameOriginLinks(html, origin) {
     const baseMatch = /<base[^>]+href\s*=\s*["']([^"']+)["']/i.exec(html);
     let base = `${origin}/`;
-    if (baseMatch) {
-        const resolved = normalizePageUrl(new URL(baseMatch[1], base).href, origin);
+    const baseHref = baseMatch?.[1];
+    if (baseHref !== undefined) {
+        const resolved = normalizePageUrl(new URL(baseHref, base).href, origin);
         if (resolved)
             base = resolved;
     }
     const found = [];
     const seen = new Set();
     for (const match of html.matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi)) {
+        const href = match[1];
+        if (href === undefined)
+            continue;
         let resolved;
         try {
-            resolved = new URL(match[1], base).href;
+            resolved = new URL(href, base).href;
         }
         catch {
             continue;
@@ -54,12 +58,16 @@ export function parseRobotsPathRules(text) {
     const rules = [];
     let applies = false;
     for (const rawLine of text.split(/\r?\n/)) {
-        const line = rawLine.split('#', 1)[0].trim();
+        const line = (rawLine.split('#', 1)[0] ?? '').trim();
         const field = /^([a-z-]+)\s*:\s*(.*)$/i.exec(line);
         if (!field)
             continue;
-        const name = field[1].toLowerCase();
-        const value = field[2].trim();
+        const nameRaw = field[1];
+        const valueRaw = field[2];
+        if (nameRaw === undefined || valueRaw === undefined)
+            continue;
+        const name = nameRaw.toLowerCase();
+        const value = valueRaw.trim();
         if (name === 'user-agent') {
             applies = value === '*';
         }
@@ -75,7 +83,10 @@ function isDisallowed(pathname, rules) {
 export function parseSitemapUrls(text, limit) {
     const urls = [];
     for (const match of text.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)) {
-        urls.push(match[1]);
+        const loc = match[1];
+        if (loc === undefined)
+            continue;
+        urls.push(loc);
         if (urls.length >= limit)
             break;
     }
@@ -172,11 +183,36 @@ export async function crawlSite(args) {
     };
 }
 export function crawlChecksOf(result) {
+    // Crawl consent gate (C2): when link-check consent is missing the caller
+    // passes skippedReason instead of a crawl result. No robots/sitemap/
+    // subpage fetch happened; keep the three rows (denominator unchanged)
+    // and state the reason instead of a generic fetch failure.
+    if (typeof result.skippedReason === 'string' && result.skippedReason) {
+        const reason = result.skippedReason;
+        return [
+            {
+                id: 'robots-txt', category: 'other', title: 'robots.txt の公開', status: 'unconfirmed', scoreable: false,
+                source: 'クロール確認', observedValue: 'クロールを取得しませんでした',
+                evidence: `${reason} robots.txt は取得していません。`,
+            },
+            {
+                id: 'sitemap-xml', category: 'other', title: 'sitemap.xml の公開', status: 'unconfirmed', scoreable: false,
+                source: 'クロール確認', observedValue: 'クロールを取得しませんでした',
+                evidence: `${reason} sitemap.xml は取得していません。`,
+            },
+            {
+                id: 'subpage-headers', category: 'other', title: '下層ページのセキュリティヘッダー', status: 'unconfirmed', scoreable: false,
+                source: 'クロール確認', observedValue: '下層ページを取得していません',
+                evidence: reason,
+                recommendation: 'リンク確認（link-check）を含む同意記録がある状態で再診断してください。同意記録がない場合は下層ページの取得を行いません。',
+            },
+        ];
+    }
     const robots = result.robotsStatus === 200 && result.robotsTextRead !== false
         ? {
             id: 'robots-txt', category: 'other', title: 'robots.txt の公開', status: 'observed', scoreable: false,
             source: 'クロール確認',
-            observedValue: `robots.txt を取得しました（Disallow ${result.robotsRuleCount}件）`,
+            observedValue: `robots.txt を取得しました（User-agent: * の Disallow ${result.robotsRuleCount}件）`,
             evidence: 'クロール時に robots.txt を取得し、対象範囲の確認に使いました。検索エンジンへの指示が適切かは別途確認が必要です。',
         }
         : result.robotsStatus === 404
@@ -209,8 +245,18 @@ export function crawlChecksOf(result) {
             }
             : {
                 id: 'sitemap-xml', category: 'other', title: 'sitemap.xml の公開', status: 'unconfirmed', scoreable: false,
-                source: 'クロール確認', observedValue: 'sitemap.xml のURLを読み取れませんでした',
-                evidence: 'クロール時に sitemap.xml を取得しましたが、URL を読み取れなかったか、応答を得られませんでした。',
+                source: 'クロール確認',
+                // 理由を分ける（robots.txt の未確認と同じ分け方）。取得できなかった場合に取得したとは書かない。
+                observedValue: result.sitemapStatus === 200
+                    ? (result.sitemapTextRead === false
+                        ? 'sitemap.xml を取得しましたが本文を読めませんでした'
+                        : 'sitemap.xml を取得しましたがURLを読み取れませんでした')
+                    : 'sitemap.xml を取得できませんでした',
+                evidence: result.sitemapStatus === 200
+                    ? (result.sitemapTextRead === false
+                        ? 'クロール時に sitemap.xml を取得しましたが、本文を読めませんでした。'
+                        : 'クロール時に sitemap.xml を取得しましたが、URL を読み取れませんでした。')
+                    : 'クロール時に sitemap.xml を確認しようとしましたが、応答を得られませんでした。',
                 recommendation: 'sitemap.xml の応答状態を管理者に確認し、取得できる状態で再診断してください。',
             };
     const okPages = result.pages.filter((page) => page.status === 200);
@@ -233,7 +279,7 @@ export function crawlChecksOf(result) {
                 id: 'subpage-headers', category: 'other', title: '下層ページのセキュリティヘッダー', status: 'observed', scoreable: false,
                 source: 'クロール確認',
                 observedValue: `取得した下層ページ ${okPages.length}件すべてに HSTS・CSP・nosniff がありました`,
-                evidence: '取得した下層ページの応答ヘッダーを確認しました。取得範囲外のページは未確認です。',
+                evidence: '取得した下層ページの応答ヘッダーを確認しました。取得範囲外のページは未確認です。ヘッダーの値の妥当性は未確認です。',
             }
             : {
                 id: 'subpage-headers', category: 'other', title: '下層ページのセキュリティヘッダー', status: 'missing', scoreable: false,

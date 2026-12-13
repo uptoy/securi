@@ -108,13 +108,16 @@ function skipName(packet: BufferLike, offset: number): number {
   const start = offset;
   while (offset < packet.length && offset - start < 255) {
     const length = packet[offset++];
+    if (length === undefined) return -1;
     if (length === 0) return offset;
     if (length <= 63) {
       offset += length;
       continue;
     }
     if ((length & 0xc0) !== 0xc0 || offset >= packet.length) return -1;
-    const pointer = ((length & 0x3f) << 8) | packet[offset];
+    const pointerByte = packet[offset];
+    if (pointerByte === undefined) return -1;
+    const pointer = ((length & 0x3f) << 8) | pointerByte;
     return pointer >= HEADER_SIZE && pointer < offset - 1 ? offset + 1 : -1;
   }
   return -1;

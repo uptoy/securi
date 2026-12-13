@@ -37,7 +37,7 @@ function parseBlocklist(manifest, bytes) {
     }
     const records = (Array.isArray(manifest.artifacts) ? manifest.artifacts : [])
         .filter((artifact) => artifact?.name === 'blocklist.txt');
-    if (records.length !== 1 || records[0].dataset !== 'ips' || records[0].url !== FEED_PATH || records[0].bytes !== bytes.length) {
+    if (records.length !== 1 || records[0]?.dataset !== 'ips' || records[0]?.url !== FEED_PATH || records[0]?.bytes !== bytes.length) {
         throw new Error('Carpathian manifest does not match the plain IP artifact.');
     }
     const lines = new TextDecoder('utf-8', { fatal: true }).decode(bytes).trimEnd().split(/\r?\n/);

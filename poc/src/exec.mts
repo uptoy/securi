@@ -1,0 +1,630 @@
+// ツールの起動、処理時間の計測、実行中の通信先（egress）の採取。
+// 引数は配列で渡す（シェルを通さない）。子は独自のプロセスグループで起動し、止めるときは
+// グループ全体（孫や、親より先に終了して孤児になった子を含む）に信号を送る。
+// 通信先は、ツールのプロセス群を lsof で周期的に採った標本であり、網羅の証明ではない（TCP のみ、短い接続は取り逃がす）。
+//
+// node:* は文字列指定子で動的読込し、unknown から最小構造型へ絞る（@types/node 不在のため）。
+// top-level await とするのは、runTool が実行子の中で同期的にファイルを開き子を起動するため
+// （遅延読込では中断の取りこぼしと未登録 pgid の窓ができる）。installExitHook は従来どおり遅らせる。
+
+// --- node:* 構造型（@types/node 不在のため、最小形だけを持ち、実行時に絞ってキャストする） ---
+
+interface WriteStreamLike {
+  on(event: 'error', listener: (error: Error) => void): void;
+  destroy(): void;
+  end(): void;
+  readonly writableEnded: boolean;
+}
+
+interface TransformLike {
+  pipe(destination: WriteStreamLike): WriteStreamLike;
+  destroy(): void;
+  end(): void;
+  readonly writableEnded: boolean;
+}
+
+type TransformDoneFn = (error: Error | null, data?: Uint8Array) => void;
+type TransformFn = (chunk: Uint8Array, encoding: string, done: TransformDoneFn) => void;
+interface TransformOptionsLike {
+  transform: TransformFn;
+}
+type TransformCtor = new (options: TransformOptionsLike) => TransformLike;
+
+interface ReadableLike {
+  pipe(destination: TransformLike): TransformLike;
+  destroy(): void;
+}
+
+interface ChildProcessLike {
+  readonly pid: number | undefined;
+  readonly stdout: ReadableLike | null;
+  readonly stderr: ReadableLike | null;
+  on(event: 'exit', listener: (code: number | null, signal: string | null) => void): void;
+  on(event: 'close', listener: (code: number | null, signal: string | null) => void): void;
+  on(event: 'error', listener: (error: Error) => void): void;
+}
+
+interface SpawnOptionsLike {
+  readonly cwd?: string | undefined;
+  readonly env: Record<string, string>;
+  readonly stdio: readonly string[];
+  readonly detached: boolean;
+}
+type SpawnFn = (command: string, args: readonly string[], options: SpawnOptionsLike) => ChildProcessLike;
+
+interface ExecFileOptionsLike {
+  readonly timeout: number;
+  readonly killSignal: string;
+}
+interface ExecFileResultLike {
+  readonly stdout: string;
+  readonly stderr: string;
+}
+type ExecFileAsyncFn = (file: string, args: readonly string[], options: ExecFileOptionsLike) => Promise<ExecFileResultLike>;
+type PromisifyFn = (fn: unknown) => ExecFileAsyncFn;
+
+type CreateWriteStreamFn = (path: string) => WriteStreamLike;
+type FinishedFn = (stream: WriteStreamLike) => Promise<void>;
+
+interface ProcessLike {
+  readonly env: Record<string, string | undefined>;
+  kill(pid: number, signal: string): void;
+  on(event: string, listener: () => void): void;
+  once(event: string, listener: () => void): void;
+  exit(code: number): never;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// process は globalThis 経由で受ける（own-host.mts の作法）。同期 API からも使えるよう、読込はしない。
+function currentProcess(): ProcessLike {
+  const proc = (globalThis as { process?: ProcessLike }).process;
+  if (proc === undefined) {
+    throw new TypeError('process を取得できませんでした');
+  }
+  return proc;
+}
+
+// --- node:* の読込（文字列指定子で動的読込し、unknown から最小型へ絞る） ---
+
+const childProcessSpecifier: string = 'node:child_process';
+const childProcessModule: unknown = await import(childProcessSpecifier);
+const spawnValue: unknown = isRecord(childProcessModule) ? childProcessModule['spawn'] : undefined;
+if (typeof spawnValue !== 'function') {
+  throw new TypeError('node:child_process の spawn を取得できませんでした');
+}
+const spawn: SpawnFn = spawnValue as SpawnFn;
+const execFileRawValue: unknown = isRecord(childProcessModule) ? childProcessModule['execFile'] : undefined;
+if (typeof execFileRawValue !== 'function') {
+  throw new TypeError('node:child_process の execFile を取得できませんでした');
+}
+const execFileRaw: unknown = execFileRawValue;
+
+const utilSpecifier: string = 'node:util';
+const utilModule: unknown = await import(utilSpecifier);
+const promisifyValue: unknown = isRecord(utilModule) ? utilModule['promisify'] : undefined;
+if (typeof promisifyValue !== 'function') {
+  throw new TypeError('node:util の promisify を取得できませんでした');
+}
+const promisifyFn: PromisifyFn = promisifyValue as PromisifyFn;
+// 本物の promisify を使う（拒否されたエラーが code / signal / stdout / stderr を持つため。AK251 §2.2）。
+const execFileAsync: ExecFileAsyncFn = promisifyFn(execFileRaw);
+
+const fsSpecifier: string = 'node:fs';
+const fsModule: unknown = await import(fsSpecifier);
+const createWriteStreamValue: unknown = isRecord(fsModule) ? fsModule['createWriteStream'] : undefined;
+if (typeof createWriteStreamValue !== 'function') {
+  throw new TypeError('node:fs の createWriteStream を取得できませんでした');
+}
+const createWriteStream: CreateWriteStreamFn = createWriteStreamValue as CreateWriteStreamFn;
+
+const streamSpecifier: string = 'node:stream';
+const streamModule: unknown = await import(streamSpecifier);
+const transformValue: unknown = isRecord(streamModule) ? streamModule['Transform'] : undefined;
+if (typeof transformValue !== 'function') {
+  throw new TypeError('node:stream の Transform を取得できませんでした');
+}
+const Transform: TransformCtor = transformValue as TransformCtor;
+
+const streamPromisesSpecifier: string = 'node:stream/promises';
+const streamPromisesModule: unknown = await import(streamPromisesSpecifier);
+const finishedValue: unknown = isRecord(streamPromisesModule) ? streamPromisesModule['finished'] : undefined;
+if (typeof finishedValue !== 'function') {
+  throw new TypeError('node:stream/promises の finished を取得できませんでした');
+}
+const finished: FinishedFn = finishedValue as FinishedFn;
+
+// SIGTERM を送ってから SIGKILL を送るまでの猶予（既定）。SIGKILL の後にそれでも閉じない場合の上限。
+const GRACE_MS = 5000;
+const HARD_MS = 2000;
+const CAPTURE_TIMEOUT_MS = 2000;
+const MAX_TOOL_OUTPUT_BYTES = 8 * 1024 * 1024;
+const CHILD_ENV_KEYS = ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'SSL_CERT_FILE', 'SSL_CERT_DIR'];
+
+// 起動中のプロセスグループ（先頭の PID）。親の Node プロセスが終了するとき、まとめて止める。
+const liveGroups = new Set<number>();
+let exitHookInstalled = false;
+
+// --- 公開型と内部状態型（AK251 §2.1。ToolRun の欄の順序は現行の戻り値と一致させる） ---
+
+export interface ProcessRow {
+  pid: number;
+  ppid: number;
+  pgid: number;
+}
+
+export interface EgressSample {
+  remote: string;
+  samples: number;
+  loopback: boolean;
+}
+
+export interface SamplingSummary {
+  attempts: number;
+  failed: number;
+  lastError: string | null;
+}
+
+export interface RunToolOptions {
+  label: string;
+  command: string;
+  args: readonly string[];
+  cwd?: string;
+  env?: Readonly<Record<string, string>>;
+  timeoutMs: number;
+  stdoutFile: string;
+  stderrFile: string;
+  sampleEveryMs?: number;
+  graceMs?: number;
+  lsof?: string;
+  maxOutputBytes?: number;
+  signal?: AbortSignal | null;
+}
+
+export interface ToolRun {
+  label: string;
+  command: string;
+  args: readonly string[];
+  startedAt: string;
+  exitCode: number | null;
+  signal: string | null;
+  timedOut: boolean;
+  forced: boolean;
+  aborted: boolean;
+  durationMs: number;
+  egress: EgressSample[];
+  sampling: SamplingSummary;
+  killError: string | null;
+  streamError: string | null;
+  outputTruncated: boolean;
+}
+
+interface RunState {
+  rootAlive: boolean;
+  exit: { code: number | null; signal: string | null };
+  timedOut: boolean;
+  forced: boolean;
+  aborted: boolean;
+  killError: string | null;
+  streamError: string | null;
+  outputTruncated: boolean;
+  stopping: boolean;
+  wrapping: boolean;
+}
+
+// ps の 1 回の読み取り。PID・親 PID・プロセスグループ ID の表を返す。
+async function processTable(): Promise<ProcessRow[]> {
+  const { stdout } = await execFileAsync('ps', ['-axo', 'pid=,ppid=,pgid='], {
+    timeout: CAPTURE_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
+  });
+  const rows: ProcessRow[] = [];
+  for (const line of stdout.split('\n')) {
+    const [pid, ppid, pgid] = line.trim().split(/\s+/).map(Number);
+    if (pid !== undefined && ppid !== undefined && pgid !== undefined && Number.isFinite(pid) && Number.isFinite(ppid) && Number.isFinite(pgid)) rows.push({ pid, ppid, pgid });
+  }
+  return rows;
+}
+
+// 親 PID → 子の PID 一覧。
+function childrenOf(rows: readonly ProcessRow[]): Map<number, number[]> {
+  const children = new Map<number, number[]>();
+  for (const row of rows) children.set(row.ppid, [...(children.get(row.ppid) ?? []), row.pid]);
+  return children;
+}
+
+// 1 回の実行に属する PID を選ぶ。プロセスグループ pgid のメンバーと、根（pgid）が生きている間はその子孫。
+// 根が終了している場合は子孫をたどらない（終了した PID は再利用されうるため）。
+export function selectRunPids(rows: readonly ProcessRow[], { pgid, rootAlive }: { pgid: number | undefined; rootAlive: boolean }): number[] {
+  // 起動に失敗して pid が無い（非整数）ときは、何も選ばない（R2-3）。
+  if (!Number.isInteger(pgid)) return [];
+  const pids = new Set(rows.filter((row) => row.pgid === pgid).map((row) => row.pid));
+  if (rootAlive) {
+    const children = childrenOf(rows);
+    const queue: number[] = [pgid as number];
+    pids.add(pgid as number);
+    for (let i = 0; i < queue.length; i += 1) {
+      const current = queue[i];
+      if (current === undefined) continue;
+      for (const child of children.get(current) ?? []) {
+        pids.add(child);
+        queue.push(child);
+      }
+    }
+  }
+  return [...pids];
+}
+
+// rootPid とその子孫の PID を列挙する（rootPid を含む）。
+export async function descendantPids(rootPid: number): Promise<number[]> {
+  const children = childrenOf(await processTable());
+  const found: number[] = [rootPid];
+  for (let i = 0; i < found.length; i += 1) {
+    const current = found[i];
+    if (current === undefined) continue;
+    for (const child of children.get(current) ?? []) found.push(child);
+  }
+  return found;
+}
+
+// プロセスグループ全体に信号を送る。既に全員終了していれば false を返す（何もしない）。
+function signalGroup(pgid: number, signal: string): boolean {
+  try {
+    currentProcess().kill(-pgid, signal);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// 起動中の全グループを SIGKILL で止める。中断の処理（diagnose.mjs）は、ロックを解放する前に呼ぶ（R1-2）。
+export function killAllGroups(): void {
+  for (const pgid of liveGroups) signalGroup(pgid, 'SIGKILL');
+}
+
+function installExitHook(): void {
+  if (exitHookInstalled) return;
+  exitHookInstalled = true;
+  const proc = currentProcess();
+  // exit の中では非同期の処理ができないため、同期的に止める。
+  // diagnose.mjs の SIGINT・SIGTERM の処理も process.exit を呼ぶので、ここに届く。
+  proc.on('exit', killAllGroups);
+  // 子は独自のグループで起動するため、端末の Ctrl-C は子に届かない。
+  // SIGINT・SIGTERM の処理を持たない呼び出し元でも子が残らないよう、ここで止めてから終了する（A7：残存リスク）。
+  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]] as const) {
+    proc.once(signal, () => {
+      killAllGroups();
+      proc.exit(code);
+    });
+  }
+}
+
+// lsof の出力から、確立済み接続の遠端（remote）を取り出す。ヘッダの有無にかかわらず、接続行だけを読む。
+// ESTABLISHED 以外（SYN_SENT・CLOSE_WAIT など）と、遠端の無い行（待ち受け）は含めない。
+export function parseEstablished(text: string): string[] {
+  const remotes: string[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (line === '' || line.startsWith('COMMAND')) continue;
+    const m = /->(\S+)\s+\(ESTABLISHED\)$/.exec(line);
+    const remote = m?.[1];
+    if (remote !== undefined) remotes.push(remote);
+  }
+  return remotes;
+}
+
+// 遠端が loopback か（lsof -n の数値表記）。127.0.0.0/8、[::1]、IPv4 射影の 127.0.0.1、localhost を内側とみなす。
+export function isLoopback(remote: string): boolean {
+  return /^(127\.\d{1,3}\.\d{1,3}\.\d{1,3}(:|$)|\[::1\](:|$)|\[::ffff:127\.\d{1,3}\.\d{1,3}\.\d{1,3}\](:|$)|localhost(:|$))/.test(remote);
+}
+
+// 拒否されたエラーをレコードとして読む（code / signal / stdout / stderr / message は実行時に絞る。AK251 §2.2）。
+function errorRecord(error: unknown): Record<string, unknown> {
+  return isRecord(error) ? error : {};
+}
+
+function errorMessage(error: unknown): string {
+  if (isRecord(error) && typeof error['message'] === 'string') return error['message'];
+  return String(error);
+}
+
+// 中断信号の受け口（aborted・addEventListener・removeEventListener）を持つかを構造で検査する。
+// instanceof ではない（web-abort.mts の assertSignalLike と同形）。JS 呼び出し側の素のオブジェクトも受けるため、
+// 型述語は検証の入口にだけ使い、以降は元の signal 変数で呼ぶ（実行時は同じメソッド呼出しになる）。
+function isSignalLike(value: unknown): value is AbortSignal {
+  if (value == null || typeof value !== 'object') return false;
+  const record: Record<string, unknown> = value as Record<string, unknown>;
+  return typeof record['aborted'] === 'boolean'
+    && typeof record['addEventListener'] === 'function'
+    && typeof record['removeEventListener'] === 'function';
+}
+
+// 指定した PID 群の確立済み接続を lsof で採る。該当なし（終了コード 1・標準エラーなし）は空配列。
+// 採取の失敗（lsof が無い、引数の誤り、権限など）は例外にし、「通信なし」と混同させない。
+export async function sampleEstablished(pids: readonly number[], { lsof = 'lsof' }: { lsof?: string } = {}): Promise<string[]> {
+  if (pids.length === 0) return [];
+  try {
+    const { stdout } = await execFileAsync(lsof, ['-nP', '-a', '-i', 'TCP', '-sTCP:ESTABLISHED', '-p', pids.join(',')], {
+      timeout: CAPTURE_TIMEOUT_MS,
+      killSignal: 'SIGKILL',
+    });
+    return parseEstablished(stdout);
+  } catch (error: unknown) {
+    const rec: Record<string, unknown> = errorRecord(error);
+    const stderrText = String(rec['stderr'] ?? '').trim();
+    if (rec['code'] === 1 && stderrText === '') {
+      const stdout: unknown = rec['stdout'];
+      return parseEstablished(typeof stdout === 'string' ? stdout : '');
+    }
+    const detail: string = stderrText.split('\n')[0] ?? '';
+    // 採取がタイムアウト等で信号により終了した場合は code が null になるため、信号名を出して原因が分かるようにする。
+    const code: unknown = rec['code'];
+    const label: string = typeof code === 'string' || typeof code === 'number'
+      ? String(code)
+      : typeof rec['signal'] === 'string' ? rec['signal'] : 'error';
+    throw new Error(`lsof の採取に失敗しました（${label}）${detail ? `: ${detail}` : ''}`);
+  }
+}
+
+// コマンドを実行し、処理時間・終了コード・通信先（標本）を返す。
+// timeoutMs を超えたら、プロセスグループ全体に SIGTERM を送り、graceMs のあと SIGKILL を送る。
+// それでも出力が閉じなければ、出力を閉じて forced: true で返す。出力ファイルの書き込みが終わってから返す。
+// signal を渡すと、投入時に既に中断されていれば子を起動せず aborted: true で返し、
+// 実行中に中断されたらタイムアウトと同じ停止手順で子を止める（timedOut は落とさず aborted のみで区別する）。
+export async function runTool({
+  label,
+  command,
+  args,
+  cwd,
+  env = {},
+  timeoutMs,
+  stdoutFile,
+  stderrFile,
+  sampleEveryMs = 1000,
+  graceMs = GRACE_MS,
+  lsof = 'lsof',
+  maxOutputBytes = MAX_TOOL_OUTPUT_BYTES,
+  signal,
+}: RunToolOptions): Promise<ToolRun> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new TypeError(`timeoutMs は正の数で指定してください（${label}）`);
+  }
+  // 猶予と採取間隔も、起動の前に検査する（0 は猶予なしや高頻度の採取になるため。R2-2）。
+  if (!Number.isFinite(graceMs) || graceMs <= 0 || !Number.isFinite(sampleEveryMs) || sampleEveryMs <= 0) {
+    throw new TypeError(`graceMs と sampleEveryMs は正の数で指定してください（${label}）`);
+  }
+  if (!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes < 1) {
+    throw new TypeError(`maxOutputBytes は正の整数で指定してください（${label}）`);
+  }
+  // 構造検査は isSignalLike に寄せる（現行のインライン検査と同形。型の上では AbortSignal でも、実行時は素の受け口も通す）。
+  if (signal != null && !isSignalLike(signal)) {
+    throw new TypeError(`signal は AbortSignal を指定してください（${label}）`);
+  }
+  // 投入時点で既に中断されていれば、子も出力ファイルも作らずに中断として返す。
+  // abort イベントは再発火しないため、リスナーだけではこの場合を拾えない（a13 C2）。
+  if (signal?.aborted) {
+    return {
+      label,
+      command,
+      args,
+      startedAt: new Date().toISOString(),
+      exitCode: null,
+      signal: null,
+      timedOut: false,
+      forced: false,
+      aborted: true,
+      durationMs: 0,
+      egress: [],
+      sampling: { attempts: 0, failed: 0, lastError: null },
+      killError: null,
+      streamError: null,
+      outputTruncated: false,
+    };
+  }
+  const proc: ProcessLike = currentProcess();
+  const inherited: Record<string, string> = {};
+  for (const key of CHILD_ENV_KEYS) {
+    const value: string | undefined = proc.env[key];
+    if (value !== undefined) inherited[key] = value;
+  }
+  return new Promise<ToolRun>((resolve, reject) => {
+    const startedAt: string = new Date().toISOString();
+    const started: number = performance.now();
+    // 出力ファイルを先に開く。開けずに例外になったとき、子を起動してしまわないため（R2-1）。
+    const outStream: WriteStreamLike = createWriteStream(stdoutFile);
+    const errStream: WriteStreamLike = createWriteStream(stderrFile);
+    const child: ChildProcessLike = spawn(command, args, {
+      cwd,
+      env: { ...inherited, ...env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // 子を新しいプロセスグループの先頭にする。孫や孤児を、グループ単位で止めるため。
+      detached: true,
+    });
+    const pgid: number | undefined = child.pid;
+    if (Number.isInteger(pgid)) {
+      liveGroups.add(pgid as number);
+      installExitHook();
+    }
+
+    const state: RunState = {
+      rootAlive: true,
+      exit: { code: null, signal: null },
+      timedOut: false,
+      forced: false,
+      aborted: false,
+      killError: null,
+      streamError: null,
+      outputTruncated: false,
+      stopping: false,
+      wrapping: false,
+    };
+    // 出力ファイルを開けない等の失敗で、プロセス全体が落ちないようにする。失敗は結果に残す。
+    const onStreamError = (error: Error): void => {
+      state.streamError = error.message;
+      beginStop();
+    };
+    outStream.on('error', onStreamError);
+    errStream.on('error', onStreamError);
+    let remainingBytes: number = maxOutputBytes;
+    const capOutput = (): TransformLike => new Transform({
+      transform(chunk, _encoding, done) {
+        const kept: number = Math.min(chunk.length, remainingBytes);
+        remainingBytes -= kept;
+        if (kept < chunk.length) {
+          state.outputTruncated = true;
+          beginStop();
+        }
+        done(null, chunk.subarray(0, kept));
+      },
+    });
+    const outCap: TransformLike = capOutput();
+    const errCap: TransformLike = capOutput();
+    child.stdout!.pipe(outCap).pipe(outStream);
+    child.stderr!.pipe(errCap).pipe(errStream);
+
+    const seen = new Map<string, number>();
+    const sampling: SamplingSummary = { attempts: 0, failed: 0, lastError: null };
+    let pendingSample: Promise<void> | null = null;
+    const timers: {
+      sampler: ReturnType<typeof setInterval> | undefined;
+      timeout: ReturnType<typeof setTimeout> | undefined;
+      grace: ReturnType<typeof setTimeout> | undefined;
+      hard: ReturnType<typeof setTimeout> | undefined;
+    } = { sampler: undefined, timeout: undefined, grace: undefined, hard: undefined };
+    const clearTimers = (): void => {
+      clearInterval(timers.sampler);
+      clearTimeout(timers.timeout);
+      clearTimeout(timers.grace);
+      clearTimeout(timers.hard);
+    };
+
+    // 採取は一度に一回だけ。採取の失敗は数えて残す（「通信なし」と区別するため）。
+    const sampleOnce = async (): Promise<void> => {
+      sampling.attempts += 1;
+      try {
+        const pids: number[] = selectRunPids(await processTable(), { pgid, rootAlive: state.rootAlive });
+        if (pids.length === 0) {
+          // 採取を始める前に実行が終わった場合は観測として数えない。
+          sampling.attempts -= 1;
+          return;
+        }
+        for (const remote of await sampleEstablished(pids, { lsof })) {
+          seen.set(remote, (seen.get(remote) ?? 0) + 1);
+        }
+      } catch (error: unknown) {
+        sampling.failed += 1;
+        sampling.lastError = errorMessage(error);
+      }
+    };
+
+    // 1 件の kill が失敗しても、残りへの送信を続ける。グループへの送信は、ps が使えなくても行う。
+    const signalRun = async (signal: string): Promise<void> => {
+      signalGroup(pgid as number, signal);
+      try {
+        const rows: ProcessRow[] = await processTable();
+        for (const pid of selectRunPids(rows, { pgid, rootAlive: state.rootAlive })) {
+          try {
+            proc.kill(pid, signal);
+          } catch (error: unknown) {
+            // 既に終了している（ESRCH）は正常。それ以外（EPERM など）は記録し、残りへの送信は続ける（R2-4）。
+            const rec: Record<string, unknown> = errorRecord(error);
+            if (rec['code'] !== 'ESRCH') {
+              const code: unknown = rec['code'];
+              const codeText: string = typeof code === 'string' || typeof code === 'number' ? String(code) : 'error';
+              state.killError = `${codeText}（pid ${pid}）`;
+            }
+          }
+        }
+      } catch (error: unknown) {
+        state.killError = errorMessage(error);
+      }
+    };
+
+    const wrapUp = (error?: Error): void => {
+      if (state.wrapping) return;
+      state.wrapping = true;
+      clearTimers();
+      // 同じ信号を次の実行でも使うため、完了・失敗によらずリスナーを必ず解除する（a13 C2）。
+      if (signal) signal.removeEventListener('abort', onAbort);
+      liveGroups.delete(pgid as number);
+      if (error) {
+        outCap.destroy();
+        errCap.destroy();
+        outStream.destroy();
+        errStream.destroy();
+        reject(error);
+        return;
+      }
+      if (state.forced) {
+        if (!outCap.writableEnded) outCap.end();
+        if (!errCap.writableEnded) errCap.end();
+      }
+      const durationMs: number = Math.round(performance.now() - started);
+      Promise.allSettled([finished(outStream), finished(errStream), pendingSample]).then(() => {
+        resolve({
+          label,
+          command,
+          args,
+          startedAt,
+          exitCode: state.exit.code,
+          signal: state.exit.signal,
+          timedOut: state.timedOut,
+          forced: state.forced,
+          aborted: state.aborted,
+          durationMs,
+          egress: [...seen.entries()].map(([remote, samples]) => ({ remote, samples, loopback: isLoopback(remote) })),
+          sampling: { ...sampling },
+          killError: state.killError,
+          streamError: state.streamError,
+          outputTruncated: state.outputTruncated,
+        });
+      });
+    };
+
+    timers.sampler = setInterval(() => {
+      if (pendingSample) return;
+      pendingSample = sampleOnce().finally(() => {
+        pendingSample = null;
+      });
+    }, sampleEveryMs);
+    // 外部中断はタイムアウトと区別して aborted のみを立て、停止手順は共通の beginStop に委ねる。
+    function onAbort(): void {
+      state.aborted = true;
+      beginStop();
+    }
+    function beginStop(): void {
+      if (state.stopping || state.wrapping) return;
+      state.stopping = true;
+      clearTimeout(timers.timeout);
+      void signalRun('SIGTERM');
+      timers.grace = setTimeout(() => {
+        void signalRun('SIGKILL');
+        timers.hard = setTimeout(() => {
+          // SIGKILL のあとも閉じない（グループの外へ出た子が出力を握っている等）。出力を閉じて返す。
+          state.forced = true;
+          child.stdout!.destroy();
+          child.stderr!.destroy();
+          wrapUp();
+        }, HARD_MS);
+      }, graceMs);
+    }
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    timers.timeout = setTimeout(() => {
+      state.timedOut = true;
+      beginStop();
+    }, timeoutMs);
+
+    child.on('exit', (code, signal) => {
+      state.rootAlive = false;
+      state.exit = { code, signal };
+    });
+    child.on('error', (error) => wrapUp(error));
+    child.on('close', (code, signal) => {
+      state.exit = { code: code ?? state.exit.code, signal: signal ?? state.exit.signal };
+      wrapUp();
+    });
+  });
+}
+

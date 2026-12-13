@@ -15,8 +15,8 @@ const permissions = (value) => {
         return null;
     const policies = value.split(',').map((entry) => entry.trim());
     const declaration = /^[a-z][a-z0-9-]*\s*=\s*(?:\*|\(\s*(?:(?:self|"https?:\/\/[^"\s(),]+")(?:\s+(?:self|"https?:\/\/[^"\s(),]+"))*)?\s*\))$/;
-    const origins = [...value.matchAll(/"([^"]*)"/g)].map(([, origin]) => origin);
-    const names = policies.map((policy) => policy.split('=')[0].trim());
+    const origins = [...value.matchAll(/"([^"]*)"/g)].map(([, origin]) => origin).filter((origin) => origin !== undefined);
+    const names = policies.map((policy) => (policy.split('=')[0] ?? '').trim());
     if (!policies.every((policy) => declaration.test(policy))
         || !origins.every((origin) => URL.parse(origin)?.origin === origin)
         || new Set(names).size !== names.length)
@@ -38,7 +38,10 @@ function cacheDirectives(value) {
         const match = /^([a-z-]+)(?:\s*=\s*(.+))?$/i.exec(entry.trim());
         if (!match)
             return null;
-        const directive = match[1].toLowerCase();
+        const directiveRaw = match[1];
+        if (directiveRaw === undefined)
+            return null;
+        const directive = directiveRaw.toLowerCase();
         if (!CACHE_DIRECTIVES.has(directive))
             continue;
         const argument = match[2];

@@ -186,7 +186,7 @@ function html(response, status, body, headOnly = false) {
 }
 async function readTarget(request) {
     if (request.headersDistinct['content-type']?.length !== 1
-        || request.headers['content-type']?.split(';')[0].trim() !== 'application/x-www-form-urlencoded') {
+        || request.headers['content-type']?.split(';')[0]?.trim() !== 'application/x-www-form-urlencoded') {
         throw new Error('Invalid form.');
     }
     const chunks = [];
@@ -206,7 +206,10 @@ async function readTarget(request) {
     const modes = form.getAll('mode');
     if (modes.length > 1)
         throw new Error('Invalid form.');
-    return { url: values[0], mode: modes[0], consent: form.getAll('consent') };
+    const urlValue = values[0];
+    if (urlValue === undefined)
+        throw new Error('Invalid form.');
+    return { url: urlValue, mode: modes[0], consent: form.getAll('consent') };
 }
 export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup = false, proofSecret, reportAudience = 'internal', verificationOrigin, inspectOwnScripts = false, validateDnssec, inspectModernTls = false, inspectCrawl = false, replayOwnPage, tlsReference, offlineRevocation, inspectWebCheck = false, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, beginDiagnosticLease, makeProofResolver = () => new Resolver(), allowedHosts, origin, audit, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian, consentStore, consentIntervalMs, consentTtlMs, roleByOwner }) {
     assertValidRoleByOwner(roleByOwner);
@@ -302,6 +305,10 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         }
         if (match) {
             const [, id, artifact] = match;
+            if (id === undefined) {
+                html(response, 404, auditPage({ error: '診断結果が見つかりません。' }), request.method === 'HEAD');
+                return true;
+            }
             const record = jobs.get(id);
             if (!record || record.owner !== owner || (record.state !== 'running' && record.expires < Date.now())) {
                 html(response, 404, auditPage({ error: '診断結果が見つかりません。' }), request.method === 'HEAD');
@@ -604,7 +611,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             return true;
         }
         const id = randomUUID();
-        jobs.set(id, { id, owner, target, mode, state: 'queued', expires: now + retentionMs, ...(consentId !== undefined ? { consentId } : {}) });
+        jobs.set(id, { id, owner, target, ...(mode !== undefined ? { mode } : {}), state: 'queued', expires: now + retentionMs, ...(consentId !== undefined ? { consentId } : {}) });
         redirect(response, id);
         return true;
     };

@@ -20,7 +20,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * normalize/common.mts が作る指摘（Finding）の共通型。
- * web-finding-types.mts の WebFinding（Goal3共通所見・大文字表記の深刻度）とは別物であり、
+ * 本モジュールの WebFinding（Goal3共通所見・大文字表記の深刻度）とは別物であり、
  * web-finding-normalize.mts の LegacyFindingInput は下記の FindingInput を基礎に
  * 別名欄・生値欄を足した変換層向けの広い入力である。ここでは makeFinding が
  * 実際に読み書きする契約だけを置く。
@@ -148,7 +148,7 @@ export interface Evidence {
 
 /**
  * 診断所見（スキーマ版の形）。既存 Finding（makeFinding の出力）とは別物とし、置換しない。
- * classification は文字列で受ける（値域は web-finding-types.mts の FindingClassification を参照）。
+ * classification は文字列で受ける（値域は本モジュールの FindingClassification を参照）。
  * confidence は既存 ConfidenceKey を再利用する（日本語ラベルは検証時にキーへ寄せる）。
  */
 export interface DiagnosticFinding {
@@ -381,7 +381,7 @@ export function parseEvidence(value: unknown): Evidence | null {
   return Object.freeze({ id, source, toolVersion, observedAt, digest, redactedSummary });
 }
 
-const CONFIDENCE_KEY_BY_LABEL: Readonly<Record<string, ConfidenceKey>> = Object.freeze({
+export const CONFIDENCE_KEY_BY_LABEL: Readonly<Record<string, ConfidenceKey>> = Object.freeze({
   confirmed: 'confirmed',
   estimated: 'estimated',
   unverified: 'unverified',
@@ -546,4 +546,433 @@ export function isCoverage(value: unknown): value is Coverage {
 /** ScanJob かどうかの型ガード（検証に通れば true）。 */
 export function isScanJob(value: unknown): value is ScanJob {
   return parseScanJob(value) !== null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Goal3 共通所見（WebFinding。追加のみ。既存型・検証方針は不変）        */
+/*                                                                    */
+/* Finding（makeFinding の出力）・DiagnosticFinding（スキーマ版）とは  */
+/* 別物とし、置換しない。parseWebFinding だけは例外を投げる厳格検証で  */
+/* ある（上記の parse* 群が null を返す方針とは意図的に異なる）。     */
+/* 保留を許す変換出力 CommonFinding（web-finding-normalize.mts）は     */
+/* parseWebFinding へ通さないこと。                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 判定分類（8区分）。
+ *
+ * WebCheckStatus（'observed' | 'missing' | 'review' | 'unconfirmed' | 'not-applicable'）との対応（目安。
+ * 分類は所見の性質で決め、status から自動変換しない）:
+ *   observed       → 確認された脆弱性／設定不備／推奨設定確認（観測できただけでは脆弱性と断定しない）
+ *   missing        → 設定不備（必須設定の欠如）／推奨設定確認（推奨設定の欠如）
+ *   review         → 追加確認必要／脆弱性候補
+ *   unconfirmed    → 未確認
+ *   not-applicable → 対象外
+ *   （対応する status なし）サポート終了。脆弱性候補は版照合による推定として observed 以外の経路でも生じうる。
+ */
+export const FINDING_CLASSIFICATIONS = [
+  '確認された脆弱性',
+  '脆弱性候補',
+  '設定不備',
+  'サポート終了',
+  '追加確認必要',
+  '推奨設定確認',
+  '未確認',
+  '対象外',
+] as const;
+
+export type FindingClassification = (typeof FINDING_CLASSIFICATIONS)[number];
+
+/**
+ * 深刻度（Critical / High / Medium / Low / Info）。
+ *
+ * 根拠必須: severityBasis に根拠を必ず書くこと。根拠が無い深刻度は確定しない。
+ * ツールの既定値や深刻度名の転記だけでは根拠にならない（何を観測し、何と照合したかを示す）。
+ * 既存 normalize/common.mjs は小文字表記＋別名寄せ＋未知値は info への寄せを行うが、この形式では採用しない（不正値は拒否する）。
+ */
+export const WEB_FINDING_SEVERITIES = ['Critical', 'High', 'Medium', 'Low', 'Info'] as const;
+
+export type WebFindingSeverity = (typeof WEB_FINDING_SEVERITIES)[number];
+
+/**
+ * Securi 独自の改善優先度（P1 / P2 / P3）。
+ *
+ * 深刻度とは別軸である。深刻度から機械的に導出しない（web-score.mjs の priorityOf が
+ * status と category から付ける改善優先度と同概念）。
+ * 共通所見では任意項目とし、深刻度（severity）とは混同しないこと。
+ */
+export type ImprovementPriority = 'P1' | 'P2' | 'P3';
+
+/** 証拠信頼度。ConfidenceKey と同じ値域（互換用の別名）。 */
+export type EvidenceConfidence = ConfidenceKey;
+
+/** Goal3 共通所見（1件分）。 */
+export interface WebFinding {
+  /** 診断項目ID（呼び出し側が付ける。例: 'header:hsts'）。既存形式の category / dedupe_key とは別物。 */
+  readonly itemId: string;
+  /** 対象URL（http / https の絶対URL）。 */
+  readonly targetUrl: string;
+  /** 検出ツール名。既存形式の tool に対応。 */
+  readonly detectedBy: string;
+  /** 脆弱性名称。既存形式の title に対応。 */
+  readonly vulnerabilityName: string;
+  /** CVE番号（例: 'CVE-2026-12345'）。無ければ null。既存形式は cve 配列だが、共通所見では単一の番号として持つ。 */
+  readonly cveId: string | null;
+  /** CWE番号（例: 'CWE-79'）。無ければ null。既存形式にこの欄はない（classifyFromCwe の入力としてのみ存在）。 */
+  readonly cweId: string | null;
+  /** CVSSスコア（0.0〜10.0）。未評価なら null。既存形式の cvss に対応。 */
+  readonly cvssScore: number | null;
+  /** 深刻度。根拠必須（severityBasis を参照）。 */
+  readonly severity: WebFindingSeverity;
+  /** 深刻度の根拠（必須・空欄不可）。何を観測し、何と照合したかを書く。 */
+  readonly severityBasis: string;
+  /** 検出根拠（観測した内容・応答・照合結果）。既存形式の evidence に対応。 */
+  readonly evidence: string;
+  /** 証拠信頼度。 */
+  readonly evidenceConfidence: EvidenceConfidence;
+  /** 影響条件（どの条件で影響が成立するか）。 */
+  readonly impactConditions: string;
+  /** 想定される事業上の影響。 */
+  readonly businessImpact: string;
+  /** 推奨対応。既存形式の remediation に対応。 */
+  readonly recommendedAction: string;
+  /** 修正済みバージョン。該当なし・不明なら null。 */
+  readonly fixedVersion: string | null;
+  /** 公式情報源URL（http / https）。無ければ null。 */
+  readonly officialSource: string | null;
+  /** 診断日時（ISO 8601 文字列。例: '2026-12-13T09:00:00+09:00'）。 */
+  readonly diagnosedAt: string;
+  /** 判定分類（8区分）。 */
+  readonly classification: FindingClassification;
+  /** Securi 独自の改善優先度。深刻度とは別軸。付けない場合は省略するか null。 */
+  readonly improvementPriority?: ImprovementPriority | null;
+}
+
+/** CVE番号の形式（共通所見の検証と変換層で共用する単一の定義）。 */
+export const WEB_FINDING_CVE_PATTERN = /^CVE-\d{4}-\d{4,}$/i;
+const WF_CWE_PATTERN = /^CWE-\d+$/i;
+/** ISO 8601 日時文字列の形式（共通所見の検証と変換層で共用する単一の定義）。 */
+export const WEB_FINDING_ISO_DATETIME_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?([zZ]|[+-]\d{2}:?\d{2})?$/;
+
+const WF_SEVERITY_BY_LOWER: Readonly<Record<string, WebFindingSeverity>> = Object.freeze({
+  critical: 'Critical',
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
+  info: 'Info',
+});
+
+/**
+ * 深刻度表示の正規形（表示専用）。
+ *
+ * 表記ゆれ（大小文字・別名・日本語）は小文字キーへ寄せ、表示側の順序とラベルを統一する。
+ * 語彙は normalize/common.mts の SEVERITIES（小文字）と同じとし、順序は
+ * Critical > High > Medium > Low > Info（rank が大きいほど重い）。未知値は -1 で最後尾に寄せる。
+ * parseWebFinding の厳格検証（未知の深刻度を拒否）とは別物であり、表示だけがこの寄せを使う。
+ */
+export const SEVERITY_LABELS = Object.freeze({
+  critical: '重大',
+  high: '高',
+  medium: '中',
+  low: '低',
+  info: '情報',
+} as const);
+
+export type SeverityDisplayKey = keyof typeof SEVERITY_LABELS;
+
+const SEVERITY_KEY_ALIASES: Readonly<Record<string, SeverityDisplayKey>> = Object.freeze({
+  critical: 'critical',
+  high: 'high',
+  medium: 'medium',
+  low: 'low',
+  info: 'info',
+  informational: 'info',
+  information: 'info',
+  moderate: 'medium',
+  important: 'high',
+  '重大': 'critical',
+  '高': 'high',
+  '中': 'medium',
+  '低': 'low',
+  '情報': 'info',
+});
+
+const SEVERITY_RANK: Readonly<Record<SeverityDisplayKey, number>> = Object.freeze({
+  critical: 4,
+  high: 3,
+  medium: 2,
+  low: 1,
+  info: 0,
+});
+
+/** 深刻度表記を表示キーへ寄せる。寄せられない値は null。 */
+export function canonicalSeverityKey(value: unknown): SeverityDisplayKey | null {
+  if (typeof value !== 'string') return null;
+  const key = value.trim().toLowerCase();
+  return Object.hasOwn(SEVERITY_KEY_ALIASES, key) ? SEVERITY_KEY_ALIASES[key] ?? null : null;
+}
+
+/** 深刻度の表示ラベル。既知の深刻度は日本語ラベル、未知の文字列は原文のまま（隠さずに見せる）、値が無ければ「不明」。 */
+export function severityLabel(value: unknown): string {
+  const key = canonicalSeverityKey(value);
+  if (key !== null) return SEVERITY_LABELS[key];
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : '不明';
+}
+
+/** 深刻度の順位（critical が最大で 4、未知は -1）。 */
+export function severityRank(value: unknown): number {
+  const key = canonicalSeverityKey(value);
+  return key === null ? -1 : SEVERITY_RANK[key];
+}
+
+/** 深刻度の降順比較（重い順）。 */
+export function compareSeverityDesc(a: unknown, b: unknown): number {
+  return severityRank(b) - severityRank(a);
+}
+
+/** 表示キーから共通所見の深刻度表記（Critical など大文字始まり）へ寄せる。未知は null。 */
+export function toWebFindingSeverity(value: unknown): WebFindingSeverity | null {
+  const key = canonicalSeverityKey(value);
+  return key === null ? null : WF_SEVERITY_BY_LOWER[key] ?? null;
+}
+
+/**
+ * 診断項目ID → 日本語ラベル（項目ラベル辞書）。
+ *
+ * 生成側の項目タイトルを出典とする。タイトルが欠落して項目IDのまま表示される場面
+ * （CLI・HTMLレポート）で、この辞書のラベルに置くために使う。辞書に無いIDは項目IDのまま残す。
+ * DKIM はセレクタ付きID（dkim-N）も同じラベルに寄せる（checkLabel 参照）。
+ */
+export const CHECK_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  'blacklist': 'ブラックリスト照合（PSBL）',
+  'blacklist-carpathian': '接続IPの照合（Carpathian の観測リスト）',
+  'blacklist-feodo': '接続先IPの掲載照合（Feodo Tracker）',
+  'cms': 'CMS・サイト構築基盤の公開情報',
+  'cookie-flags': '公開ルートの Cookie 属性',
+  'csp': 'コンテンツ読み込みの制限（CSP）',
+  'cve-correlation': '既知の CVE 照合',
+  'debug-error-disclosure': 'エラーページ・デバッグ情報の公開',
+  'delivery-infrastructure': 'CDN・プロキシ・ホスティングの手がかり',
+  'dkim': 'DKIM（公開鍵）',
+  'dmarc': 'DMARC（なりすまし対策）',
+  'dns-a': 'A（IPv4 アドレス）',
+  'dns-aaaa': 'AAAA（IPv6 アドレス）',
+  'dns-caa': 'CAA（証明書発行の認可）',
+  'dns-cname': 'CNAME（別名）',
+  'dns-dnssec': 'DNSSEC（DNS 応答の署名）',
+  'dns-mx': 'MX（メール配送先）',
+  'dns-ns': 'NS（権威サーバー）',
+  'document-charset': '文字コードの宣言',
+  'dynamic-cookies': 'スクリプトが設定する Cookie の属性',
+  'dynamic-loads': 'スクリプトが実行時に決める読み込み先',
+  'eol': 'JavaScript のサポート終了',
+  'external-domains': '外部ドメインからの読み込み（静的な参照）',
+  'external-scripts': '外部スクリプトの静的参照',
+  'frame': 'フレーム埋め込みの制限',
+  'head-response': '公開ルートの応答ヘッダー',
+  'hsts': 'HTTPS の強制（HSTS）',
+  'html-lang': 'html 要素の lang 属性',
+  'https-redirect': '公開ルートの HTTP → HTTPS 転送',
+  'img-alt': '画像の代替テキスト（alt）',
+  'img-size': '画像の表示サイズ指定（width・height）',
+  'inline-event-handlers': 'インラインイベントハンドラ属性',
+  'inline-script-secrets': 'インラインスクリプト中の機密候補',
+  'inline-scripts': 'インラインスクリプト',
+  'js-inventory': '公開 JavaScript のライブラリ名とバージョンの手がかり',
+  'kev-correlation': 'CISA KEV 収載状況',
+  'limited-scope': '公開設定の簡易チェック',
+  'mail-dns-unavailable': 'メール認証の公開DNS',
+  'meta-description': 'meta description の宣言',
+  'meta-viewport': 'viewport メタタグの宣言',
+  'mixed-content': '暗号化されていないコンテンツの参照',
+  'mixed-content-extra': 'フォーム・埋め込み・先読み・CSS の HTTP 参照と種類別の内訳',
+  'nosniff': 'コンテンツ種別の推測を抑止',
+  'offline-isolated-browser': '隔離ブラウザーでのページ実行',
+  'password-autocomplete': 'パスワード入力欄の autocomplete',
+  'permissions-policy': 'カメラ等の機能利用制限（Permissions-Policy）',
+  'product-cve-correlation': 'CMS・プラグイン・Web サーバーの CVE 照合',
+  'public-dns-unavailable': '公開DNS情報',
+  'referrer': '参照元情報の送信制限',
+  'robots-txt': 'robots.txt の公開',
+  'server-software': 'Web サーバー・配信経路の公開情報',
+  'sitemap-xml': 'sitemap.xml の公開',
+  'spf': 'SPF（送信元の認証）',
+  'sri-coverage': '外部スクリプト・スタイルシートの改ざん検知（SRI）',
+  'subpage-headers': '下層ページのセキュリティヘッダー',
+  'target-blank-noopener': 'target="_blank" リンクの rel',
+  'tls-cert-signature-algorithm': 'サーバー証明書の署名アルゴリズム',
+  'tls-certificate': 'TLS 証明書の検証・発行元・有効期限',
+  'tls-negotiated': '接続で選択された TLS バージョンと暗号スイート',
+  'tls-negotiated-cipher-policy': 'TLS 1.2・1.3で選ばれた暗号方式の確認',
+  'tls-revocation-leaf-ocsp-staple': 'サーバー証明書のOCSPステープル検証',
+  'web-framework': 'Web フレームワークの手がかり',
+  'wp-plugins': 'WordPress プラグインの手がかり',
+  'wp-themes': 'WordPress テーマの手がかり',
+});
+
+/** 項目IDの表示ラベル。辞書にあればそのラベル、無ければ fallback（省略時は項目IDそのもの）。 */
+export function checkLabel(id: unknown, fallback?: string): string {
+  if (typeof id === 'string' && id !== '') {
+    if (Object.hasOwn(CHECK_LABELS, id)) return CHECK_LABELS[id] ?? id;
+    if (/^dkim-\d{1,2}$/.test(id)) return CHECK_LABELS['dkim'] ?? id;
+  }
+  if (typeof fallback === 'string' && fallback !== '') return fallback;
+  return typeof id === 'string' ? id : '';
+}
+
+function wfFail(field: string, detail: string): never {
+  throw new TypeError(`WebFinding.${field}: ${detail}`);
+}
+
+function wfAsRecord(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return wfFail('(root)', 'オブジェクトが必要です');
+  }
+  return value as Record<string, unknown>;
+}
+
+function wfRequiredNonEmptyString(record: Record<string, unknown>, field: string): string {
+  const value = record[field];
+  if (typeof value !== 'string' || value.trim() === '') {
+    return wfFail(field, '空でない文字列が必要です');
+  }
+  return value.trim();
+}
+
+function wfRequiredString(record: Record<string, unknown>, field: string): string {
+  const value = record[field];
+  if (typeof value !== 'string') {
+    return wfFail(field, '文字列が必要です');
+  }
+  return value;
+}
+
+function wfNullableString(record: Record<string, unknown>, field: string): string | null {
+  const value = record[field];
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'string' || value.trim() === '') {
+    return wfFail(field, '文字列か null が必要です');
+  }
+  return value.trim();
+}
+
+function wfHttpUrlString(value: string, field: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return wfFail(field, 'URLとして解釈できません');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return wfFail(field, 'http / https のURLが必要です');
+  }
+  return value;
+}
+
+/**
+ * unknown 入力から共通所見へ変換する実行時検証（ガード）。
+ * 不正入力は TypeError で拒否する。未知の深刻度を info へ寄せる等の暗黙のフォールバックはしない。
+ * 生成物には既知の欄だけを含め、余分なキーは捨てる。結果は凍結する。
+ * 他の parse* と違い null を返さない（意図的な非対称性。呼び出し側は例外を前提にする）。
+ */
+export function parseWebFinding(input: unknown): WebFinding {
+  const record = wfAsRecord(input);
+
+  const itemId = wfRequiredNonEmptyString(record, 'itemId');
+  const targetUrl = wfHttpUrlString(wfRequiredNonEmptyString(record, 'targetUrl'), 'targetUrl');
+  const detectedBy = wfRequiredNonEmptyString(record, 'detectedBy');
+  const vulnerabilityName = wfRequiredNonEmptyString(record, 'vulnerabilityName');
+
+  const cveRaw = wfNullableString(record, 'cveId');
+  if (cveRaw !== null && !WEB_FINDING_CVE_PATTERN.test(cveRaw)) wfFail('cveId', 'CVE番号の形式（CVE-YYYY-NNNN以上）ではありません');
+  const cveId = cveRaw === null ? null : cveRaw.toUpperCase();
+
+  let cweId: string | null = null;
+  const cweValue: unknown = record['cweId'];
+  if (cweValue !== undefined && cweValue !== null) {
+    if (typeof cweValue === 'number') {
+      if (!Number.isInteger(cweValue) || cweValue < 1) wfFail('cweId', 'CWE番号は正の整数が必要です');
+      cweId = `CWE-${cweValue}`;
+    } else if (typeof cweValue === 'string' && WF_CWE_PATTERN.test(cweValue.trim())) {
+      cweId = cweValue.trim().toUpperCase();
+    } else {
+      wfFail('cweId', 'CWE番号の形式（CWE-NNN）か正の整数が必要です');
+    }
+  }
+
+  let cvssScore: number | null = null;
+  const cvssValue: unknown = record['cvssScore'];
+  if (cvssValue !== undefined && cvssValue !== null) {
+    if (typeof cvssValue !== 'number' || !Number.isFinite(cvssValue) || cvssValue < 0 || cvssValue > 10) {
+      wfFail('cvssScore', '0.0〜10.0 の数値か null が必要です');
+    }
+    cvssScore = cvssValue;
+  }
+
+  const severityValue: unknown = record['severity'];
+  const severityKey = typeof severityValue === 'string' ? severityValue.trim().toLowerCase() : null;
+  const severity: WebFindingSeverity | undefined =
+    severityKey !== null && Object.hasOwn(WF_SEVERITY_BY_LOWER, severityKey) ? WF_SEVERITY_BY_LOWER[severityKey] : undefined;
+  if (severity === undefined) wfFail('severity', 'Critical / High / Medium / Low / Info のいずれかが必要です');
+
+  const severityBasis = wfRequiredNonEmptyString(record, 'severityBasis');
+  const evidence = wfRequiredString(record, 'evidence');
+
+  const confidenceValue: unknown = record['evidenceConfidence'];
+  const confidenceTrimmed = typeof confidenceValue === 'string' ? confidenceValue.trim() : null;
+  const evidenceConfidence: EvidenceConfidence | undefined =
+    confidenceTrimmed !== null && Object.hasOwn(CONFIDENCE_KEY_BY_LABEL, confidenceTrimmed)
+      ? CONFIDENCE_KEY_BY_LABEL[confidenceTrimmed]
+      : undefined;
+  if (evidenceConfidence === undefined) wfFail('evidenceConfidence', 'confirmed / estimated / unverified のいずれかが必要です');
+
+  const impactConditions = wfRequiredString(record, 'impactConditions');
+  const businessImpact = wfRequiredString(record, 'businessImpact');
+  const recommendedAction = wfRequiredString(record, 'recommendedAction');
+  const fixedVersion = wfNullableString(record, 'fixedVersion');
+
+  const sourceRaw = wfNullableString(record, 'officialSource');
+  const officialSource = sourceRaw === null ? null : wfHttpUrlString(sourceRaw, 'officialSource');
+
+  const diagnosedAt = wfRequiredNonEmptyString(record, 'diagnosedAt');
+  if (!WEB_FINDING_ISO_DATETIME_PATTERN.test(diagnosedAt) || Number.isNaN(Date.parse(diagnosedAt))) {
+    wfFail('diagnosedAt', 'ISO 8601 の日時文字列が必要です');
+  }
+
+  const classificationValue: unknown = record['classification'];
+  if (typeof classificationValue !== 'string' || !(FINDING_CLASSIFICATIONS as readonly string[]).includes(classificationValue)) {
+    wfFail('classification', `判定分類（${FINDING_CLASSIFICATIONS.join(' / ')}）のいずれかが必要です`);
+  }
+
+  let improvementPriority: ImprovementPriority | null | undefined;
+  const priorityValue: unknown = record['improvementPriority'];
+  if (priorityValue !== undefined) {
+    if (priorityValue === null || priorityValue === 'P1' || priorityValue === 'P2' || priorityValue === 'P3') {
+      improvementPriority = priorityValue;
+    } else {
+      wfFail('improvementPriority', 'P1 / P2 / P3 か null が必要です（深刻度とは別軸）');
+    }
+  }
+
+  const base: WebFinding = {
+    itemId,
+    targetUrl,
+    detectedBy,
+    vulnerabilityName,
+    cveId,
+    cweId,
+    cvssScore,
+    severity,
+    severityBasis,
+    evidence,
+    evidenceConfidence,
+    impactConditions,
+    businessImpact,
+    recommendedAction,
+    fixedVersion,
+    officialSource,
+    diagnosedAt,
+    classification: classificationValue as FindingClassification,
+  };
+  return Object.freeze(improvementPriority === undefined ? base : { ...base, improvementPriority });
 }

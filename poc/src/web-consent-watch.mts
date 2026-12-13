@@ -229,7 +229,7 @@ function assertValidDiagnosisKind(kind: unknown): DiagnosisKind | undefined {
 export function createRecordConsentCheck(opts: {
   readonly record: ConsentRecordSource;
   readonly host: string;
-  readonly diagnosisKind?: DiagnosisKind;
+  readonly diagnosisKind?: DiagnosisKind | undefined;
 }): ConsentWatchCheckFn {
   const { record, host, diagnosisKind } = opts ?? ({} as never);
   assertValidHost(host);

@@ -45,12 +45,12 @@ function linkKind(attrs: string): 'stylesheet' | 'script' | null {
 
 function isExecutableScript(attrs: string): boolean {
   const type = (attribute(attrs, 'type') ?? '').trim().toLowerCase();
-  return SCRIPT_TYPES.has(type === 'module' ? type : type.split(';')[0].trim());
+  return SCRIPT_TYPES.has(type === 'module' ? type : (type.split(';')[0] ?? '').trim());
 }
 
 // srcset の候補 URL（記述子は除く）。カンマの後に空白がある区切りだけを候補の区切りとみなす（data: URL を割らない）。
 function srcsetCandidates(value: string | null): string[] {
-  return (value ?? '').split(/,\s+/).map((candidate) => candidate.trim().split(/\s+/)[0]).filter(Boolean);
+  return (value ?? '').split(/,\s+/).map((candidate) => candidate.trim().split(/\s+/)[0] ?? '').filter(Boolean);
 }
 
 function references(tag: string, attrs: string): (string | null)[] {
@@ -83,7 +83,7 @@ export function scanHtml(html: unknown, baseUrl: string): HtmlScanResult {
   const clean = String(html ?? '').replace(COMMENT, '');
   // <base href> があれば、相対 URL の解決にはそれを使う（ブラウザと同じ）。
   const baseHref = BASE_TAG.exec(clean);
-  const baseHrefValue = baseHref ? attribute(baseHref[1], 'href') : null;
+  const baseHrefValue = baseHref ? attribute(baseHref[1] ?? '', 'href') : null;
   const docBase = baseHrefValue !== null
     ? (() => {
         try {
@@ -98,8 +98,10 @@ export function scanHtml(html: unknown, baseUrl: string): HtmlScanResult {
   const mixedContent: string[] = [];
   let inlineScripts = 0;
   for (const match of clean.matchAll(TAG)) {
-    const tag = match[1].toLowerCase();
+    const tagName = match[1];
     const attrs = match[2];
+    if (tagName === undefined || attrs === undefined) continue;
+    const tag = tagName.toLowerCase();
     const kind = tag === 'link' ? linkKind(attrs) : null;
     if (tag === 'link' && kind === null) continue;
     if (tag === 'script' && !isExecutableScript(attrs)) continue;

@@ -92,7 +92,10 @@ export function radarSvg(axes, { size = 380 } = {}) {
     const parts = [];
     parts.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="項目別評価のレーダーチャート（外側が S、内側が D）">`);
     for (const g of ['S', 'A', 'B', 'C', 'D']) {
-        const r = (R * rank[g]) / 5;
+        const gradeValue = rank[g];
+        if (gradeValue === undefined)
+            continue;
+        const r = (R * gradeValue) / 5;
         parts.push(`<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="none" stroke="#c9ced6" stroke-width="1"/>`);
         parts.push(`<text x="${cx + 3}" y="${(cy - r + 11).toFixed(1)}" font-size="10" fill="#555">${g}</text>`);
     }
@@ -111,8 +114,9 @@ export function radarSvg(axes, { size = 380 } = {}) {
     const runs = [];
     let current = [];
     axes.forEach((axis, i) => {
-        if (Object.hasOwn(rank, axis.grade)) {
-            current.push(point(i, rank[axis.grade]));
+        const gradeValue = rank[axis.grade];
+        if (gradeValue !== undefined) {
+            current.push(point(i, gradeValue));
         }
         else if (current.length) {
             runs.push(current);
@@ -123,7 +127,7 @@ export function radarSvg(axes, { size = 380 } = {}) {
         runs.push(current);
     const allKnown = axes.every((a) => Object.hasOwn(rank, a.grade));
     if (allKnown && axes.length > 2) {
-        const pts = axes.map((a, i) => point(i, rank[a.grade]).map((v) => v.toFixed(1)).join(',')).join(' ');
+        const pts = axes.map((a, i) => point(i, rank[a.grade] ?? 0).map((v) => v.toFixed(1)).join(',')).join(' ');
         parts.push(`<polygon points="${pts}" fill="rgba(31,111,163,0.18)" stroke="#1f6fa3" stroke-width="2"/>`);
     }
     else {

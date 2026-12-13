@@ -93,14 +93,15 @@ export function normalizeTrivy(report: unknown, meta: TrivyMeta = {}): Finding[]
       const pkgName = String(v['PkgName']);
       const installedVersion = String(v['InstalledVersion']);
       const titleText = stringField(v, 'Title');
+      const severity = stringField(v, 'Severity');
       out.push(
         makeFinding({
           tool: 'trivy',
           source: sourceLabel(meta.version),
-          mode: meta.mode,
+          ...(meta.mode !== undefined ? { mode: meta.mode } : {}),
           category: 'dependency',
           title: `${pkgName} ${installedVersion}: ${id}`,
-          severity: stringField(v, 'Severity'),
+          ...(severity !== undefined ? { severity } : {}),
           target,
           evidence: titleText ? titleText : (stringField(v, 'Description') ?? ''),
           confidence: CONFIDENCE.estimated,

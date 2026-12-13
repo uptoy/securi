@@ -272,10 +272,12 @@ function compilePattern(kind, raw) {
     let replacement = null;
     if (kind === 'filecontentreplace') {
         const parts = REPLACE_FORMAT.exec(raw);
-        if (!parts || !REPLACEMENT.test(parts[2]))
+        const sourcePart = parts?.[1];
+        const replacementPart = parts?.[2];
+        if (sourcePart === undefined || replacementPart === undefined || !REPLACEMENT.test(replacementPart))
             throw invalidRepository();
-        source = parts[1].replaceAll(PLACEHOLDER, VERSION_CLASS);
-        replacement = parts[2];
+        source = sourcePart.replaceAll(PLACEHOLDER, VERSION_CLASS);
+        replacement = replacementPart;
     }
     else {
         if (!raw.includes(`(${PLACEHOLDER})`))
@@ -578,8 +580,13 @@ export function detectReferenceComponents(references, snapshot, options = {}) {
         const version = retireVersion(value);
         if (!version || HASH_LIKE.test(version))
             continue;
-        const { name, method } = index.referenceJobs[job];
+        const referenceJob = index.referenceJobs[job];
+        if (referenceJob === undefined)
+            continue;
+        const { name, method } = referenceJob;
         const reference = owners[text];
+        if (reference === undefined)
+            continue;
         if (conflicts.has(`${urls.get(reference)}\u0000${name}`))
             continue;
         const key = `${reference}|${name}`;
@@ -610,13 +617,19 @@ function licenseBannerDetections(content) {
         const match = BANNER_HEADER.exec(header);
         if (!match)
             continue;
-        const name = BANNER_COMPONENTS.get(match[1].toLowerCase());
+        const componentKey = match[1];
+        if (componentKey === undefined)
+            continue;
+        const name = BANNER_COMPONENTS.get(componentKey.toLowerCase());
         if (name === undefined)
             continue;
         // React's shared license banner can describe another distribution such as react-dom.
         if (name === 'react' && lines.some((line) => /^react-(?:dom|server-dom)(?:\W|$)/i.test(line)))
             continue;
-        const version = retireVersion(match[2]);
+        const versionText = match[2];
+        if (versionText === undefined)
+            continue;
+        const version = retireVersion(versionText);
         if (version)
             detections.push({ name, version, method: 'license-banner' });
     }
@@ -644,7 +657,10 @@ export function detectContentComponents(body, snapshot, options = {}) {
     }
     const hits = { filecontent: [], filecontentreplace: [] };
     for (const [, job, value] of found) {
-        const { name, method } = index.contentJobs[job];
+        const contentJob = index.contentJobs[job];
+        if (contentJob === undefined)
+            continue;
+        const { name, method } = contentJob;
         const version = retireVersion(value);
         if (version)
             hits[method].push({ name, version, method });
@@ -698,7 +714,10 @@ export function selectSameOriginScripts(target, urls, options = {}) {
         const library = KNOWN_SCRIPT_FILE.exec(url.pathname.split('/').at(-1));
         // Rank exact basenames for body inspection. Query parameters do not establish the version.
         const priority = library?.[1] ? 0 : library ? 1 : 2;
-        ranked[priority].push(url);
+        const bucket = ranked[priority];
+        if (bucket === undefined)
+            continue;
+        bucket.push(url);
     }
     const paths = new Set();
     const preferred = [];
@@ -788,7 +807,7 @@ export async function collectScriptEvidence(options = {}) {
                 continue;
             }
             const responseView = response;
-            const media = String(responseView?.contentType ?? '').split(';')[0].trim().toLowerCase();
+            const media = (String(responseView?.contentType ?? '').split(';')[0] ?? '').trim().toLowerCase();
             const body = responseBody(response);
             if (responseView?.status !== 200 || !body)
                 summary.failed += 1;
@@ -817,6 +836,8 @@ export async function collectScriptEvidence(options = {}) {
     const seenReferences = new Set();
     for (const detection of references) {
         const href = referenced[detection.reference];
+        if (href === undefined)
+            continue;
         const url = new URL(href);
         const body = content.get(href);
         // The served body supersedes the file name for the same component.

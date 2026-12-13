@@ -129,7 +129,7 @@ function decodeAttribute(ref) {
             unsupportedEntity ||= character === undefined;
             return character ?? entity;
         }
-        const hex = numeric[0].toLowerCase() === 'x';
+        const hex = numeric[0]?.toLowerCase() === 'x';
         const codePoint = hex ? Number.parseInt(numeric.slice(1), 16) : Number.parseInt(numeric, 10);
         return codePoint > 0 && codePoint <= 0x10ffff && (codePoint < 0xd800 || codePoint > 0xdfff)
             ? String.fromCodePoint(codePoint) : '�';
@@ -219,7 +219,7 @@ function sriAttributes(attrs) {
 }
 function recordScript(found, attrs, content) {
     const scriptType = decodeAttribute(attrs.get('type') ?? '')?.trim().toLowerCase();
-    const mime = scriptType?.split(';')[0].trim();
+    const mime = scriptType?.split(';')[0]?.trim();
     const module = scriptType === 'module';
     if (mime !== 'module' ? mime === undefined || !SCRIPT_TYPES.has(mime) : !module) {
         found.inertScripts += 1;
@@ -415,7 +415,7 @@ function scanMarkup(html) {
     let token; // secretscan:allow type annotation, not a credential
     while ((token = scanner.exec(html)) !== null) {
         const [, end, rawTag, rawAttrs] = token;
-        if (!rawTag)
+        if (!rawTag || rawAttrs === undefined)
             continue;
         const tag = rawTag.toLowerCase();
         const selfClosing = /\/\s*$/.test(rawAttrs);

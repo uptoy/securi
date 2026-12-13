@@ -286,7 +286,11 @@ export function parsePublicAuditTarget(raw: unknown): string {
   if (!match || match[0] !== raw) {
     throw new PassiveAuditError('invalid-target', '公開 HTTPS のルート URL を入力してください。');
   }
-  const host = match[1].toLowerCase();
+  const hostRaw = match[1];
+  if (hostRaw === undefined) {
+    throw new PassiveAuditError('invalid-target', '公開 HTTPS のルート URL を入力してください。');
+  }
+  const host = hostRaw.toLowerCase();
   const lastLabel = host.split('.').at(-1) as string;
   // WHATWG rewrites numeric hosts (including octal/hex spellings) into IP literals.
   if (host.length > 253 || !/[a-z]/i.test(lastLabel) || isIPv4(host)) {
@@ -960,7 +964,7 @@ export interface ScriptResponseResult {
 
 async function readScriptResponse(response: PassiveResponseLike, signal: AbortSignal): Promise<ScriptResponseResult> {
   const status: number | null | undefined = response.statusCode;
-  const contentType: string = String(response.headers['content-type'] ?? '').split(';', 1)[0].trim();
+  const contentType: string = (String(response.headers['content-type'] ?? '').split(';', 1)[0] ?? '').trim();
   const encoding: unknown = response.headers['content-encoding'];
   if (status !== 200 || ((encoding as string | undefined) !== undefined && (encoding as string).toLowerCase() !== 'identity')) return { status };
   if (!SCRIPT_TYPE.test(contentType)) return { status, contentType: contentType || 'unknown', body: Buffer.alloc(0) };

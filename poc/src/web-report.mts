@@ -418,7 +418,7 @@ function withCheckLabels(model: ReportModel): ReportModel {
 const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
 export function escapeHtml(value: unknown): string {
-  return String(value ?? '').replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]);
+  return String(value ?? '').replace(/[&<>"']/g, (char) => HTML_ESCAPES[char] ?? char);
 }
 
 export const AUDIT_SUMMARY_CSS: string = `
@@ -645,9 +645,9 @@ function prioritySection(model: ReportModel, findingsTarget = '#rpt-findings'): 
 function riskSection(model: ReportModel): string {
   const countByStatus: Record<string, number> = Object.fromEntries(model.statusCards.map((card): [string, number] => [card.key, card.count]));
   const coverage = [
-    ['判定済み', countByStatus['observed'] + countByStatus['missing'] + countByStatus['review']],
-    ['未確認', countByStatus['unconfirmed']],
-    ['対象外', countByStatus['not-applicable']],
+    ['判定済み', (countByStatus['observed'] ?? 0) + (countByStatus['missing'] ?? 0) + (countByStatus['review'] ?? 0)],
+    ['未確認', countByStatus['unconfirmed'] ?? 0],
+    ['対象外', countByStatus['not-applicable'] ?? 0],
     ...(model.coverage?.notRun ? [['未実施', model.coverage.notRun]] : []),
   ];
   const cards = (list: readonly RiskCardDisplayLike[], withDescription: boolean): string => `<dl class="rpt-cards">${list.map((card) => `<div class="tone-${escapeHtml(card.key)}">
@@ -942,8 +942,14 @@ function findPdfUrls(value: unknown): PdfUrlRangeLike[] {
       : characters.slice(index, index + 7).join('') === 'http://' ? 7 : 0;
     if (!schemeLength) continue;
     let end = index + schemeLength;
-    while (end < characters.length && isPdfUrlCharacter(characters[end])) end += 1;
-    while (end > index + schemeLength && URL_TRAILING_PUNCTUATION.has(characters[end - 1])) {
+    while (end < characters.length) {
+      const urlCharacter = characters[end];
+      if (urlCharacter === undefined || !isPdfUrlCharacter(urlCharacter)) break;
+      end += 1;
+    }
+    while (end > index + schemeLength) {
+      const trailing = characters[end - 1];
+      if (trailing === undefined || !URL_TRAILING_PUNCTUATION.has(trailing)) break;
       // [MASKED] の ] はプレースホルダの一部であり、URL末尾の句読点ではない。
       if (characters.slice(end - 8, end).join('') === '[MASKED]') break;
       end -= 1;
@@ -1171,10 +1177,13 @@ function createPdfLayout(title: string): PdfLayout {
         const prefixWidth = (to: number): number => line.characters.slice(0, to - line.start)
           .reduce((total, character) => total + pdfCharWidth(character, size), 0);
         const x = 45 + indent;
-        links[links.length - 1].push({
-          url,
-          rect: [x + prefixWidth(fragmentStart), baseline - 2, x + prefixWidth(fragmentEnd), baseline + size],
-        });
+        const currentLinks = links[links.length - 1];
+        if (currentLinks !== undefined) {
+          currentLinks.push({
+            url,
+            rect: [x + prefixWidth(fragmentStart), baseline - 2, x + prefixWidth(fragmentEnd), baseline + size],
+          });
+        }
       }
       y -= size + gap;
     }
@@ -1225,7 +1234,7 @@ function pdfRadar(axes: readonly RadarAxisLike[] | null, centerX: number, center
   const rings = geometry.rings.map((ring) => path(ring) + ' S\n').join('');
   const spokes = geometry.spokes.map((point) => `${centerX} ${centerY} m ${mapPoint(point).join(' ')} l S\n`).join('');
   const labels = geometry.labels.map(({ point, label }) => {
-    const [x, y] = mapPoint(point).map(Number);
+    const [x = 0, y = 0] = mapPoint(point).map(Number);
     return textLine(label, x - label.length * 2.7, y - 3, 9);
   }).join('');
   return '0.95 0.97 0.97 rg 381 ' + (centerY - 91) + ' 169 182 re f\n'
@@ -1287,7 +1296,7 @@ function pdfModeComparison(doc: PdfLayout, publicLookup: boolean): void {
   const comparison = publicLookup ? PUBLIC_MODE_COMPARISON_ROWS : MODE_COMPARISON_ROWS;
   const rows: string[][] = [['診断項目', '簡易診断', '詳細診断'], ...comparison];
   const prepared = rows.map((row) => {
-    const lines = row.map((cell, i) => wrap(cell, Math.floor(2 * (columns[i] - 16) / size)));
+    const lines = row.map((cell, i) => wrap(cell, Math.floor(2 * ((columns[i] ?? 0) - 16) / size)));
     return { lines, height: 6 + Math.max(...lines.map((cell) => cell.length)) * 12 };
   });
   doc.ensure(100 + prepared.reduce((sum, row) => sum + row.height, 0));
@@ -1302,7 +1311,7 @@ function pdfModeComparison(doc: PdfLayout, publicLookup: boolean): void {
       for (const [line, value] of cell.entries()) {
         doc.out(textLine(value, x + 8, doc.y - 12 - line * 12, size, { bold: index === 0 }));
       }
-      x += columns[column];
+      x += columns[column] ?? 0;
     }
     doc.y = bottom;
   }
@@ -1574,6 +1583,7 @@ export function renderExecutionEvidencePdf(title: string, sections: readonly { r
   let cursor = 0;
   for (let index = 0; index < sections.length; index += 1) {
     const section = sections[index];
+    if (section === undefined) continue;
     doc.heading(maskEvidenceText(section.heading));
     if (section.lines.length === 0) continue;
     const group = maskedSegments.slice(cursor, cursor + (segmentCounts[index] ?? 0));
@@ -1589,6 +1599,7 @@ function pdfF1Characters(pages: readonly string[]): string[] {
   const characters: Set<string> = new Set();
   for (const page of pages) {
     for (const [, hex] of page.matchAll(/BT \/F1 [\d.]+ Tf(?: 2 Tr 0\.3 w)? 1 0 0 1 [\d.]+ [\d.]+ Tm <([0-9a-f]*)> Tj/g)) {
+      if (hex === undefined) continue;
       const text = Buffer.from(hex, 'hex').swap16().toString('utf16le');
       for (const character of text) characters.add(character);
     }
@@ -1819,7 +1830,7 @@ function buildPdf(pages: readonly string[], linksByPage: readonly (readonly PdfL
   // Document syntax and text runs are ASCII (UTF-16BE hexadecimal); the
   // only binary parts are the FlateDecode font streams appended above.
   const parts: BufferBytes[] = [text('%PDF-1.7\n')];
-  let length = parts[0].length;
+  let length = parts[0]?.length ?? 0;
   const offsets = objects.map((object, index) => {
     const offset = String(length).padStart(10, '0') + ' 00000 n \n';
     const header = text(`${index + 1} 0 obj\n`);

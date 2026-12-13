@@ -73,10 +73,10 @@ function firstNonEmptyString(values) {
 }
 function severityOf(riskcode) {
     const key = String(riskcode);
-    return Object.hasOwn(ZAP_RISK, key) ? ZAP_RISK[key] : 'info';
+    return Object.hasOwn(ZAP_RISK, key) ? ZAP_RISK[key] ?? 'info' : 'info';
 }
 function confidenceLabelOf(confidence) {
-    return Object.hasOwn(ZAP_CONFIDENCE_LABEL, confidence) ? ZAP_CONFIDENCE_LABEL[confidence] : '不明';
+    return Object.hasOwn(ZAP_CONFIDENCE_LABEL, confidence) ? ZAP_CONFIDENCE_LABEL[confidence] ?? '不明' : '不明';
 }
 // 指摘は instances ごとに作る。instances が空か配列でないときは 1 件だけ（対象は site 名などに寄る）。
 function instancesOf(alert) {

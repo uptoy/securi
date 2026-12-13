@@ -447,7 +447,8 @@ function lastPemLabelBefore(labels, afterPos, beforePos) {
     let hi = labels.length;
     while (lo < hi) {
         const mid = (lo + hi) >> 1;
-        if (labels[mid].start < beforePos)
+        const midLabel = labels[mid];
+        if (midLabel !== undefined && midLabel.start < beforePos)
             lo = mid + 1;
         else
             hi = mid;
@@ -455,7 +456,7 @@ function lastPemLabelBefore(labels, afterPos, beforePos) {
     if (lo === 0)
         return null;
     const label = labels[lo - 1];
-    return label.start > afterPos ? label : null;
+    return label !== undefined && label.start > afterPos ? label : null;
 }
 /**
  * First BEGIN/END header at or after fromIndex, with the old regex
@@ -472,7 +473,10 @@ function findPemHeader(text, keywordRe, fromIndex, labels, nextBreaker) {
             !isPemHeaderWhitespaceCode(text.charCodeAt(keywordEnd))) {
             continue;
         }
-        const label = lastPemLabelBefore(labels, match.index, nextBreaker[keywordEnd]);
+        const breaker = nextBreaker[keywordEnd];
+        if (breaker === undefined)
+            continue;
+        const label = lastPemLabelBefore(labels, match.index, breaker);
         if (label === null)
             continue;
         let start = match.index;
@@ -1283,7 +1287,8 @@ export function findPossibleSecrets(content) {
         let hi = lineStarts.length - 1;
         while (lo < hi) {
             const mid = Math.floor((lo + hi + 1) / 2);
-            if (lineStarts[mid] <= index)
+            const midStart = lineStarts[mid];
+            if (midStart !== undefined && midStart <= index)
                 lo = mid;
             else
                 hi = mid - 1;

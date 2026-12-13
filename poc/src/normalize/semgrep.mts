@@ -66,7 +66,7 @@ function childRecords(record: Record<string, unknown>, key: string): Record<stri
 
 function severityOf(value: unknown): FindingSeverity {
   const key = String(value ?? '').trim().toUpperCase();
-  return Object.hasOwn(SEMGREP_SEVERITY, key) ? SEMGREP_SEVERITY[key] : 'info';
+  return Object.hasOwn(SEMGREP_SEVERITY, key) ? SEMGREP_SEVERITY[key] ?? 'info' : 'info';
 }
 
 // 位置（start / end）の line。1 以上の有限数だけ採り、整数にそろえる。それ以外は undefined。
@@ -103,7 +103,7 @@ function stringListOf(value: unknown): string[] {
 function cweIdsOf(metadata: Record<string, unknown>): string[] {
   const ids: string[] = [];
   for (const candidate of stringListOf(metadata['cwe'])) {
-    const hits: string[] = [...candidate.matchAll(/CWE-(\d+)/gi)].map((match: RegExpMatchArray) => match[1]);
+    const hits: string[] = [...candidate.matchAll(/CWE-(\d+)/gi)].map((match: RegExpMatchArray) => match[1]).filter((hit): hit is string => hit !== undefined);
     if (hits.length > 0) {
       ids.push(...hits);
     } else if (/^\d+$/.test(candidate.trim())) {
@@ -192,7 +192,7 @@ export function normalizeSemgrep(report: unknown, meta: SemgrepMeta = {}): Findi
       makeFinding({
         tool: 'semgrep',
         source,
-        mode: meta.mode,
+        ...(meta.mode !== undefined ? { mode: meta.mode } : {}),
         category: 'web-other',
         title: 'Malformed Semgrep report',
         severity: 'info',
@@ -228,7 +228,7 @@ export function normalizeSemgrep(report: unknown, meta: SemgrepMeta = {}): Findi
       makeFinding({
         tool: 'semgrep',
         source,
-        mode: meta.mode,
+        ...(meta.mode !== undefined ? { mode: meta.mode } : {}),
         category: categoryOf({
           checkId,
           message,
@@ -257,7 +257,7 @@ export function normalizeSemgrep(report: unknown, meta: SemgrepMeta = {}): Findi
       makeFinding({
         tool: 'semgrep',
         source,
-        mode: meta.mode,
+        ...(meta.mode !== undefined ? { mode: meta.mode } : {}),
         category: 'web-other',
         title: 'Semgrep scan errors',
         severity: 'info',

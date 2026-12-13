@@ -264,23 +264,23 @@ const fileURLToPath: UrlLike['fileURLToPath'] =
 // null・undefined の両方を実行時に扱える。広げたのは signal の欄だけ）。
 type FetchPageFn = (
   url: string,
-  options: Omit<FetchPageOptions, 'signal'> & { readonly signal?: AbortSignal | null | undefined },
+  options: Omit<FetchPageOptions, 'signal'> & { readonly signal?: AbortSignal | null },
 ) => Promise<FetchPageResult>;
 type ProbeHttpRedirectFn = (
   url: string,
-  options: Omit<ProbeHttpRedirectOptions, 'signal'> & { readonly signal?: AbortSignal | null | undefined },
+  options: Omit<ProbeHttpRedirectOptions, 'signal'> & { readonly signal?: AbortSignal | null },
 ) => Promise<ProbeHttpRedirectResult>;
 type ProbeCertFn = (
   host: string,
-  options: Omit<ProbeCertOptions, 'signal'> & { readonly signal?: AbortSignal | null | undefined },
+  options: Omit<ProbeCertOptions, 'signal'> & { readonly signal?: AbortSignal | null },
 ) => Promise<ProbeCertResult>;
 type ProbeDnsFn = (
   domain: string,
-  options: Omit<ProbeDnsOptions, 'signal'> & { readonly signal?: AbortSignal | null | undefined },
+  options: Omit<ProbeDnsOptions, 'signal'> & { readonly signal?: AbortSignal | null },
 ) => Promise<ProbeDnsResult>;
 type FetchScriptsFn = (
   urls: readonly string[],
-  options: Omit<FetchScriptsOptions, 'signal'> & { readonly signal?: AbortSignal | null | undefined },
+  options: Omit<FetchScriptsOptions, 'signal'> & { readonly signal?: AbortSignal | null },
 ) => Promise<SavedScript[]>;
 
 const probeSpecifier: string = './probe.mjs';
@@ -365,7 +365,7 @@ interface RevocationRunResult {
 type RevocationCommandFn = (
   kind: string,
   evidenceDirectory: string,
-  options?: { readonly untrustedChain?: boolean | undefined },
+  options?: { readonly untrustedChain?: boolean },
 ) => { readonly file: string; readonly args: string[] };
 type ParseRevocationResultFn = (kind: string, result: RevocationRunResult) => string;
 type OfflineRunVerifier = (request: {
@@ -423,14 +423,14 @@ export const TOOLS = Object.freeze({
 // 種別なしの判定に倒すと、簡易種別だけの記録が詳細工程の入口を通ってしまう。
 /** openModesConsentGate の入力。consentRecord が undefined のときだけ監視なし（従来どおり）。 */
 export interface OpenModesConsentGateOptions {
-  readonly consentRecord?: ConsentRecordSource | null | undefined;
+  readonly consentRecord?: ConsentRecordSource | null;
   readonly host?: string;
   readonly diagnosisKind?: DiagnosisKind;
   readonly signal?: AbortSignal | null;
-  readonly consentIntervalMs?: number | undefined;
-  readonly consentNowFn?: (() => number | Date) | undefined;
-  readonly consentSetTimeoutFn?: ((handler: () => unknown, ms: number) => unknown) | undefined;
-  readonly consentClearTimeoutFn?: ((handle: unknown) => void) | undefined;
+  readonly consentIntervalMs?: number;
+  readonly consentNowFn?: () => number | Date;
+  readonly consentSetTimeoutFn?: (handler: () => unknown, ms: number) => unknown;
+  readonly consentClearTimeoutFn?: (handle: unknown) => void;
 }
 
 /** openModesConsentGate の戻り値。signal は渡された信号をそのまま素通しする。 */
@@ -446,11 +446,8 @@ export async function openModesConsentGate({ consentRecord, host, diagnosisKind 
   }
   const watch = createConsentWatch({
     // 明示的な null は同意ソースとしてそのまま渡し、失敗側に倒す（冒頭コメントの従来どおり）。
-    record: consentRecord as ConsentRecordSource, host: host as string, diagnosisKind,
-    ...(consentIntervalMs !== undefined ? { intervalMs: consentIntervalMs } : {}),
-    ...(consentNowFn !== undefined ? { nowFn: consentNowFn } : {}),
-    ...(consentSetTimeoutFn !== undefined ? { setTimeoutFn: consentSetTimeoutFn } : {}),
-    ...(consentClearTimeoutFn !== undefined ? { clearTimeoutFn: consentClearTimeoutFn } : {}),
+    record: consentRecord as ConsentRecordSource, host: host as string, diagnosisKind, intervalMs: consentIntervalMs,
+    nowFn: consentNowFn, setTimeoutFn: consentSetTimeoutFn, clearTimeoutFn: consentClearTimeoutFn,
   });
   await watch.start();
   try {
@@ -486,7 +483,7 @@ export const CLI_CONSENT_KIND_BY_MODE = Object.freeze({
 } as const satisfies Record<string, DiagnosisKind>);
 
 export async function resolveCliConsentRecord({ consentStore, mode, host, now = new Date() }: {
-  readonly consentStore?: CliConsentStoreLike | undefined;
+  readonly consentStore?: CliConsentStoreLike;
   readonly mode: string;
   readonly host: string;
   readonly now?: ConsentTimeInput;
@@ -656,7 +653,7 @@ interface RetireOnResult {
   readonly summary: ToolRun;
 }
 
-async function runRetireOn(jsDir: string, runDir: string, { signal }: { readonly signal?: AbortSignal | null | undefined } = {}): Promise<RetireOnResult> {
+async function runRetireOn(jsDir: string, runDir: string, { signal }: { readonly signal?: AbortSignal | null } = {}): Promise<RetireOnResult> {
   const outputFile = join(runDir, 'tool-outputs/retire.json');
   const cacheDir = join(SECURI_ROOT, 'poc/cache/retire');
   await mkdir(dirname(outputFile), { recursive: true });
@@ -667,7 +664,7 @@ async function runRetireOn(jsDir: string, runDir: string, { signal }: { readonly
     args: ['--path', jsDir, '--jsrepo', TOOLS.retireRepository, '-v', '--outputformat', 'json', '--outputpath', outputFile, '--cachedir', cacheDir, '--exitwith', '0'],
     cwd: POC_ROOT,
     timeoutMs: 300000,
-    ...(signal !== undefined ? { signal } : {}),
+    signal,
     stdoutFile: join(runDir, 'tool-logs/retire.stdout'),
     stderrFile: join(runDir, 'tool-logs/retire.stderr'),
   }).catch((error: unknown) => ({ label: 'retire', error: errorMessage(error), exitCode: null, timedOut: false, egress: [], durationMs: 0 }) as unknown as ToolRun);
@@ -808,6 +805,7 @@ function parsePemCertificates(bytes: ByteBuffer, maxCertificates: number, label:
 function offlineDerLengthOk(der: ByteBuffer): boolean {
   if (der.length < 2 || der[0] !== 0x30) return false;
   const encodedLength = der[1];
+  if (encodedLength === undefined) return false;
   const lengthBytes = encodedLength & 0x80 ? encodedLength & 0x7f : 0;
   if (encodedLength === 0x80 || lengthBytes > 4 || der.length < 2 + lengthBytes) return false;
   if (lengthBytes && der[2] === 0) return false;
@@ -843,10 +841,14 @@ const OPENSSL_MONTHS: Readonly<Record<string, number>> = Object.freeze({ Jan: 0,
 
 function parseOpensslDate(value: string | null | undefined): string | null {
   const match = /^([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})\s+GMT$/.exec(String(value ?? '').trim());
-  if (!match || !(match[1] in OPENSSL_MONTHS)) return null;
-  const [, mon, day, hour, minute, second, year] = match;
-  const date = new Date(Date.UTC(Number(year), OPENSSL_MONTHS[mon], Number(day), Number(hour), Number(minute), Number(second)));
-  const exact = date.getUTCFullYear() === Number(year) && date.getUTCMonth() === OPENSSL_MONTHS[mon]
+  if (!match) return null;
+  const monthName = match[1];
+  if (monthName === undefined || !(monthName in OPENSSL_MONTHS)) return null;
+  const monthValue: number | undefined = OPENSSL_MONTHS[monthName];
+  if (monthValue === undefined) return null;
+  const [, , day, hour, minute, second, year] = match;
+  const date = new Date(Date.UTC(Number(year), monthValue, Number(day), Number(hour), Number(minute), Number(second)));
+  const exact = date.getUTCFullYear() === Number(year) && date.getUTCMonth() === monthValue
     && date.getUTCDate() === Number(day) && date.getUTCHours() === Number(hour)
     && date.getUTCMinutes() === Number(minute) && date.getUTCSeconds() === Number(second);
   return exact ? date.toISOString() : null;
@@ -887,8 +889,9 @@ function parseCrlText(text: string): ParsedCrlText {
         const serial = /^\s*Serial Number:\s*(\S+)\s*$/.exec(line);
         if (serial) {
           flush();
-          if (!/^[0-9A-Fa-f:]+$/.test(serial[1])) malformed = true;
-          entry = { serialNumber: serial[1] };
+          const serialValue = serial[1];
+          if (serialValue === undefined || !/^[0-9A-Fa-f:]+$/.test(serialValue)) malformed = true;
+          entry = { serialNumber: serialValue ?? '' };
           continue;
         }
         const revoked = /^\s*Revocation Date:\s*(.+?)\s*$/.exec(line);
@@ -1321,7 +1324,8 @@ export async function loadOfflineCrlRevocation(
         now, host: effectiveHost, opensslCommand, runVerifier: effectiveRunner, verifierLabel,
       }));
   }
-  return results.length === 1 ? results[0] : results;
+  const singleResult = results.length === 1 ? results[0] : undefined;
+  return singleResult !== undefined ? singleResult : results;
 }
 
 // ---- 自社の TLS 詳細（testssl.sh、1 回）----
@@ -1378,7 +1382,7 @@ export async function runTls({ target, runDir, offlineRevocation, consentStore, 
     stdoutFile: join(runDir, 'tool-logs/testssl.stdout'),
     stderrFile: join(runDir, 'tool-logs/testssl.stderr'),
     sampleEveryMs: 1000,
-    ...(gate.signal !== undefined ? { signal: gate.signal } : {}),
+    signal: gate.signal,
   });
   gate.assertConsent();
   const { value: entries, error: outputError } = await readJsonDetailed(outputFile);
@@ -1562,7 +1566,7 @@ function zapPathExists(existsFn: (path: string) => boolean, path: string): boole
 export interface ZapPreflightOptions {
   readonly zapScript?: string;
   readonly zapPlanTemplate?: string;
-  readonly existsFn?: ((path: string) => boolean) | undefined;
+  readonly existsFn?: (path: string) => boolean;
 }
 
 export function zapPreflight({ zapScript = TOOLS.zap, zapPlanTemplate = TOOLS.zapPlanTemplate, existsFn = existsSync }: ZapPreflightOptions = {}): ZapFailureRecord | null {
@@ -1653,10 +1657,10 @@ async function runLabTool(
   { target, runDir, signal, zapScript, zapPlanTemplate, zapExistsFn }: {
     readonly target: string;
     readonly runDir: string;
-    readonly signal?: AbortSignal | null | undefined;
-    readonly zapScript?: string | undefined;
-    readonly zapPlanTemplate?: string | undefined;
-    readonly zapExistsFn?: ((path: string) => boolean) | undefined;
+    readonly signal?: AbortSignal | null;
+    readonly zapScript?: string;
+    readonly zapPlanTemplate?: string;
+    readonly zapExistsFn?: (path: string) => boolean;
   },
 ): Promise<LabToolStep> {
   const outDir = join(runDir, 'tool-outputs');
@@ -1674,7 +1678,7 @@ async function runLabTool(
       args: labToolArgs('nuclei', { target, file }),
       cwd: POC_ROOT,
       timeoutMs: 1800000,
-      ...(signal !== undefined ? { signal } : {}),
+      signal,
       ...logs('nuclei'),
     });
     const text = await readText(file);
@@ -1692,7 +1696,7 @@ async function runLabTool(
       args: labToolArgs('wapiti', { target, file, sessionDir }),
       cwd: POC_ROOT,
       timeoutMs: 1200000,
-      ...(signal !== undefined ? { signal } : {}),
+      signal,
       ...logs('wapiti'),
     });
     const report: unknown = await readJsonOrNull(file);
@@ -1755,7 +1759,7 @@ async function runLabTool(
       cwd: POC_ROOT,
       env: { JAVA_HOME: TOOLS.javaHome },
       timeoutMs: 1800000,
-      ...(signal !== undefined ? { signal } : {}),
+      signal,
       ...logs('zap'),
     });
     const report: unknown = await readJsonOrNull(join(reportDir, 'zap-report.json'));
@@ -1777,7 +1781,7 @@ async function runLabTool(
       args: labToolArgs('nikto', { target, file }),
       cwd: join(SECURI_ROOT, 'tools/nikto/program'),
       timeoutMs: 1200000,
-      ...(signal !== undefined ? { signal } : {}),
+      signal,
       ...logs('nikto'),
     });
     const reports = await readJsonOrNull(file);

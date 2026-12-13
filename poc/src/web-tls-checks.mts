@@ -85,7 +85,7 @@ const CHECK_TEXT: Readonly<Record<TlsDetailId, TlsCheckText>> = Object.freeze({
   'tls-cert-expiry': {
     title: '証明書の有効期間（サーバー証明書・中間証明書）',
     field: 'testssl: cert_notBefore、cert_notAfter、intermediate_cert_notAfter',
-    sourceUrl: 'https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1.2.5', // secretscan:allow RFC 5280 section numbers
+    sourceUrl: 'https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1.2.5', // secretscan:allow RFC section ref, not an IP
     criterion: '有効期間の開始前・期限切れ、または期限まで 60 日未満の証明書を要確認とします（簡易診断の証明書の判定と同じ基準）。',
     recommendation: '自動更新の設定と更新の予定を確認し、期限が近い証明書を更新します。',
   },
@@ -104,7 +104,7 @@ const CHECK_TEXT: Readonly<Record<TlsDetailId, TlsCheckText>> = Object.freeze({
     recommendation: 'CA への照会（CRL の取得）は第三者への通信を伴うため、承認を得てから実施します。OCSP に対応した証明書では、サーバーで OCSP stapling を有効にすると、外部へ照会せずに確認できます。保存 CRL（オフライン）を使う場合は、実行前に manifest で対象証明書と CRL を固定してください。',
   },
 });
-const RECOMMENDATIONS: Readonly<Record<string, string>> = Object.freeze({
+const RECOMMENDATIONS: Readonly<Record<'revoked' | 'no-revocation-info', string>> = Object.freeze({
   revoked: '証明書を再発行して差し替え、失効の理由を CA に確認します。',
   'no-revocation-info': 'CRL 配布点または OCSP の URL を含む証明書を CA から取得します。',
 });
@@ -147,7 +147,9 @@ export interface TlsDetailCheck extends TlsCheck {
 
 export function toTlsCheck(id: TlsDetailId, item: TlsCheckItemInput, source: string): TlsDetailCheck {
   const text: TlsCheckText = CHECK_TEXT[id];
-  const recommendation: string = (item.result ? RECOMMENDATIONS[item.result] : item.result)
+  const resultRecommendation: string | undefined = item.result === 'revoked' || item.result === 'no-revocation-info'
+    ? RECOMMENDATIONS[item.result] : undefined;
+  const recommendation: string = resultRecommendation
     ?? (item.status === 'unverified' && id !== 'tls-revocation' ? RETRY : text.recommendation);
   return Object.freeze({
     id,
@@ -433,7 +435,7 @@ export function passiveCertificateSignatureCheck(
     scoreable: false as const,
     status: weak ? 'review' : algorithm ? 'observed' : 'unverified',
     source: PASSIVE_SOURCE,
-    sourceUrl: 'https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1.1.2', // secretscan:allow RFC 5280 section numbers
+    sourceUrl: 'https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1.1.2', // secretscan:allow RFC section ref, not an IP
     field: 'サーバー証明書の signatureAlgorithm',
     observedValue: algorithm ?? '署名アルゴリズムを識別できませんでした。',
     evidence: '検証済みのHTTPS接続から得たサーバー証明書の署名方式を表示します。中間証明書の署名方式はこの項目に含みません。',
@@ -471,7 +473,7 @@ function crlCheck(
       ...(unmatched ? [`同じ接続で観測した別の中間証明書 ${unmatched} 件の失効状態は未確認です。`] : []),
     ].join(' '),
     criterion: '接続で提示された証明書と証跡のSHA-256が一致し、CRLのnextUpdateより前の場合に掲載有無を示します。発行から7日以内で検証し、その結果を確認から7日以内だけ使う条件はSecuriの独自基準です。',
-    recommendation: revoked ? RECOMMENDATIONS['revoked'] : CHECK_TEXT['tls-revocation'].recommendation,
+    recommendation: revoked ? RECOMMENDATIONS.revoked : CHECK_TEXT['tls-revocation'].recommendation,
     verify: '照合した証明書の指紋、署名検証日時、CRLの有効期限を証跡と照合してください。',
   });
 }
@@ -581,7 +583,7 @@ export function detailedOcspStapleCheck(
       ...(verification.producedAt && { observedAt: verification.producedAt }),
       observedValue: `失効あり（確認済み） / ${period(verification)}`,
       evidence: [verification.evidence.join(' '), stapleSha].filter(Boolean).join(' '),
-      recommendation: RECOMMENDATIONS['revoked'],
+      recommendation: RECOMMENDATIONS.revoked,
     });
   }
   if (assessment?.stapleReceived) {

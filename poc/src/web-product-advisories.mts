@@ -116,7 +116,7 @@ export interface ProductAdvisoryResult extends ProductAdvisoryBase {
   readonly evidence: string;
   readonly observedValue: string;
   readonly source?: string;
-  readonly sourceUrl?: string[];
+  readonly sourceUrl?: string[] | undefined;
 }
 
 /** JSON から読んだ生の範囲。検証前なので型は付けず、値域は実行時に絞る。 */
