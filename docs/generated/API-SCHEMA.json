@@ -1,0 +1,104 @@
+{
+  "generated_by": "poc/bin/gen-codemap.mjs (curated route table; sources cited per route)",
+  "note": "Full contract: docs/specifications/API.md. This file is the machine-readable route index only.",
+  "routes": [
+    {
+      "method": [
+        "GET",
+        "HEAD"
+      ],
+      "path": "/healthz",
+      "source": "poc/bin/portfolio.mjs",
+      "auth": "none"
+    },
+    {
+      "method": [
+        "GET",
+        "HEAD"
+      ],
+      "path": "/",
+      "source": "poc/bin/portfolio.mjs",
+      "auth": "entry"
+    },
+    {
+      "method": [
+        "GET",
+        "HEAD"
+      ],
+      "path": "/assets/audit-progress.js",
+      "source": "poc/src/web-audit-routes.mts",
+      "auth": "entry"
+    },
+    {
+      "method": [
+        "POST"
+      ],
+      "path": "/diagnosis",
+      "source": "poc/src/web-audit-routes.mts",
+      "auth": "entry+origin+consent-rules",
+      "content_type": "application/x-www-form-urlencoded"
+    },
+    {
+      "method": [
+        "GET",
+        "HEAD"
+      ],
+      "path": "/results/:id",
+      "source": "poc/src/web-audit-routes.mts",
+      "auth": "entry, owner-scoped id"
+    },
+    {
+      "method": [
+        "GET",
+        "HEAD"
+      ],
+      "path": "/results/:id/status",
+      "source": "poc/src/web-audit-routes.mts",
+      "auth": "entry, owner-scoped id, JSON only on success"
+    },
+    {
+      "method": [
+        "GET",
+        "HEAD"
+      ],
+      "path": "/results/:id/report.html",
+      "source": "poc/src/web-audit-routes.mts",
+      "auth": "entry, owner-scoped id"
+    },
+    {
+      "method": [
+        "GET",
+        "HEAD"
+      ],
+      "path": "/results/:id/report.pdf",
+      "source": "poc/src/web-audit-routes.mts",
+      "auth": "entry, owner-scoped id"
+    },
+    {
+      "method": [
+        "POST"
+      ],
+      "path": "/results/:id/run",
+      "source": "poc/src/web-audit-routes.mts",
+      "auth": "entry, owner-scoped id, redirect 303 result"
+    },
+    {
+      "method": [
+        "GET",
+        "HEAD"
+      ],
+      "path": "/report.html",
+      "source": "poc/bin/portfolio.mjs (static report mode only)",
+      "auth": "entry"
+    },
+    {
+      "method": [
+        "GET",
+        "HEAD"
+      ],
+      "path": "/report.pdf",
+      "source": "poc/bin/portfolio.mjs (static report mode only)",
+      "auth": "entry"
+    }
+  ]
+}

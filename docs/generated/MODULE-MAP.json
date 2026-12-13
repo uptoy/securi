@@ -1,0 +1,2736 @@
+{
+  "generated_by": "poc/bin/gen-codemap.mjs",
+  "modules": [
+    {
+      "id": "poc/src/carpathian-projection.mts",
+      "path_mts": "poc/src/carpathian-projection.mts",
+      "path_mjs": "poc/src/carpathian-projection.mjs",
+      "pair_status": "paired",
+      "lines": 173,
+      "responsibility": "Carpathian の脅威フィード（マニフェストとプレーン IP 一覧）を検証し、 IPv4 投影に変換する。実行時動作は従来の carpathian-projection.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:net / node:buffer は 文字列指定子の動的読込で最小型に絞る。projectCarpathian は同期 API のため 読込はモジュール初期化時に top-level await で行う（tls-reference.mts と同じ作法）。",
+      "exports": [
+        "CarpathianProjection",
+        "MAX_LIST_BYTES",
+        "MAX_MANIFEST_BYTES",
+        "projectCarpathian"
+      ],
+      "imports": [
+        "./web-types.mjs",
+        "node:buffer",
+        "node:crypto",
+        "node:net"
+      ],
+      "effects_candidates": [
+        "clock"
+      ],
+      "tests_direct": []
+    },
+    {
+      "id": "poc/src/detect/fingerprints.mts",
+      "path_mts": "poc/src/detect/fingerprints.mts",
+      "path_mjs": "poc/src/detect/fingerprints.mjs",
+      "pair_status": "paired",
+      "lines": 211,
+      "responsibility": "Public product markers used by web-signals.mjs. Data only; every pattern is anchored. Written for this tool from the products' own public output. No third-party fingerprint data is copied here.",
+      "exports": [
+        "EVIDENCE",
+        "EvidenceCode",
+        "EvidenceEntry",
+        "EvidenceGroup",
+        "EvidenceStrength",
+        "FingerprintKind",
+        "KIND_LABEL",
+        "LINK_RELS",
+        "META_MARKERS",
+        "PLATFORMS",
+        "PLUGIN_GENERATORS",
+        "PLUGIN_MARKERS",
+        "POWERED_BY",
+        "PlatformKind",
+        "PlatformRule",
+        "PluginGeneratorEntry",
+        "PluginMarkerEntry",
+        "PoweredByEntry",
+        "PoweredByProductId",
+        "RESPONSE_HEADER_NAMES",
+        "ROOT_IDS",
+        "SERVER_HEADERS",
+        "SERVER_PRODUCTS",
+        "SERVER_TOKENS",
+        "ServerCatalogEntry",
+        "ServerCatalogEntryWithToken",
+        "ServerCatalogKind",
+        "ServerHeaderEntry",
+        "ServerProductId",
+        "ServerProductInfo",
+        "VERSIONLESS_PRODUCTS",
+        "VERSION_HEADERS",
+        "VersionHeaderEntry"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": []
+    },
+    {
+      "id": "poc/src/evaluate.mts",
+      "path_mts": "poc/src/evaluate.mts",
+      "path_mjs": "poc/src/evaluate.mjs",
+      "pair_status": "paired",
+      "lines": 1015,
+      "responsibility": "簡易診断（simple）の評価。規則は REPORT_DESIGN.md §3〜§4 に従う（暫定規則を含む）。 この関数は通信をしない。入力（取得済みの値）から、等級と分野・総合の等級を決める。 等級は規則で決め、説明文だけを AI が書く（REPORT_DESIGN.md §6）。  暫定規則（REPORT_DESIGN.md に明記がないもの。README.md §7 と DESIGN.md で人が見直す）： - SPF：+all・?all・all の指定なしは C。複数の SPF レコードと未知の機構は D（構文エラー扱い）。redirect のみは未確認。 - DMARC：p が不正",
+      "exports": [
+        "AggregateResult",
+        "AreaResult",
+        "CertLike",
+        "CspResult",
+        "DmarcResult",
+        "EVALUATION_METHOD",
+        "EvaluationItem",
+        "ExternalScriptLike",
+        "FrameCspLike",
+        "GRADE_RANK",
+        "Grade",
+        "GradeCounts",
+        "GradeLabel",
+        "GradeResult",
+        "ItemFields",
+        "JsLibrariesResult",
+        "JsScanOptions",
+        "NOT_APPLICABLE",
+        "ReferenceItem",
+        "RetireLike",
+        "RetireResultLike",
+        "ScriptResolution",
+        "SiteInput",
+        "SiteResult",
+        "UNCONFIRMED",
+        "WITHHELD",
+        "aggregate",
+        "evaluateCert",
+        "evaluateCookies",
+        "evaluateCsp",
+        "evaluateDkim",
+        "evaluateDmarc",
+        "evaluateFrame",
+        "evaluateHsts",
+        "evaluateHttpsRedirect",
+        "evaluateJsLibraries",
+        "evaluateMixed",
+        "evaluateNosniff",
+        "evaluateReferrer",
+        "evaluateSite",
+        "evaluateSpf",
+        "parseCsp",
+        "scrubPaths"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [
+        "evaluate-retire.test.mjs",
+        "evaluate.test.mjs",
+        "precision-guard.test.mjs",
+        "render.test.mjs",
+        "review-fixes.test.mjs",
+        "safety-fixes.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/exec.mts",
+      "path_mts": "poc/src/exec.mts",
+      "path_mjs": "poc/src/exec.mjs",
+      "pair_status": "paired",
+      "lines": 626,
+      "responsibility": "ツールの起動、処理時間の計測、実行中の通信先（egress）の採取。 引数は配列で渡す（シェルを通さない）。子は独自のプロセスグループで起動し、止めるときは グループ全体（孫や、親より先に終了して孤児になった子を含む）に信号を送る。 通信先は、ツールのプロセス群を lsof で周期的に採った標本であり、網羅の証明ではない（TCP のみ、短い接続は取り逃がす）。  node:* は文字列指定子で動的読込し、unknown から最小構造型へ絞る（@types/node 不在のため）。 top-level await とするのは、runTool が実行子の中で同期的にファイルを開き子を起動するため ",
+      "exports": [
+        "EgressSample",
+        "ProcessRow",
+        "RunToolOptions",
+        "SamplingSummary",
+        "ToolRun",
+        "descendantPids",
+        "isLoopback",
+        "killAllGroups",
+        "parseEstablished",
+        "runTool",
+        "sampleEstablished",
+        "selectRunPids"
+      ],
+      "imports": [
+        "node:child_process",
+        "node:fs",
+        "node:stream",
+        "node:stream/promises",
+        "node:util"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess",
+        "clock"
+      ],
+      "tests_direct": [
+        "S7-active-scope.test.mjs",
+        "exec.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/html.mts",
+      "path_mts": "poc/src/html.mts",
+      "path_mjs": "poc/src/html.mjs",
+      "pair_status": "paired",
+      "lines": 144,
+      "responsibility": "トップページの HTML を走査する（通信はしない）。 外部スクリプトの読み込み元、SRI の有無、同一オリジンの JS、混在コンテンツ（http の読み込み）を調べる。 正規表現による簡易の走査。引用符の中の '>'、コメント、data-* の属性、<base href>、実体参照（&amp; など）を扱う（R7-37、R7-38、R7-39）。 スクリプトとして数えるもの：実行される type の script、link rel=modulepreload、link rel=preload as=script。 混在コンテンツとして数えるもの：script・img・iframe・audio",
+      "exports": [
+        "ExternalScript",
+        "HtmlScanResult",
+        "scanHtml"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [
+        "html.test.mjs",
+        "review-fixes.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/kev.mts",
+      "path_mts": "poc/src/kev.mts",
+      "path_mjs": "poc/src/kev.mjs",
+      "pair_status": "paired",
+      "lines": 286,
+      "responsibility": "CISA KEV（Known Exploited Vulnerabilities）の一覧を読む（CLI の内部報告用）。所有：S2。 取得（refreshKev）は人が明示的に指示したときだけ実行する。通常の診断からは呼ばない。 保存済みの一覧は data/kev/known_exploited_vulnerabilities.json。出典・取得日・SHA-256 は data/kev/SOURCE.json に記録する。 利用条件：research/A4-licenses.md は CC0 1.0 と記録。本 PoC の方針として内部用の報告にだけ載せ、営業向けの資料には載せない。 照合に",
+      "exports": [
+        "KEV_FEED_URL",
+        "KEV_MAX_AGE_DAYS",
+        "KevCatalog",
+        "KevCatalogStatus",
+        "KevCatalogStatusOptions",
+        "KevFetchFn",
+        "KevFetchInitLike",
+        "KevFetchResponseLike",
+        "KevLoadedCatalog",
+        "KevRefreshResult",
+        "LoadKevOptions",
+        "RefreshKevOptions",
+        "kevCatalogStatus",
+        "loadKev",
+        "loadKevIds",
+        "parseKev",
+        "refreshKev"
+      ],
+      "imports": [
+        "./web-advisories.mjs",
+        "./web-types.mjs",
+        "node:crypto",
+        "node:fs/promises",
+        "node:path"
+      ],
+      "effects_candidates": [
+        "fs",
+        "random"
+      ],
+      "tests_direct": [
+        "normalize-common.test.mjs",
+        "web-kev.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/modes.mts",
+      "path_mts": "poc/src/modes.mts",
+      "path_mjs": "poc/src/modes.mjs",
+      "pair_status": "paired",
+      "lines": 1823,
+      "responsibility": "モードごとの組み立て。通信と実行はここ、判定と変換は pure な関数（evaluate・normalize）に任せる。 実行時動作は従来の modes.mjs と同一に保つ。モードは簡易 (runSimple)／TLS 詳細 (runTls)／ 詳細 Lab (runDetailLab)／内部 (runInternal)。本格診断（能動診断）にはこのモジュールにも 入口が無い: policy の assertModeAllowed が未知モードを理由付きで拒否し、詳細は loopback 検証環境だけに限る従来のゲートをそのまま守る（型付けで緩めない）。 @types/node が無いため ",
+      "exports": [
+        "DEFAULT_LAB_TOOLS",
+        "EvaluateItemFinding",
+        "EvaluationItem",
+        "EvaluationResult",
+        "HoReference",
+        "HoReferenceFailure",
+        "HoReferenceSuccess",
+        "LAB_TOOLS",
+        "LabToolArgsOptions",
+        "LoadOfflineCrlRevocationOptions",
+        "ModesConsentGate",
+        "NIKTO_TUNING",
+        "NUCLEI_EXCLUDED_TAGS",
+        "NUCLEI_N1_EID",
+        "NUCLEI_TAGS",
+        "NormalizedOfflineRevocationManifest",
+        "OfflineRevocationCertificate",
+        "OfflineRevocationResult",
+        "OfflineRevocationUnknown",
+        "OpenModesConsentGateOptions",
+        "POC_ROOT",
+        "ResolveTrivyCacheDirOptions",
+        "RunDetailLabOptions",
+        "RunDetailLabResult",
+        "RunInternalOptions",
+        "RunInternalResult",
+        "RunSimpleOptions",
+        "RunSimpleResult",
+        "RunTlsOptions",
+        "RunTlsResult",
+        "RunToolOptions",
+        "SECURI_ROOT",
+        "TOOLS",
+        "ToolRun",
+        "WAPITI_MODULES",
+        "ZapFailureRecord",
+        "ZapPreflightOptions",
+        "labToolArgs",
+        "loadOfflineCrlRevocation",
+        "normalizeOfflineRevocationManifest",
+        "offlineVerifierRunner",
+        "openModesConsentGate",
+        "resolveTrivyCacheDir",
+        "runDetailLab",
+        "runInternal",
+        "runSimple",
+        "runTls",
+        "zapIncludePattern",
+        "zapPreflight"
+      ],
+      "imports": [
+        "../bin/revocation-process.mjs",
+        "./evaluate.mjs",
+        "./exec.mjs",
+        "./html.mjs",
+        "./normalize.mjs",
+        "./normalize/nuclei.mjs",
+        "./own-host.mjs",
+        "./policy.mjs",
+        "./probe.mjs",
+        "./web-advisories.mjs",
+        "./web-consent-watch.mjs",
+        "./web-consent.mjs",
+        "./web-revocation.mjs",
+        "./web-tls.mjs",
+        "./web-types.mjs",
+        "node:buffer",
+        "node:child_process",
+        "node:crypto",
+        "node:fs",
+        "node:fs/promises",
+        "node:os",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess",
+        "clock",
+        "env"
+      ],
+      "tests_direct": [
+        "S7-active-scope.test.mjs",
+        "lab-zap-resolve.test.mjs",
+        "modes-consent.test.mjs",
+        "modes-offline-revocation.test.mjs",
+        "modes-run-internal.test.mjs",
+        "modes-zap-preflight.test.mjs",
+        "review-fixes.test.mjs",
+        "safety-fixes.test.mjs",
+        "three-tier-gating.test.mjs",
+        "web-consent-anomaly.test.mjs",
+        "web-offline-revocation.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/normalize.mts",
+      "path_mts": "poc/src/normalize.mts",
+      "path_mjs": "poc/src/normalize.mjs",
+      "pair_status": "paired",
+      "lines": 12,
+      "responsibility": "正規化の入口（既存の import を壊さないために残す）。 実装はツールごとに src/normalize/ へ分けた（所有者はファイルごとに決まっている。README.md の「担当」を参照）。",
+      "exports": [
+        "niktoErrors",
+        "normalizeNikto",
+        "normalizeNuclei",
+        "normalizeRetire",
+        "normalizeSemgrep",
+        "normalizeTestssl",
+        "normalizeTrivy",
+        "normalizeWapiti",
+        "normalizeZap",
+        "testsslScanStatus"
+      ],
+      "imports": [
+        "./normalize/common.mjs",
+        "./normalize/nikto.mjs",
+        "./normalize/nuclei.mjs",
+        "./normalize/retire.mjs",
+        "./normalize/semgrep.mjs",
+        "./normalize/testssl.mjs",
+        "./normalize/trivy.mjs",
+        "./normalize/wapiti.mjs",
+        "./normalize/zap.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "normalize-common.test.mjs",
+        "normalize-deps-tls.test.mjs",
+        "normalize-nuclei-wapiti.test.mjs",
+        "normalize-zap-nikto.test.mjs",
+        "normalize.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/normalize/common.mts",
+      "path_mts": "poc/src/normalize/common.mts",
+      "path_mjs": "poc/src/normalize/common.mjs",
+      "pair_status": "paired",
+      "lines": 549,
+      "responsibility": "共通の正規化部品：指摘の作成、分類、重複の統合、並び順、要約。 確度：決定的に読めた値（ヘッダの値、TLS の設定値、版の文字列）は「確認済み」。 スキャナの警告や DB の照合は「推定」。確認していない項目は「未確認」（この関数では作らない）。 所有：A5（診断精度）。ツール別の変換は src/normalize/<tool>.mjs。 型（Finding / FindingInput など）は ../web-types.mts の共通型を使う。実行時動作は従来の common.mjs と同一に保つ。",
+      "exports": [
+        "CONFIDENCE",
+        "ClassifyPartsInput",
+        "SEVERITIES",
+        "classifyFromCwe",
+        "classifyParts",
+        "classifyText",
+        "compareFindings",
+        "dedupe",
+        "isKnownSeverity",
+        "joinTarget",
+        "makeFinding",
+        "markKev",
+        "maxSeverity",
+        "normalizeSeverity",
+        "pathOf",
+        "redact",
+        "short",
+        "sortFindings",
+        "summarize"
+      ],
+      "imports": [
+        "../web-types.mjs",
+        "../web-types.mts",
+        "node:crypto"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "lab-normalize-bridge.test.mjs",
+        "normalize-semgrep.test.mjs",
+        "web-diagnostic-convert.test.mjs",
+        "web-finding-normalize.test.mjs",
+        "web-lab-result.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/normalize/nikto.mts",
+      "path_mts": "poc/src/normalize/nikto.mts",
+      "path_mjs": "poc/src/normalize/nikto.mjs",
+      "pair_status": "paired",
+      "lines": 171,
+      "responsibility": "Nikto の JSON（ホストごとの配列）を指摘へ変換する。 FAIL は接続などで検査できなかった記録なので指摘にせず、niktoErrors で別に返す（黙って捨てない）。 同じ検査 ID でも文面が違えば別の指摘にする。Nikto は一つの検査 ID で複数の項目を出す（013587 はヘッダ欠落の複数項目）。 所有：A2（ZAP・Nikto）。  型付けメモ: - reports は未信頼の Nikto JSON として unknown で受け、実行時に絞ってから使う（境界の検証）。   欠けた欄や想定外の型は、従来の ?? による既定値と同じ扱いに寄せる。 - testssl.mt",
+      "exports": [
+        "ConfidenceLabel",
+        "Finding",
+        "MakeFindingInput",
+        "NiktoError",
+        "NiktoMeta",
+        "Severity",
+        "niktoErrors",
+        "normalizeNikto"
+      ],
+      "imports": [
+        "./common.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "normalize-zap-nikto.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/normalize/nuclei.mts",
+      "path_mts": "poc/src/normalize/nuclei.mts",
+      "path_mjs": "poc/src/normalize/nuclei.mjs",
+      "pair_status": "paired",
+      "lines": 163,
+      "responsibility": "Nuclei の JSONL（1 行 1 件）を指摘へ変換する。所有：A1（Nuclei・Wapiti）。 分類は名前・テンプレート ID・一致箇所から決め、タグは最後に使う。情報（info）の検出テンプレートでは、 タグのうち tech と discovery（技術の検出）だけを使う。xss などの脆弱性の語は使わない （例：addeventlistener-detect はタグに xss が付くが、脆弱性ではなく検出）。 classifyParts は common.mjs（A5 の所有）の関数。A1 と A5 の変更は一緒に取り込むこと。  型付けメモ: - JSONL の各行は未信頼デ",
+      "exports": [
+        "NucleiMeta",
+        "NucleiReadResult",
+        "normalizeNuclei",
+        "readNucleiFindings"
+      ],
+      "imports": [
+        "./common.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "normalize-nuclei-wapiti.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/normalize/retire.mts",
+      "path_mts": "poc/src/normalize/retire.mts",
+      "path_mjs": "poc/src/normalize/retire.mjs",
+      "pair_status": "paired",
+      "lines": 172,
+      "responsibility": "Retire.js の結果（data の中の results）を指摘へ変換する。脆弱性の付いた検出だけを指摘にする。 版の無い検出は脆弱性と照合できないので指摘にしない（評価側で「版不明」として扱う）。 所有：A3（Trivy・testssl・Retire.js）。  型付けメモ: - report は未信頼の Retire.js JSON として unknown で受け、実行時に絞ってから使う（境界の検証）。   欠けた欄や想定外の型は、従来の ?? による既定値と同じ扱いに寄せる。   ただし対象（target）と CVE は文字列だけを採用する（従来は真値の非文字列や入れ子の配列もそのま",
+      "exports": [
+        "RetireDedupeKeyInput",
+        "RetireIdentifiers",
+        "RetireMeta",
+        "cveIdsOf",
+        "normalizeRetire",
+        "retireDedupeKey"
+      ],
+      "imports": [
+        "./common.mjs",
+        "node:path"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "normalize-deps-tls.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/normalize/semgrep.mts",
+      "path_mts": "poc/src/normalize/semgrep.mts",
+      "path_mjs": "poc/src/normalize/semgrep.mjs",
+      "pair_status": "paired",
+      "lines": 274,
+      "responsibility": "Semgrep の JSON（results / errors）を指摘へ変換する。所有：Semgrep アダプタ（V07）。 深刻度の対応：ERROR→high、WARNING→medium、INFO→low。それ以外（欠落・未知の値）は info に寄せる。 errors は走査側の問題なので、結果の指摘とは分けて未確認の指摘を 1 件だけ出す（testssl の走査状態と同じ扱い）。 証拠にはコード断片（extra.lines）は入れず、path:line と短いメッセージだけにする。長いリテラルは伏せる。 タイトル・対象・出典・統合鍵も証拠と同じ伏せ方にする（検査 ID やパスに秘密が入",
+      "exports": [
+        "SemgrepMeta",
+        "normalizeSemgrep"
+      ],
+      "imports": [
+        "./common.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "normalize-semgrep.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/normalize/testssl.mts",
+      "path_mts": "poc/src/normalize/testssl.mts",
+      "path_mjs": "poc/src/normalize/testssl.mjs",
+      "pair_status": "paired",
+      "lines": 195,
+      "responsibility": "testssl.sh の JSON（--jsonfile の配列）を指摘へ変換する。所有：A3（Trivy・testssl・Retire.js）。 形式は securi/tools/testssl.sh の fileout_json_finding に従う：要素は文字列の値を持ち、cve・cwe は値が空ならキーごと無い。 OK・DEBUG は所見から除き、走査状態と処理上の警告は未確認として集約する。 設定値そのものは決定的に読めるので、確度は「確認済み」。 Finding / FindingInput などは normalize/common.mts（元の型は ../web-types.m",
+      "exports": [
+        "TestsslNormalizeMeta",
+        "TestsslScanState",
+        "TestsslScanStatus",
+        "isLocalWarning",
+        "normalizeTestssl",
+        "testsslScanStatus"
+      ],
+      "imports": [
+        "./common.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "normalize-deps-tls.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/normalize/trivy.mts",
+      "path_mts": "poc/src/normalize/trivy.mts",
+      "path_mjs": "poc/src/normalize/trivy.mjs",
+      "pair_status": "paired",
+      "lines": 117,
+      "responsibility": "Trivy の JSON（Results の Vulnerabilities）を指摘へ変換する。所有：A3（Trivy・testssl・Retire.js）。 統合の鍵は（部品、版、脆弱性の ID）。CVE でない ID（GHSA、NSWG など）も鍵に含め、同じロックファイルの別の項目が一つに潰れないようにする。  型付けメモ: - report は未信頼の Trivy JSON として unknown で受け、実行時に絞ってから使う（境界の検証）。   欠けた欄や想定外の型は、従来の ?? による既定値と同じ扱いに寄せる。   ただし対象（target）は文字列だけを採用する（従来は真値の",
+      "exports": [
+        "TrivyDedupeKeyInput",
+        "TrivyMeta",
+        "normalizeTrivy",
+        "pickCvssV3",
+        "remediationText",
+        "trivyDedupeKey"
+      ],
+      "imports": [
+        "./common.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "lab-trivy-runner.test.mjs",
+        "normalize-deps-tls.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/normalize/wapiti.mts",
+      "path_mts": "poc/src/normalize/wapiti.mts",
+      "path_mjs": "poc/src/normalize/wapiti.mjs",
+      "pair_status": "paired",
+      "lines": 113,
+      "responsibility": "Wapiti の JSON レポートを指摘へ変換する。所有：A1（Nuclei・Wapiti）。 vulnerabilities だけを指摘にする。anomalies（エラーやタイムアウトの記録）と additionals（情報の一覧）は指摘にしない。  型付けメモ: - report は未信頼の Wapiti JSON として unknown で受け、実行時に絞ってから使う（境界の検証）。   欠けた欄や想定外の型は、従来の ?? による既定値と同じ扱いに寄せる。   文字列欄（版・対象・説明など）は String で文字列化する（従来のテンプレート文字列化と同じ結果になる）。   repo",
+      "exports": [
+        "WapitiMeta",
+        "normalizeWapiti"
+      ],
+      "imports": [
+        "./common.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": []
+    },
+    {
+      "id": "poc/src/normalize/zap.mts",
+      "path_mts": "poc/src/normalize/zap.mts",
+      "path_mjs": "poc/src/normalize/zap.mjs",
+      "pair_status": "paired",
+      "lines": 145,
+      "responsibility": "ZAP の traditional-json（site の alerts）を指摘へ変換する。riskcode は 0（情報）〜3（高）。 信頼度は ZAP の値（0 誤検知、1 低、2 中、3 高、4 利用者が確認）。0 は ZAP 自身が誤検知と判定したので指摘にしない。 箇所（instances）ごとに指摘にする。最初の 1 箇所だけにすると、他の箇所の対象と証拠を失う（R7-8）。 所有：A2（ZAP・Nikto）。  型付けメモ: - report は未信頼の ZAP JSON として unknown で受け、実行時に絞ってから使う（境界の検証）。   欠けた欄や想定外の型は、従来の ",
+      "exports": [
+        "ZapMeta",
+        "normalizeZap"
+      ],
+      "imports": [
+        "./common.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "normalize-zap-nikto.test.mjs",
+        "review-fixes.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/own-host.mts",
+      "path_mts": "poc/src/own-host.mts",
+      "path_mjs": "poc/src/own-host.mjs",
+      "pair_status": "paired",
+      "lines": 36,
+      "responsibility": "Own-host configuration. The own (approved) host is read from the environment so that no domain of a real site is committed to git. Set it in the host-local env file (see deploy/sakura/egress.env.example). Tests set it to example.test.  Resolution is lazy: importing this module never throws. The firs",
+      "exports": [
+        "getOwnHost",
+        "getOwnOrigin",
+        "getOwnTarget",
+        "getOwnWwwHost"
+      ],
+      "imports": [],
+      "effects_candidates": [
+        "env"
+      ],
+      "tests_direct": [
+        "S7-active-scope.test.mjs",
+        "e2e-flow.test.mjs",
+        "evaluate.test.mjs",
+        "html.test.mjs",
+        "modes-offline-revocation.test.mjs",
+        "normalize-common.test.mjs",
+        "normalize.test.mjs",
+        "policy.test.mjs",
+        "portfolio.test.mjs",
+        "precision-guard.test.mjs",
+        "probe.test.mjs",
+        "render.test.mjs",
+        "review-fixes.test.mjs",
+        "safety-fixes.test.mjs",
+        "spec-v3-matrix.test.mjs",
+        "three-tier-gaps.test.mjs",
+        "three-tier-gating.test.mjs",
+        "verify-cloud-run.test.mjs",
+        "web-audit-routes.test.mjs",
+        "web-audit.test.mjs",
+        "web-dynamic.test.mjs",
+        "web-mode-projection.test.mjs",
+        "web-offline-revocation.test.mjs",
+        "web-passive.test.mjs",
+        "web-product-advisory-unconfigured.test.mjs",
+        "web-tls.test.mjs",
+        "web-ui-three-tier.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/policy.mts",
+      "path_mts": "poc/src/policy.mts",
+      "path_mjs": "poc/src/policy.mjs",
+      "pair_status": "paired",
+      "lines": 208,
+      "responsibility": "実行範囲をコードで強制する。方針は README.md の §2 を参照。 自社（読み取りのみ）と検証環境（loopback、能動的診断可）だけを扱い、第三者は拒否する。 1 回の実行で対象は 1 つ。リストや一括の入力は受け付けない。",
+      "exports": [
+        "AuditModeToPolicyModeMap",
+        "BANNED_PHRASES",
+        "ClassifiedTarget",
+        "LAB_ORIGIN",
+        "LOOPBACK_HOSTS",
+        "LabTarget",
+        "OwnTarget",
+        "PolicyMode",
+        "PolicyModeForAuditMode",
+        "RefusedTarget",
+        "TargetKind",
+        "assertModeAllowed",
+        "classifyTarget",
+        "getOwnHosts",
+        "lintProspectText",
+        "redactUrl"
+      ],
+      "imports": [
+        "./own-host.mjs",
+        "./web-types.mts"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "policy.test.mjs",
+        "render.test.mjs",
+        "review-fixes.test.mjs",
+        "safety-fixes.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/probe.mts",
+      "path_mts": "poc/src/probe.mts",
+      "path_mjs": "poc/src/probe.mjs",
+      "pair_status": "paired",
+      "lines": 870,
+      "responsibility": "読み取り系の通信（HTTP・TLS・DNS・同一オリジンの JS）。対象は policy で制限し、通信ログを残す。 1 回の実行で、トップページ 1 回（転送は同じホストの中だけ、上限つき）、同一オリジンの JS は上限つき。 実行時動作は従来の probe.mjs と同一に保つ（型付けのみの移行。SSRF・DNS 固定・タイムアウトの意味論は変えない）。 @types/node が無いため、node:* は文字列指定子の動的読込で unknown から最小構造型へ絞る （公開関数の既定値や接続処理が同期的に使うため top-level await で初期化時に読む。web-dns.mts ",
+      "exports": [
+        "DnsResolverLike",
+        "FetchPageOptions",
+        "FetchPageResult",
+        "FetchScriptsOptions",
+        "LogEntry",
+        "ProbeCertOptions",
+        "ProbeCertResult",
+        "ProbeDnsOptions",
+        "ProbeDnsResult",
+        "ProbeHttpRedirectOptions",
+        "ProbeHttpRedirectResult",
+        "SavedScript",
+        "USER_AGENT",
+        "fetchPage",
+        "fetchScripts",
+        "logEntry",
+        "probeCert",
+        "probeDns",
+        "probeHttpRedirect"
+      ],
+      "imports": [
+        "./policy.mjs",
+        "./web-abort.mjs",
+        "./web-types.mjs",
+        "node:buffer",
+        "node:dns/promises",
+        "node:fs/promises",
+        "node:http",
+        "node:https",
+        "node:net",
+        "node:path",
+        "node:tls",
+        "site-check-poc/0.1 (self-check)"
+      ],
+      "effects_candidates": [
+        "fs",
+        "clock"
+      ],
+      "tests_direct": [
+        "S7-active-scope.test.mjs",
+        "modes-consent.test.mjs",
+        "probe.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/render.mts",
+      "path_mts": "poc/src/render.mts",
+      "path_mjs": "poc/src/render.mjs",
+      "pair_status": "paired",
+      "lines": 515,
+      "responsibility": "報告書（内部用 HTML）と見込み向けの文章を作る。通信はしない。 見込み向けの文章には、等級・点数・CVSS・KEV を含めない（生成時に禁止語と数値を検査する）。 実行時動作は従来の render.mjs と同一に保つ。 @types/node が無いため、未移行の evaluate.mjs（EVALUATION_METHOD）と 移行中の web-score.mjs（normalizeWebStatus / WEB_STATUS_LABELS）は 文字列指定子の動的読込で最小型に絞る（同期APIのため top-level await で 初期化時に読む。web-mail.mts と同じ作",
+      "exports": [
+        "DISCLAIMER",
+        "esc",
+        "radarSvg",
+        "renderFindingsReport",
+        "renderProspectText",
+        "renderSimpleReport"
+      ],
+      "imports": [
+        "./evaluate.mjs",
+        "./normalize.mjs",
+        "./policy.mjs",
+        "./web-score.mjs",
+        "./web-types.mjs",
+        "今回確認した範囲の設定評価であり、安全性を保証するものではない。"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "render.test.mjs",
+        "review-fixes.test.mjs",
+        "safety-fixes.test.mjs",
+        "web-finding-labels.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/sales.mts",
+      "path_mts": "poc/src/sales.mts",
+      "path_mjs": "poc/src/sales.mjs",
+      "pair_status": "paired",
+      "lines": 715,
+      "responsibility": "営業向けの報告書（見込み先に説明する HTML）。通信はしない。 入力は、取得済みの値と文面の材料だけ。内部の等級・点数・CVSS・KEV を含む入力は受け付けず、出力にも含めない。 生成時に HTML 全体を検査し、禁止語・点数・CVSS・等級の記号が含まれていれば例外にする。",
+      "exports": [
+        "SALES_EXTRA_BANNED",
+        "SALES_ID_SOURCES",
+        "SALES_LAB_CATEGORIES",
+        "SALES_PRIORITY",
+        "SALES_SOURCES",
+        "SALES_SOURCE_CHECKED",
+        "SALES_TEXT",
+        "SalesFact",
+        "SalesFinding",
+        "SalesInputResult",
+        "SalesItem",
+        "SalesLab",
+        "SalesLabCategory",
+        "SalesLabFindingInput",
+        "SalesLabRow",
+        "SalesReportInput",
+        "SalesRequestLogEntry",
+        "SalesSimpleRunInput",
+        "SalesSource",
+        "assertNoInternalFields",
+        "assertReadOnlyLog",
+        "lintSalesText",
+        "renderSalesReport",
+        "salesInputFromSimpleRun",
+        "salesLabFromDetail"
+      ],
+      "imports": [
+        "./policy.mjs",
+        "./render.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "render.test.mjs",
+        "review-fixes.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/tls-reference.mts",
+      "path_mts": "poc/src/tls-reference.mts",
+      "path_mjs": "poc/src/tls-reference.mjs",
+      "pair_status": "paired",
+      "lines": 130,
+      "responsibility": "保存済み TLS 参照証跡（自社ドメインのプロトコルと CRL）の検証と凍結。 @types/node が無いため、node:crypto は normalize/common.mts と同じく 文字列指定子の動的読込で createHash だけを絞る（初期化時に top-level await）。",
+      "exports": [
+        "TlsCrlEvidence",
+        "TlsIntermediateCrlEvidence",
+        "TlsProtocolId",
+        "TlsProtocolState",
+        "TlsReference",
+        "TlsReferenceProtocols",
+        "TlsRevocationState",
+        "currentCrlEvidence",
+        "prepareTlsReference"
+      ],
+      "imports": [
+        "./own-host.mjs",
+        "./web-types.mjs",
+        "node:crypto"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-tls.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-abort.mts",
+      "path_mts": "poc/src/web-abort.mts",
+      "path_mjs": "poc/src/web-abort.mjs",
+      "pair_status": "paired",
+      "lines": 186,
+      "responsibility": "外部中断（AbortSignal）と局所タイムアウトを合成し、区別できる形で伝える補助。 a13 設計レビュー C1・C2 への対応: 工程境界での既中断確認（throwIfAborted）、 中断理由を保持する信号合成（combineSignals）、 「外部中断」と「タイムアウト」を timedOut() と理由（AbortError／TimeoutError）で区別する withTimeoutSignal。",
+      "exports": [
+        "TimeoutSignalHandle",
+        "combineSignals",
+        "isAbortError",
+        "throwIfAborted",
+        "withTimeoutSignal"
+      ],
+      "imports": [],
+      "effects_candidates": [
+        "clock"
+      ],
+      "tests_direct": [
+        "web-abort.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-active-findings.mts",
+      "path_mts": "poc/src/web-active-findings.mts",
+      "path_mjs": "poc/src/web-active-findings.mjs",
+      "pair_status": "paired",
+      "lines": 179,
+      "responsibility": "web-active-findings — Lab 能動検査の所見を web レポートの checks 形へ寄せる純粋変換。  監査 G10 の安全側スライス: 純粋なマッピングのみを提供し、本モジュールは ルート (web-audit-routes.mjs) / web-audit.mjs からは参照されない。 能動スキャナの production 実行経路は存在しないため、この変換は既定で 到達不能 (inert) であり、何かを有効化しない。将来、承認済み Lab 結果を レポート模型へ取り込む場合の受け皿として、深刻度・証拠・重複排除の 意味論だけをここで固定する。  設計方針 (fa",
+      "exports": [
+        "ExistingCheckInput",
+        "LabActiveCheck",
+        "LabFindingInput",
+        "LabFindingsToChecksResult",
+        "labFindingsToChecks"
+      ],
+      "imports": [
+        "./normalize/common.mjs",
+        "./web-lab-result.mjs",
+        "./web-types.mts"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "three-tier-gaps.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-advisories.mts",
+      "path_mts": "poc/src/web-advisories.mts",
+      "path_mjs": "poc/src/web-advisories.mjs",
+      "pair_status": "paired",
+      "lines": 1576,
+      "responsibility": "Retire.js・CISA KEV の照合。Web 簡易診断の判定と、CLI の Retire.js 結果の分類で同じ規則を使う。所有：S2。 取り込むのは部品名・版の抽出パターン・影響範囲・公開識別子（CVE、GHSA）だけ。説明文と参照リンクは取り込まない。 版の根拠で分ける：同一オリジンの実ファイル（版の宣言・ハッシュ）で確かめた版は「確認済み」、 ファイル名・URL・ver からの推定版は「CVE 候補」。配布元独自の版表記（例：1.12.4-wp）はバックポートの有無を 判定できないため「未確認」に分け、データが修正版として除外した版（例：1.12.4-aem）は候補から外す。 実",
+      "exports": [
+        "AdvisoryCheck",
+        "ClassifiedVersion",
+        "ClassifyVersionResult",
+        "ContentDetection",
+        "ContentResult",
+        "GHSA_LICENSE_URL",
+        "InvalidVersion",
+        "KevCheck",
+        "MAX_DATA_AGE_DAYS",
+        "PreparedKevCatalog",
+        "RETIRE_FORMAT",
+        "ReferenceDetection",
+        "RetireClassification",
+        "RetireCliRow",
+        "SCRIPT_LIMITS",
+        "SameOriginScriptSelection",
+        "ScriptEvidenceDetection",
+        "ScriptEvidenceResult",
+        "ScriptEvidenceSummary",
+        "VersionKind",
+        "classifyRetireResults",
+        "classifyVersion",
+        "collectScriptEvidence",
+        "detectContentComponents",
+        "detectReferenceComponents",
+        "inspectAdvisories",
+        "inspectAdvisoryChecks",
+        "isContentMethod",
+        "isKevCatalogFresh",
+        "isRetireAtOrAbove",
+        "prepareKevCatalog",
+        "prepareRetireCatalog",
+        "projectKevCatalog",
+        "projectRetireAdvisories",
+        "projectRetireRepository",
+        "selectSameOriginScripts"
+      ],
+      "imports": [
+        "./web-types.mjs",
+        "node:buffer",
+        "node:crypto",
+        "node:vm"
+      ],
+      "effects_candidates": [
+        "clock"
+      ],
+      "tests_direct": [
+        "evaluate-retire.test.mjs",
+        "precision-guard.test.mjs",
+        "verify-release-feeds.test.mjs",
+        "web-advisories-correlation.test.mjs",
+        "web-advisories-detection.test.mjs",
+        "web-asset-checks.test.mjs",
+        "web-audit.test.mjs",
+        "web-kev.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-asset-checks.mts",
+      "path_mts": "poc/src/web-asset-checks.mts",
+      "path_mjs": "poc/src/web-asset-checks.mjs",
+      "pair_status": "paired",
+      "lines": 905,
+      "responsibility": "",
+      "exports": [
+        "ASSET_DANGEROUS_API_CHECK_ID",
+        "ASSET_DIRECTORY_LISTING_CHECK_ID",
+        "ASSET_EXTERNAL_CHECK_ID",
+        "ASSET_FETCH_COVERAGE_CHECK_ID",
+        "ASSET_LIBRARY_CANDIDATE_METHOD",
+        "ASSET_LIBRARY_CHECK_ID",
+        "ASSET_MASKING_CHECK_ID",
+        "ASSET_SOURCE_MAP_CHECK_ID",
+        "AssetAnalysis",
+        "AssetLibraryCandidateComponent",
+        "BuildWebAssetChecksInput",
+        "DangerousApiDetection",
+        "DirectoryListingDetection",
+        "ExternalReferenceDetection",
+        "MAX_ASSET_DETECTIONS",
+        "MaskedSecretDetection",
+        "SourceMapDetection",
+        "SourceMapTargetKind",
+        "VersionedLibraryDetection",
+        "analyzeFetchedAssets",
+        "buildUnverifiedAssetChecks",
+        "buildWebAssetChecks",
+        "buildWebAssetChecksFromFetch",
+        "collectAssetLibraryCandidates"
+      ],
+      "imports": [
+        "./web-advisories.mjs",
+        "./web-assets.mjs",
+        "./web-js-analysis.mjs",
+        "./web-types.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "precision-guard.test.mjs",
+        "web-asset-checks.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-asset-reader.mts",
+      "path_mts": "poc/src/web-asset-reader.mts",
+      "path_mjs": "poc/src/web-asset-reader.mjs",
+      "pair_status": "paired",
+      "lines": 640,
+      "responsibility": "",
+      "exports": [
+        "CheckServerIdentityFn",
+        "CreatePinnedAssetReaderOptions",
+        "HttpsRequestFn",
+        "HttpsRequestLike",
+        "HttpsRequestOptions",
+        "HttpsResponseLike",
+        "WebAssetReaderError",
+        "createPinnedAssetReader"
+      ],
+      "imports": [
+        "./web-abort.mjs",
+        "./web-assets.mjs",
+        "node:https",
+        "node:tls"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "S7-active-scope.test.mjs",
+        "web-asset-reader.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-assets.mts",
+      "path_mts": "poc/src/web-assets.mts",
+      "path_mjs": "poc/src/web-assets.mjs",
+      "pair_status": "paired",
+      "lines": 1333,
+      "responsibility": "",
+      "exports": [
+        "AssetFetchResult",
+        "AssetKind",
+        "AssetReader",
+        "AssetReaderRequest",
+        "AssetReaderResult",
+        "AssetRefInput",
+        "CrossOriginAssetRef",
+        "DEFAULT_TIMEOUT_MS",
+        "FetchSameOriginAssetsLimits",
+        "FetchSameOriginAssetsOptions",
+        "FetchSameOriginAssetsResult",
+        "MASK_PLACEHOLDER",
+        "MAX_ASSET_BYTES",
+        "MAX_SCRIPT_COUNT",
+        "MAX_STYLESHEET_COUNT",
+        "MAX_TOTAL_BYTES",
+        "MaskSecretsResult",
+        "fetchSameOriginAssets",
+        "maskSecrets"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [
+        "precision-guard.test.mjs",
+        "web-asset-checks.test.mjs",
+        "web-asset-reader.test.mjs",
+        "web-assets.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-audit-routes.mts",
+      "path_mts": "poc/src/web-audit-routes.mts",
+      "path_mjs": "poc/src/web-audit-routes.mjs",
+      "pair_status": "paired",
+      "lines": 746,
+      "responsibility": "診断ルート（入力画面・診断の受付・結果の表示）。実行時動作は従来の web-audit-routes.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:dns/promises / node:buffer は文字列指定子の 動的読込で最小型に絞る（同期APIのため top-level await で初期化時に読む。web-signals.mts と同じ作法）。 未移行の web-audit.mjs / web-passive.mjs も文字列指定子の動的読込で最小型に絞る （web-dynamic.mts と同じ作法）。移行済みの own-hos",
+      "exports": [
+        "ACTOR_ROLES",
+        "ActorRole",
+        "AuditRequestLike",
+        "AuditResponseLike",
+        "AuditRouteHandler",
+        "ConsentStoreLike",
+        "CreateAuditRoutesOptions",
+        "DiagnosticLease",
+        "JobState",
+        "createAuditRoutes",
+        "resolveActorRole"
+      ],
+      "imports": [
+        "./own-host.mjs",
+        "./web-audit.mjs",
+        "./web-consent-store.mjs",
+        "./web-consent-watch.mjs",
+        "./web-consent.mjs",
+        "./web-passive.mjs",
+        "./web-report.mjs",
+        "./web-types.mjs",
+        "./web-ui.mjs",
+        "node:buffer",
+        "node:crypto",
+        "node:dns/promises"
+      ],
+      "effects_candidates": [
+        "fetch-candidate",
+        "clock",
+        "random"
+      ],
+      "tests_direct": [
+        "S7-active-scope.test.mjs",
+        "S7-web-security.test.mjs",
+        "spec-v3-matrix.test.mjs",
+        "three-tier-gaps.test.mjs",
+        "three-tier-gating.test.mjs",
+        "web-audit-routes.test.mjs",
+        "web-offline-revocation.test.mjs",
+        "web-ui-three-tier.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-audit.mts",
+      "path_mts": "poc/src/web-audit.mts",
+      "path_mjs": "poc/src/web-audit.mjs",
+      "pair_status": "paired",
+      "lines": 1005,
+      "responsibility": "診断エンジン本体 (web-audit)。トランスポートと各観測ステージを束ね、 モード投影された診断レポートを返す。実行時動作は従来の web-audit.mjs と同一に保つ。 @types/node が無いため node:buffer は文字列指定子の動的読込で最小型に絞る (同期APIのため top-level await で初期化時に読む。web-ocsp-staple.mts と同じ作法)。 型は移行済み兄弟モジュール (.mts) から取り、実行時 import は .mjs のまま使う。",
+      "exports": [
+        "AssetBudget",
+        "CreateWebAuditOptions",
+        "OfflineRevocationEntry",
+        "OfflineRevocationLoader",
+        "ReplayOwnPageFn",
+        "ReplayOwnPageInput",
+        "WEB_DIAGNOSTIC_PHASES",
+        "WebAuditCallOptions",
+        "WebAuditFn",
+        "WebAuditReport",
+        "WebCheckBudget",
+        "WebDiagnosticPhase",
+        "assetBudgetForMode",
+        "createWebAudit",
+        "webCheckBudgetForMode"
+      ],
+      "imports": [
+        "./own-host.mjs",
+        "./tls-reference.mjs",
+        "./web-abort.mjs",
+        "./web-advisories.mjs",
+        "./web-asset-checks.mjs",
+        "./web-asset-reader.mjs",
+        "./web-assets.mjs",
+        "./web-carpathian-feed.mjs",
+        "./web-check-adapter.mjs",
+        "./web-check-bridge.mjs",
+        "./web-consent-watch.mjs",
+        "./web-consent.mjs",
+        "./web-crawl.mjs",
+        "./web-detailed-response.mjs",
+        "./web-dns.mjs",
+        "./web-dynamic.mjs",
+        "./web-eol.mjs",
+        "./web-mail.mjs",
+        "./web-mode-projection.mjs",
+        "./web-passive.mjs",
+        "./web-product-advisories.mjs",
+        "./web-reputation.mjs",
+        "./web-score.mjs",
+        "./web-signals.mjs",
+        "./web-tls-checks.mjs",
+        "./web-types.mjs",
+        "node:buffer"
+      ],
+      "effects_candidates": [
+        "clock",
+        "env"
+      ],
+      "tests_direct": [
+        "S7-active-scope.test.mjs",
+        "S7-web-security.test.mjs",
+        "portfolio.test.mjs",
+        "precision-guard.test.mjs",
+        "spec-v3-matrix.test.mjs",
+        "three-tier-gating.test.mjs",
+        "web-audit-consent.test.mjs",
+        "web-audit.test.mjs",
+        "web-crawl.test.mjs",
+        "web-kev.test.mjs",
+        "web-mode-projection.test.mjs",
+        "web-ocsp-staple.test.mjs",
+        "web-offline-revocation.test.mjs",
+        "web-passive.test.mjs",
+        "web-product-advisory-unconfigured.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-bench-metrics.mts",
+      "path_mts": "poc/src/web-bench-metrics.mts",
+      "path_mjs": "poc/src/web-bench-metrics.mjs",
+      "pair_status": "paired",
+      "lines": 519,
+      "responsibility": "",
+      "exports": [
+        "BenchmarkGroundTruthItem",
+        "BenchmarkMetricsCounts",
+        "BenchmarkMetricsResult",
+        "BenchmarkPrediction",
+        "CategoryMetrics",
+        "ConfidenceTier",
+        "PrecisionRecallF1",
+        "SeverityLevel",
+        "VerificationState",
+        "computeBenchmarkMetrics"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [
+        "precision-guard.test.mjs",
+        "web-bench-metrics.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-carpathian-feed.mts",
+      "path_mts": "poc/src/web-carpathian-feed.mts",
+      "path_mjs": "poc/src/web-carpathian-feed.mjs",
+      "pair_status": "paired",
+      "lines": 147,
+      "responsibility": "Carpathian の脅威フィード（マニフェストと IP 一覧）を定期取得し、検証済みスナップショットを供給する。 実行時動作は従来の web-carpathian-feed.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:buffer は文字列指定子の動的読込で最小型に絞り、 未移行の web-reputation.mjs（prepareCarpathianSnapshot / validateReputationSnapshot）は 実行時 import のまま最小の局所型へ絞る（carpathian-projection.mts / w",
+      "exports": [
+        "CarpathianFeed",
+        "CarpathianFeedOptions",
+        "CarpathianSnapshotView",
+        "createCarpathianFeed"
+      ],
+      "imports": [
+        "./carpathian-projection.mjs",
+        "./web-reputation.mjs",
+        "./web-types.mjs",
+        "node:buffer",
+        "node:crypto"
+      ],
+      "effects_candidates": [
+        "clock"
+      ],
+      "tests_direct": []
+    },
+    {
+      "id": "poc/src/web-check-adapter.mts",
+      "path_mts": "poc/src/web-check-adapter.mts",
+      "path_mjs": "poc/src/web-check-adapter.mjs",
+      "pair_status": "paired",
+      "lines": 234,
+      "responsibility": "Web-Check ブリッジの Finding を監査の検査行（WebCheck）へ寄せる変換。 変換規則はここだけに置く（SECURITY スキーマ側の改名が来ても直すのはこのファイル）。 - confidence が未確認なら status は unconfirmed、明らかな不在を含む成功観測は observed - id は web-check-<handler> に名前空間化し、原生の検査行と衝突させない - 全行 scoreable: false（原生の採点を汚さない参考行） 実行時 import は .mjs、型だけは .mts 側から取る（web-check-bridge.mt",
+      "exports": [
+        "WEB_CHECK_HANDLER_CATEGORIES",
+        "WEB_CHECK_HANDLER_TITLES",
+        "WebCheckAdapterOptions",
+        "WebCheckAdapterRow",
+        "adaptWebCheckFinding",
+        "adaptWebCheckFindings",
+        "unconfirmedWebCheckChecks",
+        "webCheckHandlerFromFinding"
+      ],
+      "imports": [
+        "./normalize/common.mjs",
+        "./web-check-bridge.mjs",
+        "./web-types.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "precision-guard.test.mjs",
+        "web-check-adapter.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-check-bridge.mts",
+      "path_mts": "poc/src/web-check-bridge.mts",
+      "path_mjs": "poc/src/web-check-bridge.mjs",
+      "pair_status": "paired",
+      "lines": 741,
+      "responsibility": "Web-Check 2.4.7（ローカル起動分）へのブリッジ。新規ファイルのみで作り、 web-audit / modes への取り込みは行わない（統合は後続ステップ）。  前提（V01 監査）: - Web-Check は 127.0.0.1 にだけ束縛して使うローカル専用。対象URLは外部へ送らない。 - 採用は A 級のローカル受動チェックだけ（ALLOWED_WEB_CHECK_HANDLERS）。 - 集約エンドポイント GET /api は絶対に呼ばない。各チェックを個別に1件ずつ呼ぶ。 - { skipped } / { error } / bot-check / タイムアウト ",
+      "exports": [
+        "ALLOWED_WEB_CHECK_HANDLERS",
+        "MapWebCheckPayloadOptions",
+        "WEB_CHECK_BOT_CHECK_PATTERN",
+        "WEB_CHECK_DEFAULT_BASE_URL",
+        "WEB_CHECK_DEFAULT_TIMEOUT_MS",
+        "WebCheckBridge",
+        "WebCheckBridgeOptions",
+        "WebCheckFetchJson",
+        "WebCheckHandler",
+        "createWebCheckBridge",
+        "isAllowedWebCheckHandler",
+        "mapWebCheckPayload",
+        "webCheckEndpointFor"
+      ],
+      "imports": [
+        "./normalize/common.mjs",
+        "./web-types.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "precision-guard.test.mjs",
+        "web-audit.test.mjs",
+        "web-check-adapter.test.mjs",
+        "web-check-bridge.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-cms-bridge.mts",
+      "path_mts": "poc/src/web-cms-bridge.mts",
+      "path_mjs": "poc/src/web-cms-bridge.mjs",
+      "pair_status": "paired",
+      "lines": 447,
+      "responsibility": "NOT-WIRED (quarantine, 監査 G8): 本モジュールと web-cms-detect.mts / web-wp-detect.mts は web-audit.mjs / web-signals.mjs / ルートからは 参照されていない。本番の CMS 検出は web-signals.mjs の inspectWordPress / detectPlatforms が担う。本モジュールは単体テストでのみ 使う隔離資産であり、到達可能性 (reachability) を主張しないこと。 web-cms-detect.mts（新規検出器 detectCmsComponents",
+      "exports": [
+        "AppendBridgedBasisResult",
+        "BridgedConflict",
+        "BridgedDetection",
+        "CmsBridgeOptions",
+        "CmsBridgeWebCheck",
+        "WebSignalsBasis",
+        "WebSignalsDetection",
+        "WebSignalsVersionBasis",
+        "appendBridgedBasis",
+        "convertCmsComponents",
+        "convertCmsResultToWebCheck"
+      ],
+      "imports": [
+        "./web-cms-detect.mts",
+        "./web-types.mts"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-cms-bridge.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-cms-detect.mts",
+      "path_mts": "poc/src/web-cms-detect.mts",
+      "path_mjs": "poc/src/web-cms-detect.mjs",
+      "pair_status": "paired",
+      "lines": 619,
+      "responsibility": "NOT-WIRED (quarantine, 監査 G8): web-audit.mjs / web-signals.mjs / ルートからは参照されていない隔離資産。本番 CMS 検出は web-signals.mjs が担う。 公開HTML・応答ヘッダー・資産URL参照から CMS／フレームワーク／サーバー製品を複数証拠で識別する純粋関数。 入力は呼び出し側が集めた素データのみ受け取り、ネットワーク取得はしない。 版は明示宣言（meta generator・製品ヘッダー等）だけを候補とし、資産URLのクエリ（例: ?ver=）は版として扱わない。 HTML走査は軽量なタグ単位スキャンである",
+      "exports": [
+        "CmsDetectInput",
+        "CmsDetectResult",
+        "ComponentConflict",
+        "ComponentKind",
+        "Confidence",
+        "ConflictReason",
+        "DetectedComponent",
+        "EvidenceItem",
+        "EvidenceSource",
+        "EvidenceStrength",
+        "VersionStatus",
+        "detectCmsComponents"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-cms-bridge.test.mjs",
+        "web-cms-detect.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-consent-store.mts",
+      "path_mts": "poc/src/web-consent-store.mts",
+      "path_mjs": "poc/src/web-consent-store.mjs",
+      "pair_status": "paired",
+      "lines": 1212,
+      "responsibility": "",
+      "exports": [
+        "CONSENT_DENIAL_REASONS",
+        "CONSENT_PRUNE_DEFAULT_RETENTION_DAYS",
+        "ConsentAppendSinkIO",
+        "ConsentDenialLog",
+        "ConsentLedgerIO",
+        "ConsentStore",
+        "ConsentStoreDeps",
+        "ConsentStoreError",
+        "ConsentStoreErrorCode",
+        "CreateConsentDenialLogInput",
+        "PruneExpiredOptions",
+        "PruneExpiredResult",
+        "createConsentDenialLog",
+        "createConsentStore",
+        "createFileConsentAppendSinkIO",
+        "createFileConsentLedgerIO",
+        "parseConsentDenialLog",
+        "parseConsentLedgerText",
+        "serializeConsentDenialLog",
+        "serializeConsentLedger"
+      ],
+      "imports": [
+        "./web-consent.mjs",
+        "node:buffer",
+        "node:crypto",
+        "node:fs",
+        "node:fs/promises",
+        "node:path"
+      ],
+      "effects_candidates": [
+        "fs",
+        "random"
+      ],
+      "tests_direct": [
+        "spec-v3-matrix.test.mjs",
+        "three-tier-gating.test.mjs",
+        "web-audit-routes.test.mjs",
+        "web-consent-anomaly.test.mjs",
+        "web-consent-store.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-consent-watch.mts",
+      "path_mts": "poc/src/web-consent-watch.mts",
+      "path_mjs": "poc/src/web-consent-watch.mjs",
+      "pair_status": "paired",
+      "lines": 655,
+      "responsibility": "",
+      "exports": [
+        "ConsentRecordSource",
+        "ConsentWatch",
+        "ConsentWatchCheckContext",
+        "ConsentWatchCheckFn",
+        "ConsentWatchCheckRaw",
+        "ConsentWatchError",
+        "ConsentWatchErrorCode",
+        "ConsentWatchFinished",
+        "ConsentWatchReason",
+        "ConsentWatchResult",
+        "ConsentWatchState",
+        "CreateConsentWatchOptions",
+        "DEFAULT_RECHECK_INTERVAL_MS",
+        "MAX_RECHECK_INTERVAL_MS",
+        "MIN_RECHECK_INTERVAL_MS",
+        "createConsentWatch",
+        "createRecordConsentCheck",
+        "normalizeConsentCheckResult"
+      ],
+      "imports": [
+        "./web-abort.mjs",
+        "./web-consent.mjs"
+      ],
+      "effects_candidates": [
+        "clock"
+      ],
+      "tests_direct": [
+        "modes-consent.test.mjs",
+        "three-tier-gaps.test.mjs",
+        "web-audit-consent.test.mjs",
+        "web-audit-routes.test.mjs",
+        "web-consent-anomaly.test.mjs",
+        "web-consent-watch.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-consent.mts",
+      "path_mts": "poc/src/web-consent.mts",
+      "path_mjs": "poc/src/web-consent.mjs",
+      "pair_status": "paired",
+      "lines": 848,
+      "responsibility": "",
+      "exports": [
+        "CONSENT_ACTOR_KINDS",
+        "CONSENT_RECORD_SCHEMA_VERSION",
+        "CONSENT_STATUSES",
+        "ConsentActorKind",
+        "ConsentCheckReason",
+        "ConsentCheckRejectReason",
+        "ConsentCheckResult",
+        "ConsentRecord",
+        "ConsentStatus",
+        "ConsentTimeInput",
+        "ConsentValidationError",
+        "ConsentValidationErrorCode",
+        "CreateConsentRecordInput",
+        "CreateDiagnosisAuditEntryInput",
+        "DIAGNOSIS_KINDS",
+        "DiagnosisAuditEntry",
+        "DiagnosisConsentCheckResult",
+        "DiagnosisKind",
+        "HostScopeEntry",
+        "OWNERSHIP_VERIFICATION_METHODS",
+        "OwnershipVerificationMethod",
+        "RevokeConsentInput",
+        "checkConsent",
+        "checkConsentForDiagnosis",
+        "createConsentRecord",
+        "createDiagnosisAuditEntry",
+        "deserializeConsentRecord",
+        "deserializeDiagnosisAuditEntry",
+        "isConsentRecord",
+        "isConsentValidFor",
+        "isConsentValidForDiagnosis",
+        "isDiagnosisAuditEntry",
+        "isHostInConsentScope",
+        "normalizeHostName",
+        "parseConsentRecord",
+        "parseDiagnosisAuditEntry",
+        "revokeConsent",
+        "serializeConsentRecord",
+        "serializeDiagnosisAuditEntry"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [
+        "lab-consent-watch.test.mjs",
+        "lab-run-cli.test.mjs",
+        "modes-consent.test.mjs",
+        "spec-v3-matrix.test.mjs",
+        "three-tier-gaps.test.mjs",
+        "three-tier-gating.test.mjs",
+        "web-audit-consent.test.mjs",
+        "web-audit-routes.test.mjs",
+        "web-consent-anomaly.test.mjs",
+        "web-consent-store.test.mjs",
+        "web-consent-watch.test.mjs",
+        "web-consent.test.mjs",
+        "web-crawl.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-crawl.mts",
+      "path_mts": "poc/src/web-crawl.mts",
+      "path_mjs": "poc/src/web-crawl.mjs",
+      "pair_status": "paired",
+      "lines": 319,
+      "responsibility": "同一オリジン内の公開ページを予算の範囲でたどり、下層ページのヘッダー有無と robots.txt / sitemap.xml の公開状態を判定材料にする。通信は注入された取得器だけを使い、 ここでは対象判定・予算・重複排除だけを担う。",
+      "exports": [
+        "CrawlBudget",
+        "CrawlResult",
+        "CrawledPage",
+        "PageFetchResult",
+        "TextFetchResult",
+        "crawlBudgetForMode",
+        "crawlChecksOf",
+        "crawlSite",
+        "extractSameOriginLinks",
+        "parseRobotsPathRules",
+        "parseSitemapUrls"
+      ],
+      "imports": [
+        "./web-types.mts"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "precision-guard.test.mjs",
+        "web-crawl.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-data-freshness.mts",
+      "path_mts": "poc/src/web-data-freshness.mts",
+      "path_mjs": "poc/src/web-data-freshness.mjs",
+      "pair_status": "paired",
+      "lines": 368,
+      "responsibility": "脆弱性データ（CVE / KEV / EOL / Retire 等のローカルスナップショット）の鮮度判定。 純粋モジュール: 現在時刻は引数で受け、内部で Date.now() を呼ばない。 取得失敗・メタ情報欠落・期限不明はすべて unknown とし、安全側へ倒さない。 境界の約束: ちょうど有効期限 (now >= expiresAt) は expired。ちょうど stale 閾値 (age == staleAfterMs) は fresh のまま。ちょうど expiredAfterMs は expired。",
+      "exports": [
+        "FRESHNESS_RANK",
+        "FreshnessAssessment",
+        "FreshnessOptions",
+        "FreshnessStatus",
+        "MergedFreshnessAssessment",
+        "SnapshotTimeInput",
+        "VulnerabilitySnapshotMeta",
+        "evaluateFreshness",
+        "evaluateMergedFreshness",
+        "mergeFreshnessAssessments",
+        "parseSnapshotTime",
+        "weakestStatus"
+      ],
+      "imports": [],
+      "effects_candidates": [
+        "clock"
+      ],
+      "tests_direct": [
+        "web-data-freshness.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-detailed-response.mts",
+      "path_mts": "poc/src/web-detailed-response.mts",
+      "path_mjs": "poc/src/web-detailed-response.mjs",
+      "pair_status": "paired",
+      "lines": 186,
+      "responsibility": "",
+      "exports": [
+        "DETAILED_RESPONSE_HEADERS",
+        "DetailedResponseCheck",
+        "ResponseHeaderValues",
+        "WildcardCorsFinding",
+        "inspectDetailedPublicResponse"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [
+        "e2e-flow.test.mjs",
+        "precision-guard.test.mjs",
+        "web-detailed-response.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-diagnostic-convert.mts",
+      "path_mts": "poc/src/web-diagnostic-convert.mts",
+      "path_mjs": "poc/src/web-diagnostic-convert.mjs",
+      "pair_status": "paired",
+      "lines": 179,
+      "responsibility": "normalize/common の Finding（makeFinding の出力）と診断スキーマ P0 の DiagnosticFinding（web-types.mts）を相互変換する純粋モジュール。 web-types.mts / normalize/common.mts は編集せず、読み取り専用で利用する。  欄の対応（写す欄）: - id <-> id: そのまま - category <-> classification: 文字列のまま（分類文字列を書き換えない） - confidence: Finding 側の日本語ラベル <-> DiagnosticFinding 側の英語キ",
+      "exports": [
+        "DiagnosticToFindingOptions",
+        "FindingToDiagnosticOptions",
+        "confidenceKeyToLabel",
+        "confidenceLabelToKey",
+        "diagnosticToFinding",
+        "findingToDiagnostic"
+      ],
+      "imports": [
+        "./normalize/common.mjs",
+        "./web-types.mjs",
+        "./web-types.mts"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-diagnostic-convert.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-dns.mts",
+      "path_mts": "poc/src/web-dns.mts",
+      "path_mjs": "poc/src/web-dns.mjs",
+      "pair_status": "paired",
+      "lines": 403,
+      "responsibility": "MX / CAA / A / AAAA / CNAME / NS の公開 DNS 照会（応答の有無と件数だけを観測し、配送先・認証局名・IP・別名や権威サーバーのホスト名は表示しない）。 実行時動作は従来の web-dns.mjs と同一に保つ。 @types/node が無いため、node:dns/promises の Resolver は文字列指定子の動的読込で 最小型に絞る（inspectPublicDns が同期的に Resolver を作るため top-level await で初期化時に読む。 web-dnssec-unbound.mts と同じ作法）。本モジュールは MX / C",
+      "exports": [
+        "DnsCheck",
+        "DnsErrorKind",
+        "InspectPublicDnsOptions",
+        "ValidateDnssecFn",
+        "ancestorNames",
+        "classifyDnsError",
+        "inspectPublicDns"
+      ],
+      "imports": [
+        "./web-dnssec-unbound.mjs",
+        "./web-types.mjs",
+        "node:dns/promises"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "precision-guard.test.mjs",
+        "web-dns.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-dnssec-unbound.mts",
+      "path_mts": "poc/src/web-dnssec-unbound.mts",
+      "path_mjs": "poc/src/web-dnssec-unbound.mjs",
+      "pair_status": "paired",
+      "lines": 218,
+      "responsibility": "ローカル Unbound（127.0.0.1:15353）の検証応答を UDP で照合し、DNSSEC の状態を分類する。実行時動作は従来の web-dnssec-unbound.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:dgram / node:buffer は 文字列指定子の動的読込で最小型に絞る。createQuery は同期処理のため 読込はモジュール初期化時に top-level await で行う（carpathian-projection.mts と同じ作法）。",
+      "exports": [
+        "DnssecClassification",
+        "validateUnboundDnssec"
+      ],
+      "imports": [
+        "./web-types.mjs",
+        "node:buffer",
+        "node:crypto",
+        "node:dgram"
+      ],
+      "effects_candidates": [],
+      "tests_direct": []
+    },
+    {
+      "id": "poc/src/web-dynamic.mts",
+      "path_mts": "poc/src/web-dynamic.mts",
+      "path_mjs": "poc/src/web-dynamic.mjs",
+      "pair_status": "paired",
+      "lines": 1063,
+      "responsibility": "公開ページの読み込み資産を静的に解析し、ブラウザーで実行する動的解析の結果を差し込む口を定義する。 - 通信せず、ブラウザーも起動しない。取得済みの HTML 文字列を読むだけ。返すのはホスト名と件数だけ   （パス・クエリ・Cookie の名前と値・スクリプトのコードは返さない）。 - 静的解析（analysis: 'static'）と動的解析（analysis: 'dynamic'）は別の項目 ID で返す。   JavaScript の実行時に決まる読み込み先は、動的解析の結果がない限り「未確認」とする。 - 動的解析の口：observer.observe({ target, decid",
+      "exports": [
+        "CreateRequestPolicyOptions",
+        "DynamicAnalysisError",
+        "DynamicCheck",
+        "DynamicObserver",
+        "DynamicResult",
+        "InspectResourceLoadingOptions",
+        "LAB_ORIGIN",
+        "NormalizedCookie",
+        "NormalizedRequest",
+        "RequestPolicy",
+        "RunDynamicAnalysisOptions",
+        "browserIsolationArgs",
+        "createRequestPolicy",
+        "inspectResourceLoading",
+        "normalizeDynamicObservation",
+        "runDynamicAnalysis"
+      ],
+      "imports": [
+        "./web-passive.mjs",
+        "./web-types.mjs",
+        "node:buffer"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "e2e-flow.test.mjs",
+        "precision-guard.test.mjs",
+        "web-dynamic.test.mjs",
+        "web-signals.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-eol.mts",
+      "path_mts": "poc/src/web-eol.mts",
+      "path_mjs": "poc/src/web-eol.mjs",
+      "pair_status": "paired",
+      "lines": 277,
+      "responsibility": "endoflife.date（MIT）のローカル投影で、JavaScript ライブラリのサポート終了を照合する。所有：S2。 版の正規化と「配布元独自の版表記」の判定は既知の CVE 照合（web-advisories.mjs）と同じ関数を使う。 実行時動作は従来の web-eol.mjs と同一に保つ。 未移行の web-advisories.mjs（classifyVersion / isContentMethod / MAX_DATA_AGE_DAYS）は 文字列指定子の動的読込で最小型に絞る（同期 API のため top-level await で初期化時に読む。 web-feodo",
+      "exports": [
+        "LifecycleIndeterminate",
+        "LifecycleMatch",
+        "LifecycleProduct",
+        "LifecycleRelease",
+        "LifecycleResult",
+        "LifecycleSnapshot",
+        "inspectLifecycle",
+        "prepareLifecycle",
+        "projectLifecycle"
+      ],
+      "imports": [
+        "./web-advisories.mjs",
+        "./web-types.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "fetch-eol.test.mjs",
+        "precision-guard.test.mjs",
+        "verify-release-feeds.test.mjs",
+        "web-eol.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-feodo-cache.mts",
+      "path_mts": "poc/src/web-feodo-cache.mts",
+      "path_mjs": "poc/src/web-feodo-cache.mjs",
+      "pair_status": "paired",
+      "lines": 166,
+      "responsibility": "Feodo のローカルキャッシュを読み込み、整合性を検証する。通信は行わない。 実行時動作は従来の web-feodo-cache.mjs と同一に保つ。 @types/node が無いため、node:fs/promises / node:path / node:url は 文字列指定子の動的読込で最小型に絞る（loadFeodoCache と readMeta は非同期 API のため top-level await で初期化時に読む）。未移行の web-reputation.mjs（FEODO_FAILURE_REASONS / prepareFeodoSnapshot / recordF",
+      "exports": [
+        "DEFAULT_FEODO_DIR",
+        "FEODO_DATA_FILE",
+        "FEODO_META_FILE",
+        "FeodoFailureView",
+        "FeodoMetaRead",
+        "FeodoSnapshotView",
+        "MAX_BYTES",
+        "META_FORMAT",
+        "loadFeodoCache",
+        "readMeta"
+      ],
+      "imports": [
+        "./web-reputation.mjs",
+        "./web-types.mjs",
+        "node:fs/promises",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs"
+      ],
+      "tests_direct": []
+    },
+    {
+      "id": "poc/src/web-finding-dedup.mts",
+      "path_mts": "poc/src/web-finding-dedup.mts",
+      "path_mjs": "poc/src/web-finding-dedup.mjs",
+      "pair_status": "paired",
+      "lines": 653,
+      "responsibility": "",
+      "exports": [
+        "DeduplicatedFinding",
+        "Finding",
+        "FindingInput",
+        "Severity",
+        "deduplicateFindings",
+        "isSensitiveQueryKey",
+        "normalizeCve",
+        "normalizeSeverity",
+        "normalizeUrl",
+        "severityRank",
+        "summarizeLocation"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-finding-dedup.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-finding-lifecycle.mts",
+      "path_mts": "poc/src/web-finding-lifecycle.mts",
+      "path_mjs": "poc/src/web-finding-lifecycle.mjs",
+      "pair_status": "paired",
+      "lines": 479,
+      "responsibility": "Finding lifecycle state machine (ASM-HISTORY-DESIGN §4, P1: pure differ, persists nothing). States per fingerprint per asset across ordered scans:   new / continuing / fixed / recurred / unverified / false-positive. Coverage gate (§4.2, R7): a fingerprint may become `fixed` only when the current sca",
+      "exports": [
+        "ConfirmedLifecycleState",
+        "FINDING_LIFECYCLE_STATES",
+        "FalsePositiveMark",
+        "FindingLifecycleRecord",
+        "FindingLifecycleState",
+        "LifecycleObservation",
+        "LifecycleSnapshot",
+        "LifecycleSummary",
+        "applyScan",
+        "clearFalsePositiveMark",
+        "isCoverageComparable",
+        "isEvaluatedInSnapshot",
+        "markFalsePositive",
+        "summarizeLifecycle"
+      ],
+      "imports": [
+        "./web-types.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-finding-lifecycle.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-finding-normalize.mts",
+      "path_mts": "poc/src/web-finding-normalize.mts",
+      "path_mjs": "poc/src/web-finding-normalize.mjs",
+      "pair_status": "paired",
+      "lines": 738,
+      "responsibility": "既存の正規化層（normalize/common.mjs の makeFinding 形）を入力として、 Goal3 共通所見形式へ変換する純粋関数モジュール。  入力形の出典: このワークツリーには poc/src/normalize/common.mjs が無いため、 親ワークスペースの securi/poc/src/normalize/common.mjs（makeFinding の出力形）と securi/poc/out/phase2/a3-normalize-gap-audit.md の記述に倣った。その旨をここに明記する。 makeFinding の出力形は id / tool /",
+      "exports": [
+        "CommonFinding",
+        "CvssRawObject",
+        "FINDING_CLASSIFICATIONS",
+        "LegacyFindingInput",
+        "WEB_FINDING_SEVERITIES",
+        "compareCommonFindings",
+        "convertFinding",
+        "convertFindings"
+      ],
+      "imports": [
+        "./web-types.mjs",
+        "./web-types.mts"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-finding-normalize.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-history-sink.mts",
+      "path_mts": "poc/src/web-history-sink.mts",
+      "path_mjs": "poc/src/web-history-sink.mjs",
+      "pair_status": "paired",
+      "lines": 850,
+      "responsibility": "",
+      "exports": [
+        "AppendLineFn",
+        "DiagnosisHistoryEntry",
+        "HISTORY_KINDS",
+        "HISTORY_OUTCOMES",
+        "HistoryEndInput",
+        "HistoryKind",
+        "HistoryLineError",
+        "HistoryOutcome",
+        "HistoryRejectedInput",
+        "HistorySerializeResult",
+        "HistorySink",
+        "HistorySinkDeps",
+        "HistoryStartInput",
+        "HistoryValidationResult",
+        "HistoryVerifyResult",
+        "HistoryWriteResult",
+        "createHistorySink",
+        "parseHistoryLine",
+        "redactTargetUrl",
+        "serializeHistoryEntry",
+        "validateHistoryEntry",
+        "verifyHistoryLines",
+        "verifyHistoryText"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-history-sink.test.mjs",
+        "web-pem-variants.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-js-analysis.mts",
+      "path_mts": "poc/src/web-js-analysis.mts",
+      "path_mjs": "poc/src/web-js-analysis.mjs",
+      "pair_status": "paired",
+      "lines": 1565,
+      "responsibility": "",
+      "exports": [
+        "Confidence",
+        "CssAnalysisInput",
+        "CssAnalysisResult",
+        "ExternalReference",
+        "ExternalReferenceKind",
+        "IdentifiedLibrary",
+        "JsAnalysisInput",
+        "JsAnalysisResult",
+        "LibraryEvidence",
+        "LibraryEvidenceKind",
+        "SecretCandidate",
+        "SecurityCandidate",
+        "SecurityCandidateKind",
+        "analyzeCssBody",
+        "analyzeJsBody",
+        "extractCssExternalReferences",
+        "extractExternalReferences",
+        "findPossibleSecrets",
+        "findSecurityCandidates",
+        "identifyLibraries",
+        "maskSecretValues"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [
+        "precision-guard.test.mjs",
+        "web-js-analysis.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-lab-result.mts",
+      "path_mts": "poc/src/web-lab-result.mts",
+      "path_mjs": "poc/src/web-lab-result.mjs",
+      "pair_status": "paired",
+      "lines": 736,
+      "responsibility": "",
+      "exports": [
+        "LAB_RESULT_STATUSES",
+        "LAB_TOOL_IDS",
+        "LabResult",
+        "LabResultStatus",
+        "LabToolId",
+        "containsSecretLike",
+        "isLabResult",
+        "isLabResultStatus",
+        "isLabToolId",
+        "normalizeLabResult",
+        "redactSecrets"
+      ],
+      "imports": [
+        "./web-diagnostic-convert.mjs",
+        "./web-types.mjs",
+        "./web-types.mts"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "lab-normalize-bridge.test.mjs",
+        "web-lab-result.test.mjs",
+        "web-pem-variants.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-mail.mts",
+      "path_mts": "poc/src/web-mail.mts",
+      "path_mjs": "poc/src/web-mail.mjs",
+      "pair_status": "paired",
+      "lines": 628,
+      "responsibility": "メール認証 DNS（SPF・DMARC・DKIM）の照会と判定。 実行時動作は従来の web-mail.mjs と同一に保つ。 @types/node が無いため、node:crypto（createPublicKey）/ node:dns/promises （Resolver）/ node:net（isIP）/ node:buffer（Buffer.from）は文字列指定子の 動的読込で最小型に絞る（inspectDkimKey / inspectMailDns が同期APIのため top-level await で初期化時に読む。web-dns.mts / web-reputation-f",
+      "exports": [
+        "MailCheck",
+        "MailDnsOptions",
+        "dmarcSearchNames",
+        "inspectMailDns",
+        "validateDkimSelectors"
+      ],
+      "imports": [
+        "./evaluate.mjs",
+        "./web-dns.mjs",
+        "./web-types.mjs",
+        "node:buffer",
+        "node:crypto",
+        "node:dns/promises",
+        "node:net"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "precision-guard.test.mjs",
+        "web-mail.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-mode-comparison.mts",
+      "path_mts": "poc/src/web-mode-comparison.mts",
+      "path_mjs": "poc/src/web-mode-comparison.mjs",
+      "pair_status": "paired",
+      "lines": 36,
+      "responsibility": "",
+      "exports": [
+        "MODE_COMPARISON_NOTE",
+        "MODE_COMPARISON_ROWS",
+        "PUBLIC_MODE_COMPARISON_NOTE",
+        "PUBLIC_MODE_COMPARISON_ROWS"
+      ],
+      "imports": [
+        "公開ルートのHTTPS応答と公開DNSを確認します。外部サイトのファイル本体は取得しません。同一サイト内のスクリプト等は上限の範囲で取得します（詳細診断のみ）。隔離ブラウザー再生は運営元サイトに限ります。",
+        "表は運営元サイトで使える確認範囲です。暗号方式は接続で選ばれたもの、失効状態は有効な証拠を得た証明書を確認します。詳細診断の一部は、有効な証拠や運営側の設定がそろった場合に確認します。確認できない項目は未確認と表示します。"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "three-tier-gaps.test.mjs",
+        "web-report.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-mode-policy.mts",
+      "path_mts": "poc/src/web-mode-policy.mts",
+      "path_mjs": "poc/src/web-mode-policy.mjs",
+      "pair_status": "paired",
+      "lines": 25,
+      "responsibility": "Registered-host modes share the passive assessment. Simple reports show the core observations.",
+      "exports": [
+        "selectModeChecks"
+      ],
+      "imports": [
+        "./web-types.mts"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-mode-projection.test.mjs",
+        "web-product-advisory-unconfigured.test.mjs",
+        "web-report.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-mode-projection.mts",
+      "path_mts": "poc/src/web-mode-projection.mts",
+      "path_mjs": "poc/src/web-mode-projection.mjs",
+      "pair_status": "paired",
+      "lines": 57,
+      "responsibility": "Non-destructive display projection for audit checks (INTEGRATION-GAPS gap #2). The internal list keeps every check; a mode only chooses the displayed subset. Items outside the subset are counted by category instead of being silently dropped, so coverage totals stay auditable. The displayed subset is",
+      "exports": [
+        "ModeProjection",
+        "projectForMode"
+      ],
+      "imports": [
+        "./web-mode-policy.mjs",
+        "./web-types.mts"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "S7-active-scope.test.mjs",
+        "e2e-flow.test.mjs",
+        "web-mode-projection.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-ocsp-staple.mts",
+      "path_mts": "poc/src/web-ocsp-staple.mts",
+      "path_mjs": "poc/src/web-ocsp-staple.mjs",
+      "pair_status": "paired",
+      "lines": 715,
+      "responsibility": "OCSP staple (RFC 6960) の DER 証跡生成と判定委譲。  境界: ハンドシェイクで受信したステープルバイト列・リーフ DER・発行者 DER だけを入力にする。外部への照会は行わない。署名検証（発行者または委任応答者） と CertID の対応付けをここで実証し、鮮度・status の判定は web-revocation.mjs の verifyOcspRevocation に委譲する。判読できない入力は unverified 側に倒れる（決して good にしない）。 実行時動作は従来の web-ocsp-staple.mjs と同一に保つ。 @types/node ",
+      "exports": [
+        "OcspStapleAssessment",
+        "OcspStapleInput",
+        "assessOcspStaple",
+        "leafMustStaplePresent"
+      ],
+      "imports": [
+        "./web-revocation.mjs",
+        "./web-types.mjs",
+        "node:buffer",
+        "node:crypto"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-ocsp-staple.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-passive.mts",
+      "path_mts": "poc/src/web-passive.mts",
+      "path_mjs": "poc/src/web-passive.mjs",
+      "pair_status": "paired",
+      "lines": 1784,
+      "responsibility": "公開 HTTPS ルートへのパッシブ監査（公開 IPv4 への固定・TLS 観測・ヘッダー／クッキー検査・ HTTP→HTTPS 転送確認）と、オフライン再生ブローカーへの接続口。 実行時動作は従来の web-passive.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:dns/promises / node:http / node:https / node:net / node:tls / node:buffer は文字列指定子の動的読込で最小型に絞り、未移行の evaluate.mjs（evaluateCert / evaluateHtt",
+      "exports": [
+        "CertificateEvidence",
+        "CookieAttributeFlags",
+        "CookieSummary",
+        "CspResolution",
+        "CspWeaknessResult",
+        "DiagnosticLease",
+        "ErrorResponseInput",
+        "HttpRequestFn",
+        "HttpRequestLike",
+        "IntermediateOcsp",
+        "PageReaderResult",
+        "PassiveAuditError",
+        "PassiveAuditResult",
+        "PassiveResponseLike",
+        "PinnedPageReader",
+        "PinnedReaderOptions",
+        "PinnedRequestOptions",
+        "RunPassiveAuditOptions",
+        "ScriptResponseResult",
+        "SecondModernTlsResult",
+        "TlsCallbackValue",
+        "TlsObservation",
+        "TlsObservationView",
+        "beginDiagnosticLease",
+        "createPinnedPageReader",
+        "createPinnedScriptReader",
+        "cspDirectiveNames",
+        "cspScriptWeaknesses",
+        "observeSecondModernTls",
+        "parsePublicAuditTarget",
+        "requestOfflineReplay",
+        "runPassiveAudit",
+        "summarizeCookieAttributes",
+        "validatePassiveTarget"
+      ],
+      "imports": [
+        "./detect/fingerprints.mjs",
+        "./evaluate.mjs",
+        "./own-host.mjs",
+        "./web-abort.mjs",
+        "./web-detailed-response.mjs",
+        "./web-score.mjs",
+        "./web-types.mjs",
+        "node:buffer",
+        "node:crypto",
+        "node:dns/promises",
+        "node:http",
+        "node:https",
+        "node:net",
+        "node:tls"
+      ],
+      "effects_candidates": [
+        "clock"
+      ],
+      "tests_direct": [
+        "S7-active-scope.test.mjs",
+        "S7-web-security.test.mjs",
+        "e2e-flow.test.mjs",
+        "evaluate.test.mjs",
+        "precision-guard.test.mjs",
+        "web-audit.test.mjs",
+        "web-header-standards.test.mjs",
+        "web-ocsp-staple.test.mjs",
+        "web-passive.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-product-advisories.mts",
+      "path_mts": "poc/src/web-product-advisories.mts",
+      "path_mjs": "poc/src/web-product-advisories.mjs",
+      "pair_status": "paired",
+      "lines": 380,
+      "responsibility": "提供元を特定した製品（CMS・プラグイン・Web サーバー）の CVE 照合データの検証と照合。 実行時動作は従来の web-product-advisories.mjs と同一に保つ。 @types/node が無いため、node:crypto（createHash）と node:buffer（Buffer.isBuffer）は 文字列指定子の動的読込で最小型に絞り、未移行の web-advisories.mjs（MAX_DATA_AGE_DAYS）も 同じ作法で読む（いずれも同期 API のため top-level await で初期化時に読む。 tls-reference.mts / w",
+      "exports": [
+        "PreparedRange",
+        "PreparedRecord",
+        "ProductAdvisoryResult",
+        "ProductAdvisorySnapshot",
+        "ProductCandidate",
+        "buildUnverifiedProductAdvisoryCheck",
+        "inspectProductAdvisories",
+        "prepareProductAdvisories"
+      ],
+      "imports": [
+        "./web-advisories.mjs",
+        "./web-types.mjs",
+        "node:buffer",
+        "node:crypto"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "precision-guard.test.mjs",
+        "web-advisories-correlation.test.mjs",
+        "web-product-advisory-unconfigured.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-report-diff.mts",
+      "path_mts": "poc/src/web-report-diff.mts",
+      "path_mjs": "poc/src/web-report-diff.mjs",
+      "pair_status": "paired",
+      "lines": 255,
+      "responsibility": "診断レポート差分: 2つのレポート (checks 配列を持つ素データ) の所見ごとの変化を列挙する純粋関数。 入力は unknown で受け取り実行時に検証する。観測値などの自由文字列は結果に含めない。 採点ロジックには依存しない独立モジュール。",
+      "exports": [
+        "CHECK_STATUSES",
+        "CheckStatus",
+        "DiffEntry",
+        "DiffOptions",
+        "DiffResult",
+        "ParsedCheck",
+        "ParsedReport",
+        "ReportSummary",
+        "SEVERITIES",
+        "Severity",
+        "SummaryDelta",
+        "diffReports",
+        "parseReport"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-report-diff.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-report.mts",
+      "path_mts": "poc/src/web-report.mts",
+      "path_mjs": "poc/src/web-report.mjs",
+      "pair_status": "paired",
+      "lines": 1835,
+      "responsibility": "診断レポート（HTML・PDF）と結果画面の共通部品。表示は buildAuditReportModel の値だけを使い、外部の資源を読み込まない。 実行時動作は従来の web-report.mjs と同一に保つ。 @types/node が無いため、node:buffer（Buffer）は文字列指定子の動的読込で最小型に絞る （同期APIのため top-level await で初期化時に読む。web-advisories.mts と同じ作法）。 未移行の web-score.mjs（WEB_SCORE_METHOD / buildAuditReportModel / describeSum",
+      "exports": [
+        "AUDIT_SUMMARY_CSS",
+        "escapeHtml",
+        "renderAuditHtml",
+        "renderAuditPdf",
+        "renderAuditSummary",
+        "renderExecutionEvidencePdf",
+        "renderMetaList",
+        "renderReportSections"
+      ],
+      "imports": [
+        "./web-assets.mjs",
+        "./web-mode-comparison.mjs",
+        "./web-score.mjs",
+        "./web-types.mjs",
+        "0.04 0.41 0.39",
+        "0.08 0.17 0.19",
+        "0.74 0.83 0.82",
+        "node:buffer",
+        "node:fs",
+        "node:zlib"
+      ],
+      "effects_candidates": [
+        "fs"
+      ],
+      "tests_direct": [
+        "portfolio.test.mjs",
+        "spec04-status.test.mjs",
+        "web-finding-labels.test.mjs",
+        "web-pdf-equivalence.test.mjs",
+        "web-report.test.mjs",
+        "web-score.test.mjs",
+        "web-tls.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-reputation-feodo.mts",
+      "path_mts": "poc/src/web-reputation-feodo.mts",
+      "path_mjs": "poc/src/web-reputation-feodo.mjs",
+      "pair_status": "paired",
+      "lines": 443,
+      "responsibility": "Feodo Tracker 推奨リストの取得・キャッシュ・読み込み（更新コマンド）。 実行: node src/web-reputation-feodo.mjs update [--dir <ディレクトリ>]   提供元から1回取得してキャッシュを更新する       node src/web-reputation-feodo.mjs status [--dir <ディレクトリ>]   通信せずにキャッシュの状態を表示する 定期実行（launchd・cron）への登録は人の判断で行う。import しただけでは何も実行しない。 実行時動作は従来の web-reputation-feodo.mj",
+      "exports": [
+        "DEFAULT_FEODO_DIR",
+        "FEODO_DATA_FILE",
+        "FEODO_FEED",
+        "FEODO_META_FILE",
+        "FEODO_MIN_INTERVAL_MS",
+        "FeodoCacheState",
+        "FeodoCacheStatus",
+        "FeodoFeed",
+        "FeodoFetchBodyLike",
+        "FeodoFetchInitLike",
+        "FeodoFetchLike",
+        "FeodoFetchResponseLike",
+        "FeodoSuccessRecord",
+        "FeodoUpdateFailed",
+        "FeodoUpdateResult",
+        "FeodoUpdateSkipped",
+        "FeodoUpdateUpdated",
+        "RunFeodoCommandOptions",
+        "UpdateFeodoCacheOptions",
+        "feodoCacheStatus",
+        "loadFeodoCache",
+        "runFeodoCommand",
+        "updateFeodoCache"
+      ],
+      "imports": [
+        "./web-feodo-cache.mjs",
+        "./web-reputation.mjs",
+        "./web-types.mjs",
+        "node:buffer",
+        "node:crypto",
+        "node:fs",
+        "node:fs/promises",
+        "node:path",
+        "node:url",
+        "node:util"
+      ],
+      "effects_candidates": [
+        "fs",
+        "clock",
+        "random"
+      ],
+      "tests_direct": [
+        "main-guard-symlink.test.mjs",
+        "web-reputation-feodo.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-reputation.mts",
+      "path_mts": "poc/src/web-reputation.mts",
+      "path_mjs": "poc/src/web-reputation.mjs",
+      "pair_status": "paired",
+      "lines": 407,
+      "responsibility": "接続先IPの掲載照合（Carpathian / PSBL / Feodo Tracker の検証済みスナップショット）。 実行時動作は従来の web-reputation.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:net は文字列指定子の動的読込で 最小型に絞る（prepare 系は同期 API のため top-level await で初期化時に読む。 carpathian-projection.mts と同じ作法）。",
+      "exports": [
+        "CarpathianCheck",
+        "CarpathianSnapshot",
+        "FEODO_FAILURE_REASONS",
+        "FEODO_MAX_AGE",
+        "FEODO_PAGE",
+        "FEODO_TERMS",
+        "FeodoCheck",
+        "FeodoDatasetDescription",
+        "FeodoDatasetSnapshot",
+        "FeodoFailureInput",
+        "FeodoFailureReason",
+        "FeodoFailureSnapshot",
+        "FeodoPreviousSnapshot",
+        "FeodoSnapshot",
+        "PsblCheck",
+        "PsblSnapshot",
+        "ReputationLookupState",
+        "UnverifiedLookupState",
+        "describeFeodoSnapshot",
+        "inspectCarpathianSnapshot",
+        "inspectFeodoSnapshot",
+        "inspectLocalPsbl",
+        "prepareCarpathianSnapshot",
+        "prepareFeodoSnapshot",
+        "prepareLocalPsbl",
+        "recordFeodoFailure",
+        "validateReputationSnapshot"
+      ],
+      "imports": [
+        "./web-types.mjs",
+        "node:crypto",
+        "node:net"
+      ],
+      "effects_candidates": [
+        "clock"
+      ],
+      "tests_direct": [
+        "precision-guard.test.mjs",
+        "web-reputation-feodo.test.mjs",
+        "web-reputation.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-revocation.mts",
+      "path_mts": "poc/src/web-revocation.mts",
+      "path_mjs": "poc/src/web-revocation.mjs",
+      "pair_status": "paired",
+      "lines": 1085,
+      "responsibility": "",
+      "exports": [
+        "CertificateRevocationRef",
+        "CombinedRevocationResult",
+        "CombinedRevocationStatus",
+        "CrlEvidenceInput",
+        "CrlRevocationResult",
+        "CrlRevocationStatus",
+        "CrlRevokedEntryInput",
+        "DEFAULT_REVOCATION_MAX_AGE_MS",
+        "FetchAndVerifyCrlInput",
+        "FetchAndVerifyOcspInput",
+        "FetchAndVerifyRevocationInput",
+        "OcspEvidenceInput",
+        "OcspRevocationResult",
+        "OcspRevocationStatus",
+        "RevocationCheckStatus",
+        "RevocationEvidenceFetcher",
+        "RevocationFetchRequest",
+        "RevocationVerifyOptions",
+        "VerifyRevocationEvidenceInput",
+        "combineRevocationResults",
+        "fetchAndVerifyCrlRevocation",
+        "fetchAndVerifyOcspRevocation",
+        "fetchAndVerifyRevocation",
+        "normalizeHexNumber",
+        "normalizeSerialNumber",
+        "verifyCrlRevocation",
+        "verifyOcspRevocation",
+        "verifyRevocationEvidence"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-revocation.test.mjs",
+        "web-tls.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-score.mts",
+      "path_mts": "poc/src/web-score.mts",
+      "path_mjs": "poc/src/web-score.mjs",
+      "pair_status": "paired",
+      "lines": 1871,
+      "responsibility": "Web 簡易診断（公開設定評価）の採点。結果画面・HTML・PDF は、この関数の結果だけを使って表示する。 配点・等級・判定不能と上限・除外の規則は WEB_SCORE_METHOD に明文化し、版を付ける。",
+      "exports": [
+        "AdvisoryRow",
+        "AdvisorySummaryRow",
+        "AdvisoryView",
+        "CategoryTextInput",
+        "CoverageSummary",
+        "CveCandidateRow",
+        "DetectionLike",
+        "EolRow",
+        "EvidenceTextView",
+        "ExecutiveAction",
+        "FindingCheck",
+        "FindingGroupId",
+        "FindingGroupView",
+        "FindingListRow",
+        "FindingView",
+        "GradeStatus",
+        "GroupSpec",
+        "ItemScoreGroup",
+        "ItemScoreRow",
+        "MergedCheck",
+        "ModeProjection",
+        "NormalizedCheck",
+        "OfflineReplayCookie",
+        "OfflineReplayInput",
+        "OfflineReplayRequests",
+        "OfflineRevocationInput",
+        "PriorityCounts",
+        "PriorityEntry",
+        "ProductRow",
+        "REPORT_AUDIENCES",
+        "REPORT_DISCLAIMER",
+        "REPORT_TITLE",
+        "ReportAudience",
+        "ReportModel",
+        "SPEC_STATUS_LABELS",
+        "STANDARDS_OVERVIEW",
+        "STANDARDS_REFERENCES",
+        "ScoreCategory",
+        "ScoreCheckInput",
+        "ScoreConflict",
+        "ScoreGrade",
+        "ScoreKind",
+        "ScoreOutputCheck",
+        "ScorePriority",
+        "ScoreReportInput",
+        "ScoreSummary",
+        "ScoreSummaryInput",
+        "ScoringSummary",
+        "SourceEntry",
+        "SpecStatus",
+        "SpecStatusView",
+        "StandardReference",
+        "StatusCounts",
+        "SummaryCategoryView",
+        "SummaryView",
+        "TlsReferenceInput",
+        "UnscoredCategoryView",
+        "WEB_SCORE_METHOD",
+        "WEB_STATUSES",
+        "WEB_STATUS_LABELS",
+        "WebScoreMethod",
+        "auditScope",
+        "buildAuditReportModel",
+        "categoryText",
+        "describeSummary",
+        "gradeForScore",
+        "isValidScore",
+        "normalizeWebStatus",
+        "offlineReplayView",
+        "specStatusOf",
+        "summarizeWebAudit"
+      ],
+      "imports": [
+        "./own-host.mjs",
+        "./web-assets.mjs",
+        "./web-js-analysis.mjs",
+        "./web-mode-policy.mjs",
+        "./web-types.mjs",
+        "./web-types.mts",
+        "Web セキュリティ設定レポート",
+        "今回確認した範囲の設定評価であり、安全性を保証するものではありません。",
+        "公開情報の点検であり、規格全体の準拠、認定、安全性を保証するものではありません。",
+        "国際的な規格や公的な脆弱性情報を参考に、外部から観測できた設定を点検します。"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "spec04-status.test.mjs",
+        "web-audit.test.mjs",
+        "web-crawl.test.mjs",
+        "web-dynamic.test.mjs",
+        "web-pdf-equivalence.test.mjs",
+        "web-product-advisory-unconfigured.test.mjs",
+        "web-report.test.mjs",
+        "web-score.test.mjs",
+        "web-tls.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-signals.mts",
+      "path_mts": "poc/src/web-signals.mts",
+      "path_mjs": "poc/src/web-signals.mjs",
+      "pair_status": "paired",
+      "lines": 1695,
+      "responsibility": "公開 HTML と応答ヘッダーから CMS・フレームワーク・サーバー製品の手がかりと版候補を集め、 静的なページ属性（インラインスクリプト・画像の代替テキスト等）の項目を出す。 実行時動作は従来の web-signals.mjs と同一に保つ。 @types/node が無いため、node:buffer（Buffer.byteLength）は文字列指定子の動的読込で 最小型に絞る（同期 API のため top-level await で初期化時に読む。web-dynamic.mts と同じ作法）。",
+      "exports": [
+        "ErrorResponseInput",
+        "InspectPublicHtmlOptions",
+        "RESPONSE_HEADER_NAMES",
+        "inspectErrorResponse",
+        "inspectPublicHtml",
+        "inspectResponseHeaders"
+      ],
+      "imports": [
+        "./detect/fingerprints.mjs",
+        "./html.mjs",
+        "./web-js-analysis.mjs",
+        "./web-types.mjs",
+        "node:buffer"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "detect-corpus.test.mjs",
+        "detect-platforms.test.mjs",
+        "detect-server.test.mjs",
+        "detect-wordpress.test.mjs",
+        "e2e-flow.test.mjs",
+        "precision-guard.test.mjs",
+        "web-cms-bridge.test.mjs",
+        "web-dynamic.test.mjs",
+        "web-score.test.mjs",
+        "web-signals.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-tls-checks.mts",
+      "path_mts": "poc/src/web-tls-checks.mts",
+      "path_mjs": "poc/src/web-tls-checks.mjs",
+      "pair_status": "paired",
+      "lines": 657,
+      "responsibility": "TLS 詳細項目の表示モデル。Web 簡易診断はこのモジュールだけを使う。 実行時動作は従来の web-tls-checks.mjs と同一に保つ。未移行の evaluate.mjs （evaluateCert）は文字列指定子の動的読込で最小型に絞る（同期 API のため top-level await で初期化時に読む。web-tls.mts と同じ作法）。移行済みの web-ocsp-staple.mjs / tls-reference.mjs は実行時 import のまま使う。",
+      "exports": [
+        "DetailedRevocationObservationLike",
+        "DetailedRevocationReferenceLike",
+        "NegotiatedConnectionLike",
+        "PassiveIntermediateOcspLike",
+        "PassiveTlsObservationInput",
+        "REVOCATION_RESULTS",
+        "RevocationResult",
+        "TLS_DETAIL_IDS",
+        "TlsCheck",
+        "TlsCheckItemInput",
+        "TlsDetailCheck",
+        "TlsDetailId",
+        "detailedNegotiatedCipherCheck",
+        "detailedOcspStapleCheck",
+        "detailedTlsRevocationChecks",
+        "passiveCertificateSignatureCheck",
+        "passiveTlsChecks",
+        "toTlsCheck",
+        "unverifiedTlsChecks"
+      ],
+      "imports": [
+        "./evaluate.mjs",
+        "./tls-reference.mjs",
+        "./web-ocsp-staple.mjs",
+        "./web-types.mjs"
+      ],
+      "effects_candidates": [
+        "clock"
+      ],
+      "tests_direct": [
+        "three-tier-gaps.test.mjs",
+        "web-ocsp-staple.test.mjs",
+        "web-tls.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-tls.mts",
+      "path_mts": "poc/src/web-tls.mts",
+      "path_mjs": "poc/src/web-tls.mjs",
+      "pair_status": "paired",
+      "lines": 1099,
+      "responsibility": "TLS の詳細判定。所有：S4。 testssl.sh の JSON（--jsonfile のフラット配列）を読み、次を判定する：提供する SSL・TLS のバージョン、暗号スイート （非推奨の暗号方式）、証明書チェーン、有効期間、ホスト名の一致、失効確認（OCSP・CRL）。 通信しない純粋な関数だけを置く。testssl の実行（通信）は呼び出し側（modes.mjs の runTls）が行う。 結果は Web 簡易診断と同じ形のチェック（id・category・status・observedValue・evidence・criterion・recommendation）で返す。 TLS ",
+      "exports": [
+        "AssessTestsslOptions",
+        "ParsedCipherLine",
+        "TLS_DETAIL_IDS",
+        "TLS_DETAIL_MAX_AGE_MS",
+        "TestsslArgsOptions",
+        "TestsslAssessment",
+        "TestsslEndpointAssessment",
+        "TlsVerdict",
+        "TlsVerdictStatus",
+        "assessTestssl",
+        "evaluateTestsslTls",
+        "parseCipherLine",
+        "parseTestsslDate",
+        "testsslArgs",
+        "tlsDetailChecks"
+      ],
+      "imports": [
+        "./evaluate.mjs",
+        "./normalize/testssl.mjs",
+        "./web-tls-checks.mjs",
+        "./web-types.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-tls.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-types.mts",
+      "path_mts": "poc/src/web-types.mts",
+      "path_mjs": "poc/src/web-types.mjs",
+      "pair_status": "paired",
+      "lines": 979,
+      "responsibility": "Securi共通の診断データ型。表示・判定モジュール間で共有し、重複定義しない。 外部データ（OSS出力・API応答）は unknown で受け取り、このモジュールの検証で絞る。",
+      "exports": [
+        "Asset",
+        "AuditMode",
+        "CHECK_LABELS",
+        "CONFIDENCE_KEY_BY_LABEL",
+        "CancelledScanJob",
+        "CompletedScanJob",
+        "Component",
+        "Confidence",
+        "ConfidenceKey",
+        "Coverage",
+        "DIAGNOSTIC_SCHEMA_VERSION",
+        "DiagnosticFinding",
+        "Evidence",
+        "EvidenceConfidence",
+        "FINDING_CLASSIFICATIONS",
+        "FailedScanJob",
+        "Finding",
+        "FindingClassification",
+        "FindingInput",
+        "FindingSeverity",
+        "FindingSummary",
+        "ImprovementPriority",
+        "PartialScanJob",
+        "QueuedScanJob",
+        "RunningScanJob",
+        "SCAN_JOB_STATES",
+        "SEVERITY_LABELS",
+        "ScanJob",
+        "ScanJobState",
+        "Scope",
+        "ScopeHostEntry",
+        "SeverityDisplayKey",
+        "WEB_FINDING_CVE_PATTERN",
+        "WEB_FINDING_ISO_DATETIME_PATTERN",
+        "WEB_FINDING_SEVERITIES",
+        "WebCheck",
+        "WebCheckStatus",
+        "WebFinding",
+        "WebFindingSeverity",
+        "canonicalSeverityKey",
+        "checkLabel",
+        "compareSeverityDesc",
+        "isAsset",
+        "isComponent",
+        "isCoverage",
+        "isDiagnosticFinding",
+        "isEvidence",
+        "isRecord",
+        "isScanJob",
+        "isScope",
+        "parseAsset",
+        "parseComponent",
+        "parseCoverage",
+        "parseDiagnosticFinding",
+        "parseEvidence",
+        "parseScanJob",
+        "parseScope",
+        "parseWebFinding",
+        "severityLabel",
+        "severityRank",
+        "toWebFindingSeverity"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-diagnostic-convert.test.mjs",
+        "web-finding-labels.test.mjs",
+        "web-finding-types.test.mjs",
+        "web-types-schema.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-ui.mts",
+      "path_mts": "poc/src/web-ui.mts",
+      "path_mjs": "poc/src/web-ui.mjs",
+      "pair_status": "paired",
+      "lines": 596,
+      "responsibility": "入力画面・進捗・結果画面。結果画面は HTML・PDF レポートと同じ表示モデルと本文の部品を使う。 実行時動作は従来の web-ui.mjs と同一に保つ。 @types/node が無いため、未移行の web-report.mjs / web-score.mjs / web-audit.mjs は 文字列指定子の動的読込で最小型に絞る（同期APIのため top-level await で 初期化時に読む。render.mts と同じ作法）。移行済みの own-host.mjs / web-mode-comparison.mjs / web-types.mjs は実行時 import のまま",
+      "exports": [
+        "renderAuditPage"
+      ],
+      "imports": [
+        "./own-host.mjs",
+        "./web-audit.mjs",
+        "./web-mode-comparison.mjs",
+        "./web-report.mjs",
+        "./web-score.mjs",
+        "./web-types.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "portfolio.test.mjs",
+        "web-finding-labels.test.mjs",
+        "web-ui-three-tier.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-wp-detect.mts",
+      "path_mts": "poc/src/web-wp-detect.mts",
+      "path_mjs": "poc/src/web-wp-detect.mjs",
+      "pair_status": "paired",
+      "lines": 592,
+      "responsibility": "NOT-WIRED (quarantine, 監査 G8): web-audit.mjs / web-signals.mjs / ルートからは参照されていない隔離資産。本番 CMS 検出は web-signals.mjs が担う。",
+      "exports": [
+        "WpComponent",
+        "WpComponentKind",
+        "WpConfidence",
+        "WpDetectInput",
+        "WpDetectResult",
+        "WpEvidence",
+        "WpEvidenceKind",
+        "detectWordPress"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-wp-detect.test.mjs"
+      ]
+    }
+  ]
+}

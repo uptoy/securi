@@ -1,0 +1,1921 @@
+{
+ "commit": "ad52c90bf4aa8acb585138c21d0bf5cb3e77cd42",
+ "stamp": "2026-12-14 07:10 JST (audit window 06:35-07:10 JST; working tree was being edited concurrently by an external process, counts are timestamped snapshots)",
+ "total_md_files": 270,
+ "project_md_excl_vendored": 222,
+ "files": [
+  {
+   "path": "ARCHITECTURE-REVIEW.md",
+   "lines": 83,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797199724.398236
+  },
+  {
+   "path": "BEFORE-AFTER-QUALITY.md",
+   "lines": 20,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797199724.4037442
+  },
+  {
+   "path": "CODE-QUALITY-SCORE.md",
+   "lines": 26,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797199724.398007
+  },
+  {
+   "path": "CODE-REVIEW-COVERAGE.md",
+   "lines": 69,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797199724.3978107
+  },
+  {
+   "path": "CODE-REVIEW-MASTER.md",
+   "lines": 68,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797199724.3934948
+  },
+  {
+   "path": "FINAL-RELEASE-REVIEW.md",
+   "lines": 29,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797199724.4038527
+  },
+  {
+   "path": "PERFORMANCE-REVIEW.md",
+   "lines": 45,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797199724.403157
+  },
+  {
+   "path": "README.md",
+   "lines": 149,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797175323.2502306
+  },
+  {
+   "path": "REFACTORING-PLAN.md",
+   "lines": 169,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797199724.4036098
+  },
+  {
+   "path": "REMAINING-2026-12-13.md",
+   "lines": 415,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797181876.2431476
+  },
+  {
+   "path": "REPORT_DESIGN.md",
+   "lines": 151,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797060878.0
+  },
+  {
+   "path": "RESUME.md",
+   "lines": 365,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797175299.2094455
+  },
+  {
+   "path": "SECURITY-REVIEW.md",
+   "lines": 80,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797199724.4026487
+  },
+  {
+   "path": "TECHNICAL-DEBT.md",
+   "lines": 53,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797199724.4028616
+  },
+  {
+   "path": "TEST-QUALITY-REVIEW.md",
+   "lines": 37,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797199724.4030068
+  },
+  {
+   "path": "WhatWeb/CHANGELOG.md",
+   "lines": 613,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059263.0
+  },
+  {
+   "path": "WhatWeb/INSTALL.md",
+   "lines": 3,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059263.0
+  },
+  {
+   "path": "WhatWeb/README.md",
+   "lines": 623,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059263.0
+  },
+  {
+   "path": "http-observatory/CODE_OF_CONDUCT.md",
+   "lines": 15,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059295.0
+  },
+  {
+   "path": "http-observatory/README.md",
+   "lines": 116,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059295.0
+  },
+  {
+   "path": "http-observatory/httpobs/docs/api.md",
+   "lines": 447,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059295.0
+  },
+  {
+   "path": "http-observatory/httpobs/docs/scoring.md",
+   "lines": 134,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059295.0
+  },
+  {
+   "path": "poc/DESIGN.md",
+   "lines": 200,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169658.9436388
+  },
+  {
+   "path": "poc/README.md",
+   "lines": 266,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797178546.8895931
+  },
+  {
+   "path": "poc/TYPESCRIPT.md",
+   "lines": 32,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797199307.6263857
+  },
+  {
+   "path": "poc/data/LICENSE-Retire.md",
+   "lines": 201,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797162593.391145
+  },
+  {
+   "path": "poc/data/NOTICE-Retire.md",
+   "lines": 13,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797162593.3956652
+  },
+  {
+   "path": "poc/deploy/README.md",
+   "lines": 21,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797072101.0
+  },
+  {
+   "path": "poc/deploy/cloud-run/README.md",
+   "lines": 158,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797178549.593091
+  },
+  {
+   "path": "poc/deploy/cloud-run/browser-replay/README.md",
+   "lines": 37,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797174273.4244578
+  },
+  {
+   "path": "poc/deploy/cloud-run/crypto-tools/README.md",
+   "lines": 65,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169658.9446578
+  },
+  {
+   "path": "poc/deploy/cloud-run/retire-tools/README.md",
+   "lines": 24,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797131650.0
+  },
+  {
+   "path": "poc/research/A1-nuclei-wapiti.md",
+   "lines": 262,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797067670.0
+  },
+  {
+   "path": "poc/research/A2-zap-nikto.md",
+   "lines": 61,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797066983.0
+  },
+  {
+   "path": "poc/research/A3-deps-tls-retire.md",
+   "lines": 61,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169658.9450161
+  },
+  {
+   "path": "poc/research/A4-licenses.md",
+   "lines": 277,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797086327.0
+  },
+  {
+   "path": "poc/research/A5-accuracy.md",
+   "lines": 296,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169658.9455638
+  },
+  {
+   "path": "poc/research/A6-sales-report.md",
+   "lines": 63,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797067691.0
+  },
+  {
+   "path": "poc/research/A7-review.md",
+   "lines": 482,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169658.9462774
+  },
+  {
+   "path": "poc/research/CLOUD-PLAYWRIGHT-ISOLATION-20261213.md",
+   "lines": 50,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797129893.0
+  },
+  {
+   "path": "poc/research/COMMON-ENGINE-VERIFICATION.md",
+   "lines": 42,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169658.9465811
+  },
+  {
+   "path": "poc/research/DKIM-OPERATOR.md",
+   "lines": 9,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169658.946841
+  },
+  {
+   "path": "poc/research/MUSE-CODE-REVIEW-20261212.md",
+   "lines": 63,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797083268.0
+  },
+  {
+   "path": "poc/research/OSS-INTEGRATION-MATRIX.md",
+   "lines": 78,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797132194.0
+  },
+  {
+   "path": "poc/research/R2-INTEGRATION.md",
+   "lines": 29,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797087607.0
+  },
+  {
+   "path": "poc/research/R2-LIVE-VERIFICATION.md",
+   "lines": 85,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169658.9472313
+  },
+  {
+   "path": "poc/research/R4-SHARED-ENGINE-VERIFICATION.md",
+   "lines": 28,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797091686.0
+  },
+  {
+   "path": "poc/research/RETIRE-OFFLINE-ENGINE.md",
+   "lines": 29,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797091926.0
+  },
+  {
+   "path": "poc/research/S1-report-r2.md",
+   "lines": 30,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797087275.0
+  },
+  {
+   "path": "poc/research/S2-data-provenance-20261213.md",
+   "lines": 28,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797088933.0
+  },
+  {
+   "path": "poc/research/S2-report-r2.md",
+   "lines": 32,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797087275.0
+  },
+  {
+   "path": "poc/research/S3-carpathian-reputation-20261213.md",
+   "lines": 36,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797090904.0
+  },
+  {
+   "path": "poc/research/S3-report-r2.md",
+   "lines": 29,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797087275.0
+  },
+  {
+   "path": "poc/research/S3-reputation-source-20261213.md",
+   "lines": 29,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797089877.0
+  },
+  {
+   "path": "poc/research/S4-report-r2.md",
+   "lines": 208,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169658.947664
+  },
+  {
+   "path": "poc/research/S5-report-r2.md",
+   "lines": 288,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169658.9481769
+  },
+  {
+   "path": "poc/research/S6-report-r2.md",
+   "lines": 181,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797087235.0
+  },
+  {
+   "path": "poc/research/S7-report-r2.md",
+   "lines": 244,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169658.9485986
+  },
+  {
+   "path": "poc/research/SITE-SBOM-PROVENANCE.md",
+   "lines": 13,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797091390.0
+  },
+  {
+   "path": "poc/research/STANDARDS-INDEX.md",
+   "lines": 117,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797145523.0
+  },
+  {
+   "path": "poc/research/TLS-OFFLINE-EVIDENCE.md",
+   "lines": 43,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169658.948868
+  },
+  {
+   "path": "poc/research/WEB-AUDIT-COMPARISON.md",
+   "lines": 91,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169658.949204
+  },
+  {
+   "path": "poc/research/cost-model-r2.md",
+   "lines": 246,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169658.9496746
+  },
+  {
+   "path": "poc/research/standards-advisories.md",
+   "lines": 31,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797145442.0
+  },
+  {
+   "path": "poc/research/standards-client.md",
+   "lines": 36,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797145398.0
+  },
+  {
+   "path": "poc/research/standards-dns.md",
+   "lines": 21,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797145454.0
+  },
+  {
+   "path": "poc/research/standards-http.md",
+   "lines": 42,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797145537.0
+  },
+  {
+   "path": "poc/research/standards-scoring.md",
+   "lines": 35,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797145512.0
+  },
+  {
+   "path": "poc/research/standards-tls.md",
+   "lines": 44,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797145453.0
+  },
+  {
+   "path": "poc/tools/bench-synth/README.md",
+   "lines": 176,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797181183.335225
+  },
+  {
+   "path": "poc/tools/lab/README-nuclei.md",
+   "lines": 86,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797173383.463878
+  },
+  {
+   "path": "poc/tools/lab/README-osv.md",
+   "lines": 101,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797153092.0
+  },
+  {
+   "path": "poc/tools/lab/README-playwright.md",
+   "lines": 80,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797152628.0
+  },
+  {
+   "path": "poc/tools/lab/README-semgrep.md",
+   "lines": 116,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169939.8898664
+  },
+  {
+   "path": "poc/tools/lab/README-testssl.md",
+   "lines": 40,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797174825.7573228
+  },
+  {
+   "path": "poc/tools/lab/README-trivy.md",
+   "lines": 132,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797152136.0
+  },
+  {
+   "path": "poc/tools/lab/README-wapiti.md",
+   "lines": 121,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797170199.8354003
+  },
+  {
+   "path": "poc/tools/lab/README-zap.md",
+   "lines": 158,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797170233.4957316
+  },
+  {
+   "path": "poc/tools/semgrep-venv/lib/python3.11/site-packages/bracex-3.2.4.dist-info/licenses/LICENSE.md",
+   "lines": 21,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797164392.5351057
+  },
+  {
+   "path": "poc/tools/semgrep-venv/lib/python3.11/site-packages/httpcore-1.0.9.dist-info/licenses/LICENSE.md",
+   "lines": 27,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797164394.283092
+  },
+  {
+   "path": "poc/tools/semgrep-venv/lib/python3.11/site-packages/httpx-0.29.0.dist-info/licenses/LICENSE.md",
+   "lines": 12,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797164399.3136938
+  },
+  {
+   "path": "poc/tools/semgrep-venv/lib/python3.11/site-packages/idna-3.22.dist-info/licenses/LICENSE.md",
+   "lines": 31,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797164391.0250323
+  },
+  {
+   "path": "poc/tools/semgrep-venv/lib/python3.11/site-packages/opentelemetry/sdk/metrics/_internal/exponential_histogram/mapping/ieee_754.md",
+   "lines": 175,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797164399.925058
+  },
+  {
+   "path": "poc/tools/semgrep-venv/lib/python3.11/site-packages/playhouse/README.md",
+   "lines": 48,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797164388.488019
+  },
+  {
+   "path": "poc/tools/semgrep-venv/lib/python3.11/site-packages/starlette-1.10.0.dist-info/licenses/LICENSE.md",
+   "lines": 27,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797164396.7544193
+  },
+  {
+   "path": "poc/tools/semgrep-venv/lib/python3.11/site-packages/uvicorn-0.56.0.dist-info/licenses/LICENSE.md",
+   "lines": 27,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797164392.6857712
+  },
+  {
+   "path": "poc/tools/semgrep-venv/lib/python3.11/site-packages/wcmatch-8.5.2.dist-info/licenses/LICENSE.md",
+   "lines": 21,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797164392.5969014
+  },
+  {
+   "path": "retire.js/CLAUDE.md",
+   "lines": 108,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059294.0
+  },
+  {
+   "path": "retire.js/CONTRIBUTING.md",
+   "lines": 34,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059294.0
+  },
+  {
+   "path": "retire.js/LICENSE.md",
+   "lines": 201,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059294.0
+  },
+  {
+   "path": "retire.js/NOTICE.md",
+   "lines": 13,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059294.0
+  },
+  {
+   "path": "retire.js/README.md",
+   "lines": 100,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059294.0
+  },
+  {
+   "path": "retire.js/chrome/README.md",
+   "lines": 53,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059294.0
+  },
+  {
+   "path": "retire.js/docs/blogpost.md",
+   "lines": 55,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059294.0
+  },
+  {
+   "path": "retire.js/firefox/README.md",
+   "lines": 13,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059294.0
+  },
+  {
+   "path": "retire.js/firefox/doc/main.md",
+   "lines": 0,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059294.0
+  },
+  {
+   "path": "retire.js/node/CHANGELOG.md",
+   "lines": 454,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059294.0
+  },
+  {
+   "path": "retire.js/node/LICENSE.md",
+   "lines": 201,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797159590.758546
+  },
+  {
+   "path": "retire.js/node/README.md",
+   "lines": 76,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059294.0
+  },
+  {
+   "path": "retire.js/repository/README.md",
+   "lines": 47,
+   "tracked": true,
+   "vendored_upstream": true,
+   "mtime": 1797059294.0
+  },
+  {
+   "path": "securi-oss-audit-v2/00-GOAL.md",
+   "lines": 13,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169939.897279
+  },
+  {
+   "path": "securi-oss-audit-v2/01-AGENT-ORCHESTRATION.md",
+   "lines": 25,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/02-CURRENT-STATE-AUDIT.md",
+   "lines": 7,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169939.9098895
+  },
+  {
+   "path": "securi-oss-audit-v2/03-OSS-INVENTORY.md",
+   "lines": 11,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/04-OSS-WEB-CHECK.md",
+   "lines": 13,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/05-OSS-WHATWEB.md",
+   "lines": 13,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/06-OSS-WEBAPPANALYZER.md",
+   "lines": 13,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/07-OSS-RETIREJS.md",
+   "lines": 13,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/08-OSS-TESTSSL.md",
+   "lines": 13,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/09-OSS-OBSERVATORY.md",
+   "lines": 13,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/10-OSS-PLAYWRIGHT.md",
+   "lines": 13,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/11-OSS-ZAP.md",
+   "lines": 13,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/12-OSS-NUCLEI.md",
+   "lines": 13,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/13-OSS-WPSCAN.md",
+   "lines": 13,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/14-OSS-WAPITI-NIKTO.md",
+   "lines": 13,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/15-OSS-SCA-SAST.md",
+   "lines": 13,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/16-URL-DIAGNOSTIC-SPEC.md",
+   "lines": 15,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/17-INTEGRATION-ENGINE.md",
+   "lines": 11,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/18-TYPESCRIPT-SCHEMA.md",
+   "lines": 9,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/19-FALSE-POSITIVE.md",
+   "lines": 3,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/20-VULNERABILITY-DATABASE.md",
+   "lines": 2,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/21-COMPETITOR-BENCHMARK.md",
+   "lines": 11,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169635.2801483
+  },
+  {
+   "path": "securi-oss-audit-v2/22-TEST-ACCEPTANCE.md",
+   "lines": 2,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/23-SECURITY-LICENSE.md",
+   "lines": 9,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/24-UI-REPORT-QUALITY.md",
+   "lines": 2,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/25-DEPLOYMENT-COMPLETION.md",
+   "lines": 16,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797128044.0
+  },
+  {
+   "path": "securi-oss-audit-v2/A16-ASSET-REVIEW.md",
+   "lines": 372,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797175159.2041113
+  },
+  {
+   "path": "securi-oss-audit-v2/A22-CRAWL-RESIDUALS.md",
+   "lines": 242,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797174951.255946
+  },
+  {
+   "path": "securi-oss-audit-v2/APPROVAL-DECISION-SHEET.md",
+   "lines": 26,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797181738.5136068
+  },
+  {
+   "path": "securi-oss-audit-v2/APPROVALS-PENDING.md",
+   "lines": 507,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797170815.3248794
+  },
+  {
+   "path": "securi-oss-audit-v2/ASM-HISTORY-DESIGN.md",
+   "lines": 632,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797162395.2888818
+  },
+  {
+   "path": "securi-oss-audit-v2/BENCH-MISS-CLASSIFICATION.md",
+   "lines": 552,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797170879.412901
+  },
+  {
+   "path": "securi-oss-audit-v2/BENCHMARK.md",
+   "lines": 1174,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797181136.2575045
+  },
+  {
+   "path": "securi-oss-audit-v2/CLOUDRUN-CLEANUP.md",
+   "lines": 225,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797165386.150531
+  },
+  {
+   "path": "securi-oss-audit-v2/CONSENT-ENABLEMENT-RUNBOOK.md",
+   "lines": 586,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797199366.3689108
+  },
+  {
+   "path": "securi-oss-audit-v2/CONSENT-SUPPLY-AUDIT.md",
+   "lines": 526,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797175210.516406
+  },
+  {
+   "path": "securi-oss-audit-v2/DATA-FRESHNESS.md",
+   "lines": 373,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797172725.4979818
+  },
+  {
+   "path": "securi-oss-audit-v2/DEFAULT-OFF-AUDIT.md",
+   "lines": 838,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797173660.8121707
+  },
+  {
+   "path": "securi-oss-audit-v2/DEPLOY-CONSISTENCY.md",
+   "lines": 377,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797175526.6967473
+  },
+  {
+   "path": "securi-oss-audit-v2/DEPLOY-GATES.md",
+   "lines": 731,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797181731.3617613
+  },
+  {
+   "path": "securi-oss-audit-v2/DESIGN-DOCS-DECISION.md",
+   "lines": 263,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797174529.7385864
+  },
+  {
+   "path": "securi-oss-audit-v2/DOCS-INDEX-AUDIT.md",
+   "lines": 430,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797169859.917057
+  },
+  {
+   "path": "securi-oss-audit-v2/DOCS-INDEX.md",
+   "lines": 225,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797172655.6861773
+  },
+  {
+   "path": "securi-oss-audit-v2/ERROR-RESPONSE-CAPTURE-SPEC.md",
+   "lines": 318,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797169577.536063
+  },
+  {
+   "path": "securi-oss-audit-v2/FETCH-PLAN.md",
+   "lines": 378,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797173843.3497577
+  },
+  {
+   "path": "securi-oss-audit-v2/FINAL-REPORT-DRAFT.md",
+   "lines": 318,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797176080.7916365
+  },
+  {
+   "path": "securi-oss-audit-v2/GIT-NESTED-INVENTORY.md",
+   "lines": 424,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169939.9652169
+  },
+  {
+   "path": "securi-oss-audit-v2/IMAGE-INVENTORY.md",
+   "lines": 427,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169939.9664364
+  },
+  {
+   "path": "securi-oss-audit-v2/INTEGRATION-GAPS.md",
+   "lines": 136,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169939.9673347
+  },
+  {
+   "path": "securi-oss-audit-v2/JUICE-GT-VERIFY.md",
+   "lines": 705,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169228.1816897
+  },
+  {
+   "path": "securi-oss-audit-v2/KEV-EOL.md",
+   "lines": 147,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797173744.5655684
+  },
+  {
+   "path": "securi-oss-audit-v2/KEV-LICENSE-SOURCE.md",
+   "lines": 199,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797178552.3789697
+  },
+  {
+   "path": "securi-oss-audit-v2/LAB-BINARIES.md",
+   "lines": 250,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797173807.2316153
+  },
+  {
+   "path": "securi-oss-audit-v2/LAB-PASSIVE-EXPANSION.md",
+   "lines": 452,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169221.787128
+  },
+  {
+   "path": "securi-oss-audit-v2/LICENSE-AUDIT.md",
+   "lines": 129,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797173792.0048375
+  },
+  {
+   "path": "securi-oss-audit-v2/NUCLEI-N1-SPIKE.md",
+   "lines": 320,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797170763.3052664
+  },
+  {
+   "path": "securi-oss-audit-v2/OSS-INVENTORY.md",
+   "lines": 327,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169939.9710243
+  },
+  {
+   "path": "securi-oss-audit-v2/OSS-UNUSED-REAUDIT.md",
+   "lines": 464,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169939.9729102
+  },
+  {
+   "path": "securi-oss-audit-v2/PARITY-PROTOCOL.md",
+   "lines": 1418,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169939.9755425
+  },
+  {
+   "path": "securi-oss-audit-v2/PARITY-SUBMISSION-CHECKLIST.md",
+   "lines": 1302,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797174818.7657082
+  },
+  {
+   "path": "securi-oss-audit-v2/PASSIVE-COVERAGE-GAP.md",
+   "lines": 251,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169658.95306
+  },
+  {
+   "path": "securi-oss-audit-v2/PDF-ACCEPTANCE.md",
+   "lines": 300,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797178602.078399
+  },
+  {
+   "path": "securi-oss-audit-v2/PDF-CHECK.md",
+   "lines": 425,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797174915.1146765
+  },
+  {
+   "path": "securi-oss-audit-v2/PRECISION-GUARD.md",
+   "lines": 640,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797175658.0301716
+  },
+  {
+   "path": "securi-oss-audit-v2/PROBE-EVAL-TS.md",
+   "lines": 469,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797165686.660583
+  },
+  {
+   "path": "securi-oss-audit-v2/PRODPATH-GAP.md",
+   "lines": 293,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169124.758995
+  },
+  {
+   "path": "securi-oss-audit-v2/QUALITY-MEASURES.md",
+   "lines": 416,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797173774.0328987
+  },
+  {
+   "path": "securi-oss-audit-v2/REGEX-PERF-RECORD.md",
+   "lines": 153,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797173519.0153708
+  },
+  {
+   "path": "securi-oss-audit-v2/REMAINING-DELTA.md",
+   "lines": 120,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169939.9764977
+  },
+  {
+   "path": "securi-oss-audit-v2/REMAINING-ROUND4-DRAFT.md",
+   "lines": 75,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797175303.9643736
+  },
+  {
+   "path": "securi-oss-audit-v2/REMAINING-ROUND5-DRAFT.md",
+   "lines": 74,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797175312.7420175
+  },
+  {
+   "path": "securi-oss-audit-v2/REMAINING-ROUND6-DRAFT.md",
+   "lines": 90,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797175328.6636534
+  },
+  {
+   "path": "securi-oss-audit-v2/RESTART-SEMANTICS.md",
+   "lines": 167,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797172564.9131162
+  },
+  {
+   "path": "securi-oss-audit-v2/RESTORE-DRILL.md",
+   "lines": 672,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797175922.498698
+  },
+  {
+   "path": "securi-oss-audit-v2/REVIEW2-FIX-CHECK.md",
+   "lines": 163,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797163648.6125727
+  },
+  {
+   "path": "securi-oss-audit-v2/REVIEW3-LOW-TRIAGE.md",
+   "lines": 348,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797173856.23409
+  },
+  {
+   "path": "securi-oss-audit-v2/REVIEW3.md",
+   "lines": 310,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797164372.4556923
+  },
+  {
+   "path": "securi-oss-audit-v2/REVOCATION-WIRING.md",
+   "lines": 624,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797170846.1914275
+  },
+  {
+   "path": "securi-oss-audit-v2/SECRET-SCAN.md",
+   "lines": 1769,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169939.9881058
+  },
+  {
+   "path": "securi-oss-audit-v2/SPEC-V3-DIFF.md",
+   "lines": 348,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797171518.107085
+  },
+  {
+   "path": "securi-oss-audit-v2/SPEC-V3-REVIEW.md",
+   "lines": 1082,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797171489.482607
+  },
+  {
+   "path": "securi-oss-audit-v2/SPEC03-LEDGER.md",
+   "lines": 103,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797178598.1486702
+  },
+  {
+   "path": "securi-oss-audit-v2/STRAY-PROCS.md",
+   "lines": 149,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169939.9893792
+  },
+  {
+   "path": "securi-oss-audit-v2/SYNTHPAIR-DESIGN.md",
+   "lines": 827,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169939.9908843
+  },
+  {
+   "path": "securi-oss-audit-v2/THREE-TIER-AUDIT.md",
+   "lines": 472,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797171081.844471
+  },
+  {
+   "path": "securi-oss-audit-v2/THREE-TIER-RESOURCES.md",
+   "lines": 203,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797171664.774689
+  },
+  {
+   "path": "securi-oss-audit-v2/THREE-TIER-TEXT.md",
+   "lines": 196,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797171054.1312382
+  },
+  {
+   "path": "securi-oss-audit-v2/TLS-GAP.md",
+   "lines": 348,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797173689.4891016
+  },
+  {
+   "path": "securi-oss-audit-v2/TLS-PASSIVE-DEEP.md",
+   "lines": 283,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169939.9932325
+  },
+  {
+   "path": "securi-oss-audit-v2/TS-NEXT.md",
+   "lines": 182,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797163809.2048163
+  },
+  {
+   "path": "securi-oss-audit-v2/TS-REMAINING25-TRIAGE.md",
+   "lines": 171,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797165389.4375186
+  },
+  {
+   "path": "securi-oss-audit-v2/URL-COVERAGE.md",
+   "lines": 151,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797162254.359499
+  },
+  {
+   "path": "securi-oss-audit-v2/VPS-CAPS-PLAN.md",
+   "lines": 232,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797173685.9316714
+  },
+  {
+   "path": "securi-oss-audit-v2/VPS-LIMITS-AUDIT.md",
+   "lines": 575,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797175160.9869308
+  },
+  {
+   "path": "securi-oss-audit-v2/VPS-RESOURCES.md",
+   "lines": 1006,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797169859.9199955
+  },
+  {
+   "path": "securi-oss-audit-v2/WAVE1-DELTA.md",
+   "lines": 54,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797169862.8577492
+  },
+  {
+   "path": "securi-oss-audit-v2/WEBCHECK-WIRING.md",
+   "lines": 1395,
+   "tracked": true,
+   "vendored_upstream": false,
+   "mtime": 1797169939.994956
+  },
+  {
+   "path": "securi-spec-v3/securi-spec-v3/01-product-and-plans.md",
+   "lines": 43,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797171599.13747
+  },
+  {
+   "path": "securi-spec-v3/securi-spec-v3/02-check-catalog.md",
+   "lines": 65,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797171614.4781237
+  },
+  {
+   "path": "securi-spec-v3/securi-spec-v3/03-permission-and-safety.md",
+   "lines": 42,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797171627.2497191
+  },
+  {
+   "path": "securi-spec-v3/securi-spec-v3/04-detection-and-evidence.md",
+   "lines": 45,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797171642.8589938
+  },
+  {
+   "path": "securi-spec-v3/securi-spec-v3/05-architecture-and-oss.md",
+   "lines": 51,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797171651.9387887
+  },
+  {
+   "path": "securi-spec-v3/securi-spec-v3/06-api-and-data.md",
+   "lines": 124,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797171668.6677277
+  },
+  {
+   "path": "securi-spec-v3/securi-spec-v3/07-ui-ux-and-copy.md",
+   "lines": 32,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797171678.4864085
+  },
+  {
+   "path": "securi-spec-v3/securi-spec-v3/08-report-and-scoring.md",
+   "lines": 41,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797171687.6750739
+  },
+  {
+   "path": "securi-spec-v3/securi-spec-v3/09-privacy-and-operations.md",
+   "lines": 44,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797171695.3855073
+  },
+  {
+   "path": "securi-spec-v3/securi-spec-v3/10-testing-and-release.md",
+   "lines": 40,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797171706.6809328
+  },
+  {
+   "path": "securi-spec-v3/securi-spec-v3/11-implementation-prompt.md",
+   "lines": 43,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797171712.7023678
+  },
+  {
+   "path": "securi-spec-v3/securi-spec-v3/README.md",
+   "lines": 45,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797171578.0506206
+  },
+  {
+   "path": "tools/juice-shop/AGENTS.md",
+   "lines": 288,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064124.0
+  },
+  {
+   "path": "tools/juice-shop/CODE_OF_CONDUCT.md",
+   "lines": 30,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064124.0
+  },
+  {
+   "path": "tools/juice-shop/CONTRIBUTING.md",
+   "lines": 34,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064124.0
+  },
+  {
+   "path": "tools/juice-shop/HALL_OF_FAME.md",
+   "lines": 83,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064124.0
+  },
+  {
+   "path": "tools/juice-shop/README.md",
+   "lines": 246,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064124.0
+  },
+  {
+   "path": "tools/juice-shop/REFERENCES.md",
+   "lines": 647,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064124.0
+  },
+  {
+   "path": "tools/juice-shop/SECURITY.md",
+   "lines": 124,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064124.0
+  },
+  {
+   "path": "tools/juice-shop/SOLUTIONS.md",
+   "lines": 176,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064124.0
+  },
+  {
+   "path": "tools/juice-shop/data/static/legal.md",
+   "lines": 53,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064124.0
+  },
+  {
+   "path": "tools/juice-shop/ftp/acquisitions.md",
+   "lines": 19,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064124.0
+  },
+  {
+   "path": "tools/juice-shop/ftp/announcement_encrypted.md",
+   "lines": 1194,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064124.0
+  },
+  {
+   "path": "tools/juice-shop/ftp/legal.md",
+   "lines": 53,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797159863.806988
+  },
+  {
+   "path": "tools/juice-shop/infrastructure/README.md",
+   "lines": 3,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064124.0
+  },
+  {
+   "path": "tools/juice-shop/test/files/announcement.md",
+   "lines": 7,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064124.0
+  },
+  {
+   "path": "tools/nikto/README.md",
+   "lines": 186,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064126.0
+  },
+  {
+   "path": "tools/nuclei-templates/CODE_OF_CONDUCT.md",
+   "lines": 76,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064803.0
+  },
+  {
+   "path": "tools/nuclei-templates/CONTRIBUTING.md",
+   "lines": 221,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064803.0
+  },
+  {
+   "path": "tools/nuclei-templates/LICENSE.md",
+   "lines": 21,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064803.0
+  },
+  {
+   "path": "tools/nuclei-templates/PULL_REQUEST_TEMPLATE.md",
+   "lines": 28,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064803.0
+  },
+  {
+   "path": "tools/nuclei-templates/README.md",
+   "lines": 110,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064803.0
+  },
+  {
+   "path": "tools/nuclei-templates/README_CN.md",
+   "lines": 113,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064803.0
+  },
+  {
+   "path": "tools/nuclei-templates/README_JA.md",
+   "lines": 108,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064803.0
+  },
+  {
+   "path": "tools/nuclei-templates/README_KR.md",
+   "lines": 110,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064803.0
+  },
+  {
+   "path": "tools/nuclei-templates/TEMPLATE-CREATION-GUIDE.md",
+   "lines": 524,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064803.0
+  },
+  {
+   "path": "tools/nuclei-templates/TEMPLATE-REVIEW-GUIDE.md",
+   "lines": 441,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064803.0
+  },
+  {
+   "path": "tools/nuclei-templates/TEMPLATES-STATS.md",
+   "lines": 9379,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064803.0
+  },
+  {
+   "path": "tools/nuclei-templates/TOP-10.md",
+   "lines": 12,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064803.0
+  },
+  {
+   "path": "tools/nuclei-templates/http/credential-stuffing/README.md",
+   "lines": 72,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064803.0
+  },
+  {
+   "path": "tools/nuclei-templates/http/osint/README.md",
+   "lines": 16,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064804.0
+  },
+  {
+   "path": "tools/nuclei-templates/http/osint/phishing/README.md",
+   "lines": 21,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064804.0
+  },
+  {
+   "path": "tools/nuclei-templates/http/osint/user-enumeration/README.md",
+   "lines": 47,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064804.0
+  },
+  {
+   "path": "tools/nuclei-templates/http/token-spray/README.md",
+   "lines": 19,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064804.0
+  },
+  {
+   "path": "tools/nuclei-templates/profiles/README.md",
+   "lines": 39,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797064805.0
+  },
+  {
+   "path": "tools/testssl.sh/CHANGELOG.md",
+   "lines": 578,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064125.0
+  },
+  {
+   "path": "tools/testssl.sh/CONTRIBUTING.md",
+   "lines": 26,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064125.0
+  },
+  {
+   "path": "tools/testssl.sh/CREDITS.md",
+   "lines": 219,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064125.0
+  },
+  {
+   "path": "tools/testssl.sh/Coding_Convention.md",
+   "lines": 72,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064125.0
+  },
+  {
+   "path": "tools/testssl.sh/Dockerfile.md",
+   "lines": 81,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064125.0
+  },
+  {
+   "path": "tools/testssl.sh/FAQ.md",
+   "lines": 46,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064125.0
+  },
+  {
+   "path": "tools/testssl.sh/Readme.md",
+   "lines": 190,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064125.0
+  },
+  {
+   "path": "tools/testssl.sh/SECURITY.md",
+   "lines": 31,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064125.0
+  },
+  {
+   "path": "tools/testssl.sh/bin/Readme.md",
+   "lines": 57,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064125.0
+  },
+  {
+   "path": "tools/testssl.sh/doc/testssl.1.md",
+   "lines": 646,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064125.0
+  },
+  {
+   "path": "tools/testssl.sh/etc/README.md",
+   "lines": 54,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064125.0
+  },
+  {
+   "path": "tools/testssl.sh/etc/client-simulation.wiresharked.md",
+   "lines": 30,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064125.0
+  },
+  {
+   "path": "tools/testssl.sh/t/Readme.md",
+   "lines": 14,
+   "tracked": false,
+   "vendored_upstream": true,
+   "mtime": 1797064125.0
+  },
+  {
+   "path": "tools/wapiti-venv/lib/python3.12/site-packages/doc/FAQ.md",
+   "lines": 133,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797162439.195883
+  },
+  {
+   "path": "tools/wapiti-venv/lib/python3.12/site-packages/doc/cookies_and_scripts_auth.md",
+   "lines": 125,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797162439.196434
+  },
+  {
+   "path": "tools/wapiti-venv/lib/python3.12/site-packages/doc/endpoints.md",
+   "lines": 38,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797162439.196763
+  },
+  {
+   "path": "tools/wapiti-venv/lib/python3.12/site-packages/doc/integration_system.md",
+   "lines": 360,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797162439.197038
+  },
+  {
+   "path": "tools/wapiti-venv/lib/python3.12/site-packages/doc/xxe_module.md",
+   "lines": 76,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797162439.198345
+  },
+  {
+   "path": "tools/wapiti-venv/lib/python3.12/site-packages/flask/sansio/README.md",
+   "lines": 6,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797162435.3945448
+  },
+  {
+   "path": "tools/wapiti-venv/lib/python3.12/site-packages/httpcore-1.0.4.dist-info/licenses/LICENSE.md",
+   "lines": 27,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797162433.2660248
+  },
+  {
+   "path": "tools/wapiti-venv/lib/python3.12/site-packages/httpx-0.27.0.dist-info/licenses/LICENSE.md",
+   "lines": 12,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797162434.9699376
+  },
+  {
+   "path": "tools/wapiti-venv/lib/python3.12/site-packages/idna-3.22.dist-info/licenses/LICENSE.md",
+   "lines": 31,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797162426.2965174
+  },
+  {
+   "path": "tools/wapiti-venv/lib/python3.12/site-packages/mitmproxy/contrib/README.md",
+   "lines": 4,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797162438.273136
+  },
+  {
+   "path": "tools/wapiti-venv/lib/python3.12/site-packages/mitmproxy/contrib/kaitaistruct/README.md",
+   "lines": 3,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797162438.2961342
+  },
+  {
+   "path": "tools/wapiti-venv/lib/python3.12/site-packages/pip-26.2.2.dist-info/licenses/src/pip/_vendor/idna/LICENSE.md",
+   "lines": 31,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797162375.7784543
+  },
+  {
+   "path": "tools/wapiti-venv/lib/python3.12/site-packages/pip/_vendor/idna/LICENSE.md",
+   "lines": 31,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797162375.7401164
+  },
+  {
+   "path": "tools/wapiti-venv/lib/python3.12/site-packages/soupsieve-4.1.5.dist-info/licenses/LICENSE.md",
+   "lines": 21,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797162423.076105
+  },
+  {
+   "path": "tools/wapiti-venv/lib/python3.12/site-packages/werkzeug/debug/shared/ICON_LICENSE.md",
+   "lines": 6,
+   "tracked": false,
+   "vendored_upstream": false,
+   "mtime": 1797162429.0375829
+  }
+ ],
+ "audit_findings_by_role": {
+  "D01": 0,
+  "D02": 11,
+  "D03": 0,
+  "D04": 11,
+  "D05": 9,
+  "D06": 14,
+  "D07": 13,
+  "D08": 12,
+  "D09": 10,
+  "D10": 10,
+  "D11": 10,
+  "D12": 14,
+  "D13": 9,
+  "D14": 8,
+  "D15": 14,
+  "D16": 10,
+  "D17": 10,
+  "D18": 12,
+  "D19": 12,
+  "D20": 8,
+  "D21": 17
+ }
+}

@@ -5,6 +5,7 @@ WORKDIR /app
 # PORTFOLIO_WEB_CHECK=1 plus a loopback PORTFOLIO_WEB_CHECK_BASE_URL (e.g. http://127.0.0.1:3000).
 # No Web-Check sidecar runs in this single-container image, so checks stay "unverified" while off.
 ENV PORT=8080 \
+    NODE_OPTIONS=--max-old-space-size=384 \
     PORTFOLIO_RUNTIME=cloud-run \
     PORTFOLIO_REPORT_DIR=/app/demo \
     PORTFOLIO_AUTH=basic \

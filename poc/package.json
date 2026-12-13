@@ -3,12 +3,13 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "aigent-ace.com の診断ツール（PoC）。securi/ 配下、親リポジトリで git 除外済み。",
+  "description": "自社ドメインの診断ツール（PoC）。securi/ 配下、親リポジトリで git 除外済み。",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs",
+    "test": "node bin/check-ts-drift.mjs && SECURI_OWN_HOST=${SECURI_OWN_HOST:-example.test} node --test test/*.test.mjs",
+    "check:drift": "node bin/check-ts-drift.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build:ts": "tsc -p tsconfig.build.json"
   },

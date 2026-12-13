@@ -12,7 +12,11 @@
     "verbatimModuleSyntax": true,
     "declaration": false,
     "sourceMap": false,
-    "noEmit": true
+    "noEmit": true,
+    "noEmitOnError": true,
+    "noFallthroughCasesInSwitch": true
   },
-  "include": ["src/**/*.mts"]
+  "include": [
+    "src/**/*.mts"
+  ]
 }

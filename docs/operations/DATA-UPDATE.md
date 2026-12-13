@@ -1,0 +1,9 @@
+# DATA-UPDATE (D13原簿が詳細)
+
+対象: KEV / EOL / Retire投影 / 製品アドバイザリ / Carpathian。
+- KEV: refreshKev (fetchImpl明示) → SOURCE.json各欄更新 → bin/project-web-kev.mjs で投影再生成 → verify-release-feeds/stage-engine検証。実行CLIはbinに無い (D13-02)。
+- EOL: bin/fetch-eol.mjs は data/eol-projection.json のみ更新する。data/eol/projection.json とSOURCE.jsonは手で同期する。期限基準はgeneratedAt+45日 (D13-03)。
+- Retire: 確認済みコミット日時 (正規ISO、未来不可) で project-web-advisories.mjs。SOURCE.jsonなし (D13-05)。
+- 製品アドバイザリ: reviewedAtを手で進めない。提供元確認の都度記録し直す。
+- Carpathian: 生成から2時間で失効。古い投影を使い回さない (D13-07)。
+- 鮮度判定は種別ごとに実装が分かれる (web-data-freshness.mtsは診断経路に未配線、D13-06)。失敗時挙動の表はD13-08。

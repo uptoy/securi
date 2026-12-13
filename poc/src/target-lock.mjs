@@ -15,7 +15,7 @@ function processAlive(pid) {
   }
 }
 
-async function reapStale(directory, isAlive) {
+async function reapStale(directory, isAlive, staleEmptyMs = 60_000) {
   const info = await lstat(directory).catch(error => {
     if (error.code === 'ENOENT') return null;
     throw error;
@@ -26,6 +26,24 @@ async function reapStale(directory, isAlive) {
     if (error.code === 'ENOENT') return [];
     throw error;
   });
+  if (files.length === 0) {
+    // An owner killed between unlink and rmdir (or during init) leaves an
+    // empty directory that no marker-based reap can ever clear (R15-01).
+    // Only reclaim it once it is far older than the init window.
+    if (Date.now() - info.mtimeMs < staleEmptyMs) return false;
+    try {
+      // Re-check identity right before rmdir so a freed-and-recreated
+      // directory (new ino/mtime) is never stolen on stale evidence (V1-04).
+      const again = await lstat(directory);
+      if (again.ino !== info.ino || again.mtimeMs !== info.mtimeMs) return false;
+      if ((await readdir(directory)).length !== 0) return false;
+      await rmdir(directory);
+      return true;
+    } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'ENOTEMPTY' || error.code === 'EEXIST') return false;
+      throw error;
+    }
+  }
   if (files.length !== 1) return false;
   const [name] = files;
   const owner = OWNER.exec(name);
@@ -52,20 +70,26 @@ async function reapStale(directory, isAlive) {
   return true;
 }
 
-export async function claimTargetLock(outDir, { waitMs = 2 * 60 * 60 * 1000, pollMs = 20_000, isAlive = processAlive } = {}) {
+export async function claimTargetLock(outDir, { waitMs = 2 * 60 * 60 * 1000, pollMs = 20_000, isAlive = processAlive, signal = undefined, staleEmptyMs = 60_000 } = {}) {
+  for (const [name, value] of [['waitMs', waitMs], ['pollMs', pollMs], ['staleEmptyMs', staleEmptyMs]]) {
+    if (!Number.isSafeInteger(value) || value < 0 || ((name === 'pollMs' || name === 'staleEmptyMs') && value < 1)) {
+      throw new Error(`診断ロックの ${name} が不正です。`);
+    }
+  }
   const directory = join(outDir, '.target-lock');
   const marker = join(directory, `owner-${process.pid}-${randomBytes(16).toString('hex')}`);
   await mkdir(outDir, { recursive: true });
   if (!(await lstat(outDir)).isDirectory()) throw new Error('診断出力先は実ディレクトリである必要があります。');
   const started = performance.now();
   for (;;) {
+    if (signal?.aborted) throw signal.reason ?? new Error('AbortError');
     try {
       await mkdir(directory, { mode: 0o700 });
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
-      if (await reapStale(directory, isAlive)) continue;
+      if (await reapStale(directory, isAlive, staleEmptyMs)) continue;
       if (performance.now() - started >= waitMs) throw new Error('診断ロックの待ち時間が上限を超えました。');
-      await setTimeout(pollMs);
+      await setTimeout(pollMs, undefined, signal ? { signal } : undefined);
       continue;
     }
     try {

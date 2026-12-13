@@ -27,3 +27,30 @@ test('a stale unique marker can be reclaimed without removing a newer owner', as
   assert.equal((await readdir(folder)).length, 1);
   release();
 });
+
+test('a stale empty lock directory is reclaimed, a fresh one is not (R15-01)', async t => {
+  const out = await mkdtemp(join(tmpdir(), 'portfolio-empty-lock-'));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const folder = join(out, '.target-lock');
+  await mkdir(folder);
+  // Fresh empty directory: must wait, not steal from an initializing owner.
+  await assert.rejects(claimTargetLock(out, { waitMs: 0 }), /待ち時間/);
+  // Backdate the directory and allow reclaim.
+  const { utimes } = await import('node:fs/promises');
+  const old = new Date(Date.now() - 120_000);
+  await utimes(folder, old, old);
+  const release = await claimTargetLock(out, { waitMs: 0 });
+  assert.equal((await readdir(folder)).length, 1);
+  release();
+});
+
+test('lock wait aborts promptly via signal and invalid waits are rejected (R15-02)', async t => {
+  const out = await mkdtemp(join(tmpdir(), 'portfolio-abort-lock-'));
+  t.after(() => rm(out, { recursive: true, force: true }));
+  const held = await claimTargetLock(out);
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), 30);
+  await assert.rejects(claimTargetLock(out, { signal: controller.signal, pollMs: 10 }), error => error.name === 'AbortError');
+  await assert.rejects(claimTargetLock(out, { pollMs: 0 }), /不正です/);
+  held();
+});
