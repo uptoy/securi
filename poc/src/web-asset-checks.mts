@@ -514,7 +514,7 @@ function sanitizeMapTarget(
 function findSourceMapDetections(pair: PairedAsset): SourceMapDetection[] {
   const text = pair.fetched.maskedText;
   if (!pair.fetched.ok || text === null) return [];
-  const pattern = /(?:\/\/[#@]\s*sourceMappingURL=([^\s'"]+)|/\*[#@]\s*sourceMappingURL=([^\s'"]+?)\s*\*\/)/g;
+  const pattern = /(?:\/\/[#@]\s*sourceMappingURL=([^\s'"]+)|\/\*[#@]\s*sourceMappingURL=([^\s'"]+?)\s*\*\/)/g;
   const detections: SourceMapDetection[] = [];
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(text)) !== null && detections.length < MAX_CANDIDATES_PER_ASSET) {

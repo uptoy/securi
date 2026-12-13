@@ -396,10 +396,7 @@ function findSourceMapDetections(pair) {
     const text = pair.fetched.maskedText;
     if (!pair.fetched.ok || text === null)
         return [];
-    const pattern = /(?:\/\/[#@]\s*sourceMappingURL=([^\s'"]+)|/;
-     * [#, ];
-    s * sourceMappingURL;
-    ([ ^ , s, '"]+?)\s*\*\/)/g;]);
+    const pattern = /(?:\/\/[#@]\s*sourceMappingURL=([^\s'"]+)|\/\*[#@]\s*sourceMappingURL=([^\s'"]+?)\s*\*\/)/g;
     const detections = [];
     let match;
     while ((match = pattern.exec(text)) !== null && detections.length < MAX_CANDIDATES_PER_ASSET) {
