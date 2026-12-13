@@ -54,6 +54,22 @@ test('typed lint rejects floating promises and any assertions', () => {
   }
 });
 
+test('dependency gate rejects a web module importing the CLI-active modes module', () => {
+  const probe = join(POC, 'src/web-__gate_probe__.mts');
+  writeFileSync(probe, "import { runSimple } from './modes.mjs';\nexport const x = runSimple;\n");
+  try {
+    // dep-cruiser resolves the .mts source against tsconfig directly.
+    const result = spawnSync(process.execPath, [
+      join(POC, 'node_modules/dependency-cruiser/bin/dependency-cruiser.mjs'),
+      '--config', '.dependency-cruiser.mjs', 'src/web-__gate_probe__.mts',
+    ], { cwd: POC, encoding: 'utf8' });
+    assert.notEqual(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.match(`${result.stdout}\n${result.stderr}`, /web-never-to-active/);
+  } finally {
+    rmSync(probe, { force: true });
+  }
+});
+
 test('no fixture residue remains in type-tests', () => {
   assert.equal(existsSync(NEG), true); // created by the first test in this file
 });
