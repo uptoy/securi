@@ -9,6 +9,7 @@
 // 移行済みの own-host.mjs / detect/fingerprints.mjs / web-detailed-response.mjs /
 // web-abort.mjs / web-types.mjs は実行時 import のまま使う。
 import { getOwnOrigin } from './own-host.mjs';
+import { NONPUBLIC_CIDRS } from './nonpublic.mjs';
 import { RESPONSE_HEADER_NAMES } from './detect/fingerprints.mjs';
 import { DETAILED_RESPONSE_HEADERS } from './web-detailed-response.mjs';
 import { combineSignals } from './web-abort.mjs';
@@ -356,13 +357,8 @@ const CERTIFICATE_FAILURES = new Map([
 const VALID_PROTOCOLS = new Set(['SSLv3', 'TLSv1', 'TLSv1.1', 'TLSv1.2', 'TLSv1.3']);
 const CIPHER_NAME = /^[A-Z0-9][A-Z0-9_-]{0,95}$/;
 const NONPUBLIC: BlockListLike = new BlockList();
-// Exclude whole special-use blocks, including globally reachable protocol exceptions.
-for (const [address, mask] of [
-  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], // secretscan:allow CIDR network constants
-  ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], // secretscan:allow CIDR network constants
-  ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], // secretscan:allow CIDR network constants
-  ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3], // secretscan:allow CIDR network constants
-] as const) {
+// Exclude whole special-use blocks (canonical ranges: nonpublic.mjs), including globally reachable protocol exceptions.
+for (const [address, mask] of NONPUBLIC_CIDRS) {
   NONPUBLIC.addSubnet(address, mask, 'ipv4');
 }
 

@@ -30,30 +30,14 @@ import type {
   AssetReaderRequest,
   AssetReaderResult,
 } from "./web-assets.mjs";
+import { combineSignals } from "./web-abort.mjs";
+// 非公開帯域の判定は nonpublic.mjs の isPublicIPv4（正本）。
+import { isPublicIPv4 } from "./nonpublic.mjs";
 
 const MAX_URL_LENGTH = 8192;
 const MAX_TIMEOUT_MS = 120_000;
 const MAX_HEADER_SIZE = 16_384;
 const MAX_ERROR_LENGTH = 200;
-
-// web-passive.mjs の NONPUBLIC と同一の特殊用途 / 非公開 IPv4 帯域。
-// factory はこれらへ固定した接続を許可しない。
-const NONPUBLIC_SUBNETS: readonly (readonly [number, number])[] = [
-  [0x00000000, 8], // 0.0.0.0/8
-  [0x0a000000, 8], // 10.0.0.0/8
-  [0x64400000, 10], // 100.64.0.0/10
-  [0x7f000000, 8], // 127.0.0.0/8
-  [0xa9fe0000, 16], // 169.254.0.0/16
-  [0xac100000, 12], // 172.16.0.0/12
-  [0xc0000000, 24], // 192.0.0.0/24
-  [0xc0000200, 24], // 192.0.2.0/24
-  [0xc0586300, 24], // 192.88.99.0/24
-  [0xc0a80000, 16], // 192.168.0.0/16
-  [0xc6120000, 15], // 198.18.0.0/15
-  [0xc6336400, 24], // 198.51.100.0/24
-  [0xcb007100, 24], // 203.0.113.0/24
-  [0xe0000000, 3], // 224.0.0.0/3 (予約・ブロードキャスト側)
-];
 
 const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const SCRIPT_MEDIA_TYPE = /^(?:application|text)\/(?:x-)?(?:javascript|ecmascript)$/;
@@ -103,6 +87,7 @@ export type CheckServerIdentityFn = (
 export interface CreatePinnedAssetReaderOptions {
   readonly httpsRequest?: HttpsRequestFn;
   readonly checkServerIdentity?: CheckServerIdentityFn;
+  readonly signal?: AbortSignal;
 }
 
 export class WebAssetReaderError extends Error {
@@ -125,39 +110,6 @@ export class WebAssetReaderError extends Error {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function parseIPv4(value: string): number | null {
-  const parts = value.split(".");
-  if (parts.length !== 4) {
-    return null;
-  }
-  let result = 0;
-  for (const part of parts) {
-    if (!/^(0|[1-9][0-9]{0,2})$/.test(part)) {
-      return null;
-    }
-    const octet = Number(part);
-    if (octet > 255) {
-      return null;
-    }
-    result = result * 256 + octet;
-  }
-  return result;
-}
-
-function isPublicIPv4(value: string): boolean {
-  const ip = parseIPv4(value);
-  if (ip === null) {
-    return false;
-  }
-  for (const [base, prefix] of NONPUBLIC_SUBNETS) {
-    const shift = 32 - prefix;
-    if ((ip >>> shift) === (base >>> shift)) {
-      return false;
-    }
-  }
-  return true;
 }
 
 function normalizePinnedHost(raw: unknown): string {
@@ -333,8 +285,12 @@ function parseAssetRequest(raw: unknown, factoryOrigin: string): ParsedAssetRequ
 
 // --- レスポンス検証と本文読み取り (pinned reader の作法に倣う) ---
 
-function typeMismatch(message: string): WebAssetReaderError {
-  return new WebAssetReaderError("asset-type-mismatch", message);
+function typeMismatch(message: string, status?: number): WebAssetReaderError {
+  return new WebAssetReaderError(
+    "asset-type-mismatch",
+    message,
+    status !== undefined ? { status } : undefined,
+  );
 }
 
 function safeDestroy(response: HttpsResponseLike): void {
@@ -359,13 +315,15 @@ function headerText(headers: Record<string, unknown>, name: string): string | un
 function validateContentType(
   contentType: string | undefined,
   kind: AssetKind,
+  status: number,
 ): void {
   if (contentType === undefined || contentType.trim().length === 0) {
-    return;
+    // Content-Type なしの 2xx 本文は種別一致を確認できないため成功にしない。
+    throw typeMismatch("response content-type is missing", status);
   }
   const charset = CHARSET_PARAMETER.exec(contentType)?.[1];
   if (charset !== undefined && !/^utf-?8$/i.test(charset)) {
-    throw typeMismatch("response charset is not utf-8");
+    throw typeMismatch("response charset is not utf-8", status);
   }
   const mediaType =
     contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
@@ -374,7 +332,7 @@ function validateContentType(
       ? SCRIPT_MEDIA_TYPE.test(mediaType)
       : mediaType === "text/css";
   if (!matches) {
-    throw typeMismatch("response content-type does not match asset kind");
+    throw typeMismatch("response content-type does not match asset kind", status);
   }
 }
 
@@ -441,7 +399,7 @@ async function readAssetResponse(
       );
     }
   }
-  validateContentType(headerText(headersRaw, "content-type"), kind);
+  validateContentType(headerText(headersRaw, "content-type"), kind, status);
   const chunks: Uint8Array[] = [];
   let total = 0;
   for await (const chunk of response) {
@@ -471,6 +429,15 @@ async function readAssetResponse(
     throw new WebAssetReaderError(
       "asset-request-failed",
       "asset response is incomplete",
+      { status },
+    );
+  }
+  if (total === 0) {
+    // 空本体の 2xx を成功扱いにしない (A16 R2)。失敗行として下流の
+    // 未確認判定に渡す。
+    throw new WebAssetReaderError(
+      "asset-empty-body",
+      "asset response body is empty",
       { status },
     );
   }
@@ -507,7 +474,7 @@ function requestFailure(cause: unknown): WebAssetReaderError {
 
 function normalizeFactoryOptions(
   raw: unknown,
-): { httpsRequest?: HttpsRequestFn; checkServerIdentity?: CheckServerIdentityFn } {
+): { httpsRequest?: HttpsRequestFn; checkServerIdentity?: CheckServerIdentityFn; signal?: AbortSignal } {
   if (raw === undefined) {
     return {};
   }
@@ -522,6 +489,17 @@ function normalizeFactoryOptions(
   if (checkRaw !== undefined && typeof checkRaw !== "function") {
     throw invalidRequest("asset reader checkServerIdentity must be a function");
   }
+  const signalRaw: unknown = raw["signal"];
+  if (
+    signalRaw !== undefined &&
+    signalRaw !== null &&
+    (typeof signalRaw !== "object" ||
+      typeof (signalRaw as { aborted?: unknown }).aborted !== "boolean" ||
+      typeof (signalRaw as { addEventListener?: unknown }).addEventListener !== "function" ||
+      typeof (signalRaw as { removeEventListener?: unknown }).removeEventListener !== "function")
+  ) {
+    throw invalidRequest("asset reader signal must be an AbortSignal");
+  }
   return {
     ...(typeof httpsRequestRaw === "function"
       ? { httpsRequest: httpsRequestRaw as HttpsRequestFn }
@@ -529,6 +507,7 @@ function normalizeFactoryOptions(
     ...(typeof checkRaw === "function"
       ? { checkServerIdentity: checkRaw as CheckServerIdentityFn }
       : {}),
+    ...(signalRaw != null ? { signal: signalRaw as AbortSignal } : {}),
   };
 }
 
@@ -557,7 +536,15 @@ export function createPinnedAssetReader(
     } catch (err) {
       throw requestFailure(err);
     }
-    const signal = AbortSignal.timeout(parsed.timeoutMs);
+    const timeoutSignal = AbortSignal.timeout(parsed.timeoutMs);
+    const externalSignal = deps.signal;
+    const signal = externalSignal
+      ? combineSignals([timeoutSignal, externalSignal])
+      : timeoutSignal;
+    if (signal.aborted) {
+      // 外部中断済みでは送信しない (接続を発生させない)。
+      throw requestFailure(signal.reason ?? new Error("aborted"));
+    }
     const requestOptions: HttpsRequestOptions = {
       hostname: pinnedAddress,
       servername: pinnedHost,

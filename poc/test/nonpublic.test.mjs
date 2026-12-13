@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+
+import {
+  NONPUBLIC_CIDRS,
+  NONPUBLIC_PREFIXES,
+  NONPUBLIC_SUBNETS,
+  isPublicIPv4,
+} from '../src/nonpublic.mjs';
+
+// JS側の正本（src/nonpublic.mjs）とシェル側複製の帯域一致を検証する。
+// guest-egress.sh は iptables の REJECT 一覧、unbound 設定は
+// do-not-query-address。片方だけを変更すると SSRF・リバインディング
+// 防御に穴が空くため、ここで突合する。
+
+const sorted = (values) => [...values].sort();
+const PREFIX_PATTERN = /\b\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}\b/g;
+
+const dottedToInt = (value) =>
+  value.split('.').reduce((acc, octet) => acc * 256 + Number(octet), 0);
+const intToDotted = (value) =>
+  [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255].join('.');
+
+test('canonical prefixes match guest-egress.sh exactly', async () => {
+  const text = await readFile(new URL('../deploy/m1/guest-egress.sh', import.meta.url), 'utf8');
+  const shellPrefixes = sorted(text.match(PREFIX_PATTERN) ?? []);
+  assert.deepEqual(shellPrefixes, sorted(NONPUBLIC_PREFIXES));
+});
+
+test('canonical prefixes are included in unbound do-not-query-address', async () => {
+  const text = await readFile(
+    new URL('../deploy/cloud-run/unbound-recursive.conf', import.meta.url),
+    'utf8',
+  );
+  const confPrefixes = new Set(
+    [...text.matchAll(/do-not-query-address:\s*(\S+)/g)].map((match) => match[1]),
+  );
+  for (const prefix of NONPUBLIC_PREFIXES) {
+    assert.ok(confPrefixes.has(prefix), `${prefix} is missing from unbound-recursive.conf`);
+  }
+});
+
+test('prefixes and numeric subnets derive from the canonical CIDRs', () => {
+  assert.deepEqual(
+    NONPUBLIC_PREFIXES,
+    NONPUBLIC_CIDRS.map(([address, prefix]) => `${address}/${prefix}`),
+  );
+  assert.deepEqual(
+    NONPUBLIC_SUBNETS,
+    NONPUBLIC_CIDRS.map(([address, prefix]) => [dottedToInt(address), prefix]),
+  );
+});
+
+test('every canonical range is non-public at both ends and public addresses pass', () => {
+  for (const [base, prefix] of NONPUBLIC_SUBNETS) {
+    const label = `${intToDotted(base)}/${prefix}`;
+    assert.equal(isPublicIPv4(intToDotted(base)), false, `${label} base must be non-public`);
+    const last = base + 2 ** (32 - prefix) - 1;
+    assert.equal(isPublicIPv4(intToDotted(last)), false, `${label} last address must be non-public`);
+  }
+  assert.equal(isPublicIPv4('8.8.8.8'), true);
+  assert.equal(isPublicIPv4('93.184.216.34'), true);
+  // 厳格な数値解析（先行ゼロ・不正表記を公開扱いにしない）を正本でも保つ。
+  assert.equal(isPublicIPv4('01.2.3.4'), false);
+  assert.equal(isPublicIPv4('not-an-ip'), false);
+});
