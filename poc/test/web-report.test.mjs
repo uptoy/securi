@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { renderAuditHtml, renderAuditPdf, renderAuditSummary, renderExecutionEvidencePdf } from '../src/web-report.mjs';
+import { renderAuditHtml, renderAuditPdf, renderAuditSummary, renderExecutionEvidencePdf, renderReportSections } from '../src/web-report.mjs';
 import { buildAuditReportModel, summarizeWebAudit } from '../src/web-score.mjs';
 import { selectModeChecks } from '../src/web-mode-policy.mjs';
 import { MODE_COMPARISON_ROWS, PUBLIC_MODE_COMPARISON_ROWS } from '../src/web-mode-comparison.mjs';
@@ -384,6 +384,37 @@ test('未確認は 0 点として表示せず、採点対象数・未確認数�
     assert.ok(output.includes('SSL・TLS：採点対象 1 項目のうち確認 0 項目（未確認 0・所見なし 1）。必須分野のため総合等級は判定不能です。'));
     assert.ok(!/総合評価：[SABCD]/.test(output));
   }
+});
+
+test('HTML レポートでは未確認・対象外の詳細を折りたたみ、確認できた所見とカバー率は展開し、PDF の一覧は末尾に集約する', () => {
+  const html = renderAuditHtml(full);
+  const sectionOf = (markup, label) =>
+    markup.match(new RegExp(`<section aria-labelledby="${label}">[\\s\\S]*?(?=<section|$)`))?.[0] ?? '';
+  const gaps = sectionOf(html, 'rpt-gaps');
+  assert.match(gaps, /^<section aria-labelledby="rpt-gaps"><details class="fold-section"><summary id="rpt-gaps">未確認・対象外（未確認 3件・対象外 1件）<\/summary>/);
+  assert.ok(!/<details[^>]*\bopen\b/.test(gaps.split('</summary>')[0]), '未確認・対象外の詳細が HTML レポートで展開されている');
+  for (const title of ['DKIM（公開鍵）', '公開ルートの Cookie 属性']) {
+    assert.ok(gaps.includes(title), `折りたたんだ詳細にない: ${title}`);
+  }
+  assert.doesNotMatch(gaps, /根拠・判定基準・出典（DKIM（公開鍵））/, 'HTML レポートでは内側の所見の根拠まで折りたたんでいる');
+  const confirmed = sectionOf(html, 'rpt-confirmed');
+  assert.ok(confirmed.includes('HTTPS の強制（HSTS）'));
+  assert.doesNotMatch(confirmed, /<details\b/, '確認できた設定が HTML レポートで折りたたまれている');
+  const findings = sectionOf(html, 'rpt-findings');
+  assert.ok(findings.includes('コンテンツ読み込みの制限（CSP）'));
+  assert.doesNotMatch(findings, /<details\b/, '診断所見が HTML レポートで折りたたまれている');
+  assert.doesNotMatch(sectionOf(html, 'rpt-risk'), /<details\b/, '判定の内訳（カバー率）が折りたたまれている');
+  assert.match(html, /class="rpt-coverage"/);
+  assert.ok(htmlText(html).includes('設定を確認 9 ／ 設定なし 1 ／ 管理者による確認が必要 6 ／ 未確認 3 ／ 対象外 1'));
+  // 結果画面（collapsible）は従来どおり所見ごとの根拠も折りたたむ。
+  const screenGaps = sectionOf(renderReportSections(buildAuditReportModel(full), { collapsible: true }), 'rpt-gaps');
+  assert.match(screenGaps, /^<section aria-labelledby="rpt-gaps"><details class="fold-section">/);
+  assert.ok(screenGaps.includes('根拠・判定基準・出典（DKIM（公開鍵））'), '結果画面で所見の根拠が折りたたまれていない');
+  // PDF は折りたたみに相当する要素がなく、一覧をそのまま末尾に集約する。
+  const pdf = pdfText(renderAuditPdf(full));
+  assert.ok(pdf.includes('未確認の項目（3件）'));
+  assert.ok(pdf.includes('対象外の項目（1件）'));
+  assert.ok(pdf.indexOf('未確認・対象外・診断範囲外') > pdf.indexOf('診断所見（判定根拠別）'));
 });
 
 test('検出した製品・版、CVE 候補、KEV（内部用のみ）、EOL、未確認・範囲外の一覧を示す', () => {

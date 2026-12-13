@@ -110,7 +110,7 @@ const SECRET_PATTERNS: readonly RegExp[] = [
   /\bAKIA[0-9A-Z]{16}\b/,
   /\bsk-[A-Za-z0-9_-]{8,}\b/,
   /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/i,
 ];
 
 /** 秘密様式の文字列を含むかを判定する（引数・出力の混入検出用）。 */
@@ -119,9 +119,50 @@ export function containsSecretLike(text: string): boolean {
   return SECRET_PATTERNS.some((pattern) => pattern.test(text));
 }
 
+const PRIVATE_KEY_BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/gi;
+const PRIVATE_KEY_END = /-----END [A-Z ]*PRIVATE KEY-----/gi;
+
+/**
+ * BEGIN..END ブロックを見出しだけでなく本文まで [REDACTED] に伏字化する
+ * (web-assets.mts の maskPrivateKeyBlocks と同じ意味論)。END がなければ
+ * BEGIN から終端までを伏字化する (fail-closed)。先頭の BEGIN で一度だけ
+ * 終端まで進むため、END のない BEGIN の反復でも二次時間にならない (線形時間)。
+ */
+function maskPrivateKeyBlocks(text: string): { maskedText: string; maskedCount: number } {
+  // 前回呼び出しで END なしの BEGIN から break すると lastIndex が
+  // 残り、次回呼び出しの走査開始位置をずらしてしまうため入口で戻す。
+  PRIVATE_KEY_BEGIN.lastIndex = 0;
+  PRIVATE_KEY_END.lastIndex = 0;
+  let maskedText = "";
+  let copiedUpTo = 0;
+  let maskedCount = 0;
+  let begin: RegExpExecArray | null;
+  while ((begin = PRIVATE_KEY_BEGIN.exec(text)) !== null) {
+    const beginEnd = begin.index + begin[0].length;
+    PRIVATE_KEY_END.lastIndex = beginEnd;
+    const end = PRIVATE_KEY_END.exec(text);
+    if (end === null) {
+      // END のない BEGIN: 本文が平文のまま残らないよう終端まで伏字化する。
+      maskedText += text.slice(copiedUpTo, begin.index) + "[REDACTED]";
+      maskedCount += 1;
+      copiedUpTo = text.length;
+      break;
+    }
+    const blockEnd = end.index + end[0].length;
+    maskedText += text.slice(copiedUpTo, begin.index) + "[REDACTED]";
+    maskedCount += 1;
+    copiedUpTo = blockEnd;
+    PRIVATE_KEY_BEGIN.lastIndex = blockEnd;
+  }
+  maskedText += text.slice(copiedUpTo);
+  return { maskedText, maskedCount };
+}
+
 /** 秘密様式の部分を [REDACTED] に伏字化する。 */
 export function redactSecrets(text: string): string {
-  let result = text.replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi, "Bearer [REDACTED]");
+  // PEM は最初に本文まで伏字化する (END がなければ終端まで)。
+  let result = maskPrivateKeyBlocks(text).maskedText;
+  result = result.replace(/\bBearer\s+[A-Za-z0-9._~+\/-]+=*/gi, "Bearer [REDACTED]");
   result = result.replace(
     /\b([A-Za-z0-9_-]*(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|client[_-]?secret|authorization)[A-Za-z0-9_-]*)\b\s*[:=]\s*(?!\[REDACTED\])\S+/gi,
     (_match: string, key: string) => `${key}=[REDACTED]`,
@@ -129,7 +170,6 @@ export function redactSecrets(text: string): string {
   result = result.replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED]");
   result = result.replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "[REDACTED]");
   result = result.replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/g, "[REDACTED]");
-  result = result.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----/g, "[REDACTED]");
   return result;
 }
 

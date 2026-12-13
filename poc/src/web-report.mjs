@@ -325,7 +325,8 @@ function gapsSection(findings, collapsible) {
   const inner = findings.length
     ? `<p>判定できなかった項目と、今回の診断では対象とならなかった項目です。安全とも設定なしとも判定していません。</p>${findings.map((finding) => findingMarkup(finding, collapsible)).join('')}`
     : '<p>該当なし</p>';
-  return foldSection('rpt-gaps', `未確認・対象外（未確認 ${unconfirmed}件・対象外 ${notApplicable}件）`, inner, collapsible);
+  // 件数の見出しだけを見せ、詳細は HTML レポートでも折りたたむ（画面と同じ）。内側の所見の根拠は collapsible のまま。
+  return foldSection('rpt-gaps', `未確認・対象外（未確認 ${unconfirmed}件・対象外 ${notApplicable}件）`, inner, true);
 }
 
 function scopeSection(model, collapsible) {
@@ -357,7 +358,7 @@ export function renderMetaList(meta) {
   return definitionList(meta, 'rpt-details rpt-meta');
 }
 
-// 結果画面と HTML レポートは本文を共有する。結果画面では内訳と根拠を折りたたむ。
+// 結果画面と HTML レポートは本文を共有する。結果画面では内訳と根拠を折りたたみ、HTML レポートでも未確認・対象外の詳細だけを折りたたむ（確認できた所見は印刷用に展開したまま）。
 export function renderReportSections(model, { collapsible = false } = {}) {
   const anchors = new Map(model.findings.map((finding) => [finding.id, finding.anchor]));
   const detailed = model.mode === 'detailed';

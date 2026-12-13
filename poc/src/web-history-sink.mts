@@ -11,7 +11,8 @@
  *   テストや呼び出し側はメモリシンクやファイル追記シンクを差し込める。
  * - 書き込み時: 必須項目の欠落・壊れた値はエラーとして返し、1行も書き込まない。
  *   対象URLに認証情報やクエリ文字列が含まれる場合は伏字化してから記録する。
- * - 読み戻し時: 保存済み行は厳格に検証する (伏字化前のURLを含む行は不正として数える)。
+ *   理由中のURLとPEM私鍵ブロックも同様に伏字化する (PEMは終端なしも終端まで)。
+ * - 読み戻し時: 保存済み行は厳格に検証する (伏字化前のURLやPEMを含む行は不正として数える)。
  *   不正な行があっても全体は失敗させず、件数と行番号を報告する。
  */
 
@@ -356,6 +357,50 @@ function redactUrlsInReason(
   });
 }
 
+const PRIVATE_KEY_BEGIN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/gi;
+const PRIVATE_KEY_END = /-----END [A-Z ]*PRIVATE KEY-----/gi;
+const REDACTED_PEM_MARKER = "[REDACTED]";
+
+/**
+ * BEGIN..END ブロックを見出しだけでなく本文まで伏字化する
+ * (web-lab-result.mts / web-assets.mts の maskPrivateKeyBlocks と同じ意味論)。
+ * END がなければ BEGIN から終端までを伏字化する (fail-closed)。
+ * 先頭の BEGIN で一度だけ終端まで進むため線形時間。
+ * 見出しは大文字・小文字・混在ケースのいずれも対象 (i フラグ)。
+ */
+function maskPrivateKeyBlocks(text: string): {
+  maskedText: string;
+  maskedCount: number;
+} {
+  // 前回呼び出しで END なしの BEGIN から break すると lastIndex が
+  // 残り、次回呼び出しの走査開始位置をずらしてしまうため入口で戻す。
+  PRIVATE_KEY_BEGIN.lastIndex = 0;
+  PRIVATE_KEY_END.lastIndex = 0;
+  let maskedText = "";
+  let copiedUpTo = 0;
+  let maskedCount = 0;
+  let begin: RegExpExecArray | null;
+  while ((begin = PRIVATE_KEY_BEGIN.exec(text)) !== null) {
+    const beginEnd = begin.index + begin[0].length;
+    PRIVATE_KEY_END.lastIndex = beginEnd;
+    const end = PRIVATE_KEY_END.exec(text);
+    if (end === null) {
+      // END のない BEGIN: 本文が平文のまま残らないよう終端まで伏字化する。
+      maskedText += text.slice(copiedUpTo, begin.index) + REDACTED_PEM_MARKER;
+      maskedCount += 1;
+      copiedUpTo = text.length;
+      break;
+    }
+    const blockEnd = end.index + end[0].length;
+    maskedText += text.slice(copiedUpTo, begin.index) + REDACTED_PEM_MARKER;
+    maskedCount += 1;
+    copiedUpTo = blockEnd;
+    PRIVATE_KEY_BEGIN.lastIndex = blockEnd;
+  }
+  maskedText += text.slice(copiedUpTo);
+  return { maskedText, maskedCount };
+}
+
 function validateReason(
   value: unknown,
   required: boolean,
@@ -373,15 +418,24 @@ function validateReason(
     return undefined;
   }
   const trimmed = value.trim();
-  if (trimmed.length === 0 || trimmed.length > MAX_REASON_LENGTH) {
+  // PEM 私鍵は長さ・制御文字チェックより先に伏字化する。実PEMは複数行で
+  // 200字を超えるため、チェックが先だと伏字化に到達できない。
+  // 厳格読み戻しでは伏字化せず不正とする (理由中URLと同じ扱い)。
+  const pemMasked = maskPrivateKeyBlocks(trimmed);
+  if (pemMasked.maskedCount > 0 && strict) {
+    errors.push("reason: contains an unmasked PEM private key block");
+    return undefined;
+  }
+  const masked = pemMasked.maskedText;
+  if (masked.length === 0 || masked.length > MAX_REASON_LENGTH) {
     errors.push("reason: must be 1-" + String(MAX_REASON_LENGTH) + " chars");
     return undefined;
   }
-  if (hasControlChar(trimmed)) {
+  if (hasControlChar(masked)) {
     errors.push("reason: must not contain control characters");
     return undefined;
   }
-  const redacted = redactUrlsInReason(trimmed, strict, errors);
+  const redacted = redactUrlsInReason(masked, strict, errors);
   if (errors.length > 0 && strict) {
     return undefined;
   }

@@ -95,6 +95,37 @@ function lineNumberAt(content, index) {
     return line;
 }
 const SECRET_KEY_KEYWORD = /api[_-]?key|secret|token|password|passwd|credential|private[_-]?key|access[_-]?key|user[_-]?name/i;
+const SECRET_METADATA_SEGMENTS = new Set(["hint", "count", "question"]);
+/** camelCase / snake / kebab の識別子を小文字セグメントに分割する。 */
+function secretKeySegments(key) {
+    const segments = [];
+    for (const chunk of key.split(/[_$-]+/)) {
+        if (chunk.length === 0)
+            continue;
+        const marked = chunk
+            .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+            .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2");
+        for (const piece of marked.split("_")) {
+            if (piece.length > 0)
+                segments.push(piece.toLowerCase());
+        }
+    }
+    return segments;
+}
+/**
+ * 報告候補としてセグメントで判定する。末尾がメタデータ語 (hint/count/question)
+ * の識別子と素の username は報告しない。マスク側は従来どおり広くマスクする
+ * (安全方向) ため、報告だけを絞る (PG-14)。
+ */
+function isReportableSecretKey(key) {
+    const segments = secretKeySegments(key);
+    if (segments.length === 0)
+        return false;
+    if (segments.join("") === "username" && segments.length <= 2)
+        return false;
+    const last = segments[segments.length - 1] ?? "";
+    return !SECRET_METADATA_SEGMENTS.has(last);
+}
 const WHITESPACE_CHAR = /\s/;
 // '/" の終端クォート探索の上限文字数。未発見時は行末までを未終端一致とする。
 // バッククォートは複数行にまたがるため上限なしで探索する。
@@ -220,8 +251,8 @@ const KNOWN_SECRET_PATTERNS = [
  * 一度だけ終端まで進むため END のない BEGIN の反復でも二次時間にならない。
  */
 function findPrivateKeyBlocks(text) {
-    const beginRe = /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g;
-    const endRe = /-----END (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/g;
+    const beginRe = /-----BEGIN [A-Z ]*PRIVATE KEY-----/gi;
+    const endRe = /-----END [A-Z ]*PRIVATE KEY-----/gi;
     const spans = [];
     let begin;
     while ((begin = beginRe.exec(text)) !== null) {
@@ -297,11 +328,19 @@ function addLibraryEvidence(accs, rawName, version, confidence, evidence) {
         return;
     const existing = accs.get(name);
     if (existing === undefined) {
-        accs.set(name, { name, version, confidence, evidence: [evidence] });
+        accs.set(name, { name, version, confidence, conflict: false, evidence: [evidence] });
         return;
     }
-    if (existing.version === null && version !== null)
-        existing.version = version;
+    // Differing explicit versions (e.g. filename vs banner) are ambiguous:
+    // withhold the version instead of silently keeping the first one (PG-11c).
+    if (version !== null && !existing.conflict) {
+        if (existing.version === null)
+            existing.version = version;
+        else if (existing.version !== version) {
+            existing.conflict = true;
+            existing.version = null;
+        }
+    }
     if (CONFIDENCE_RANK[confidence] > CONFIDENCE_RANK[existing.confidence]) {
         existing.confidence = confidence;
     }
@@ -317,7 +356,9 @@ function identifyFromFilename(filename, accs) {
     if (versioned !== null) {
         const rawName = versioned[1] ?? "";
         const version = versioned[2] ?? null;
-        addLibraryEvidence(accs, rawName, version, "high", {
+        // Generic versioned stems stay inventory-grade; only known names are high (PG-11b).
+        const confidence = KNOWN_LIBRARY_SET.has(canonicalLibraryName(rawName)) ? "high" : "low";
+        addLibraryEvidence(accs, rawName, version, confidence, {
             kind: "filename",
             detail: `filename "${base}" indicates ${canonicalLibraryName(rawName)} ${version ?? ""}`.trim(),
             line: null,
@@ -408,7 +449,9 @@ function identifyFromBanners(content, accs) {
                 continue;
             if (candidateName.length < 2)
                 continue;
-            addLibraryEvidence(accs, candidateName, generic[2], "high", {
+            // Generic banner names stay inventory-grade; only known names are high (PG-11b).
+            const confidence = KNOWN_LIBRARY_SET.has(canonicalLibraryName(candidateName)) ? "high" : "low";
+            addLibraryEvidence(accs, candidateName, generic[2], confidence, {
                 kind: "banner-comment",
                 detail: `banner comment indicates ${canonicalLibraryName(candidateName)} ${generic[2]}`,
                 line,
@@ -703,11 +746,143 @@ const CANDIDATE_PATTERNS = [
     { kind: "javascript-url", regex: /["'][^"'\n]*javascript\s*:/gi },
 ];
 /**
+ * コメントを空白化し、指定時は文字列・テンプレート本文も空白化する
+ * (長さと改行は保持し、行・列の位置は元の本文と一致させる)。
+ * 区切り文字自体は残すため引用符依存パターン (文字列タイマー等) は
+ * 候補化できる。テンプレートの ${...} 内はコードとして残す。
+ * 正規表現リテラル中のクォートは追跡しない (候補の取りこぼし側に倒れる)。
+ */
+function blankNonCode(content, blankStrings) {
+    const out = content.split("");
+    const blankAt = (index) => {
+        if (out[index] !== "\n")
+            out[index] = " ";
+    };
+    const templateBraceDepths = [];
+    let mode = "code";
+    let braceDepth = 0;
+    let i = 0;
+    while (i < content.length) {
+        const ch = content.charAt(i);
+        const next = content.charAt(i + 1);
+        if (mode === "line-comment") {
+            if (ch === "\n")
+                mode = "code";
+            else
+                blankAt(i);
+            i += 1;
+            continue;
+        }
+        if (mode === "block-comment") {
+            blankAt(i);
+            if (ch === "*" && next === "/") {
+                blankAt(i + 1);
+                i += 2;
+                mode = "code";
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if (mode === "single-quote" || mode === "double-quote") {
+            const quote = mode === "single-quote" ? "'" : '"';
+            if (ch === "\\") {
+                if (blankStrings) {
+                    blankAt(i);
+                    if (next !== "\n" && i + 1 < content.length)
+                        blankAt(i + 1);
+                }
+                i += 2;
+                continue;
+            }
+            if (ch === quote || ch === "\n")
+                mode = "code";
+            else if (blankStrings)
+                blankAt(i);
+            i += 1;
+            continue;
+        }
+        if (mode === "template") {
+            if (ch === "\\") {
+                if (blankStrings) {
+                    blankAt(i);
+                    if (i + 1 < content.length)
+                        blankAt(i + 1);
+                }
+                i += 2;
+                continue;
+            }
+            if (ch === "`") {
+                mode = "code";
+                i += 1;
+                continue;
+            }
+            if (ch === "$" && next === "{") {
+                templateBraceDepths.push(braceDepth);
+                braceDepth += 1;
+                if (blankStrings) {
+                    blankAt(i);
+                    blankAt(i + 1);
+                }
+                mode = "code";
+                i += 2;
+                continue;
+            }
+            if (blankStrings)
+                blankAt(i);
+            i += 1;
+            continue;
+        }
+        if (ch === "/" && next === "/") {
+            blankAt(i);
+            blankAt(i + 1);
+            mode = "line-comment";
+            i += 2;
+            continue;
+        }
+        if (ch === "/" && next === "*") {
+            blankAt(i);
+            blankAt(i + 1);
+            mode = "block-comment";
+            i += 2;
+            continue;
+        }
+        if (ch === "'")
+            mode = "single-quote";
+        else if (ch === '"')
+            mode = "double-quote";
+        else if (ch === "`")
+            mode = "template";
+        else if (ch === "{")
+            braceDepth += 1;
+        else if (ch === "}") {
+            const returnDepth = templateBraceDepths[templateBraceDepths.length - 1];
+            if (returnDepth !== undefined && braceDepth === returnDepth + 1) {
+                templateBraceDepths.pop();
+                braceDepth = returnDepth;
+                if (blankStrings)
+                    blankAt(i);
+                mode = "template";
+                i += 1;
+                continue;
+            }
+            braceDepth -= 1;
+        }
+        i += 1;
+    }
+    return out.join("");
+}
+/**
  * 危険な旧式 API の出現箇所を候補として列挙する。
- * 文字列やコメント中の出現も含み得るため、確定脆弱性とは区別する。
+ * 文字列・コメント・テンプレート本文中の言及は候補にせず、コード位置の
+ * 出現だけを列挙する。確定脆弱性とは常に区別する。
  */
 export function findSecurityCandidates(content) {
     const candidates = [];
+    // コード位置だけを見る。javascript-url だけは文字列内容自体が対象のため、
+    // コメントのみ空白化した本文で見る (文字列タイマーは区切りを残す空白化で拾える)。
+    const codeLines = blankNonCode(content, true).split("\n");
+    const commentLines = blankNonCode(content, false).split("\n");
     const lines = content.split("\n");
     for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
         const lineText = lines[lineIndex] ?? "";
@@ -715,9 +890,10 @@ export function findSecurityCandidates(content) {
         if (trimmed.startsWith("//") || trimmed.startsWith("*"))
             continue;
         for (const pattern of CANDIDATE_PATTERNS) {
+            const targetLine = (pattern.kind === "javascript-url" ? commentLines[lineIndex] : codeLines[lineIndex]) ?? "";
             pattern.regex.lastIndex = 0;
             let match;
-            while ((match = pattern.regex.exec(lineText)) !== null) {
+            while ((match = pattern.regex.exec(targetLine)) !== null) {
                 const start = Math.max(0, match.index - 24);
                 const end = Math.min(lineText.length, match.index + 56);
                 const rawSnippet = maskSecretValues(lineText.slice(start, end).trim());
@@ -799,6 +975,8 @@ export function findPossibleSecrets(content) {
         const value = assignment.value;
         // 候補化は値 8 文字以上のだけに限る (短い未終端値もマスク側では隠す)。
         if (value.length < 8 || isPlaceholderSecret(value))
+            continue;
+        if (!isReportableSecretKey(keyName))
             continue;
         const line = lineAt(assignment.keyStart);
         const dedupeKey = `secret-assignment:${line}:${keyName.toLowerCase()}`;

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-import { createHash, createPublicKey, scrypt, timingSafeEqual, verify } from 'node:crypto';
+import { createHash, createPublicKey, randomUUID, scrypt, timingSafeEqual, verify } from 'node:crypto';
 import { constants, realpathSync } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { appendFile, open, rename, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -329,6 +329,106 @@ async function buildOfflineRevocationLoader(env) {
   });
 }
 
+// Consent ledger, opt-in only: the exact gate PORTFOLIO_CONSENT=1 requires
+// PORTFOLIO_CONSENT_FILE and hands routes a consent store over that file.
+// Unset means the setting keys are absent entirely and no store module is
+// imported, so default-off settings are unchanged. The file adapter re-reads
+// the ledger on every store call (size-capped, symlink-refusing) so external
+// revocations are seen mid-run, and writes atomically via a same-directory
+// 0600 temp file + rename (the store validates the full text and calls
+// write exactly once). A missing or empty file is an empty ledger; a corrupt
+// ledger fails startup through the validation read below. Denial rows append
+// to PORTFOLIO_CONSENT_DENIAL_FILE, or <consent file>.denials.jsonl when that
+// env is unset. Record lifetime defaults to 24h (PORTFOLIO_CONSENT_TTL_HOURS,
+// 1..8760) at admission time in routes; retention beyond the 30-minute job
+// life is the operator's ledger file to prune. The store module stages
+// into images (Dockerfile.basic COPY plus the literal import keep it in
+// the staged closure, unlike the offline loader above); enabling it
+// requires PORTFOLIO_CONSENT=1 plus PORTFOLIO_CONSENT_FILE, so enablement
+// stays approval-gated.
+const CONSENT_LEDGER_MAX_BYTES = 1024 * 1024;
+
+async function readConsentLedgerText(path) {
+  let file;
+  try {
+    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.size > CONSENT_LEDGER_MAX_BYTES) {
+      throw new Error('The consent ledger must be a regular file within the size limit.');
+    }
+    if (stat.size === 0) return '';
+    const content = Buffer.alloc(stat.size);
+    let offset = 0;
+    while (offset < content.length) {
+      const { bytesRead } = await file.read(content, offset, content.length - offset, offset);
+      if (!bytesRead) throw new Error('The consent ledger changed during read.');
+      offset += bytesRead;
+    }
+    return content.toString('utf8');
+  } finally {
+    await file.close();
+  }
+}
+
+function parseConsentIntervalMs(value) {
+  if (value === undefined) return undefined;
+  const ms = Number(value);
+  if (!Number.isInteger(ms) || ms < 10 || ms > 600_000) {
+    throw new Error('PORTFOLIO_CONSENT_INTERVAL_MS must be an integer in 10..600000.');
+  }
+  return ms;
+}
+
+function parseConsentTtlMs(value) {
+  if (value === undefined) return undefined;
+  const hours = Number(value);
+  if (!Number.isInteger(hours) || hours < 1 || hours > 8760) {
+    throw new Error('PORTFOLIO_CONSENT_TTL_HOURS must be an integer in 1..8760.');
+  }
+  return hours * 3600_000;
+}
+
+async function buildConsentStore(env) {
+  const consentFile = env.PORTFOLIO_CONSENT_FILE;
+  if (!consentFile) {
+    throw new Error('PORTFOLIO_CONSENT_FILE is required when PORTFOLIO_CONSENT=1.');
+  }
+  const consentIntervalMs = parseConsentIntervalMs(env.PORTFOLIO_CONSENT_INTERVAL_MS);
+  const consentTtlMs = parseConsentTtlMs(env.PORTFOLIO_CONSENT_TTL_HOURS);
+  const { createConsentStore } = await import('../src/web-consent-store.mjs');
+  const denialFile = env.PORTFOLIO_CONSENT_DENIAL_FILE || consentFile + '.denials.jsonl';
+  const consentStore = createConsentStore({
+    ledger: {
+      read: () => readConsentLedgerText(consentFile),
+      async write(text) {
+        const tempPath = consentFile + '.tmp-' + randomUUID();
+        try {
+          await writeFile(tempPath, text, { flag: 'wx', mode: 0o600 });
+          await rename(tempPath, consentFile);
+        } catch (error) {
+          await unlink(tempPath).catch(() => {});
+          throw error;
+        }
+      },
+    },
+    denialLog: {
+      appendLine: (line) => appendFile(denialFile, line, { encoding: 'utf8', mode: 0o600 }),
+    },
+  });
+  // Fail loudly at startup on a corrupt ledger rather than denying every job.
+  await consentStore.listAll();
+  return {
+    consentStore,
+    ...(consentIntervalMs !== undefined ? { consentIntervalMs } : {}),
+    ...(consentTtlMs !== undefined ? { consentTtlMs } : {}),
+  };
+}
+
 export async function loadPortfolioAuditSettings(env = process.env) {
   const cloudRun = env.PORTFOLIO_RUNTIME === 'cloud-run';
   const feodoCacheDir = env.PORTFOLIO_LOCAL_FEODO_DIR;
@@ -348,6 +448,7 @@ export async function loadPortfolioAuditSettings(env = process.env) {
   }
   const offlineRevocation = env.PORTFOLIO_OFFLINE_REVOCATION === '1' && env.PORTFOLIO_AUDIT_HOSTS
     ? await buildOfflineRevocationLoader(env) : undefined;
+  const consent = env.PORTFOLIO_CONSENT === '1' ? await buildConsentStore(env) : undefined;
   return env.PORTFOLIO_AUDIT_HOSTS ? {
     reportAudience: env.PORTFOLIO_AUDIT_AUDIENCE,
     allowedHosts: env.PORTFOLIO_AUDIT_HOSTS.split(',').map(host => host.trim()),
@@ -375,6 +476,14 @@ export async function loadPortfolioAuditSettings(env = process.env) {
     // Offline CRL loader, opt-in only (see buildOfflineRevocationLoader).
     // Absent key when unset, so default-off settings are unchanged.
     ...(offlineRevocation ? { offlineRevocation } : {}),
+    // Consent ledger, opt-in only (see buildConsentStore). Absent keys when
+    // unset; routes forward only the interval to the audit factory and keep
+    // the store for per-call getters.
+    ...(consent ? {
+      consentStore: consent.consentStore,
+      ...(consent.consentIntervalMs !== undefined ? { consentIntervalMs: consent.consentIntervalMs } : {}),
+      ...(consent.consentTtlMs !== undefined ? { consentTtlMs: consent.consentTtlMs } : {}),
+    } : {}),
     validateDnssec: env.PORTFOLIO_AUDIT_DNSSEC === 'unbound'
       ? (await import('../src/web-dnssec-unbound.mjs')).validateUnboundDnssec : undefined,
     allowPublicChecks: env.PORTFOLIO_AUDIT_PUBLIC_CHECKS === '1',

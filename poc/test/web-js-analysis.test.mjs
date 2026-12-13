@@ -254,6 +254,87 @@ test("security candidates: snippet hides unterminated secret on eval line", () =
   assert.ok(!JSON.stringify(result).includes(canary));
 });
 
+test("secret scan: PEM block masks full body, dangling BEGIN masks to EOF", () => {
+  const canary = "pemBodyCanarySecret99";
+  const terminated = `a-----BEGIN PRIVATE KEY-----${canary}-----END PRIVATE KEY-----b`;
+  const maskedTerminated = maskSecretValues(terminated);
+  assert.ok(!maskedTerminated.includes(canary), maskedTerminated);
+  assert.ok(!maskedTerminated.includes("BEGIN PRIVATE KEY"), maskedTerminated);
+  assert.equal(
+    maskedTerminated,
+    `a********[len=${terminated.length - 2}]b`,
+  );
+  const termCandidates = findPossibleSecrets(terminated).filter(
+    (c) => c.kind === "private-key-block",
+  );
+  assert.equal(termCandidates.length, 1);
+  assert.equal(termCandidates[0].maskedValue, `********[len=${terminated.length - 2}]`);
+
+  const dangling = `before\n-----BEGIN RSA PRIVATE KEY-----\n${canary}\ntail`;
+  const maskedDangling = maskSecretValues(dangling);
+  assert.ok(!maskedDangling.includes(canary), maskedDangling);
+  assert.ok(!maskedDangling.includes("BEGIN RSA PRIVATE KEY"), maskedDangling);
+  const span = dangling.length - "before\n".length;
+  assert.equal(maskedDangling, `before\n********[len=${span}]`);
+  const dangleCandidates = findPossibleSecrets(dangling).filter(
+    (c) => c.kind === "private-key-block",
+  );
+  assert.equal(dangleCandidates.length, 1);
+  assert.equal(dangleCandidates[0].line, 2);
+  assert.equal(dangleCandidates[0].maskedValue, `********[len=${span}]`);
+  assert.ok(!JSON.stringify(findPossibleSecrets(dangling)).includes(canary));
+});
+
+test("secret scan: repeated BEGIN PRIVATE KEY without END completes in linear time", () => {
+  const input = "-----BEGIN PRIVATE KEY-----".repeat(20_000);
+  const start = performance.now();
+  const masked = maskSecretValues(input);
+  const candidates = findPossibleSecrets(input);
+  const elapsedMs = performance.now() - start;
+  assert.ok(elapsedMs < 1000, `elapsed=${elapsedMs}ms`);
+  assert.equal(masked, `********[len=${input.length}]`);
+  assert.ok(!masked.includes("BEGIN PRIVATE KEY"));
+  assert.deepEqual(candidates, [
+    {
+      kind: "private-key-block",
+      key: null,
+      line: 1,
+      maskedValue: `********[len=${input.length}]`,
+    },
+  ]);
+});
+
+test("secret scan: lowercase/mixed-case and custom-label PEM headers mask like uppercase", () => {
+  const canary = "pemLowerCanarySecret99";
+  const lower = `a-----begin private key-----${canary}-----end private key-----b`;
+  const maskedLower = maskSecretValues(lower);
+  assert.ok(!maskedLower.includes(canary), maskedLower);
+  assert.equal(maskedLower, `a********[len=${lower.length - 2}]b`);
+  const lowerCandidates = findPossibleSecrets(lower).filter(
+    (c) => c.kind === "private-key-block",
+  );
+  assert.equal(lowerCandidates.length, 1);
+
+  const custom = `a-----BEGIN CUSTOM PRIVATE KEY-----${canary}-----END CUSTOM PRIVATE KEY-----b`;
+  const maskedCustom = maskSecretValues(custom);
+  assert.ok(!maskedCustom.includes(canary), maskedCustom);
+  assert.equal(maskedCustom, `a********[len=${custom.length - 2}]b`);
+
+  const mixedDangling = `before\n-----BeGiN private KEY-----\n${canary}\ntail`;
+  const maskedDangling = maskSecretValues(mixedDangling);
+  assert.ok(!maskedDangling.includes(canary), maskedDangling);
+  assert.equal(
+    maskedDangling,
+    `before\n********[len=${mixedDangling.length - "before\n".length}]`,
+  );
+
+  const repeatedInput = "-----begin private key-----".repeat(20_000);
+  const start = performance.now();
+  const maskedRepeated = maskSecretValues(repeatedInput);
+  assert.ok(performance.now() - start < 1000);
+  assert.equal(maskedRepeated, `********[len=${repeatedInput.length}]`);
+});
+
 test("secret scan: match-dense assignments complete in linear time", () => {
   const unit = 'password="x';
   const input = unit.repeat(Math.ceil(512_000 / unit.length));
