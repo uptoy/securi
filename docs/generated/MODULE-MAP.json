@@ -1172,7 +1172,7 @@
       "path_mts": "poc/src/web-audit-routes.mts",
       "path_mjs": "poc/src/web-audit-routes.mjs",
       "pair_status": "paired",
-      "lines": 1338,
+      "lines": 1356,
       "responsibility": "診断ルート（入力画面・診断の受付・結果の表示）。実行時動作は従来の web-audit-routes.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:dns/promises / node:buffer は文字列指定子の 動的読込で最小型に絞る（同期APIのため top-level await で初期化時に読む。web-signals.mts と同じ作法）。 未移行の web-audit.mjs は文字列指定子の動的読込で最小型に絞る （web-dynamic.mts と同じ作法）。移行済みの own-host.mjs / web-ui.mjs",
       "exports": [
         "ACTOR_ROLES",
@@ -1189,6 +1189,7 @@
         "auditMetricsSnapshot",
         "buildDailyJobStatistics",
         "createAuditRoutes",
+        "formatJobRetentionLabel",
         "resolveActorRole"
       ],
       "imports": [
@@ -1795,6 +1796,7 @@
       ],
       "effects_candidates": [],
       "tests_direct": [
+        "backup-audit-db.test.mjs",
         "web-db.test.mjs",
         "web-site-classification.test.mjs"
       ]
@@ -2959,7 +2961,7 @@
       "path_mts": "poc/src/web-ui.mts",
       "path_mjs": "poc/src/web-ui.mjs",
       "pair_status": "paired",
-      "lines": 696,
+      "lines": 698,
       "responsibility": "入力画面・進捗・結果画面。結果画面は HTML・PDF レポートと同じ表示モデルと本文の部品を使う。 実行時動作は従来の web-ui.mjs と同一に保つ。 移行済みの web-report.mjs / web-score.mjs / web-audit.mjs / own-host.mjs / web-mode-comparison.mjs / web-types.mjs は実行時 import のまま型ごと受ける。",
       "exports": [
         "renderAuditPage"
@@ -2976,6 +2978,7 @@
         "architecture-fitness.test.mjs",
         "portfolio.test.mjs",
         "ux-f2-runtime.test.mjs",
+        "web-db.test.mjs",
         "web-finding-labels.test.mjs",
         "web-ui-three-tier.test.mjs"
       ]
@@ -3002,6 +3005,32 @@
       "tests_direct": [
         "web-wp-detect.test.mjs"
       ]
+    },
+    {
+      "id": "poc/bin/backup-audit-db.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/backup-audit-db.mjs",
+      "pair_status": "standalone",
+      "lines": 140,
+      "responsibility": "SQLite監査DBの整合性あるバックアップ (運用者向け単発ツール)。 WALチェックポイントで書込みを本体へ寄せてからDB一式を複製し、 世代管理 (keep) で古いバックアップを削除する。診断サーバーの 稼働中でも実行できるが、書込みと競合しない運用が望ましい。 出力は件数とバイト数のみ (中身・秘密は出さない)。",
+      "exports": [
+        "parseBackupArgs",
+        "runBackup"
+      ],
+      "imports": [
+        "../src/web-db.mjs",
+        "node:fs",
+        "node:fs/promises",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs"
+      ],
+      "tests_direct": [
+        "backup-audit-db.test.mjs"
+      ],
+      "entry_point": true
     },
     {
       "id": "poc/bin/build-portfolio-demo.mjs",
@@ -3381,7 +3410,7 @@
       "path_mts": null,
       "path_mjs": "poc/bin/portfolio.mjs",
       "pair_status": "standalone",
-      "lines": 848,
+      "lines": 868,
       "responsibility": "",
       "exports": [
         "buildConsentStore",

@@ -6,11 +6,11 @@
     "src_mjs": 80,
     "paired": 80,
     "unmigrated_mjs_only": 0,
-    "test_files": 136,
-    "bin_mjs": 28,
+    "test_files": 137,
+    "bin_mjs": 29,
     "tools_lab_mjs": 13,
     "bench_synth_mjs": 6,
-    "extension_modules": 47
+    "extension_modules": 48
   },
   "unmigrated_mjs_only": [],
   "files": [
@@ -174,6 +174,7 @@
     "poc/src/web-ui.mts",
     "poc/src/web-wp-detect.mjs",
     "poc/src/web-wp-detect.mts",
+    "poc/bin/backup-audit-db.mjs",
     "poc/bin/build-portfolio-demo.mjs",
     "poc/bin/capture-revocation-peer.mjs",
     "poc/bin/check-computed-imports.mjs",
