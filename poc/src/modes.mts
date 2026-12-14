@@ -23,6 +23,7 @@ import { verifyCrlRevocation } from './web-revocation.mjs';
 import type { CrlRevocationResult } from './web-revocation.mjs';
 import type { Finding, FindingSeverity, WebCheck } from './web-types.mjs';
 import { isRecord } from './web-types.mjs';
+import { USER_AGENT } from './probe.mjs';
 import type {
   FetchPageOptions,
   FetchPageResult,
@@ -369,7 +370,8 @@ const probeCert: ProbeCertFn = requireFunction(probeRecord, 'probeCert', './prob
 const probeDns: ProbeDnsFn = requireFunction(probeRecord, 'probeDns', './probe.mjs.probeDns');
 const fetchScripts: FetchScriptsFn =
   requireFunction(probeRecord, 'fetchScripts', './probe.mjs.fetchScripts');
-const userAgentValue: unknown = probeRecord['USER_AGENT'];
+// USER_AGENT だけは静的 import で受ける（ブラケットアクセスでは未使用と誤判定されるため）。
+const userAgentValue: unknown = USER_AGENT;
 if (typeof userAgentValue !== 'string') {
   throw new TypeError('./probe.mjs.USER_AGENT を取得できませんでした');
 }

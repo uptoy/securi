@@ -32,7 +32,7 @@
     "playwright-core"
   ],
   "rules": {
-    "files": "warn",
+    "files": "error",
     "exports": "warn",
     "types": "warn",
     "nsExports": "warn",
@@ -40,13 +40,35 @@
     "enumMembers": "warn",
     "namespaceMembers": "warn",
     "duplicates": "warn",
-    "dependencies": "warn",
-    "devDependencies": "warn",
+    "dependencies": "error",
+    "devDependencies": "error",
     "unlisted": "warn",
     "binaries": "warn",
     "unresolved": "warn",
     "catalog": "warn",
     "catalogReferences": "warn",
     "subpaths": "warn"
+  },
+  "ignoreBinaries": [
+    "pdftotext"
+  ],
+  "ignoreUnresolved": [
+    "^\\./engine-retire\\.mjs$",
+    "^\\./trivy-config-evidence\\.mjs$",
+    "^/app/src/web-passive\\.mjs$",
+    "^/app/src/web-signals\\.mjs$",
+    "^/app/src/web-audit\\.mjs$",
+    "^/app/bin/portfolio\\.mjs$"
+  ],
+  "ignoreIssues": {
+    "eslint.config.mjs": [
+      "exports"
+    ],
+    ".dependency-cruiser.mjs": [
+      "exports"
+    ],
+    "test/fixtures/fitness/**": [
+      "unresolved"
+    ]
   }
 }

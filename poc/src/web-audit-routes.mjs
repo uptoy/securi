@@ -1,8 +1,8 @@
 // 診断ルート（入力画面・診断の受付・結果の表示）。実行時動作は従来の web-audit-routes.mjs と同一に保つ。
 // @types/node が無いため、node:crypto / node:dns/promises / node:buffer は文字列指定子の
 // 動的読込で最小型に絞る（同期APIのため top-level await で初期化時に読む。web-signals.mts と同じ作法）。
-// 未移行の web-audit.mjs / web-passive.mjs も文字列指定子の動的読込で最小型に絞る
-// （web-dynamic.mts と同じ作法）。移行済みの own-host.mjs / web-ui.mjs / web-report.mjs /
+// 未移行の web-audit.mjs は文字列指定子の動的読込で最小型に絞る
+// （web-dynamic.mts と同じ作法）。移行済みの own-host.mjs / web-ui.mjs / web-report.mjs / web-passive.mjs /
 // web-consent.mjs / web-consent-watch.mjs / web-consent-store.mjs（型のみ）/ web-types.mjs は
 // 実行時 import のまま使う。
 import { getOwnHost, getOwnTarget } from './own-host.mjs';
@@ -11,6 +11,7 @@ import { renderAuditHtml, renderAuditPdf } from './web-report.mjs';
 import { createConsentRecord } from './web-consent.mjs';
 import { ConsentWatchError } from './web-consent-watch.mjs';
 import { isRecord } from './web-types.mjs';
+import { parsePublicAuditTarget, validatePassiveTarget } from './web-passive.mjs';
 function isCreateHmacFn(value) {
     return typeof value === 'function';
 }
@@ -75,24 +76,6 @@ if (!isCreateWebAuditFn(createWebAuditValue)) {
     throw new TypeError('./web-audit.mjs の createWebAudit を取得できませんでした');
 }
 const createWebAudit = createWebAuditValue;
-function isParsePublicAuditTargetFn(value) {
-    return typeof value === 'function';
-}
-function isValidatePassiveTargetFn(value) {
-    return typeof value === 'function';
-}
-const webPassiveSpecifier = './web-passive.mjs';
-const webPassiveModule = await import(webPassiveSpecifier);
-const parsePublicAuditTargetValue = isRecord(webPassiveModule) ? webPassiveModule['parsePublicAuditTarget'] : undefined;
-if (!isParsePublicAuditTargetFn(parsePublicAuditTargetValue)) {
-    throw new TypeError('./web-passive.mjs の parsePublicAuditTarget を取得できませんでした');
-}
-const parsePublicAuditTarget = parsePublicAuditTargetValue;
-const validatePassiveTargetValue = isRecord(webPassiveModule) ? webPassiveModule['validatePassiveTarget'] : undefined;
-if (!isValidatePassiveTargetFn(validatePassiveTargetValue)) {
-    throw new TypeError('./web-passive.mjs の validatePassiveTarget を取得できませんでした');
-}
-const validatePassiveTarget = validatePassiveTargetValue;
 /**
  * 診断要求者の役割（一般利用者 / 診断担当者 / 管理者）。
  * 割り当ては Basic 認証の資格情報ファイルではなく、別のサーバー設定で行う。

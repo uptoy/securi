@@ -18,6 +18,7 @@ import { ConsentWatchError, createConsentWatch } from './web-consent-watch.mjs';
 import { findConsentRecordForDiagnosis } from './web-consent-store.mjs';
 import { verifyCrlRevocation } from './web-revocation.mjs';
 import { isRecord } from './web-types.mjs';
+import { USER_AGENT } from './probe.mjs';
 import { normalizeWapiti, normalizeNikto, niktoErrors, normalizeZap, normalizeTrivy, normalizeRetire, normalizeTestssl, testsslScanStatus, dedupe, } from './normalize.mjs';
 // 送信する User-Agent に、会社名や案件名を入れない（ドメインは対象の URL に既に含まれる）。
 const USER_AGENT_LAB = 'site-check-poc/0.1 (lab)';
@@ -165,7 +166,8 @@ const probeHttpRedirect = requireFunction(probeRecord, 'probeHttpRedirect', './p
 const probeCert = requireFunction(probeRecord, 'probeCert', './probe.mjs.probeCert');
 const probeDns = requireFunction(probeRecord, 'probeDns', './probe.mjs.probeDns');
 const fetchScripts = requireFunction(probeRecord, 'fetchScripts', './probe.mjs.fetchScripts');
-const userAgentValue = probeRecord['USER_AGENT'];
+// USER_AGENT だけは静的 import で受ける（ブラケットアクセスでは未使用と誤判定されるため）。
+const userAgentValue = USER_AGENT;
 if (typeof userAgentValue !== 'string') {
     throw new TypeError('./probe.mjs.USER_AGENT を取得できませんでした');
 }

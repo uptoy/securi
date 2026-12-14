@@ -37,6 +37,10 @@ import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+// parseCsp は tableEquivalence の文字列ディスパッチ（後段）でも呼ばれるが、
+// 名前付き import で直接参照し、存在をここで検証する（静的解析で使用として数えるため）。
+import { parseCsp } from '../src/evaluate.mjs';
+
 const SRC_URL = new URL('../src/', import.meta.url);
 const OWN_HOST = 'example.test';
 const OWN_TARGET = `https://${OWN_HOST}/`;
@@ -349,6 +353,7 @@ async function tableEquivalence(pair, fnName, cases) {
 
 test('AL02 evaluate: constants identical and frozen on both sides', async () => {
   const pair = await loadPair('evaluate');
+  assert.equal(typeof parseCsp, 'function', 'parseCsp must be a named export of evaluate.mjs');
   await assertEquivalent('evaluate constants', pair, (mod) => ({
     GRADE_RANK: mod.GRADE_RANK,
     gradeRankFrozen: Object.isFrozen(mod.GRADE_RANK),

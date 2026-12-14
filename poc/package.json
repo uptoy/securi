@@ -20,6 +20,7 @@
     "metrics:quality": "node tools/quality-metrics.mjs",
     "check:ratchet": "node tools/check-quality-ratchet.mjs",
     "check:unused": "knip --include-entry-exports",
+    "check:knip-baseline": "node tools/check-knip-baseline.mjs",
     "mutation": "stryker run stryker.conf.json",
     "check:mutation-baseline": "node tools/check-mutation-baseline.mjs"
   },

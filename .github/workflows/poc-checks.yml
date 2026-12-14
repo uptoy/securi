@@ -22,7 +22,7 @@ jobs:
       - run: npm run check:drift
       - run: npm run check:deps
       - run: npm run check:unused
-        continue-on-error: true
+      - run: npm run check:knip-baseline
       - run: npm run check:imports
       - run: npm run check:no-new-violations
       - run: npm run check:ratchet
