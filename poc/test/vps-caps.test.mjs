@@ -248,6 +248,16 @@ test('70% rule: Trivy advisories is lab-only, never scheduled in production', ()
   const script = sakura('run-trivy-advisories.sh');
   assert.match(script, /LAB-ONLY/);
   assert.match(script, /90\.9%/);
+  // R21-06 technical guard: refuse while securi-public.service is active
+  // (systemd hosts only), fail-closed unless SECURI_TRIVY_OVERRIDE=1;
+  // the flock singleton is retained and the guard runs before it.
+  assert.match(script, /systemctl is-active --quiet securi-public\.service/);
+  assert.match(script, /SECURI_TRIVY_OVERRIDE/);
+  assert.match(script, /flock -w 180 9/);
+  assert.ok(
+    script.indexOf('systemctl is-active') < script.indexOf('flock -w 180 9'),
+    'guard precedes flock',
+  );
   const dir = fileURLToPath(new URL('../deploy/sakura/', import.meta.url));
   const names = readdirSync(dir);
   assert.deepEqual(names.filter((n) => n.endsWith('.timer')), []);

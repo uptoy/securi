@@ -31,6 +31,33 @@ test('Web-Check options pass through createAuditRoutes into createWebAudit valid
   }));
 });
 
+// Crawl budget cap pass-through (PORTFOLIO_AUDIT_CRAWL_MAX_PAGES ->
+// routes crawlMaxPages -> createWebAudit): invalid values fail at
+// startup through createWebAudit validation, like the Web-Check options
+// above; 0 (kill switch) and clamp-sized values construct fine.
+test('crawlMaxPages passes through createAuditRoutes into createWebAudit validation', () => {
+  for (const value of [-1, 1.5, Number.NaN, '3', null]) {
+    assert.throws(() => createAuditRoutes({
+      ...baseSettings, inspectCrawl: true, crawlMaxPages: value,
+    }), TypeError, String(value));
+  }
+  assert.doesNotThrow(() => createAuditRoutes({ ...baseSettings, inspectCrawl: true, crawlMaxPages: 0 }));
+  assert.doesNotThrow(() => createAuditRoutes({ ...baseSettings, inspectCrawl: true, crawlMaxPages: 3 }));
+  // Above the crawl cap is accepted here and clamps in the budget fn.
+  assert.doesNotThrow(() => createAuditRoutes({ ...baseSettings, inspectCrawl: true, crawlMaxPages: 999 }));
+  assert.doesNotThrow(() => createAuditRoutes(baseSettings));
+});
+
+// Injected audit bypass parity: the factory flag is ignored once a
+// caller supplies its own audit (same as every forwarded flag).
+test('an injected audit bypasses forwarded crawlMaxPages, like every other flag', () => {
+  assert.doesNotThrow(() => createAuditRoutes({
+    ...baseSettings,
+    audit: async () => ({ checks: [] }),
+    inspectCrawl: true, crawlMaxPages: -1,
+  }));
+});
+
 test('an injected audit bypasses forwarded Web-Check options, like every other flag', () => {
   assert.doesNotThrow(() => createAuditRoutes({
     ...baseSettings,

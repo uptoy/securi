@@ -108,6 +108,7 @@ interface CreateWebAuditOptionsLike {
   readonly validateDnssec?: unknown;
   readonly inspectModernTls?: unknown;
   readonly inspectCrawl?: unknown;
+  readonly crawlMaxPages?: unknown;
   readonly replayOwnPage?: unknown;
   readonly tlsReference?: unknown;
   readonly offlineRevocation?: unknown;
@@ -276,6 +277,7 @@ export interface CreateAuditRoutesOptions {
   readonly validateDnssec?: unknown;
   readonly inspectModernTls?: boolean;
   readonly inspectCrawl?: boolean;
+  readonly crawlMaxPages?: number;
   readonly replayOwnPage?: unknown;
   readonly tlsReference?: unknown;
   readonly offlineRevocation?: unknown;
@@ -467,7 +469,7 @@ function isDiagnosticLease(value: unknown): value is DiagnosticLease {
 
 type AuditPageProps = NonNullable<Parameters<typeof renderAuditPage>[0]>;
 
-export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup = false, proofSecret, reportAudience = 'internal', verificationOrigin, inspectOwnScripts = false, validateDnssec, inspectModernTls = false, inspectCrawl = false, replayOwnPage, tlsReference, offlineRevocation,
+export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup = false, proofSecret, reportAudience = 'internal', verificationOrigin, inspectOwnScripts = false, validateDnssec, inspectModernTls = false, inspectCrawl = false, crawlMaxPages, replayOwnPage, tlsReference, offlineRevocation,
   inspectWebCheck = false, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs,
   beginDiagnosticLease, makeProofResolver = () => new Resolver(), allowedHosts, origin, audit, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian,
   consentStore, consentIntervalMs, consentTtlMs, roleByOwner }: CreateAuditRoutesOptions): AuditRouteHandler {
@@ -508,7 +510,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     throw new Error('An exact diagnosis allowlist is required.');
   }
   // An injected audit bypasses every forwarded flag below, Web-Check included.
-  const runAudit: RunAuditFn = audit ?? createWebAudit({ allowedHosts, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian, inspectOwnScripts, validateDnssec, inspectModernTls, inspectCrawl, replayOwnPage, tlsReference, offlineRevocation, inspectWebCheck, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, consentIntervalMs });
+  const runAudit: RunAuditFn = audit ?? createWebAudit({ allowedHosts, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian, inspectOwnScripts, validateDnssec, inspectModernTls, inspectCrawl, crawlMaxPages, replayOwnPage, tlsReference, offlineRevocation, inspectWebCheck, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, consentIntervalMs });
   const jobs = new Map<string, AuditJobRecord>();
   const proofKey: string | BufferBytes | null = allowPublicChecks ? (proofSecret ?? randomBytes(32)) : null;
 

@@ -1,12 +1,26 @@
 const SKIP_EXTENSIONS = ['.js', '.mjs', '.css', '.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.ico', '.woff', '.woff2', '.ttf', '.mp3', '.mp4', '.pdf', '.zip', '.gz', '.xml', '.json', '.txt', '.map'];
-export function crawlBudgetForMode(mode, publicOnly) {
-    if (mode === 'detailed' && publicOnly)
-        return { maxPages: 6, maxDepth: 2 };
-    if (mode === 'detailed')
-        return { maxPages: 10, maxDepth: 2 };
-    if (mode === undefined && !publicOnly)
-        return { maxPages: 10, maxDepth: 2 };
-    return { maxPages: 0, maxDepth: 0 };
+// Largest built-in crawl budget (detailed, non-public). The operator cap
+// (PORTFOLIO_AUDIT_CRAWL_MAX_PAGES, threaded as crawlMaxPages) clamps to
+// this bound so configuration can only lower the budget, never raise it
+// past what the mode budgets already allow.
+export const MAX_CRAWL_PAGES = 10;
+export function crawlBudgetForMode(mode, publicOnly, crawlMaxPages) {
+    const base = mode === 'detailed' && publicOnly
+        ? { maxPages: 6, maxDepth: 2 }
+        : mode === 'detailed' || (mode === undefined && !publicOnly)
+            ? { maxPages: MAX_CRAWL_PAGES, maxDepth: 2 }
+            : { maxPages: 0, maxDepth: 0 };
+    if (crawlMaxPages === undefined)
+        return base;
+    if (!Number.isInteger(crawlMaxPages) || crawlMaxPages < 0) {
+        throw new TypeError('Invalid crawl page budget.');
+    }
+    const cap = Math.min(crawlMaxPages, MAX_CRAWL_PAGES);
+    // 0 is the kill switch; a zero built-in budget (simple / public legacy)
+    // stays zero, so the cap can never enable a crawl the mode forbids.
+    if (cap === 0 || base.maxPages === 0)
+        return { maxPages: 0, maxDepth: 0 };
+    return { maxPages: Math.min(base.maxPages, cap), maxDepth: base.maxDepth };
 }
 function normalizePageUrl(raw, origin) {
     let url;
@@ -183,6 +197,31 @@ export async function crawlSite(args) {
     };
 }
 export function crawlChecksOf(result) {
+    // Kill switch: the operator disabled the crawl by configuration
+    // (budget cap 0). No fetch happened; keep the three rows (denominator
+    // unchanged) as explicit not-run rows blaming configuration, not a
+    // fetch failure or missing consent.
+    if (result.disabledByConfig === true) {
+        const disabled = '運用設定によりクロールが無効化されているため';
+        return [
+            {
+                id: 'robots-txt', category: 'other', title: 'robots.txt の公開', status: 'unconfirmed', scoreable: false,
+                source: 'クロール確認', observedValue: 'クロールを取得しませんでした',
+                evidence: `${disabled}、robots.txt は取得していません。`,
+            },
+            {
+                id: 'sitemap-xml', category: 'other', title: 'sitemap.xml の公開', status: 'unconfirmed', scoreable: false,
+                source: 'クロール確認', observedValue: 'クロールを取得しませんでした',
+                evidence: `${disabled}、sitemap.xml は取得していません。`,
+            },
+            {
+                id: 'subpage-headers', category: 'other', title: '下層ページのセキュリティヘッダー', status: 'unconfirmed', scoreable: false,
+                source: 'クロール確認', observedValue: '下層ページを取得していません',
+                evidence: `${disabled}、下層ページは取得していません。`,
+                recommendation: 'クロールが無効化されている場合は、運用設定を確認してください。',
+            },
+        ];
+    }
     // Crawl consent gate (C2): when link-check consent is missing the caller
     // passes skippedReason instead of a crawl result. No robots/sitemap/
     // subpage fetch happened; keep the three rows (denominator unchanged)

@@ -349,7 +349,7 @@ async function captureReplayScript(read, url, assets) {
     }
     return response;
 }
-export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian = false, inspectOwnScripts = false, validateDnssec, inspectModernTls = false, replayOwnPage, tlsReference, offlineRevocation, inspectCrawl = false, pinnedPageReader = createPinnedPageReader, pinnedAssetReader = createPinnedAssetReader, scriptEvidenceCollector = collectScriptEvidence, inspectWebCheck = false, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, transport = runPassiveAudit, mail = inspectMailDns, dns = inspectPublicDns, signal: factorySignal, consentRecord, consentIntervalMs, consentNowFn, consentSetTimeoutFn, consentClearTimeoutFn } = { allowedHosts: [] }) {
+export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian = false, inspectOwnScripts = false, validateDnssec, inspectModernTls = false, replayOwnPage, tlsReference, offlineRevocation, inspectCrawl = false, crawlMaxPages, pinnedPageReader = createPinnedPageReader, pinnedAssetReader = createPinnedAssetReader, scriptEvidenceCollector = collectScriptEvidence, inspectWebCheck = false, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, transport = runPassiveAudit, mail = inspectMailDns, dns = inspectPublicDns, signal: factorySignal, consentRecord, consentIntervalMs, consentNowFn, consentSetTimeoutFn, consentClearTimeoutFn } = { allowedHosts: [] }) {
     // A bad signal stops startup, not each diagnosis (same contract as the
     // Web-Check bridge validation below). combineSignals throws TypeError.
     if (factorySignal != null)
@@ -384,6 +384,13 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
     if (webCheckDeadlineMs !== undefined
         && (typeof webCheckDeadlineMs !== 'number' || !Number.isInteger(webCheckDeadlineMs) || webCheckDeadlineMs < 1)) {
         throw new TypeError('Invalid Web-Check deadline configuration.');
+    }
+    // Crawl page cap: a bad value stops startup (same contract as above).
+    // Values above the crawl cap clamp inside crawlBudgetForMode; 0 is the
+    // kill switch. Absent leaves every mode budget exactly as before.
+    if (crawlMaxPages !== undefined
+        && (typeof crawlMaxPages !== 'number' || !Number.isInteger(crawlMaxPages) || crawlMaxPages < 0)) {
+        throw new TypeError('Invalid crawl page budget configuration.');
     }
     // Offline CRL loader (saved CRLs + pinned verifier, built by the caller;
     // see portfolio.mjs). Absent means the detailed revocation rows use the
@@ -747,8 +754,18 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
                 return abortedReport(collectedSoFar(...signals, ...assetChecks), result.httpStatus);
             let crawlChecks = [];
             const crawlMarkup = markupRef.value;
-            if (inspectCrawl && address !== undefined && address !== '' && crawlMarkup !== null && crawlMarkup !== '') {
-                const budget = crawlBudgetForMode(auditMode, publicOnly);
+            // Kill switch (crawlMaxPages === 0): when the mode budget would
+            // otherwise crawl, fetch nothing and keep the three crawl rows as
+            // explicit not-run rows. Zero-budget modes stay row-less as before,
+            // and an unset cap never reaches this branch.
+            if (inspectCrawl && crawlMaxPages === 0 && crawlBudgetForMode(auditMode, publicOnly).maxPages > 0) {
+                crawlChecks = crawlChecksOf({
+                    robotsStatus: null, robotsRuleCount: 0, sitemapStatus: null, sitemapCount: 0,
+                    pages: [], failedCount: 0, disabledByConfig: true,
+                });
+            }
+            else if (inspectCrawl && address !== undefined && address !== '' && crawlMarkup !== null && crawlMarkup !== '') {
+                const budget = crawlBudgetForMode(auditMode, publicOnly, crawlMaxPages);
                 if (budget.maxPages > 0) {
                     // Crawl consent gate (C2): subpage fetches (depth >= 1) require a
                     // link-check consent record when a consent source is configured
@@ -814,7 +831,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
                     }
                 }
             }
-            else if (inspectCrawl && crawlBudgetForMode(auditMode, publicOnly).maxPages > 0) {
+            else if (inspectCrawl && crawlBudgetForMode(auditMode, publicOnly, crawlMaxPages).maxPages > 0) {
                 // 接続先アドレスまたはページ本文が得られずクロールできない場合も、3項目を未確認として残し集計の分母を縮めない（取得は行わない）。
                 crawlChecks = crawlChecksOf({
                     robotsStatus: null, robotsRuleCount: 0, sitemapStatus: null, sitemapCount: 0, pages: [], failedCount: 1,

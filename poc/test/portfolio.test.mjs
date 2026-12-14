@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createPortfolioServer, loadPortfolioAuditSettings, startPortfolio, webCheckFetchJson } from '../bin/portfolio.mjs';
 import { createWebAudit } from '../src/web-audit.mjs';
+import { MAX_CRAWL_PAGES } from '../src/web-crawl.mjs';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const issuer = 'https://example.cloudflareaccess.com';
@@ -1126,4 +1127,92 @@ test('malformed PORTFOLIO_AUDIT_ROLES entries fail loud at startup', async () =>
   // Invalid roles fail even without audit hosts; valid roles alone add no settings.
   await assert.rejects(loadPortfolioAuditSettings({ PORTFOLIO_AUDIT_ROLES: 'boss=nope' }), TypeError);
   assert.equal(await loadPortfolioAuditSettings({ PORTFOLIO_AUDIT_ROLES: 'boss=admin' }), undefined);
+});
+
+// Crawl budget kill switch (PORTFOLIO_AUDIT_CRAWL_MAX_PAGES): parsed
+// fail-fast at startup like the consent numeric env; unset omits the
+// settings key (mode budgets unchanged); 0 disables the crawl; values
+// above the web-crawl cap clamp to it (the env can only lower budgets).
+test('PORTFOLIO_AUDIT_CRAWL_MAX_PAGES parses, clamps, and omits when unset', async () => {
+  const absent = await loadPortfolioAuditSettings(roleHostsEnv);
+  assert.equal('crawlMaxPages' in absent, false);
+  assert.equal(absent.crawlMaxPages, undefined);
+  const killed = await loadPortfolioAuditSettings({
+    ...roleHostsEnv, PORTFOLIO_AUDIT_CRAWL: '1', PORTFOLIO_AUDIT_CRAWL_MAX_PAGES: '0',
+  });
+  assert.equal(killed.crawlMaxPages, 0);
+  assert.equal(killed.inspectCrawl, true);
+  const lowered = await loadPortfolioAuditSettings({
+    ...roleHostsEnv, PORTFOLIO_AUDIT_CRAWL_MAX_PAGES: '3',
+  });
+  assert.equal(lowered.crawlMaxPages, 3);
+  const spaced = await loadPortfolioAuditSettings({
+    ...roleHostsEnv, PORTFOLIO_AUDIT_CRAWL_MAX_PAGES: ' 4 ',
+  });
+  assert.equal(spaced.crawlMaxPages, 4);
+  const clamped = await loadPortfolioAuditSettings({
+    ...roleHostsEnv, PORTFOLIO_AUDIT_CRAWL_MAX_PAGES: '999',
+  });
+  assert.equal(clamped.crawlMaxPages, MAX_CRAWL_PAGES);
+  // The cap alone enables nothing: without PORTFOLIO_AUDIT_CRAWL=1 the
+  // crawl stays off (same rule as the Web-Check base URL env).
+  assert.equal(lowered.inspectCrawl, false);
+});
+
+test('malformed PORTFOLIO_AUDIT_CRAWL_MAX_PAGES fails loud at startup', async () => {
+  for (const value of ['', ' ', '-1', '1.5', 'abc', '1e2', '0x10', '3 pages']) {
+    await assert.rejects(
+      loadPortfolioAuditSettings({ ...roleHostsEnv, PORTFOLIO_AUDIT_CRAWL_MAX_PAGES: value }),
+      (error) => error instanceof Error && /PORTFOLIO_AUDIT_CRAWL_MAX_PAGES/.test(error.message),
+      JSON.stringify(value),
+    );
+  }
+  // Invalid values fail even without audit hosts; valid ones alone add
+  // no settings (the parse still runs, like PORTFOLIO_AUDIT_ROLES).
+  await assert.rejects(
+    loadPortfolioAuditSettings({ PORTFOLIO_AUDIT_CRAWL_MAX_PAGES: '-1' }),
+    /PORTFOLIO_AUDIT_CRAWL_MAX_PAGES/,
+  );
+  assert.equal(await loadPortfolioAuditSettings({ PORTFOLIO_AUDIT_CRAWL_MAX_PAGES: '2' }), undefined);
+});
+
+// Composition (portfolio settings -> createWebAudit, the same spread
+// createPortfolioServer feeds createAuditRoutes): MAX_PAGES=0 yields
+// zero crawl fetches with honest not-run rows; unset crawls as before.
+test('PORTFOLIO_AUDIT_CRAWL_MAX_PAGES=0 composition fetches zero crawl pages', async () => {
+  const calls = { fetchPage: [], fetchText: [] };
+  const countingReader = () => ({
+    fetchPage: async (url) => { calls.fetchPage.push(url); return { status: 200, headers: {}, html: '' }; },
+    fetchText: async (url) => {
+      calls.fetchText.push(url);
+      return url.endsWith('/robots.txt') ? { status: 200, text: 'User-agent: *\n' } : { status: 404, text: null };
+    },
+  });
+  const auditFromEnv = async (env) => {
+    const settings = await loadPortfolioAuditSettings(env);
+    return createWebAudit({
+      ...settings,
+      async transport(url, options) {
+        options.onAddress('93.184.216.34');
+        options.onHtml('<a href="/about">a</a>');
+        return { target: url, httpStatus: 200, checks: [] };
+      },
+      async dns() { return []; },
+      async mail() { return []; },
+      pinnedPageReader: countingReader,
+    });
+  };
+  const crawlEnv = { ...roleHostsEnv, PORTFOLIO_AUDIT_CRAWL: '1' };
+  const killed = await (await auditFromEnv({ ...crawlEnv, PORTFOLIO_AUDIT_CRAWL_MAX_PAGES: '0' }))(
+    getOwnTarget(), { auditMode: 'detailed' });
+  assert.deepEqual(calls.fetchPage, []);
+  assert.deepEqual(calls.fetchText, []);
+  for (const id of ['robots-txt', 'sitemap-xml', 'subpage-headers']) {
+    const check = killed.checks.find((c) => c.id === id);
+    assert.equal(check?.status, 'unconfirmed', id);
+    assert.match(check?.evidence ?? '', /無効化/, id);
+  }
+  const live = await (await auditFromEnv(crawlEnv))(getOwnTarget(), { auditMode: 'detailed' });
+  assert.ok(calls.fetchPage.length > 0, 'unset MAX_PAGES keeps current crawl behavior');
+  assert.equal(live.checks.find((c) => c.id === 'robots-txt')?.status, 'observed');
 });

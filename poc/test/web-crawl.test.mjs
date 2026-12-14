@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  crawlBudgetForMode, crawlChecksOf, crawlSite, extractSameOriginLinks, parseRobotsPathRules,
+  crawlBudgetForMode, crawlChecksOf, crawlSite, extractSameOriginLinks, MAX_CRAWL_PAGES, parseRobotsPathRules,
 } from '../src/web-crawl.mjs';
 import { createWebAudit } from '../src/web-audit.mjs';
 import { createConsentRecord } from '../src/web-consent.mjs';
@@ -16,6 +16,35 @@ test('crawl budget depends on mode and public scope', () => {
   assert.deepEqual(crawlBudgetForMode('simple', true), { maxPages: 0, maxDepth: 0 });
   assert.deepEqual(crawlBudgetForMode('simple', false), { maxPages: 0, maxDepth: 0 });
   assert.deepEqual(crawlBudgetForMode(undefined, true), { maxPages: 0, maxDepth: 0 });
+});
+
+// Kill-switch cap (PORTFOLIO_AUDIT_CRAWL_MAX_PAGES threaded as
+// crawlMaxPages): 0 disables every mode; a positive cap only lowers the
+// built-in budget and clamps to MAX_CRAWL_PAGES; it can never enable a
+// mode whose built-in budget is zero (simple stays crawl-less).
+test('crawl budget cap: 0 kills, positive lowers, above clamps and never raises', () => {
+  assert.equal(MAX_CRAWL_PAGES, 10, 'clamp bound is the largest built-in budget');
+  for (const [mode, publicOnly] of [['detailed', true], ['detailed', false], [undefined, false]]) {
+    assert.deepEqual(crawlBudgetForMode(mode, publicOnly, 0), { maxPages: 0, maxDepth: 0 }, String(mode));
+  }
+  assert.deepEqual(crawlBudgetForMode('detailed', true, 3), { maxPages: 3, maxDepth: 2 });
+  assert.deepEqual(crawlBudgetForMode('detailed', false, 3), { maxPages: 3, maxDepth: 2 });
+  assert.deepEqual(crawlBudgetForMode('detailed', true, 6), { maxPages: 6, maxDepth: 2 });
+  // Above the built-in budget (and above the clamp) never raises it.
+  assert.deepEqual(crawlBudgetForMode('detailed', true, 8), { maxPages: 6, maxDepth: 2 });
+  assert.deepEqual(crawlBudgetForMode('detailed', true, 999), { maxPages: 6, maxDepth: 2 });
+  assert.deepEqual(crawlBudgetForMode('detailed', false, 999), { maxPages: MAX_CRAWL_PAGES, maxDepth: 2 });
+  assert.deepEqual(crawlBudgetForMode(undefined, false, 999), { maxPages: MAX_CRAWL_PAGES, maxDepth: 2 });
+  // Zero built-in budgets stay zero under any cap.
+  assert.deepEqual(crawlBudgetForMode('simple', true, 5), { maxPages: 0, maxDepth: 0 });
+  assert.deepEqual(crawlBudgetForMode('simple', false, 5), { maxPages: 0, maxDepth: 0 });
+  assert.deepEqual(crawlBudgetForMode(undefined, true, 5), { maxPages: 0, maxDepth: 0 });
+  // Unset is bit-identical to the two-argument budgets above.
+  assert.deepEqual(crawlBudgetForMode('detailed', true, undefined), crawlBudgetForMode('detailed', true));
+  assert.deepEqual(crawlBudgetForMode('detailed', false, undefined), crawlBudgetForMode('detailed', false));
+  for (const bad of [-1, 1.5, Number.NaN]) {
+    assert.throws(() => crawlBudgetForMode('detailed', false, bad), TypeError, String(bad));
+  }
 });
 
 test('link extraction keeps same-origin pages only and strips fragments', () => {
@@ -352,6 +381,72 @@ test('crawl with link-check consent proceeds to subpage fetches', async () => {
   assert.deepEqual(calls.fetchPage, ['https://owner.example/about']);
   assert.equal(report.checks.find((c) => c.id === 'robots-txt')?.status, 'observed');
   assert.equal(report.checks.find((c) => c.id === 'subpage-headers')?.status, 'observed');
+});
+
+// Kill switch at the audit level: crawlMaxPages 0 fetches nothing (the
+// counting reader sees zero page and text fetches) and the report keeps
+// the three crawl rows as not-run configuration rows. Unset crawls as
+// before (covered above); a positive cap lowers the fetch count.
+test('crawl kill switch (crawlMaxPages 0) fetches nothing and marks rows not-run', async () => {
+  const calls = { fetchPage: [], fetchText: [] };
+  const make = (crawlMaxPages) => createWebAudit({
+    allowedHosts: ['owner.example'], inspectCrawl: true,
+    ...(crawlMaxPages !== undefined ? { crawlMaxPages } : {}),
+    async transport(url, options) {
+      options.onAddress('93.184.216.34');
+      options.onHtml('<a href="/about">a</a><a href="/team">t</a>');
+      return { target: url, httpStatus: 200, checks: [] };
+    },
+    async dns() { return []; },
+    async mail() { return []; },
+    pinnedPageReader: () => ({
+      fetchPage: async (url) => {
+        calls.fetchPage.push(url);
+        return { status: 200, headers: {}, html: '' };
+      },
+      fetchText: async (url) => {
+        calls.fetchText.push(url);
+        return url.endsWith('/robots.txt')
+          ? { status: 200, text: 'User-agent: *\n' } : { status: 404, text: null };
+      },
+    }),
+  });
+  const killed = await make(0)('https://owner.example/', { auditMode: 'detailed', publicOnly: true });
+  assert.deepEqual(calls.fetchPage, []);
+  assert.deepEqual(calls.fetchText, []);
+  for (const id of ['robots-txt', 'sitemap-xml', 'subpage-headers']) {
+    const check = killed.checks.find((c) => c.id === id);
+    assert.equal(check?.status, 'unconfirmed', id);
+    assert.equal(check?.scoreable, false, id);
+    assert.match(check?.evidence ?? '', /無効化/, id);
+    assert.doesNotMatch(check?.evidence ?? '', /link-check/, id);
+  }
+  const subpage = killed.checks.find((c) => c.id === 'subpage-headers');
+  assert.doesNotMatch(subpage.recommendation ?? '', /link-check/);
+  // Unset: the same audit crawls (current behavior preserved).
+  const live = await make(undefined)('https://owner.example/', { auditMode: 'detailed', publicOnly: true });
+  assert.ok(calls.fetchPage.length > 0, 'unset cap still crawls');
+  assert.equal(live.checks.find((c) => c.id === 'robots-txt')?.status, 'observed');
+  // Simple mode under the kill switch stays row-less (zero built-in budget).
+  const before = calls.fetchPage.length;
+  const simpleKilled = await make(0)('https://owner.example/', { auditMode: 'simple', publicOnly: true });
+  assert.equal(calls.fetchPage.length, before);
+  for (const id of ['robots-txt', 'sitemap-xml', 'subpage-headers']) {
+    assert.equal(simpleKilled.checks.some((c) => c.id === id), false, id);
+  }
+});
+
+test('kill-switch crawl rows are not-run rows, not consent or failure wording', () => {
+  const checks = crawlChecksOf({
+    robotsStatus: null, robotsRuleCount: 0, sitemapStatus: null, sitemapCount: 0,
+    pages: [], failedCount: 0, disabledByConfig: true,
+  });
+  assert.deepEqual(checks.map((c) => c.id), ['robots-txt', 'sitemap-xml', 'subpage-headers']);
+  for (const check of checks) {
+    assert.equal(check.status, 'unconfirmed', check.id);
+    assert.equal(check.scoreable, false, check.id);
+    assert.match(check.evidence, /取得していません/, check.id);
+  }
 });
 
 test('external vulnerability line keeps the incomplete-correlation segment when KEV is unconfirmed', () => {

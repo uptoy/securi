@@ -8,6 +8,21 @@ set -eu
 # manually (lab or maintenance window) with the app container stopped, so
 # the 1g/2g container fits beside OS + Docker alone. The cap flags below
 # are unchanged for that manual lab use; production totals exclude Trivy.
+# Technical guard (R21-06): refuse to run beside production. While
+# securi-public.service is active on this host, the run is refused unless
+# the operator explicitly sets SECURI_TRIVY_OVERRIDE=1 (maintenance window
+# where co-residency is accepted). Applies only where systemd is present;
+# hosts without it (dev/lab) run unchanged. Fail-closed: any doubt aborts.
+
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+  if systemctl is-active --quiet securi-public.service; then
+    if [ "${SECURI_TRIVY_OVERRIDE:-}" != "1" ]; then
+      printf '%s\n' 'error: securi-public.service is active; refusing to run Trivy advisories beside production (70% peak rule). Stop the service first, or set SECURI_TRIVY_OVERRIDE=1 to proceed anyway.' >&2
+      exit 1
+    fi
+    printf '%s\n' 'warning: securi-public.service is active; proceeding under SECURI_TRIVY_OVERRIDE=1.' >&2
+  fi
+fi
 
 base=$HOME/.local/share/securi
 umask 077

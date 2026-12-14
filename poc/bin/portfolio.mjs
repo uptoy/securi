@@ -441,6 +441,24 @@ function parseConsentTtlMs(value) {
   return hours * 3600_000;
 }
 
+// Crawl page budget (PORTFOLIO_AUDIT_CRAWL_MAX_PAGES): a non-negative
+// integer cap threaded portfolio -> routes -> web-audit. 0 is the kill
+// switch (no crawl fetches; the report keeps explicit not-run crawl
+// rows); unset leaves the settings key out and the mode budgets
+// unchanged. Values above maxCrawlPages (MAX_CRAWL_PAGES in
+// web-crawl.mjs, the largest built-in budget) clamp to it, so the env
+// can only lower the budget, never raise it. Anything else fails
+// startup, like the consent numeric env above. The cap binds only when
+// PORTFOLIO_AUDIT_CRAWL=1 sets inspectCrawl.
+function parsePortfolioAuditCrawlMaxPages(value, maxCrawlPages) {
+  if (value === undefined) return undefined;
+  const text = String(value).trim();
+  if (!/^\d+$/.test(text)) {
+    throw new Error('PORTFOLIO_AUDIT_CRAWL_MAX_PAGES must be a non-negative integer.');
+  }
+  return Math.min(Number(text), maxCrawlPages);
+}
+
 // Whether the consent gate applies for this env (shared by the web server
 // settings below and the CLI diagnose entry point). PORTFOLIO_CONSENT=0 is
 // the only explicit opt-out; any other value (including unset) enables the
@@ -510,6 +528,12 @@ export async function loadPortfolioAuditSettings(env = process.env) {
   // Parsed first so a malformed roles env fails startup even when no
   // audit hosts are configured (explicit opt-in misconfig, like consent).
   const roleByOwner = parsePortfolioAuditRoles(env.PORTFOLIO_AUDIT_ROLES);
+  // Same fail-fast rule for the crawl budget cap (see
+  // parsePortfolioAuditCrawlMaxPages); the clamp bound is single-sourced
+  // from web-crawl.mjs so env and engine cannot drift apart.
+  const { MAX_CRAWL_PAGES } = await import('../src/web-crawl.mjs');
+  const crawlMaxPages = parsePortfolioAuditCrawlMaxPages(
+    env.PORTFOLIO_AUDIT_CRAWL_MAX_PAGES, MAX_CRAWL_PAGES);
   const cloudRun = env.PORTFOLIO_RUNTIME === 'cloud-run';
   const feodoCacheDir = env.PORTFOLIO_LOCAL_FEODO_DIR;
   if (feodoCacheDir && (cloudRun || env.PORTFOLIO_AUDIT_FEODO_FILE)) {
@@ -541,6 +565,9 @@ export async function loadPortfolioAuditSettings(env = process.env) {
       ? (await import('../src/web-passive.mjs')).beginDiagnosticLease : undefined,
     inspectModernTls: env.PORTFOLIO_AUDIT_TLS_MODERN === '1',
     inspectCrawl: env.PORTFOLIO_AUDIT_CRAWL === '1',
+    // Crawl budget cap (see parsePortfolioAuditCrawlMaxPages). Absent env
+    // omits the key; the cap binds only when inspectCrawl is on.
+    ...(crawlMaxPages !== undefined ? { crawlMaxPages } : {}),
     // Web-Check bridge, opt-in only: PORTFOLIO_WEB_CHECK=1 enables it and
     // createWebAudit still gates every call to the detailed tier. The base
     // URL defaults to the bridge default http://127.0.0.1:3000 (the local
@@ -660,6 +687,7 @@ export const portfolioEnvSchema = v.object({
   PORTFOLIO_DIAGNOSTIC_LEASE: v.optional(v.string()),
   PORTFOLIO_AUDIT_TLS_MODERN: v.optional(v.string()),
   PORTFOLIO_AUDIT_CRAWL: v.optional(v.string()),
+  PORTFOLIO_AUDIT_CRAWL_MAX_PAGES: v.optional(envInteger(0, 1000000)),
   PORTFOLIO_WEB_CHECK: v.optional(v.string()),
   PORTFOLIO_WEB_CHECK_BASE_URL: v.optional(v.string()),
   PORTFOLIO_AUDIT_TLS_REFERENCE: v.optional(v.string()),
