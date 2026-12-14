@@ -77,11 +77,12 @@ function toList(value: unknown): string[] {
   return texts;
 }
 
-// CVSS は数値として読める場合だけ採る（"7.5" のような文字列も数値にする）。読めない値は null にし、NaN を残さない。
+// CVSS は 0 以上 10 以下で有限な数値のときだけ採る（"7.5" のような文字列も数値にする）。範囲外・読めない値は null にし、NaN を残さない。
 function cvssOf(value: unknown): number | null {
   if (toList(value).length === 0) return null;
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
   const score = Number(value);
-  return Number.isFinite(score) ? score : null;
+  return Number.isFinite(score) && score >= 0 && score <= 10 ? (score === 0 ? 0 : score) : null;
 }
 
 // 1 行を読む。壊れた行は行番号を付けて失敗させる（途中の行を黙って飛ばさない）。
