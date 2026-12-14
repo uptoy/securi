@@ -39,6 +39,15 @@ function scalarText(value) {
         return String(value);
     return undefined;
 }
+// 必須の欄用。欠けた欄は従来のテンプレートと同じ "undefined"、null は "null" にし、
+// 文字列化できない値（オブジェクト・配列等）は欠けた欄として扱う（trivy.mts の requiredScalarText と同じ）。
+function requiredScalarText(value) {
+    if (value === undefined)
+        return 'undefined';
+    if (value === null)
+        return 'null';
+    return scalarText(value) ?? 'undefined';
+}
 // ?? の意味を保ちながら文字列化する。null / undefined と非スカラーのときは undefined を返す。
 function stringField(record, key) {
     return scalarText(record[key]);
@@ -59,8 +68,9 @@ export function retireDedupeKey(input) {
     const { component, version, cve, identifiers, index } = isRecord(input) ? input : {};
     const firstCve = Array.isArray(cve) ? cve[0] : undefined;
     const identifiersRecord = isRecord(identifiers) ? identifiers : undefined;
-    const id = firstCve ?? identifiersRecord?.['githubID'] ?? identifiersRecord?.['summary'] ?? `#${index}`;
-    return `dep|${String(component)}|${String(version)}|${String(id)}`;
+    // 識別子はスカラーだけを採る。オブジェクト等は欠けた欄として次（要約・順番）へ寄せる。
+    const id = scalarText(firstCve) ?? scalarText(identifiersRecord?.['githubID']) ?? scalarText(identifiersRecord?.['summary']) ?? `#${requiredScalarText(index)}`;
+    return `dep|${requiredScalarText(component)}|${requiredScalarText(version)}|${id}`;
 }
 function remediationFor({ component, version, below, summary }) {
     if (END_OF_LIFE.test(summary))
@@ -106,8 +116,8 @@ export function normalizeRetire(report, meta = {}) {
         for (const result of childRecords(file, 'results')) {
             const rawVersion = result['version'];
             const version = typeof rawVersion === 'string' ? rawVersion.trim() : '';
-            // 従来のテンプレートリテラルと同じ文字列化にする（欠けた欄は "undefined" になる）。
-            const component = String(result['component']);
+            // 従来のテンプレートリテラルと同じ文字列化にする（欠けた欄は "undefined"、null は "null"）。オブジェクト等は欠けた欄として扱う。
+            const component = requiredScalarText(result['component']);
             for (const [index, vulnerability] of childRecords(result, 'vulnerabilities').entries()) {
                 const identifiers = asRecord(vulnerability['identifiers']);
                 const cve = cveIdsOf(identifiers);
