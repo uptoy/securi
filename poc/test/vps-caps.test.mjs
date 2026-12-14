@@ -252,6 +252,7 @@ test('70% rule: Trivy advisories is lab-only, never scheduled in production', ()
   // (systemd hosts only), fail-closed unless SECURI_TRIVY_OVERRIDE=1;
   // the flock singleton is retained and the guard runs before it.
   assert.match(script, /systemctl is-active --quiet securi-public\.service/);
+  assert.match(script, /systemctl is-active --quiet securi-replay\.service/);
   assert.match(script, /SECURI_TRIVY_OVERRIDE/);
   assert.match(script, /flock -w 180 9/);
   assert.ok(

@@ -12,14 +12,14 @@ Cloud Run リビジョン `portfolio-retire-archive-00001-phq` で、保存済�
 
 ## ローカル実行
 
-PoC ルートから、固定ダイジェストの Node イメージが既にローカルにあり、ロックに対応する Retire.js の依存と固定したリポジトリを配置済みの環境で実行する。
+PoC ルートから、固定ダイジェストの Node イメージが既にローカルにあり、`tools/retire/` にロックファイル（`package.json`、`package-lock.json`）と `retire.js/` の固定リポジトリがある環境で実行する。
 
 ```sh
 sh deploy/cloud-run/retire-tools/build.sh
 sh deploy/cloud-run/retire-tools/smoke.sh
 ```
 
-ビルドのステージングにはローカルランナー、ロック済み npm パッケージ 6 件、固定の v5 アドバイザリーデータ、ライセンスを配置する。パッケージの取得やインストールは行わない。ビルド時にインストール済みの版と npm ロック、シンボリックリンクの不在、各パッケージのライセンス、データの LICENSE・NOTICE を確認する。ランナーは起動時に固定データと CLI・ロック・Retire.js ライセンスの SHA-256 も検証する。 [配布物とハッシュの記録](../../../research/RETIRE-OFFLINE-ENGINE.md)
+ビルドのステージングにはローカルランナー、固定の v5 アドバイザリーデータ、ライセンスを配置する。ホストの `tools/retire/node_modules` はコピーしない。ロック済み npm パッケージ 6 件は、ステージ内で `npm ci --ignore-scripts --no-bin-links` によりロックどおりに導入する（npm がロックの整合性ハッシュで各パッケージを検証する）。ビルド時にインストール済みの版と npm ロック、シンボリックリンクの不在、各パッケージのライセンス、データの LICENSE・NOTICE を確認する。ランナーは起動時に固定データと CLI・ロック・Retire.js ライセンスの SHA-256 も検証する。 [配布物とハッシュの記録](../../../research/RETIRE-OFFLINE-ENGINE.md)
 
 既定のイメージ名は `portfolio-retire-tools:local`。実行時は対象のローカル JavaScript ファイルを読み取り専用でマウントし、イメージ名の後にコンテナ内のパスを明示する。合成スモークは外部ネットワークを無効化し、読み取り専用ファイルシステム、512 MiB のメモリ上限、スワップ無効、書き込み可能な一時領域だけで実行する。入力の順番、ハッシュ、版、公開 CVE ID が JSON で出力される。
 
