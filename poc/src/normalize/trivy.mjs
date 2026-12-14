@@ -47,6 +47,7 @@ function childRecords(record, key) {
     return Array.isArray(raw) ? raw.map((item) => asRecord(item)) : [];
 }
 // CVSS v3 の基準値を返す。無ければ null（値を作らない）。
+// 有効な範囲は有限の [0, 10] のみとし、範囲外・NaN・Infinity は次の出典へ進む。
 export function pickCvssV3(cvss) {
     if (!isRecord(cvss))
         return null;
@@ -54,7 +55,7 @@ export function pickCvssV3(cvss) {
     for (const source of [...CVSS_PREFERRED, ...others]) {
         const entry = cvss[source];
         const score = isRecord(entry) ? entry['V3Score'] : undefined;
-        if (typeof score === 'number')
+        if (typeof score === 'number' && Number.isFinite(score) && score >= 0 && score <= 10)
             return score;
     }
     return null;
