@@ -28,9 +28,9 @@
     "P1": {
       "RESOLVED": 112,
       "DUPLICATE": 14,
-      "OPEN": 9,
+      "OPEN": 8,
       "OWNER-GATED": 5,
-      "DEFERRED-BY-DESIGN": 9,
+      "DEFERRED-BY-DESIGN": 10,
       "FALSE-POSITIVE": 1
     },
     "P3": {
@@ -48,22 +48,22 @@
       "DUPLICATE": 1
     },
     "TOTAL": {
-      "OPEN": 233,
+      "OPEN": 232,
       "RESOLVED": 201,
       "OWNER-GATED": 9,
       "FALSE-POSITIVE": 6,
       "UNVERIFIED": 5,
       "DUPLICATE": 19,
-      "DEFERRED-BY-DESIGN": 14
+      "DEFERRED-BY-DESIGN": 15
     },
     "byStatus": {
-      "OPEN": 233,
+      "OPEN": 232,
       "RESOLVED": 201,
       "OWNER-GATED": 9,
       "FALSE-POSITIVE": 6,
       "UNVERIFIED": 5,
       "DUPLICATE": 19,
-      "DEFERRED-BY-DESIGN": 14
+      "DEFERRED-BY-DESIGN": 15
     }
   },
   "findings": [
@@ -4937,9 +4937,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "OPEN",
-      "evidence_updated": "Partially improved, still OPEN: production-adjacent Trivy runs are refused by technical guard (run-trivy-advisories.sh:19-20) and SECURI_TRIVY_OVERRIDE=1 additionally requires SECURI_TRIVY_MAINTENANCE_EVIDENCE since 2932bde. Memory caps unchanged (:~54).",
+      "evidence_updated": "Partially improved, still OPEN: technical guard refuses Trivy beside production unless SECURI_TRIVY_OVERRIDE=1 with SECURI_TRIVY_MAINTENANCE_EVIDENCE (maintenance-window ticket string), fail-closed (poc/deploy/sakura/run-trivy-advisories.sh). Remaining owner decisions: (1) evidence governance (any non-empty string is accepted today; tightening to a verifiable ticket/record format is an ops policy call), (2) memory caps 1g/2g unchanged for supervised manual lab use per the script header analysis — lowering them would break the manual DB-refresh use case. No code-safe closure without those decisions.",
       "updatedAt": "2026-12-14",
-      "method": "Integrate HEAD re-verification 2026-12-14: code read + targeted tests pass; prod deployment setting remains operator-side where stated."
+      "method": "HEAD re-verification 2026-12-14: run-trivy-advisories.sh guard read end-to-end."
     },
     {
       "id": "R21-07",
@@ -8643,10 +8643,10 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "OPEN",
-      "evidence_updated": "Partially mitigated, duplication remains: canonical single-source pointers are now attached (docs/INDEX.md canonical/history table; INFRASTRUCTURE/API/AGENTS), but factual copies remain in the tier-6 corpus as history. Kept OPEN.",
+      "status_updated": "DEFERRED-BY-DESIGN",
+      "evidence_updated": "Canonical single-source pointers in place (docs/INDEX.md canonical/history table; INFRASTRUCTURE/API/AGENTS). Residual factual copies live in the tier-6 history corpus, which AGENTS.md defines as append-only history; closing by rewriting history is prohibited by that rule. Deferred by design: history copies stay as dated records and are never cited as current claims.",
       "updatedAt": "2026-12-14",
-      "method": "HEAD b2000206 (integrate/20261214) re-verification 2026-12-14: code/docs read + grep counts quoted in evidence_updated."
+      "method": "HEAD re-verification 2026-12-14: INDEX canonical table read; tier-6 append-only rule (AGENTS.md tier 6)."
     },
     {
       "id": "D20-07",

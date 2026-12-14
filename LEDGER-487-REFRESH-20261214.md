@@ -19,11 +19,11 @@ re-run the commands for current values per AGENTS.md).
 | Sev | RESOLVED | OPEN | OWNER-GATED | DUPLICATE | FALSE-POSITIVE | DEFERRED-BY-DESIGN | UNVERIFIED | Total |
 |---|---|---|---|---|---|---|---|---:|
 | P0 | 26 | 0 | 0 | 1 | 0 | 0 | 0 | 27 |
-| P1 | 112 | 9 | 5 | 14 | 1 | 9 | 0 | 150 |
+| P1 | 112 | 8 | 5 | 14 | 1 | 10 | 0 | 150 |
 | P2 | 50 | 172 | 4 | 4 | 2 | 2 | 3 | 237 |
 | P3 | 13 | 49 | 0 | 0 | 3 | 3 | 2 | 70 |
 | P4 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 3 |
-| TOTAL | **201** | **233** | **9** | **19** | **6** | **14** | **5** | **487** |
+| TOTAL | **201** | **232** | **9** | **19** | **6** | **15** | **5** | **487** |
 
 Schema: original fields preserved verbatim (incl. audit-era `status`); added per-row `status_updated`, `evidence_updated`, `updatedAt=2026-12-14`, `method`. Top-level `summary` mirrors table. Ids/order unchanged (script-asserted at each refresh).
 
@@ -35,10 +35,10 @@ Schema: original fields preserved verbatim (incl. audit-era `status`); added per
 - R20-03 (P1): Partial only: runtime invoke-equivalence extended to 23 modules (+normalize/nuclei, normalize/testssl, web-finding-dedup, web-finding-normalize, web-wp-detect, own-host; 80 tests pass 2026-12-14); byte-equivalence covered repo-wide by drift gate. Clock/async/IO modules remain uncovered. OPEN.
 - R21-01 (P1): poc/deploy/sakura/securi-replay.service:15 User=ubuntu + :17 SupplementaryGroups=docker unchanged (root-equivalent via docker socket). | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row).
 - R21-02 (P1): poc/deploy/cloud-run/browser-replay/worker.mjs:94 chromiumSandbox:false, :178 'disabled' unchanged. | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row).
-- R21-06 (P1): Partially improved, still OPEN: a technical guard now rejects Trivy runs on production-adjacent units (poc/deploy/sakura/run-trivy-advisories.sh:19-20; cea96cdc + 1a8a4baf), but an override variable remains and the memory caps (:51) are unchanged. Override needs maintenance-window evidence.
+- R21-06 (P1): Partially improved, still OPEN: refuse-beside-production guard with override+evidence exists; remaining owner decisions are evidence governance and lab memory caps. See JSON evidence.
 - R21-07 (P1): RESOLVED 2026-12-14 — deploy-side kill switch complete (app clamp + installer passthrough + egress.env.example); see JSON evidence.
 - R21-08 (P1): Plaintext env-file injection remains: --env-file works-auth.env in sakura installers (approval (d) console-only distribution is operational mitigation, mechanism unchanged). | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row).
-- D20-06 (P1): Partially mitigated, duplication remains: canonical single-source pointers are now attached (docs/INDEX.md canonical/history table; INFRASTRUCTURE/API/AGENTS), but factual copies remain in the tier-6 corpus as history. Kept OPEN.
+- D20-06 (P1): DEFERRED-BY-DESIGN 2026-12-14 — canonical pointers in place; residual copies are tier-6 append-only history (rewriting prohibited). See JSON evidence.
 
 ## OWNER-GATED (all severities, grouped by decision)
 
