@@ -1,6 +1,6 @@
 # SECURITY-POLICY
 
-この文書がセキュリティ正本。詳細は同階層 (THREAT-MODEL / AUTHORIZATION / CONSENT-POLICY / NETWORK-SAFETY / SECRET-HANDLING)。不変条件は AGENTS.md 要約が入口。コードと矛盾する場合はコード実物を優先し、本書の訂正を別タスクにする。既知の未解消 P0 は同意系 (R09-01〜05) で、本書は現行の意図と未保証の範囲を分けて書き、未解消を隠さない。
+この文書がセキュリティ正本。詳細は同階層 (THREAT-MODEL / AUTHORIZATION / CONSENT-POLICY / NETWORK-SAFETY / SECRET-HANDLING)。不変条件は AGENTS.md 要約が入口。コードと矛盾する場合はコード実物を優先し、本書の訂正を別タスクにする。同意系の残件は R09-01〜05 のうち本番台帳の有効化（R09-01/R09-02、OWNER-GATED）のみで、R09-03〜05 はコード修正済みである（§2.2）。本書は現行の意図と未保証の範囲を分けて書き、未解消を隠さない。
 
 本書の各不変条件は、AGENTS.md の不変条件と現行コードの実在する分岐を照合したものである。コードで強制される条件と、運用規則として守る条件と、現在は保証されていない条件を区別する。
 

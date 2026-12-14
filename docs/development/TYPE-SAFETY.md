@@ -34,7 +34,7 @@ TS 5.9 と 7.0 の emit は全ペアで同一であることをコピーで確�
 2026-12-14に追跡級5規則（consistent-type-assertions、no-unsafe-type-assertion、
 restrict-template-expressions、strict-boolean-expressions、
 no-unnecessary-condition）を warn から error へ昇格した。昇格時点の実測は
-error級0件・warn級0件（`src/**/*.mts`。件数は転記せず `npx eslint "src/**/*.mts" -f json` の計測結果を参照）で、
+error級0件・warn級0件（`src/**/*.mts`。件数は転記せず `npm run lint` の結果を参照）で、
 `tools/lint-baseline.json` は全エントリ0へ再生成済み。以後、これら規則の新規違反は
 `npm run lint` でもerrorとして報告され、ラチェット検査でもベースライン超過として拒否される。
 昇格前の件数（error級409件・warn級2524件）は履歴として残すが、現行の上限はいずれも0である。

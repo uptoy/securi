@@ -52,7 +52,7 @@ Node.js 22 以上で `node bin/build-portfolio-demo.mjs <未作成の出力デ�
 
 最終更新: 2026-12-12（完成・品質検証、コードレビュー後の修正を反映）
 
-この文書は使い方と現在の仕様を示します。設計の判断理由は [DESIGN.md](DESIGN.md)、作業の状態は [../RESUME.md](../RESUME.md) を参照してください。securi/ は親リポジトリで git 除外済みです。
+この文書は使い方と現在の仕様を示します。設計の判断理由は [DESIGN.md](DESIGN.md)、承認の状態は [docs/operations/APPROVAL-REGISTRY.md](../docs/operations/APPROVAL-REGISTRY.md) を参照してください（RESUME.md は履歴文書として削除済みで、現行の正本ではありません）。securi/ は親リポジトリで git 除外済みです。
 
 ## 1. 目的と範囲
 
@@ -257,7 +257,7 @@ TLS 詳細は取得済み出力の6項目を表示します。証明書期限の
 
 ## さくらのVPS公開版の運用
 
-正規URLは [Securi](https://securi.aigent-works.com/)。入口は Caddy と Basic 認証です。許可済みのURLを入力して簡易・詳細を選び、進捗の後に結果画面、HTML、PDFを開きます。簡易は公開情報の基本点検。詳細では登録済み対象に対する追加の通常TLS接続を行い、診断時の観測と、該当する保存済みの測定や隔離再生を表示します。実サイトの署名付き失効応答を取得できない場合は未確認です。作業状況は [RESUME.md](../RESUME.md) を参照してください。
+正規URLは [Securi](https://securi.aigent-works.com/)。入口は Caddy と Basic 認証です。許可済みのURLを入力して簡易・詳細を選び、進捗の後に結果画面、HTML、PDFを開きます。簡易は公開情報の基本点検。詳細では登録済み対象に対する追加の通常TLS接続を行い、診断時の観測と、該当する保存済みの測定や隔離再生を表示します。実サイトの署名付き失効応答を取得できない場合は未確認です。承認の状態は [APPROVAL-REGISTRY.md](../docs/operations/APPROVAL-REGISTRY.md) を参照してください。
 
 公開ポートは Caddy が受け、アプリはループバックに限定します。現行の公開コンテナは systemd が起動順序を管理します。VPSには Docker Compose もあります。候補と公開版を同じ共有ロックに接続し、切り替えるときは稼働イメージと旧コンテナを残します。起動できない場合は旧コンテナの名前を復元して `securi-public` と Caddy を起動し、匿名401と許可済み診断の帳票を確認します。コンテナ再起動に伴いメモリ内の診断結果は消失します。
 
