@@ -87,7 +87,7 @@
 
 - 生成物 `.mjs` を直接編集しない。必ず `.mts` を編集し、`npm run build:ts` と `npm run check:drift` を通す（ADR-001）。
 - vendored OSS 本体（`web-check/`、`retire.js/`、`http-observatory/`、`WhatWeb/`、`tools/*` の本体）は変更しない。改変は `poc/src/` の bridge / adapter / normalize に隔離する（ADR-002 は Web-Check の接続方式）。
-- `poc/src/target-lock.mjs` は凍結中モジュールであり、変更時は同ファイルのテストを必ず通す。
+- `poc/src/target-lock.mts` は移行済みの正本であり、`poc/src/target-lock.mjs` はその生成物である。変更は `.mts` で行い、`npm run build:ts` と `npm run check:drift` を通したうえで `test/target-lock.test.mjs` を必ず通す。
 - 本番反映・能動診断・外部送信・営業資料の公開は承認を要する。「沈黙は承認ではない」。
 - Web-Check の既定 OFF と条件付きリスクには注意する。有効化の条件と緩和策は ADR-002 のとおりであり、R10-01 のリスクが解消したとは本書では主張しない。
 

@@ -11,4 +11,4 @@
 - normalize/*: ツール出力→Finding正規化 (common基盤 + ツール別モジュール。一覧と実数は docs/generated/MODULE-MAP.json を参照)
 - web-consent*.mts: 同意記録・台帳・監視 (詳細はdocs/security/CONSENT-POLICY.md)
 - html.mts/render.mts/web-report.mts/web-ui.mts: 表示層 (REPORT-SPEC.md)
-- target-lock.mjs: 対象ロック (未移行・凍結)
+- target-lock.mts: 対象ロック (移行済み。正本は .mts、生成物 target-lock.mjs と対で配置。変更は .mts で行う)
