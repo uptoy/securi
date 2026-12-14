@@ -10,8 +10,8 @@
 //   data / results / vulnerabilities が配列でなければ 0 件にする（従来は反復できない値で例外になった）。
 // - Finding / makeFinding / CONFIDENCE は着地済みの normalize/common.mts から取る
 //   （実行時 import は './common.mjs' のまま。NodeNext では common.mts へ解決される）。
-// - @types/node が無いため node:path は直接 import せず、web-asset-reader.mts /
-//   common.mts と同じく動的読込で絞る（下のモジュール初期化を参照）。
+// - @types/node が無いため node:path は直接 import せず、probe.mts と同じく
+//   動的読込で絞る（下のモジュール初期化を参照）。
 import { CONFIDENCE, makeFinding } from './common.mjs';
 const CVE_ID = /^CVE-\d{4}-\d+$/;
 const END_OF_LIFE = /end-of-life|no longer receiving/i;
@@ -22,11 +22,15 @@ function isRecord(value) {
 function asRecord(value) {
     return isRecord(value) ? value : {};
 }
+/** node:path の basename / resolve（関数であるもの）を判定する型述語。 */
+function isPathFunction(value) {
+    return typeof value === 'function';
+}
 const pathSpecifier = 'node:path';
 const pathModule = await import(pathSpecifier);
 const basenameValue = isRecord(pathModule) ? pathModule['basename'] : undefined;
 const resolveValue = isRecord(pathModule) ? pathModule['resolve'] : undefined;
-if (typeof basenameValue !== 'function' || typeof resolveValue !== 'function') {
+if (!isPathFunction(basenameValue) || !isPathFunction(resolveValue)) {
     throw new TypeError('node:path の basename / resolve を取得できませんでした');
 }
 const basename = basenameValue;
@@ -65,7 +69,8 @@ export function cveIdsOf(identifiers) {
 }
 // 統合の鍵は（部品、版、脆弱性の ID）。CVE が無い項目は GitHub ID、それも無ければ要約、最後は順番で区別する。
 export function retireDedupeKey(input) {
-    const { component, version, cve, identifiers, index } = isRecord(input) ? input : {};
+    const emptyInput = {};
+    const { component, version, cve, identifiers, index } = isRecord(input) ? input : emptyInput;
     const firstCve = Array.isArray(cve) ? cve[0] : undefined;
     const identifiersRecord = isRecord(identifiers) ? identifiers : undefined;
     // 識別子はスカラーだけを採る。オブジェクト等は欠けた欄として次（要約・順番）へ寄せる。
@@ -97,7 +102,7 @@ function urlLookup(urlByFile = {}) {
         if (typeof path !== 'string' || !path)
             return undefined;
         const url = byPath.get(resolve(path));
-        return url ? url : undefined;
+        return url !== undefined && url !== '' ? url : undefined;
     };
 }
 // meta.urlByFile（ローカルのパス → 取得元の URL）があれば、対象はその URL にする。無ければファイル名だけ。

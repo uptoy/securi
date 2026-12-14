@@ -10,8 +10,8 @@
 //   data / results / vulnerabilities が配列でなければ 0 件にする（従来は反復できない値で例外になった）。
 // - Finding / makeFinding / CONFIDENCE は着地済みの normalize/common.mts から取る
 //   （実行時 import は './common.mjs' のまま。NodeNext では common.mts へ解決される）。
-// - @types/node が無いため node:path は直接 import せず、web-asset-reader.mts /
-//   common.mts と同じく動的読込で絞る（下のモジュール初期化を参照）。
+// - @types/node が無いため node:path は直接 import せず、probe.mts と同じく
+//   動的読込で絞る（下のモジュール初期化を参照）。
 import { CONFIDENCE, makeFinding } from './common.mjs';
 import type { Finding } from './common.mjs';
 
@@ -59,20 +59,24 @@ function asRecord(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};
 }
 
-// @types/node が無いため、node:path は web-asset-reader.mts / common.mts と同じく
-// 動的読込で絞る。urlLookup は同期 API のため、読み込みはモジュール初期化時
-// （top-level await）に行う。
+// @types/node が無いため、node:path は probe.mts と同じく動的読込で絞る。
+// urlLookup は同期 API のため、読み込みはモジュール初期化時（top-level await）に行う。
 type PathFunction = (path: string) => string;
+
+/** node:path の basename / resolve（関数であるもの）を判定する型述語。 */
+function isPathFunction(value: unknown): value is PathFunction {
+  return typeof value === 'function';
+}
 
 const pathSpecifier: string = 'node:path';
 const pathModule: unknown = await import(pathSpecifier);
 const basenameValue: unknown = isRecord(pathModule) ? pathModule['basename'] : undefined;
 const resolveValue: unknown = isRecord(pathModule) ? pathModule['resolve'] : undefined;
-if (typeof basenameValue !== 'function' || typeof resolveValue !== 'function') {
+if (!isPathFunction(basenameValue) || !isPathFunction(resolveValue)) {
   throw new TypeError('node:path の basename / resolve を取得できませんでした');
 }
-const basename: PathFunction = basenameValue as PathFunction;
-const resolve: PathFunction = resolveValue as PathFunction;
+const basename: PathFunction = basenameValue;
+const resolve: PathFunction = resolveValue;
 
 // 文字列・数値・論理値・bigint だけを文字列にする。オブジェクトや配列は undefined にし、"[object Object]" を作らない（fail-closed）。
 function scalarText(value: unknown): string | undefined {
@@ -109,7 +113,8 @@ export function cveIdsOf(identifiers: unknown): string[] {
 
 // 統合の鍵は（部品、版、脆弱性の ID）。CVE が無い項目は GitHub ID、それも無ければ要約、最後は順番で区別する。
 export function retireDedupeKey(input: RetireDedupeKeyInput): string {
-  const { component, version, cve, identifiers, index } = isRecord(input) ? input : ({} as RetireDedupeKeyInput);
+  const emptyInput: Partial<RetireDedupeKeyInput> = {};
+  const { component, version, cve, identifiers, index } = isRecord(input) ? input : emptyInput;
   const firstCve: unknown = Array.isArray(cve) ? cve[0] : undefined;
   const identifiersRecord: Record<string, unknown> | undefined = isRecord(identifiers) ? identifiers : undefined;
   // 識別子はスカラーだけを採る。オブジェクト等は欠けた欄として次（要約・順番）へ寄せる。
@@ -143,7 +148,7 @@ function urlLookup(urlByFile: unknown = {}): (path: unknown) => string | undefin
   return (path: unknown): string | undefined => {
     if (typeof path !== 'string' || !path) return undefined;
     const url = byPath.get(resolve(path));
-    return url ? url : undefined;
+    return url !== undefined && url !== '' ? url : undefined;
   };
 }
 
