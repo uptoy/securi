@@ -366,13 +366,13 @@ async function climbCaa(lookup: LookupFn, host: string): Promise<CaaLookup> {
 export interface InspectPublicDnsOptions {
   readonly makeResolver?: () => DnsResolverLike;
   readonly timeoutMs?: number;
-  readonly validateDnssec?: ValidateDnssecFn;
+  readonly validateDnssec?: ValidateDnssecFn | undefined;
   /**
    * 外部中断 (R09-05)。中断後は新規照会を開始せず、resolver を cancel し、
    * CAA の遡上と DNSSEC 検証を止める。中断しても例外は投げず、失敗行
    * (未確認) を返すため、競合で先に捨てる呼び出し側でも背景照会が残らない。
    */
-  readonly signal?: AbortSignal | null;
+  readonly signal?: AbortSignal | null | undefined;
 }
 
 export async function inspectPublicDns(host: string, { makeResolver = () => new Resolver(), timeoutMs = 2500, validateDnssec, signal }: InspectPublicDnsOptions = {}): Promise<DnsCheck[]> {

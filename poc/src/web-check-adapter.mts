@@ -54,7 +54,7 @@ export interface WebCheckAdapterOptions {
   /** 要求したハンドラ一覧。復元したハンドラがここに無ければ変換しない（位置ずれを検出する）。 */
   readonly handlers?: readonly string[];
   /** 実行時モードの刻印。省略時は Finding.mode をそのまま使う。 */
-  readonly mode?: string;
+  readonly mode?: string | undefined;
 }
 
 /** 変換後の検査行。確度と深刻度は webCheck* 欄に残し、status へは寄せない。 */
@@ -196,7 +196,7 @@ export function adaptWebCheckFindings(
 export function unconfirmedWebCheckChecks(
   handlers: readonly string[],
   reason: string,
-  options: { readonly mode?: string; readonly source?: string } = {},
+  options: { readonly mode?: string | undefined; readonly source?: string } = {},
 ): WebCheckAdapterRow[] {
   if (!Array.isArray(handlers)) {
     throw new TypeError('Web-Check handlers must be an array');

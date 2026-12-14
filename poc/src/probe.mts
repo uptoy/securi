@@ -81,7 +81,7 @@ type HttpRequestFn = (
 interface TlsConnectOptionsLike {
   readonly host: string;
   readonly port: number;
-  readonly servername?: string;
+  readonly servername?: string | undefined;
   readonly rejectUnauthorized: boolean;
   readonly checkServerIdentity?: CheckServerIdentityOption;
   readonly timeout: number;
@@ -279,9 +279,9 @@ export function logEntry(
 // IP リテラルは解決せずそのまま固定する（検証環境の 127.0.0.1。方針の分類は guard で済んでいる）。
 interface ResolvePinnedOptions {
   readonly log: LogEntry[];
-  readonly resolver?: DnsResolverLike;
-  readonly dnsTimeoutMs?: number;
-  readonly signal?: AbortSignal;
+  readonly resolver?: DnsResolverLike | undefined;
+  readonly dnsTimeoutMs?: number | undefined;
+  readonly signal?: AbortSignal | undefined;
 }
 
 async function resolvePinnedAddress(
@@ -392,7 +392,7 @@ interface PinnedRequestOptions {
   readonly headers?: Readonly<Record<string, string>>;
   readonly httpRequest: HttpRequestFn;
   readonly httpsRequest: HttpRequestFn;
-  readonly signal?: AbortSignal;
+  readonly signal?: AbortSignal | undefined;
 }
 
 function pinnedRequestOnce(
@@ -722,7 +722,7 @@ async function lookup(
 // 公開 DNS の記録を取る。対象はドメイン（検証範囲の自社だけ）。DKIM は、人が指定したセレクタだけを調べる（推測しない）。
 export interface ProbeDnsOptions {
   readonly log: LogEntry[];
-  readonly dkimSelector?: string;
+  readonly dkimSelector?: string | undefined;
   readonly allowKinds?: readonly string[];
   readonly timeoutMs?: number;
   readonly resolver?: DnsResolverLike;
@@ -771,7 +771,7 @@ interface FetchScriptOnceOptions {
   readonly timeoutMs: number;
   readonly httpRequest: HttpRequestFn;
   readonly httpsRequest: HttpRequestFn;
-  readonly signal?: AbortSignal;
+  readonly signal?: AbortSignal | undefined;
 }
 
 interface FetchedScript {

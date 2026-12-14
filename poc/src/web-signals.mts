@@ -471,7 +471,7 @@ function selectMarkup(html: string): SelectMarkupResult {
 interface ResolvedAsset {
   readonly tag: string;
   readonly url: URL;
-  readonly foreign?: boolean;
+  readonly foreign?: boolean | undefined;
 }
 
 /** URL 解決済みの link 宣言1件。 */
@@ -613,7 +613,7 @@ function resolveVersion({ declared = new Set<string | null>(), assets = new Set<
 interface DetectionInput extends VersionInputs {
   readonly kind: string;
   readonly product: string;
-  readonly name?: string | null;
+  readonly name?: string | null | undefined;
   readonly evidence: readonly EvidenceCode[];
 }
 
@@ -735,7 +735,7 @@ interface PluginDeclaration {
   readonly slug: string;
   readonly name: string;
   readonly code: EvidenceCode;
-  readonly version?: string | null;
+  readonly version?: string | null | undefined;
 }
 
 function pluginDeclarations(markup: MarkupAnalysis | null): PluginDeclaration[] {
@@ -1033,8 +1033,8 @@ interface CheckSpec {
 /** このモジュールが出す診断項目。仕様に判定結果と詳細を足した形。 */
 interface PublicCheck extends CheckSpec {
   readonly status?: string;
-  readonly evidenceLevel?: string;
-  readonly sourceUrl?: string;
+  readonly evidenceLevel?: string | undefined;
+  readonly sourceUrl?: string | undefined;
   readonly detections?: readonly Detection[] | readonly InlineSecretDetection[];
   readonly components?: readonly LibraryComponent[];
   readonly conflicts?: readonly ConflictRecord[];

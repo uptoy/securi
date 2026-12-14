@@ -180,7 +180,7 @@ export interface RunToolOptions {
   graceMs?: number;
   lsof?: string;
   maxOutputBytes?: number;
-  signal?: AbortSignal | null;
+  signal?: AbortSignal | null | undefined;
 }
 
 export interface ToolRun {

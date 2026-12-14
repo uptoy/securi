@@ -45,7 +45,7 @@ interface FetchInitLike {
 type FetchLike = (url: string, init: FetchInitLike) => Promise<FetchResponseLike>;
 
 export interface CarpathianFeedOptions {
-  readonly initial?: CarpathianSnapshotView;
+  readonly initial?: CarpathianSnapshotView | undefined;
   readonly fetchImpl?: FetchLike;
   readonly now?: () => number;
 }

@@ -57,11 +57,11 @@ export type WebCheckFetchJson = (
 export interface WebCheckBridgeOptions {
   readonly fetchJson: WebCheckFetchJson;
   /** 既定は http://127.0.0.1:3000。ループバック以外は受け付けない。 */
-  readonly baseUrl?: string;
+  readonly baseUrl?: string | undefined;
   /** 既定は WEB_CHECK_DEFAULT_TIMEOUT_MS。 */
-  readonly timeoutMs?: number;
+  readonly timeoutMs?: number | undefined;
   /** Finding.mode へ写す診断モード名。 */
-  readonly mode?: string;
+  readonly mode?: string | undefined;
 }
 
 export interface WebCheckBridge {

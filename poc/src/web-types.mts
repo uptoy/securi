@@ -8,8 +8,8 @@ export type AuditMode = 'simple' | 'detailed' | 'public' | 'public-simple' | 'pu
 /** 診断エンジンが出す1項目分の検査結果。既知の必須項目以外は未知のまま保持する。 */
 export interface WebCheck {
   id: string;
-  category?: string;
-  status?: WebCheckStatus | string;
+  category?: string | undefined;
+  status?: WebCheckStatus | string | undefined;
   scoreable?: boolean;
   [key: string]: unknown;
 }

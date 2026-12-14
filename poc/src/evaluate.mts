@@ -692,7 +692,7 @@ function sameSecureOriginOf(location: unknown, host: unknown): boolean {
   }
 }
 
-export function evaluateHttpsRedirect(redirect: { status?: unknown; location?: string | null } | null | undefined, host?: unknown): GradeResult {
+export function evaluateHttpsRedirect(redirect: { status?: unknown; location?: string | null | undefined } | null | undefined, host?: unknown): GradeResult {
   if (!redirect) return { grade: UNCONFIRMED, status: '確認できず' };
   const { status, location } = redirect;
   const toHttps = /^https:\/\//i.test(location ?? '');

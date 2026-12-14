@@ -81,7 +81,7 @@ export interface FetchSameOriginAssetsOptions {
   readonly pageUrl: string;
   readonly assets: readonly AssetRefInput[];
   readonly reader: AssetReader;
-  readonly signal?: AbortSignal;
+  readonly signal?: AbortSignal | undefined;
   readonly timeoutMs?: number;
   readonly limits?: FetchSameOriginAssetsLimits;
 }

@@ -27,7 +27,7 @@ interface SpfEvaluationLike {
   readonly status: string;
 }
 type EvaluateSpfFn = (records: readonly string[] | null, options: {
-  readonly dmarcPolicy?: string;
+  readonly dmarcPolicy?: string | undefined;
   readonly dmarcUnconfirmed?: boolean;
 }) => SpfEvaluationLike;
 
@@ -265,7 +265,7 @@ interface SpfAnalysis {
 
 /** reportSpf が DMARC 側から読む最小形。 */
 interface SpfDmarcView {
-  readonly policy?: number;
+  readonly policy?: number | undefined;
   readonly status?: string;
 }
 
@@ -388,7 +388,7 @@ function reportSpf(records: readonly string[] | null, dmarc: SpfDmarcView): Mail
 interface DkimKeyInfo {
   readonly label?: string;
   readonly reason?: string;
-  readonly bits?: number;
+  readonly bits?: number | undefined;
 }
 
 /** DKIM 1セレクタ分の判定（kind は採点対象の選出にだけ使う）。 */
@@ -502,7 +502,7 @@ export interface MailDnsOptions {
    * 外部中断 (R09-05)。中断後は新規照会を開始せず (DMARC 遡上を含む)、
    * resolver を cancel する。中断しても例外は投げず未確認の結果を返す。
    */
-  readonly signal?: AbortSignal | null;
+  readonly signal?: AbortSignal | null | undefined;
 }
 
 export async function inspectMailDns(host: string, {

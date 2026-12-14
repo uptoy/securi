@@ -303,7 +303,7 @@ interface WebScoreMethodLike {
   readonly version: string;
 }
 
-type BuildAuditReportModelFn = (report: unknown, options: { readonly audience?: string }) => ReportModel;
+type BuildAuditReportModelFn = (report: unknown, options: { readonly audience?: string | undefined }) => ReportModel;
 type DescribeSummaryFn = (summary: unknown, options: { readonly publicLookup?: boolean }) => SummaryView;
 
 /** PDFに印刷されたURLの範囲（折り返し前の元の文字列基準）。 */
@@ -326,7 +326,7 @@ interface PdfWriteOptions {
   readonly width?: number;
   readonly bold?: boolean;
   readonly gap?: number;
-  readonly tone?: string;
+  readonly tone?: string | undefined;
 }
 
 /** PDFのカード1枚（riskCards / statusCards / scoringCards の写像先）。 */

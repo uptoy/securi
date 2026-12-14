@@ -116,9 +116,9 @@ interface OfflineCrlEvidence {
 
 /** offlineRevocationReference の戻り値（detailedTlsRevocationChecks への入力形）。 */
 interface OfflineRevocationReferenceLike {
-  readonly host?: string;
-  readonly leafSha256?: string;
-  readonly crl?: TlsCrlEvidence;
+  readonly host?: string | undefined;
+  readonly leafSha256?: string | undefined;
+  readonly crl?: TlsCrlEvidence | undefined;
   readonly intermediateCrl?: TlsIntermediateCrlEvidence;
 }
 
@@ -137,7 +137,7 @@ export interface ReplayOwnPageInput {
 export type ReplayOwnPageFn = (
   input: ReplayOwnPageInput,
   leaseId: string | undefined,
-  options: { readonly signal?: AbortSignal },
+  options: { readonly signal?: AbortSignal | undefined },
 ) => Promise<ReplayObservation | null | undefined>;
 
 /** createWebAudit の注入オプション。 */

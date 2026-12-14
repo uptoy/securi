@@ -57,7 +57,7 @@ export type CheckServerIdentityFn = typeof tlsCheckServerIdentity;
 export interface CreatePinnedAssetReaderOptions {
   readonly httpsRequest?: HttpsRequestFn;
   readonly checkServerIdentity?: CheckServerIdentityFn;
-  readonly signal?: AbortSignal;
+  readonly signal?: AbortSignal | undefined;
 }
 
 export class WebAssetReaderError extends Error {

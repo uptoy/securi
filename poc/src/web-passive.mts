@@ -95,7 +95,7 @@ export interface PinnedRequestOptions {
 
 /** 受信応答の最小形（ヘッダーは生値なので unknown で受ける）。 */
 export interface PassiveResponseLike {
-  readonly statusCode?: number | null;
+  readonly statusCode?: number | null | undefined;
   readonly headers: Record<string, unknown>;
   readonly socket?: TlsSocketLike;
   readonly complete?: boolean;
@@ -147,7 +147,7 @@ interface CertEvaluationLike {
 }
 type EvaluateCertFn = (cert: unknown, now: Date) => CertEvaluationLike;
 type EvaluateHttpsRedirectFn = (
-  redirect: { readonly status: number | null | undefined; readonly location?: string },
+  redirect: { readonly status: number | null | undefined; readonly location?: string | undefined },
   host: string,
 ) => { readonly grade: string; readonly status: string };
 type OfflineReplayViewFn = (replay: unknown) => unknown;
@@ -452,8 +452,8 @@ export interface TlsObservation {
   readonly intermediateOcsp: readonly IntermediateOcsp[];
   readonly leafSha256?: string;
   readonly ocspResponderAdvertised?: boolean;
-  readonly ocspStapleReceived?: boolean;
-  readonly ocspStapleSha256?: string;
+  readonly ocspStapleReceived?: boolean | undefined;
+  readonly ocspStapleSha256?: string | undefined;
   readonly observedAt?: Date;
 }
 
@@ -534,7 +534,7 @@ function tlsObservation(socket: TlsSocketLike | undefined, host: string): TlsObs
     signatureAlgorithm: certificate ? certificateSignatureName(certificate.raw) : null,
     issuerExpiries,
     intermediateOcsp,
-    ...(/^[a-f0-9]{64}$/.test(leafSha256 ?? '') && { leafSha256 }),
+    ...(leafSha256 !== undefined && /^[a-f0-9]{64}$/.test(leafSha256) && { leafSha256 }),
     ...(ocspResponderAdvertised !== undefined && { ocspResponderAdvertised }),
   };
 }
@@ -985,7 +985,7 @@ async function readScriptResponse(response: PassiveResponseLike, signal: AbortSi
 /** createPinnedScriptReader / createPinnedPageReader の注入オプション。 */
 export interface PinnedReaderOptions {
   readonly httpsRequest?: HttpRequestFn;
-  readonly signal?: AbortSignal;
+  readonly signal?: AbortSignal | undefined;
 }
 
 // One reader per audit. The caller supplies the public IPv4 from the root HTTPS pass.
@@ -1143,7 +1143,7 @@ export function createPinnedPageReader(
 export interface CertificateEvidence {
   readonly leaf: Buffer;
   readonly issuer: Buffer;
-  readonly staple?: Buffer;
+  readonly staple?: Buffer | undefined;
 }
 type CertificateEvidenceFn = (evidence: CertificateEvidence) => void;
 
@@ -1165,8 +1165,8 @@ function requestRoot(
   { secure, includeHtml = false, onCertificateEvidence, signal: externalSignal }: {
     readonly secure: boolean;
     readonly includeHtml?: boolean;
-    readonly onCertificateEvidence?: CertificateEvidenceFn;
-    readonly signal?: AbortSignal;
+    readonly onCertificateEvidence?: CertificateEvidenceFn | undefined;
+    readonly signal?: AbortSignal | undefined;
   },
 ): Promise<RootResult> {
   return new Promise<RootResult>((resolve, reject) => {
@@ -1618,7 +1618,7 @@ export interface RunPassiveAuditOptions {
   readonly onErrorResponse?: (input: ErrorResponseInput) => void | Promise<void>;
   readonly onTls?: (tls: TlsCallbackValue) => void;
   readonly onCertificateEvidence?: CertificateEvidenceFn;
-  readonly signal?: AbortSignal;
+  readonly signal?: AbortSignal | undefined;
 }
 
 export async function runPassiveAudit(raw: unknown, {
@@ -1696,7 +1696,7 @@ interface BrokerRequestOptions {
   readonly leaseId?: string;
   readonly timeout: number;
   readonly status?: number;
-  readonly signal?: AbortSignal;
+  readonly signal?: AbortSignal | undefined;
 }
 
 function brokerRequest(path: string, { body = Buffer.alloc(0), leaseId, timeout, status = 200, signal: externalSignal }: BrokerRequestOptions): Promise<unknown> {

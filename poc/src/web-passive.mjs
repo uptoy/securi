@@ -344,7 +344,7 @@ function tlsObservation(socket, host) {
         signatureAlgorithm: certificate ? certificateSignatureName(certificate.raw) : null,
         issuerExpiries,
         intermediateOcsp,
-        ...(/^[a-f0-9]{64}$/.test(leafSha256 ?? '') && { leafSha256 }),
+        ...(leafSha256 !== undefined && /^[a-f0-9]{64}$/.test(leafSha256) && { leafSha256 }),
         ...(ocspResponderAdvertised !== undefined && { ocspResponderAdvertised }),
     };
 }

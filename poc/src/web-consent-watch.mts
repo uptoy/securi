@@ -260,12 +260,12 @@ export interface CreateConsentWatchOptions {
   /** カスタムチェックを注入する場合はこちらを優先する。 */
   readonly checkConsentFn?: ConsentWatchCheckFn;
   /** 再検証間隔 (ms)。既定 `DEFAULT_RECHECK_INTERVAL_MS`。 */
-  readonly intervalMs?: number;
+  readonly intervalMs?: number | undefined;
   /** 時計。epoch ms または Date を返す。既定 `Date.now`。 */
-  readonly nowFn?: () => number | Date;
+  readonly nowFn?: (() => number | Date) | undefined;
   /** タイマー注入。戻り値は `clearTimeoutFn` へそのまま渡る。 */
-  readonly setTimeoutFn?: (handler: () => unknown, ms: number) => unknown;
-  readonly clearTimeoutFn?: (handle: unknown) => void;
+  readonly setTimeoutFn?: ((handler: () => unknown, ms: number) => unknown) | undefined;
+  readonly clearTimeoutFn?: ((handle: unknown) => void) | undefined;
   /** 同意喪失時に中断する呼び出し側コントローラ (対象信号)。 */
   readonly controller?: AbortController | null;
   /** 外部信号。中断すると同意喪失扱いにはせず監視だけを止める。 */

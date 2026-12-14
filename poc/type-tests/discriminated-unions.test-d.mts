@@ -80,14 +80,11 @@ const scanJobState: ScanJobState = arbitraryText;
 // @ts-expect-error: ConsentStatus is a closed union derived from CONSENT_STATUSES
 const consentStatus: ConsentStatus = arbitraryText;
 
-// --- exactOptionalPropertyTypes: absent today, documented not faked ---
-// tsconfig.json (and the type-tests tsconfig extending it) does not set
-// exactOptionalPropertyTypes, so `prop?: T` accepts an explicit undefined
-// (e.g. ConsentRecord.revokedAt?: string, web-consent.mts). An
-// expect-error case here would be an unused directive and fail tsc.
-// When the flag is enabled, add revokedAt: undefined cases against
-// ConsentRecord here. The assignment below pins current behavior.
+// --- exactOptionalPropertyTypes: enabled in tsconfig.json ---
+// `prop?: T` (no `| undefined`) rejects an explicit undefined assignment
+// (e.g. ConsentRecord.revokedAt?: string, web-consent.mts).
 declare const consentRecord: ConsentRecord;
+// @ts-expect-error: revokedAt is optional-without-undefined under exactOptionalPropertyTypes
 const revokedAtUndefined: ConsentRecord = { ...consentRecord, revokedAt: undefined };
 
 // --- positive controls: narrowing and plain-string ids compile ---

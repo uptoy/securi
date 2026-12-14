@@ -295,23 +295,23 @@ const fileURLToPath: UrlLike['fileURLToPath'] =
 // null・undefined の両方を実行時に扱える。広げたのは signal の欄だけ）。
 type FetchPageFn = (
   url: string,
-  options: Omit<FetchPageOptions, 'signal'> & { readonly signal?: AbortSignal | null },
+  options: Omit<FetchPageOptions, 'signal'> & { readonly signal?: AbortSignal | null | undefined },
 ) => Promise<FetchPageResult>;
 type ProbeHttpRedirectFn = (
   url: string,
-  options: Omit<ProbeHttpRedirectOptions, 'signal'> & { readonly signal?: AbortSignal | null },
+  options: Omit<ProbeHttpRedirectOptions, 'signal'> & { readonly signal?: AbortSignal | null | undefined },
 ) => Promise<ProbeHttpRedirectResult>;
 type ProbeCertFn = (
   host: string,
-  options: Omit<ProbeCertOptions, 'signal'> & { readonly signal?: AbortSignal | null },
+  options: Omit<ProbeCertOptions, 'signal'> & { readonly signal?: AbortSignal | null | undefined },
 ) => Promise<ProbeCertResult>;
 type ProbeDnsFn = (
   domain: string,
-  options: Omit<ProbeDnsOptions, 'signal'> & { readonly signal?: AbortSignal | null },
+  options: Omit<ProbeDnsOptions, 'signal'> & { readonly signal?: AbortSignal | null | undefined },
 ) => Promise<ProbeDnsResult>;
 type FetchScriptsFn = (
   urls: readonly string[],
-  options: Omit<FetchScriptsOptions, 'signal'> & { readonly signal?: AbortSignal | null },
+  options: Omit<FetchScriptsOptions, 'signal'> & { readonly signal?: AbortSignal | null | undefined },
 ) => Promise<SavedScript[]>;
 
 const probeSpecifier: string = './probe.mjs';
@@ -394,7 +394,7 @@ interface RevocationRunResult {
 type RevocationCommandFn = (
   kind: string,
   evidenceDirectory: string,
-  options?: { readonly untrustedChain?: boolean },
+  options?: { readonly untrustedChain?: boolean | undefined },
 ) => { readonly file: string; readonly args: string[] };
 type ParseRevocationResultFn = (kind: string, result: RevocationRunResult) => string;
 type OfflineRunVerifier = (request: {
@@ -452,14 +452,14 @@ export const TOOLS = Object.freeze({
 // 種別なしの判定に倒すと、簡易種別だけの記録が詳細工程の入口を通ってしまう。
 /** openModesConsentGate の入力。consentRecord が undefined のときだけ監視なし（従来どおり）。 */
 export interface OpenModesConsentGateOptions {
-  readonly consentRecord?: ConsentRecordSource | null;
+  readonly consentRecord?: ConsentRecordSource | null | undefined;
   readonly host?: string;
   readonly diagnosisKind?: DiagnosisKind;
   readonly signal?: AbortSignal | null;
-  readonly consentIntervalMs?: number;
-  readonly consentNowFn?: () => number | Date;
-  readonly consentSetTimeoutFn?: (handler: () => unknown, ms: number) => unknown;
-  readonly consentClearTimeoutFn?: (handle: unknown) => void;
+  readonly consentIntervalMs?: number | undefined;
+  readonly consentNowFn?: (() => number | Date) | undefined;
+  readonly consentSetTimeoutFn?: ((handler: () => unknown, ms: number) => unknown) | undefined;
+  readonly consentClearTimeoutFn?: ((handle: unknown) => void) | undefined;
 }
 
 /** openModesConsentGate の戻り値。signal は渡された信号をそのまま素通しする。 */
@@ -512,7 +512,7 @@ export const CLI_CONSENT_KIND_BY_MODE = Object.freeze({
 } as const satisfies Record<string, DiagnosisKind>);
 
 export async function resolveCliConsentRecord({ consentStore, mode, host, now = new Date() }: {
-  readonly consentStore?: CliConsentStoreLike;
+  readonly consentStore?: CliConsentStoreLike | undefined;
   readonly mode: string;
   readonly host: string;
   readonly now?: ConsentTimeInput;
@@ -682,7 +682,7 @@ interface RetireOnResult {
   readonly summary: ToolRun;
 }
 
-async function runRetireOn(jsDir: string, runDir: string, { signal }: { readonly signal?: AbortSignal | null } = {}): Promise<RetireOnResult> {
+async function runRetireOn(jsDir: string, runDir: string, { signal }: { readonly signal?: AbortSignal | null | undefined } = {}): Promise<RetireOnResult> {
   const outputFile = join(runDir, 'tool-outputs/retire.json');
   const cacheDir = join(SECURI_ROOT, 'poc/cache/retire');
   await mkdir(dirname(outputFile), { recursive: true });
@@ -1595,7 +1595,7 @@ function zapPathExists(existsFn: (path: string) => boolean, path: string): boole
 export interface ZapPreflightOptions {
   readonly zapScript?: string;
   readonly zapPlanTemplate?: string;
-  readonly existsFn?: (path: string) => boolean;
+  readonly existsFn?: ((path: string) => boolean) | undefined;
 }
 
 export function zapPreflight({ zapScript = TOOLS.zap, zapPlanTemplate = TOOLS.zapPlanTemplate, existsFn = existsSync }: ZapPreflightOptions = {}): ZapFailureRecord | null {
@@ -1686,10 +1686,10 @@ async function runLabTool(
   { target, runDir, signal, zapScript, zapPlanTemplate, zapExistsFn }: {
     readonly target: string;
     readonly runDir: string;
-    readonly signal?: AbortSignal | null;
-    readonly zapScript?: string;
-    readonly zapPlanTemplate?: string;
-    readonly zapExistsFn?: (path: string) => boolean;
+    readonly signal?: AbortSignal | null | undefined;
+    readonly zapScript?: string | undefined;
+    readonly zapPlanTemplate?: string | undefined;
+    readonly zapExistsFn?: ((path: string) => boolean) | undefined;
   },
 ): Promise<LabToolStep> {
   const outDir = join(runDir, 'tool-outputs');
