@@ -173,16 +173,27 @@ test('gate1: missing mode is sanitized to a legacy no-auditMode job, never eleva
   assert.equal(assetBudgetForMode(undefined, false).maxTotalBytes, 0);
 });
 
-test('gate1: legacy public/challenge values sanitize down, never elevate (no public flags)', async () => {
-  for (const mode of ['public', 'challenge']) {
+test('gate1: legacy public value sanitizes down, never elevates (no public flags)', async () => {
+  const { handler, calls } = rig();
+  const created = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'public' });
+  assert.equal(created.status, 303);
+  assert.equal((await postRun(handler, jobIdOf(created))).status, 303);
+  assert.equal(calls.length, 1);
+  assertSanitizedCapture(calls[0]);
+  assert.equal(calls[0].hasAuditModeKey, false);
+  assert.equal(calls[0].publicOnly, false);
+});
+
+test('gate1: challenge/verified without the proof flow are refused explicitly, never dropped (UX-F1)', async () => {
+  // proofKey exists only under allowPublicChecks; without it a submitted
+  // challenge/verified must not silently become a plain registered job.
+  for (const mode of ['challenge', 'verified']) {
     const { handler, calls } = rig();
-    const created = await postDiagnosis(handler, { url: getOwnTarget(), mode });
-    assert.equal(created.status, 303, mode);
-    assert.equal((await postRun(handler, jobIdOf(created))).status, 303, mode);
-    assert.equal(calls.length, 1, mode);
-    assertSanitizedCapture(calls[0]);
-    assert.equal(calls[0].hasAuditModeKey, false, mode);
-    assert.equal(calls[0].publicOnly, false, mode);
+    const refused = await postDiagnosis(handler, { url: getOwnTarget(), mode });
+    assert.equal(refused.status, 400, mode);
+    assert.match(refused.body, /DNSによる所有権の確認はこの環境では利用できません/, mode);
+    assert.equal(refused.headers?.Location, undefined, mode);
+    assert.equal(calls.length, 0, mode);
   }
 });
 
@@ -228,10 +239,12 @@ test('gate1: detailed for a foreign host with no public flags is rejected', asyn
 });
 
 test('gate1: verified flow needs allowPublicChecks + DNS proof; checkbox-free audit stays gated', async () => {
-  // Lookup-only deployments refuse verified outright (routes:327).
+  // Lookup-only deployments refuse verified outright with the plain
+  // unavailable message (no proof flow is configured there).
   const lookupOnly = rig({ allowPublicLookup: true });
   const refused = await postDiagnosis(lookupOnly.handler, { url: FOREIGN_HOST, mode: 'verified' });
   assert.equal(refused.status, 400);
+  assert.match(refused.body, /DNSによる所有権の確認はこの環境では利用できません/);
   assert.equal(lookupOnly.calls.length, 0);
 
   let proof = null;

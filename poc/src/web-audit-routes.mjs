@@ -241,6 +241,23 @@ async function readTarget(request) {
         throw new Error('Invalid form.');
     return { url: urlValue, mode: modes[0], consent: form.getAll('consent') };
 }
+// 入口の URL 正規化（全モード共通）。空白を除き、スキームが無ければ https:// を補い、
+// URL として解釈してホスト名だけを取り出す（IDN は punycode 化され、大文字は小文字化される）。
+// パス・クエリ・フラグメントは対象判定には使わない。厳格な構文検証は
+// parsePublicAuditTarget に任せる（IP リテラル・単一ラベル・末尾ドット等を拒否）。
+// 既定ポート（https の 443、http の 80）は URL が落とすため受理し、それ以外は拒否する。
+function normalizeWebTarget(raw) {
+    const value = raw.trim();
+    if (!value)
+        throw new Error('Invalid URL.');
+    const input = new URL(value.includes('://') ? value : 'https://' + value);
+    if (!['https:', 'http:'].includes(input.protocol) || input.username || input.password || input.port) {
+        throw new Error('Invalid URL.');
+    }
+    if (!input.hostname)
+        throw new Error('Invalid URL.');
+    return parsePublicAuditTarget('https://' + input.hostname + '/');
+}
 function isConsentStoreCandidate(value) {
     if (value === null || typeof value !== 'object')
         return false;
@@ -501,20 +518,24 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                 return true;
             if (form.mode !== undefined && !FORM_MODES.has(form.mode))
                 throw new Error('Invalid diagnosis mode.');
+            // 全モード共通の入口正規化の後でモードを振り分ける。公開フラグが
+            // どちらも無い構成では登録済みホスト以外を拒否する（従来の登録モードと同じ）。
+            target = normalizeWebTarget(form.url);
+            const host = new URL(target).hostname;
+            // DNS 所有権確認（challenge/verified）は proofKey を持つ公開チェック
+            // 構成でのみ有効。それ以外は黙って別の診断に落とさず、使えない旨を伝える。
+            if ((form.mode === 'challenge' || form.mode === 'verified') && !allowPublicChecks) {
+                dashboard(response, 'DNSによる所有権の確認はこの環境では利用できません。簡易診断をお試しください。');
+                return true;
+            }
+            if (!allowPublicChecks && !allowPublicLookup && !allowedHosts.includes(host)) {
+                throw new Error('Invalid URL.');
+            }
+            if (form.mode === 'challenge') {
+                html(response, 200, auditPage({ challenge: { target, ...proofFor(host, owner) } }));
+                return true;
+            }
             if (allowPublicChecks || allowPublicLookup) {
-                if (!allowPublicChecks && (form.mode === 'challenge' || form.mode === 'verified'))
-                    throw new Error('Domain verification unavailable.');
-                const value = form.url.trim();
-                const input = new URL(allowPublicLookup && !value.includes('://') ? 'https://' + value : value);
-                if (!['https:', 'http:'].includes(input.protocol) || input.username || input.password || input.port) {
-                    throw new Error('Invalid URL.');
-                }
-                target = parsePublicAuditTarget('https://' + input.hostname + '/');
-                const host = new URL(target).hostname;
-                if (form.mode === 'challenge') {
-                    html(response, 200, auditPage({ challenge: { target, ...proofFor(host, owner) } }));
-                    return true;
-                }
                 if (form.mode === 'verified')
                     mode = 'verified';
                 else if (form.mode === 'detailed' && allowPublicLookup && target !== getOwnTarget())
@@ -522,9 +543,6 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                 else if (form.mode === 'public' || !allowedHosts.includes(host)) {
                     mode = allowPublicLookup && form.mode === 'simple' ? 'public-simple' : 'public';
                 }
-            }
-            else {
-                target = validatePassiveTarget(form.url, allowedHosts);
             }
             if (form.mode === 'detailed' && mode !== 'public-detailed'
                 && (target !== getOwnTarget() || !allowedHosts.includes(getOwnHost()))) {

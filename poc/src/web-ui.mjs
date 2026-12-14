@@ -123,6 +123,8 @@ const CSS = `
   .lp-consent { display: flex; align-items: flex-start; gap: .55rem; padding-block: .35rem; min-height: 44px; font-size: .87rem; cursor: pointer; }
   .lp-consent input { width: auto; margin: .37em 0 0; padding: 0; accent-color: var(--accent); }
   .lp-consent-reason { margin: 0 0 .35rem; font-size: .78rem; color: #405d50; }
+  .lp-consent-details { font-size: .82rem; color: #405d50; }
+  .lp-consent-details p { margin: .25rem 0 .5rem; }
   .lp-skip { position: absolute; top: .5rem; left: 1rem; z-index: 1; padding: .55rem; background: #fff; }
   .lp-skip:not(:focus) { width: 1px; height: 1px; padding: 0; clip-path: inset(50%); overflow: hidden; }
   .lp-submit { min-height: 3rem; width: 100%; }
@@ -237,7 +239,7 @@ function modeChoice(detailedAllowed, consentEnabled = false) {
         </label>
         <label class="mode-option" for="mode-detailed">
           <input id="mode-detailed" type="radio" name="mode" value="detailed" aria-labelledby="mode-detailed-title" aria-describedby="mode-detailed-summary mode-detailed-details"${detailedAllowed ? '' : ' disabled'}>
-          <span><strong id="mode-detailed-title">${MODE_LABELS.detailed}</strong><span id="mode-detailed-summary" class="hint">${detailedAllowed ? '証明書と公開リソースの追加確認（受動）' : '現在の登録先では利用できません。'}</span><span id="mode-detailed-details" class="mode-details"><span>範囲：簡易に加え、証明書の追加情報と同一オリジン資産の参照（上限内）など受動的な追加確認</span><span>巡回：巡回が有効な環境では、許可範囲と上限の範囲内で同一オリジン内の下層ページの応答ヘッダーを確認する場合があります（最大6〜10ページ・深さ2・robots遵守。初期設定ではトップページ中心で、確認しない場合もあります）</span><span>時間：簡易より長時間（数十秒かかる場合があります）</span><span>権限：自社ドメイン（登録済み）に限ります。公開検索が有効な場合は公開ドメインも対象です。${consentEnabled ? '同意台帳が有効な環境ではDNS TXT等のドメイン所有権の確認が必要です' : '同意台帳が有効な環境でのみDNS TXT等のドメイン所有権の確認を行います（この環境では行いません）。'}</span><span>上限：同一オリジンのみ。ログイン後の画面は対象外です</span></span></span>
+          <span><strong id="mode-detailed-title">${MODE_LABELS.detailed}</strong><span id="mode-detailed-summary" class="hint">${detailedAllowed ? '証明書と公開リソースの追加確認（受動）' : '現在の登録先では利用できません。'}</span><span id="mode-detailed-details" class="mode-details"><span>範囲：簡易に加え、証明書の追加情報と同一オリジン資産の参照（上限内）など受動的な追加確認</span><span>巡回：巡回が有効な環境では、許可範囲と上限の範囲内で同一オリジン内の下層ページの応答ヘッダーを確認する場合があります（最大6〜10ページ・深さ2・robots遵守。初期設定ではトップページ中心で、確認しない場合もあります）</span><span>時間：簡易より長時間（数十秒かかる場合があります）</span><span>権限：自社ドメイン（登録済み）に限ります。公開検索が有効な場合は公開ドメインも対象です。${consentEnabled ? '同意記録がある環境では、自社ドメインの詳細診断にDNS TXT等の所有権の確認記録が必要です。公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。' : '公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。'}</span><span>上限：同一オリジンのみ。ログイン後の画面は対象外です</span></span></span>
         </label>
         <!-- 本格診断は表示専用です。name と value を持たないため送信されません。 -->
         <label class="mode-option mode-option-disabled" for="mode-honkaku">
@@ -281,14 +283,14 @@ function targetForm(allowedHosts, csrfToken, allowPublicChecks, allowPublicLooku
   <form method="post" action="/diagnosis">
     ${csrfField(csrfToken)}
     <label for="target-url">調べたいサイトのアドレス</label>
-    <input id="target-url" name="url" type="${publicLookup ? 'text' : 'url'}" inputmode="url" required maxlength="2048"
+    <input id="target-url" name="url" type="text" inputmode="url" required maxlength="2048"
       autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="targets${publicChecks ? ' diagnosis-estimate' : publicLookup ? '' : ' registered-hosts'}"
       placeholder="${publicLookup ? '例：example.com' : 'https://' + (hosts[0] ?? '') + '/'}"${!publicChecks && !publicLookup && hosts.length === 1 ? ` value="https://${hosts[0] ?? ''}/"` : ''}${publicChecks || publicLookup ? '' : ' list="registered-urls"'}>
     ${publicChecks || publicLookup ? '' : `<datalist id="registered-urls">${hosts.map(host => `<option value="https://${host}/"></option>`).join('')}</datalist>
     <p id="registered-hosts" class="hint">登録済み　${hosts.join('、')}</p>`}
     ${publicChecks ? `<p id="diagnosis-estimate" class="hint">${DURATION_ESTIMATE} ${HONKAKU_REASON}</p>` : modeChoice(publicLookup || hosts.includes(getOwnHost()), consentEnabled)}
-    <label class="lp-consent"><input type="checkbox" name="consent" value="1" required aria-describedby="consent-reason"><span>必須　自分で管理するか、点検の許可を得たサイトです。</span></label>
-    <p id="consent-reason" class="lp-consent-reason">${consentEnabled ? '同意台帳が有効な環境では、チェックボックスの確認だけでは簡易診断のみ実行できます。詳細診断にはDNS TXTなどによるドメイン所有権の確認が必要です。' : '同意台帳はこの環境では有効ではありません。そのためドメイン所有権の確認は実行されず、チェックボックスは送信前に確認するための項目です。同意台帳が有効な環境では、詳細診断にDNS TXTなどによる所有権確認が必要になります。'}</p>
+    <label class="lp-consent"><input type="checkbox" name="consent" value="1" required><span>必須　自分で管理するか、点検の許可を得たサイトです。</span></label>
+    <details class="lp-consent-details"><summary>同意と診断範囲について</summary><p class="lp-consent-reason">${consentEnabled ? '診断は公開情報の確認のみです。簡易診断と公開ドメインの詳細診断は、このチェックで開始できます。確認できない項目は未確認と表示します。自社ドメインの詳細診断には、DNS TXTなどによる所有権の確認記録が必要です。DNSで所有権を確認する場合は、実行時にDNS TXTで確認します。' : '診断は公開情報の確認のみです。このチェックは、対象サイトを管理しているか点検の許可を得ていることの申告です。'}</p></details>
     <button class="lp-submit" type="submit">診断を開始する</button>
     ${!publicChecks ? `<p class="lp-result-note">${publicLookup ? 'アドレスは https:// を省略できます。簡易診断はトップページのみを確認します。詳細診断では、許可範囲と上限の範囲内で同一オリジンの下層ページを確認する場合があります（最大6〜10ページ・robots遵守。初期設定ではトップページ中心で、確認しない場合もあります）。 ' : ''}<a href="#mode-comparison">診断項目の違いを見る</a></p>` : ''}
     ${publicChecks ? '<button class="lp-secondary" type="submit" name="mode" value="challenge">DNSで所有権を確認する</button>' : ''}

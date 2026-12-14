@@ -111,30 +111,37 @@ test('server allowlist rejects mode=honkaku and creates no job', async () => {
   assert.ok(created.headers?.Location?.startsWith('/results/'));
 });
 
-const STRICT_CONSENT_REASON = '同意台帳が有効な環境では、チェックボックスの確認だけでは簡易診断のみ実行できます。詳細診断にはDNS TXTなどによるドメイン所有権の確認が必要です。';
-const DISABLED_CONSENT_REASON = '同意台帳はこの環境では有効ではありません。そのためドメイン所有権の確認は実行されず、チェックボックスは送信前に確認するための項目です。同意台帳が有効な環境では、詳細診断にDNS TXTなどによる所有権確認が必要になります。';
-const STRICT_CONSENT_MODE = '同意台帳が有効な環境ではDNS TXT等のドメイン所有権の確認が必要です';
-const DISABLED_CONSENT_MODE = '同意台帳が有効な環境でのみDNS TXT等のドメイン所有権の確認を行います（この環境では行いません）。';
+const STRICT_CONSENT_REASON = '診断は公開情報の確認のみです。簡易診断と公開ドメインの詳細診断は、このチェックで開始できます。確認できない項目は未確認と表示します。自社ドメインの詳細診断には、DNS TXTなどによる所有権の確認記録が必要です。DNSで所有権を確認する場合は、実行時にDNS TXTで確認します。';
+const DISABLED_CONSENT_REASON = '診断は公開情報の確認のみです。このチェックは、対象サイトを管理しているか点検の許可を得ていることの申告です。';
+const STRICT_CONSENT_MODE = '同意記録がある環境では、自社ドメインの詳細診断にDNS TXT等の所有権の確認記録が必要です。公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。';
+const DISABLED_CONSENT_MODE = '公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。';
 
-test('consent copy is conditional: disabled ledger never claims ownership confirmation is performed', () => {
+test('consent copy is conditional and collapsed into details when the ledger is disabled', () => {
   const disabled = formRegion(renderAuditPage({
     allowedHosts: [getOwnHost()], csrfToken: 'test-csrf', audience: 'internal',
   }));
   assert.ok(disabled.includes(DISABLED_CONSENT_REASON), 'disabled consent reason is honest');
-  assert.ok(disabled.includes(DISABLED_CONSENT_MODE), 'disabled mode consent sentence is conditional');
+  assert.ok(disabled.includes(DISABLED_CONSENT_MODE), 'disabled mode sentence states public-only detailed');
   assert.ok(!disabled.includes(STRICT_CONSENT_REASON), 'strict reason absent when disabled');
   assert.ok(!disabled.includes(STRICT_CONSENT_MODE), 'strict mode sentence absent when disabled');
-  assert.doesNotMatch(disabled, /チェックボックスの確認だけでは簡易診断のみ実行できます/);
+  // Entry burden (UX249 row 6): the label stays visible, the explanation
+  // sits in a collapsed details block, and no ledger mechanics are shown.
+  assert.ok(disabled.includes('<details class="lp-consent-details"><summary>同意と診断範囲について</summary>'), 'consent explanation is collapsed');
+  assert.doesNotMatch(disabled, /<p id="consent-reason"/);
+  assert.doesNotMatch(disabled, /同意台帳/);
+  assert.doesNotMatch(disabled, /詳細診断にはDNS TXTなどによるドメイン所有権の確認が必要です/);
 });
 
-test('consent copy keeps strict wording when the ledger is enabled', () => {
+test('consent copy qualifies the DNS-record requirement to the own host when enabled', () => {
   const enabled = formRegion(renderAuditPage({
     allowedHosts: [getOwnHost()], csrfToken: 'test-csrf', audience: 'internal', consentEnabled: true,
   }));
-  assert.ok(enabled.includes(STRICT_CONSENT_REASON), 'enabled consent reason stays strict');
-  assert.ok(enabled.includes(STRICT_CONSENT_MODE), 'enabled mode sentence stays strict');
+  assert.ok(enabled.includes(STRICT_CONSENT_REASON), 'enabled consent reason is qualified');
+  assert.ok(enabled.includes(STRICT_CONSENT_MODE), 'enabled mode sentence is qualified');
   assert.ok(!enabled.includes(DISABLED_CONSENT_REASON), 'disabled reason absent when enabled');
-  assert.ok(!enabled.includes(DISABLED_CONSENT_MODE), 'disabled mode sentence absent when enabled');
+  assert.ok(enabled.includes('<summary>同意と診断範囲について</summary>'), 'consent explanation stays collapsed');
+  // Foreign detailed degrades to public checks: no blanket DNS requirement.
+  assert.doesNotMatch(enabled, /詳細診断にはDNS TXTなどによるドメイン所有権の確認が必要です/);
 });
 
 async function getLanding(handler) {

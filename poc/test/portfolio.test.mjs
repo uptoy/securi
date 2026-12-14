@@ -587,20 +587,21 @@ test('landing page states conditional subpage scope, duration estimate and detai
   assert.doesNotMatch(landing, /ログイン後の画面や下層ページ/);
   assert.match(landing, /所要時間の目安は数秒〜1分程度です/);
   assert.doesNotMatch(landing, /数秒〜十数秒/);
-  // Default (no consent flag) is the disabled-ledger copy: it must not claim
-  // ownership confirmation is performed in this environment.
-  assert.match(landing, /同意台帳はこの環境では有効ではありません/);
-  assert.match(landing, /ドメイン所有権の確認は実行されず/);
-  assert.match(landing, /同意台帳が有効な環境では、詳細診断にDNS TXTなどによる所有権確認が必要になります/);
+  // Default (no consent flag): the consent explanation is collapsed into
+  // details, states only the passive-check declaration, and never claims
+  // ownership confirmation is performed in this environment (UX249 row 6).
+  assert.match(landing, /<summary>同意と診断範囲について<\/summary>/);
+  assert.match(landing, /診断は公開情報の確認のみです。このチェックは、対象サイトを管理しているか点検の許可を得ていることの申告です。/);
+  assert.doesNotMatch(landing, /同意台帳/);
   assert.doesNotMatch(landing, /詳細診断にはDNS TXTなどによるドメイン所有権の確認が必要です/);
-  assert.doesNotMatch(landing, /同意台帳が有効な環境ではDNS TXT等のドメイン所有権の確認が必要です/);
-  assert.doesNotMatch(landing, /lp-consent-reason">チェックボックスの確認だけでは/);
   assert.doesNotMatch(landing, /許可を確かめるため、チェックが必要です/);
-  // With the ledger enabled the strict wording is kept verbatim.
+  // With consent records enabled, the DNS-record requirement is qualified
+  // to the own host; foreign detailed runs public checks only (UX-F1).
   const consentEnabledLanding = renderAuditPage({ allowedHosts: ['site.example'], consentEnabled: true });
-  assert.match(consentEnabledLanding, /同意台帳が有効な環境では、チェックボックスの確認だけでは簡易診断のみ実行できます/);
-  assert.match(consentEnabledLanding, /詳細診断にはDNS TXTなどによるドメイン所有権の確認が必要です/);
-  assert.doesNotMatch(consentEnabledLanding, /同意台帳はこの環境では有効ではありません/);
+  assert.match(consentEnabledLanding, /簡易診断と公開ドメインの詳細診断は、このチェックで開始できます/);
+  assert.match(consentEnabledLanding, /自社ドメインの詳細診断には、DNS TXTなどによる所有権の確認記録が必要です/);
+  assert.doesNotMatch(consentEnabledLanding, /このチェックは、対象サイトを管理しているか点検の許可を得ていることの申告です/);
+  assert.doesNotMatch(consentEnabledLanding, /詳細診断にはDNS TXTなどによるドメイン所有権の確認が必要です/);
 
   const publicLanding = renderAuditPage({ allowedHosts: ['site.example'], allowPublicLookup: true });
   assert.match(publicLanding, /同一サイト内のファイルは詳細診断で上限の範囲で取得します|同一サイト内のスクリプト等は上限の範囲で取得します（詳細診断のみ）/);

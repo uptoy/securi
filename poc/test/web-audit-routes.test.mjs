@@ -656,3 +656,119 @@ test('a non-aborted report still ends completed and serves its PDF (R17-02 contr
   assert.equal(pdf.status, 200);
   assert.equal(pdf.headers['Content-Type'], 'application/pdf');
 });
+
+// ---- Entry URL normalizer (UX-F1, UX249 row 5): one grammar for every mode ----
+// Accepted forms normalize to the https root before mode dispatch: trim,
+// scheme-less input gains https://, IDN becomes punycode, host case folds,
+// path/query/fragment drop. Ports (other than the URL-default), credentials,
+// IP literals, single-label and trailing-dot hosts stay refused, and the
+// registered allowlist still applies when no public flag is configured.
+
+function normalizeRig(settings = {}) {
+  const calls = [];
+  const handler = createAuditRoutes({
+    ...baseSettings,
+    ...settings,
+    audit: async (target, options) => {
+      calls.push({ target, options });
+      return okReport(target);
+    },
+  });
+  return { handler, calls };
+}
+
+async function admittedCall(rig, fields) {
+  const created = await postDiagnosis(rig.handler, fields);
+  assert.equal(created.status, 303, JSON.stringify(fields));
+  const id = created.headers.Location.split('/').pop();
+  assert.equal((await postRun(rig.handler, id)).status, 303, JSON.stringify(fields));
+  assert.equal(rig.calls.length, 1, JSON.stringify(fields));
+  return rig.calls[0];
+}
+
+async function refusedAdmission(rig, fields) {
+  const refused = await postDiagnosis(rig.handler, fields);
+  assert.equal(refused.status, 400, JSON.stringify(fields));
+  assert.equal(refused.headers?.Location, undefined, JSON.stringify(fields));
+  assert.equal(rig.calls.length, 0, JSON.stringify(fields));
+  return refused;
+}
+
+test('normalizer: registered mode accepts scheme-less, uppercase, spaced, path and default-port forms', async () => {
+  const own = getOwnHost();
+  const forms = [
+    own,
+    `https://${own}`,
+    `https://${own}/`,
+    `HTTPS://${own.toUpperCase()}/`,
+    `  https://${own}/  `,
+    `${own}:443`,
+    `https://${own}/some/path?x=1#frag`,
+    `http://${own}/`,
+  ];
+  for (const url of forms) {
+    const call = await admittedCall(normalizeRig(), { url, mode: 'simple' });
+    assert.equal(call.target, getOwnTarget(), url);
+  }
+});
+
+test('normalizer: registered mode rejects non-default ports, credentials, IP literals and foreign hosts', async () => {
+  const own = getOwnHost();
+  const forms = [
+    `https://${own}:8443/`,
+    `${own}:8443`,
+    `https://user:pass@${own}/`,
+    `user:pass@${own}`,
+    `https://${own}./`,
+    'localhost',
+    'https://127.0.0.1/',
+    `ftp://${own}/`,
+    '',
+    'https://other.example/',
+  ];
+  for (const url of forms) {
+    await refusedAdmission(normalizeRig(), { url, mode: 'simple' });
+  }
+});
+
+test('normalizer: own-target detailed matches in every accepted form', async () => {
+  const own = getOwnHost();
+  for (const url of [own, `https://${own}`, `HTTPS://${own.toUpperCase()}/`]) {
+    const call = await admittedCall(normalizeRig(), { url, mode: 'detailed' });
+    assert.equal(call.target, getOwnTarget(), url);
+    assert.equal(call.options.auditMode, 'detailed', url);
+    assert.equal(call.options.publicOnly, false, url);
+  }
+});
+
+test('normalizer: public lookup accepts scheme-less paths, spaces and unicode IDN (punycode)', async () => {
+  const cases = [
+    ['new.example/path?x=1', 'https://new.example/'],
+    ['  NEW.example  ', 'https://new.example/'],
+    ['https://bücher.example/', 'https://xn--bcher-kva.example/'],
+  ];
+  for (const [url, expected] of cases) {
+    const call = await admittedCall(normalizeRig({ allowPublicLookup: true }), { url, mode: 'simple' });
+    assert.equal(call.target, expected, url);
+  }
+});
+
+test('normalizer: public lookup still rejects IP literals, ports, credentials and single labels', async () => {
+  const forms = [
+    'https://93.184.216.34/',
+    'https://[::1]/',
+    'new.example:8443',
+    'https://user:pass@new.example/',
+    'localhost',
+    'new.example.',
+  ];
+  for (const url of forms) {
+    await refusedAdmission(normalizeRig({ allowPublicLookup: true }), { url, mode: 'simple' });
+  }
+});
+
+test('normalizer: challenge without the proof flow is refused explicitly in lookup-only mode', async () => {
+  const refused = await refusedAdmission(
+    normalizeRig({ allowPublicLookup: true }), { url: 'new.example', mode: 'challenge' });
+  assert.match(refused.body, /DNSによる所有権の確認はこの環境では利用できません/);
+});
