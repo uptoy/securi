@@ -26,6 +26,11 @@ function isRecord(value) {
 function rawField(entry, field) {
     return isRecord(entry) ? entry[field] : undefined;
 }
+// 文字列だけを採用する（testssl の欄は文字列が契約）。数値・配列・オブジェクトを
+// String() で寄せると、深刻度 ["HIGH"] のような不正な値まで確認済みの指摘になり得るため、空に寄せる。
+function textValue(value) {
+    return typeof value === 'string' ? value : '';
+}
 function validEntry(entry) {
     if (!isRecord(entry))
         return null;
@@ -38,7 +43,7 @@ function isSeverityKey(value) {
     return Object.hasOwn(SEVERITY_MAP, value);
 }
 function isSettingWarning(entry) {
-    const finding = String(entry.finding ?? '');
+    const finding = textValue(entry.finding);
     // testssl.sh: cipher_pref_check / server cipher order output, and
     // protocol checks' explicit STARTTLS downgrade branch.
     return (entry.id === 'cipher_order' && /^(?:no server order(?:, thus listed by this program)?|not a server cipher order(?: for TLS 1\.3)? configured)$/i.test(finding))
@@ -57,21 +62,29 @@ function warningReasons(entry) {
         // testssl.sh の HTTP ヘッダー取得が失敗する際の固定文言。
         const httpRequestFailed = valid.id === 'HTTP_status_code' && valid.finding === 'HTTP header request failed';
         const kind = isLocalWarning(valid) || httpRequestFailed ? '診断処理の問題' : '判定不能';
-        return [short(`${kind}: ${valid.id} — ${String(valid.finding ?? '')}`, 200)];
+        return [short(`${kind}: ${valid.id} — ${textValue(valid.finding)}`, 200)];
     }
     return isSeverityKey(severity) ? [] : [short(`判定不能: ${valid.id} の深刻度 ${severity || 'なし'}`, 200)];
 }
 export function isLocalWarning(entry) {
-    return LOCAL_ID.test(String(rawField(entry, 'id') ?? ''));
+    return LOCAL_ID.test(textValue(rawField(entry, 'id')));
 }
 function severityOf(entry) {
-    return String(rawField(entry, 'severity') ?? '').toUpperCase();
+    return textValue(rawField(entry, 'severity')).toUpperCase();
 }
 function cveList(value) {
-    return String(value ?? '').split(/\s+/).filter((c) => CVE_ID.test(c));
+    return textValue(value).split(/\s+/).filter((c) => CVE_ID.test(c));
 }
 function sourceLabel(version) {
-    return /^testssl\b/i.test(String(version ?? '')) ? String(version) : `testssl.sh ${String(version ?? '')}`.trim();
+    const text = textValue(version);
+    return /^testssl\b/i.test(text) ? text : `testssl.sh ${text}`.trim();
+}
+function problemLabel(entry) {
+    const finding = textValue(rawField(entry, 'finding'));
+    if (finding !== '')
+        return finding;
+    const id = textValue(rawField(entry, 'id'));
+    return id !== '' ? id : 'FATAL';
 }
 // 実行の状態を返す。state は次のいずれか：
 // - completed：完了の印（scanTime の秒数）があり、FATAL も中断も無い。
@@ -83,18 +96,18 @@ export function testsslScanStatus(entries) {
         return { state: 'empty', reasons: ['JSON の結果がない'], localWarnings: [] };
     }
     const list = entries;
-    const localWarnings = list.filter(isLocalWarning).map((e) => String(rawField(e, 'id') ?? ''));
+    const localWarnings = list.filter(isLocalWarning).map((e) => textValue(rawField(e, 'id')));
     const problems = list
         .filter((e) => severityOf(e) === 'FATAL' || rawField(e, 'id') === 'scanProblem')
-        .map((e) => short(String(rawField(e, 'finding') || rawField(e, 'id') || 'FATAL'), 160));
-    const interrupted = list.some((e) => rawField(e, 'id') === 'scanTime' && /scan interrupted/i.test(String(rawField(e, 'finding') ?? '')));
+        .map((e) => short(problemLabel(e), 160));
+    const interrupted = list.some((e) => rawField(e, 'id') === 'scanTime' && /scan interrupted/i.test(textValue(rawField(e, 'finding'))));
     if (problems.length > 0 || interrupted) {
         return { state: 'interrupted', reasons: [...problems, ...(interrupted ? ['Scan interrupted'] : [])], localWarnings };
     }
-    const timed = list.find((e) => rawField(e, 'id') === 'scanTime' && /^\d+$/.test(String(rawField(e, 'finding') ?? '')));
-    if (!timed)
+    const timed = list.find((e) => rawField(e, 'id') === 'scanTime' && /^\d+$/.test(textValue(rawField(e, 'finding'))));
+    if (timed === undefined)
         return { state: 'unknown', reasons: ['完了の印（scanTime）がない'], localWarnings };
-    return { state: 'completed', scanSeconds: Number(rawField(timed, 'finding')), reasons: [], localWarnings };
+    return { state: 'completed', scanSeconds: Number(textValue(rawField(timed, 'finding'))), reasons: [], localWarnings };
 }
 export function normalizeTestssl(entries, meta = {}) {
     const list = Array.isArray(entries) ? entries : [];
@@ -115,10 +128,10 @@ export function normalizeTestssl(entries, meta = {}) {
             source: sourceLabel(meta.version),
             ...(meta.mode !== undefined ? { mode: meta.mode } : {}),
             category: 'tls',
-            title: `${e.id}: ${short(String(e.finding ?? ''), 120)}`,
+            title: `${e.id}: ${short(textValue(e.finding), 120)}`,
             severity: SEVERITY_MAP[sev],
             target: meta.target ?? '',
-            evidence: String(e.finding ?? ''),
+            evidence: textValue(e.finding),
             confidence: CONFIDENCE.confirmed,
             cve: cveList(e.cve),
             dedupe_key: `tls|${e.id}`,
