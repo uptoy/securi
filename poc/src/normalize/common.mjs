@@ -29,12 +29,21 @@ const SEVERITY_ALIASES = Object.freeze({
     important: 'high',
     critical: 'critical',
 });
+// 未知値の文字列化。文字列とスカラー（数値・論理値・bigint）だけを読み、
+// それ以外（オブジェクト等）と nullish は空として例外にしない（fail-closed）。
+function textValue(value) {
+    if (typeof value === 'string')
+        return value;
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint')
+        return String(value);
+    return '';
+}
 // 既知の深刻度か。未知の値は normalizeSeverity が info に寄せるので、寄せたことを呼び出し側が検出できるように分けておく。
 export function isKnownSeverity(value) {
-    return Object.hasOwn(SEVERITY_ALIASES, String(value ?? '').trim().toLowerCase());
+    return Object.hasOwn(SEVERITY_ALIASES, textValue(value).trim().toLowerCase());
 }
 export function normalizeSeverity(value) {
-    const key = String(value ?? '').trim().toLowerCase();
+    const key = textValue(value).trim().toLowerCase();
     return Object.hasOwn(SEVERITY_ALIASES, key) ? SEVERITY_ALIASES[key] ?? 'info' : 'info';
 }
 export function maxSeverity(a, b) {
@@ -45,7 +54,7 @@ export function pathOf(url) {
         return new URL(url).pathname || '/';
     }
     catch {
-        return String(url || '/');
+        return url || '/';
     }
 }
 export function joinTarget(base, path) {
@@ -53,7 +62,7 @@ export function joinTarget(base, path) {
         return new URL(path || '/', base).href;
     }
     catch {
-        return String(path || base || '');
+        return path || base || '';
     }
 }
 /** 見出し空白: ASCII 空白に加え NBSP 等の Unicode 空白も含める (AL39/AL66、web-assets と同等)。 */
@@ -205,7 +214,7 @@ function maskPemPrivateKeyBlocks(text) {
 // Cookie は「名前=値」の組の値だけを伏せ、名前と後ろの注記（「（件数 …）」など）は残す。名前だけの証拠（Set-Cookie: token）は変えない。
 // PEM の PRIVATE KEY ブロックは最初に本文まで伏せる（END がなければ終端まで）。
 export function redact(text) {
-    return maskPemPrivateKeyBlocks(String(text ?? ''))
+    return maskPemPrivateKeyBlocks(textValue(text))
         .replace(/(authorization\s*[:=]\s*(?:(?:bearer|basic|token|digest)\s+)?)\S+/gi, '$1[redacted]')
         .replace(/(cookie\s*[:=]\s*)((?:[^\s;=（]+=[^\s;（]+(?:;\s*)?)+)/gi, (_match, head, pairs) => `${head}${pairs.replace(/=[^\s;（]+/g, '=[redacted]')}`)
         .replace(/(password|passwd|token|secret|api[_-]?key)(\s*[:=]\s*)\S+/gi, '$1$2[redacted]');
@@ -240,7 +249,7 @@ const HEADER_RULES = Object.freeze([
 ]);
 // Cookie の属性（HttpOnly・Secure・SameSite）。分類名は cookie のまま、統合の鍵の分け方に使う（別の問題を統合しないため）。
 function cookieFlagOf(text) {
-    const t = String(text ?? '');
+    const t = textValue(text);
     if (/httponly/i.test(t))
         return 'httponly';
     if (/samesite/i.test(t))
@@ -251,7 +260,7 @@ function cookieFlagOf(text) {
 }
 // 当たったものの分類を返す。当たらなければ null。
 function classifyKnown(text) {
-    const t = String(text ?? '');
+    const t = textValue(text);
     if (VERSION_RANGE.test(t))
         return 'outdated-component';
     if (/vulnerable (?:js|javascript) (?:library|libraries)/i.test(t))
@@ -309,7 +318,7 @@ const CWE_CATEGORY = Object.freeze({
     1021: 'header:frame',
 });
 export function classifyFromCwe(cweid) {
-    const key = String(cweid ?? '').trim();
+    const key = textValue(cweid).trim();
     return Object.hasOwn(CWE_CATEGORY, key) ? CWE_CATEGORY[key] ?? null : null;
 }
 // ---- 指摘の作成と統合 ----
@@ -321,14 +330,15 @@ const CATCH_ALL_CATEGORIES = Object.freeze(['web-other', 'info-leak', 'header:ot
 const INJECTION_CATEGORIES = Object.freeze(['xss', 'sqli', 'nosqli', 'crlf']);
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 function normalizeTitle(title) {
-    return String(title ?? '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+    return textValue(title).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 }
 // 比較の範囲：パスと、ハッシュの経路（#/ で始まる SPA の経路）。問い合わせ（?）は入れない。
 // pathOf は #/ 以降を落とすため、Juice Shop の経路（/#/login と /#/search）が同じ鍵になってしまう。それを避ける。
 // 問い合わせを鍵に入れない理由：ツールごとに入れ方が違う（ZAP は URL に含め、Wapiti はパスとパラメータ名に分ける）。
 function parsedTarget(target) {
     try {
-        return new URL(String(target || '/'), 'http://localhost/');
+        const text = target ? textValue(target) : '';
+        return new URL(text || '/', 'http://localhost/');
     }
     catch {
         return null;
@@ -343,7 +353,7 @@ function scopeOf(target) {
 }
 // 注入の欄（パラメータ名）。ツールが出す [param: X] の印を優先する。無ければ対象 URL の問い合わせのキー（値は使わない）。
 function paramOf(evidence, target) {
-    const marker = /\[param: ([^\]]+)\]/.exec(String(evidence ?? ''));
+    const marker = /\[param: ([^\]]+)\]/.exec(textValue(evidence));
     const markerValue = marker?.[1];
     if (markerValue !== undefined)
         return markerValue.trim();
@@ -365,8 +375,8 @@ function scopeWithParam(category, target, evidence) {
 // 部品名（タイトルの先頭の語。例：「jquery 1.6.1」→ jquery）。依存関係の CVE を部品ごとに分けるために使う。
 function componentOf(title, explicit) {
     if (explicit)
-        return String(explicit).toLowerCase();
-    const match = /^(\S+)\s+\S+/.exec(String(title ?? '').trim());
+        return textValue(explicit).toLowerCase();
+    const match = /^(\S+)\s+\S+/.exec(textValue(title).trim());
     return (match ? match[1] ?? normalizeTitle(title) : normalizeTitle(title)).toLowerCase();
 }
 function dedupeKeyFor({ category, target, cves, title, component, evidence }) {
