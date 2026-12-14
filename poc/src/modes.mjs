@@ -28,8 +28,6 @@ function moduleRecord(moduleValue, label) {
     }
     return moduleValue;
 }
-// 動的読込の境界はここ1件に集約する（AL34）。呼び出し側は取得先の型を
-// 型引数で与えることだけができ、実行時の検査（無い・関数でない場合は TypeError）は同一。
 function requireFunction(record, key, label) {
     const value = record[key];
     if (typeof value !== 'function') {
@@ -126,9 +124,6 @@ const userAgentValue = probeRecord['USER_AGENT'];
 if (typeof userAgentValue !== 'string') {
     throw new TypeError('./probe.mjs.USER_AGENT を取得できませんでした');
 }
-// 従来の modes.mjs と同じく取り込むが、送信には USER_AGENT_LAB を使うため値は使わない。
-const USER_AGENT = userAgentValue;
-void USER_AGENT;
 const evaluateSpecifier = './evaluate.mjs';
 const evaluateRecord = moduleRecord(await import(evaluateSpecifier), './evaluate.mjs');
 const evaluateSite = requireFunction(evaluateRecord, 'evaluateSite', './evaluate.mjs.evaluateSite');
@@ -184,7 +179,7 @@ export async function openModesConsentGate({ consentRecord, host, diagnosisKind 
     return {
         assertConsent: () => watch.assertValid(),
         signal: watch.combinedSignal(signal),
-        stop: () => watch.stop(),
+        stop: () => { watch.stop(); },
     };
 }
 export const CLI_CONSENT_KIND_BY_MODE = Object.freeze({
@@ -241,7 +236,7 @@ export async function runSimple({ target, runDir, dkimSelector, now = new Date()
         const html = scanHtml(page.body, page.finalUrl);
         const jsDir = join(runDir, 'js');
         // 一括取得の途中でも止める: 各取得の直前に再検証し、取得中は信号で中断する。
-        const scripts = await fetchScripts(html.sameOriginScripts, { outDir: jsDir, log, signal: gate.signal, assertConsent: gate.assertConsent });
+        const scripts = await fetchScripts(html.sameOriginScripts, { outDir: jsDir, log, signal: gate.signal, assertConsent: () => { gate.assertConsent(); } });
         gate.assertConsent();
         const retire = await runRetireOn(jsDir, runDir, { signal: gate.signal });
         gate.assertConsent();
@@ -467,9 +462,9 @@ function canonicalIssuerName(rendered) {
     const parts = [];
     let current = '';
     for (let i = 0; i < rendered.length; i += 1) {
-        const ch = rendered[i];
+        const ch = rendered.charAt(i);
         if (ch === '\\' && i + 1 < rendered.length) {
-            current += rendered[i + 1];
+            current += rendered.charAt(i + 1);
             i += 1;
             continue;
         }
@@ -493,7 +488,7 @@ function canonicalIssuerName(rendered) {
 }
 const OPENSSL_MONTHS = Object.freeze({ Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 });
 function parseOpensslDate(value) {
-    const match = /^([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})\s+GMT$/.exec(String(value ?? '').trim());
+    const match = /^([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})\s+GMT$/.exec((value ?? '').trim());
     if (!match)
         return null;
     const monthName = match[1];
@@ -510,7 +505,7 @@ function parseOpensslDate(value) {
     return exact ? date.toISOString() : null;
 }
 function parseCrlText(text) {
-    const lines = String(text).split('\n');
+    const lines = text.split('\n');
     const find = (pattern) => lines.map((line) => pattern.exec(line)).find(Boolean)?.[1] ?? null;
     const issuerRaw = find(/^\s*Issuer:\s*(.+?)\s*$/);
     const thisUpdate = parseOpensslDate(find(/^\s*Last Update:\s*(.+?)\s*$/));
@@ -722,7 +717,7 @@ async function loadOfflineCrlForCertificate(certificate, shared, { now, host, op
     }
     let issued = false;
     try {
-        issued = Boolean(issuer.ca) && leaf.checkIssued(issuer) && leaf.verify(issuer.publicKey);
+        issued = issuer.ca && leaf.checkIssued(issuer) && leaf.verify(issuer.publicKey);
     }
     catch {
         issued = false;
@@ -1040,7 +1035,7 @@ function zapFailureRecord(code, failure, zapScript) {
 // existsFn が例外を投げたら存在しないものとして扱う（fail-closed）。
 function zapPathExists(existsFn, path) {
     try {
-        return Boolean(existsFn(path));
+        return existsFn(path);
     }
     catch {
         return false;

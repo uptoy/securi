@@ -63,12 +63,43 @@ function moduleRecord(moduleValue: unknown, label: string): Record<string, unkno
 
 // 動的読込の境界はここ1件に集約する（AL34）。呼び出し側は取得先の型を
 // 型引数で与えることだけができ、実行時の検査（無い・関数でない場合は TypeError）は同一。
-function requireFunction<T>(record: Record<string, unknown>, key: string, label: string): T {
+// 動的読込の境界はここ1件に集約する（AL34）。取得先の型はキーごとの
+// オーバーロードで固定し、実行時の検査（無い・関数でない場合は TypeError）は同一。
+function requireFunction(record: Record<string, unknown>, key: 'readFile', label: string): FsPromisesLike['readFile'];
+function requireFunction(record: Record<string, unknown>, key: 'writeFile', label: string): FsPromisesLike['writeFile'];
+function requireFunction(record: Record<string, unknown>, key: 'mkdir', label: string): FsPromisesLike['mkdir'];
+function requireFunction(record: Record<string, unknown>, key: 'mkdtemp', label: string): FsPromisesLike['mkdtemp'];
+function requireFunction(record: Record<string, unknown>, key: 'realpath', label: string): FsPromisesLike['realpath'];
+function requireFunction(record: Record<string, unknown>, key: 'rm', label: string): FsPromisesLike['rm'];
+function requireFunction(record: Record<string, unknown>, key: 'spawnSync', label: string): SpawnSyncFn;
+function requireFunction(record: Record<string, unknown>, key: 'createHash', label: string): (algorithm: string) => HashLike;
+function requireFunction(record: Record<string, unknown>, key: 'closeSync', label: string): FsSyncLike['closeSync'];
+function requireFunction(record: Record<string, unknown>, key: 'existsSync', label: string): FsSyncLike['existsSync'];
+function requireFunction(record: Record<string, unknown>, key: 'fstatSync', label: string): FsSyncLike['fstatSync'];
+function requireFunction(record: Record<string, unknown>, key: 'openSync', label: string): FsSyncLike['openSync'];
+function requireFunction(record: Record<string, unknown>, key: 'readSync', label: string): FsSyncLike['readSync'];
+function requireFunction(record: Record<string, unknown>, key: 'homedir', label: string): OsLike['homedir'];
+function requireFunction(record: Record<string, unknown>, key: 'tmpdir', label: string): OsLike['tmpdir'];
+function requireFunction(record: Record<string, unknown>, key: 'join', label: string): PathLike['join'];
+function requireFunction(record: Record<string, unknown>, key: 'dirname', label: string): PathLike['dirname'];
+function requireFunction(record: Record<string, unknown>, key: 'resolve', label: string): PathLike['resolve'];
+function requireFunction(record: Record<string, unknown>, key: 'isAbsolute', label: string): PathLike['isAbsolute'];
+function requireFunction(record: Record<string, unknown>, key: 'fileURLToPath', label: string): UrlLike['fileURLToPath'];
+function requireFunction(record: Record<string, unknown>, key: 'fetchPage', label: string): FetchPageFn;
+function requireFunction(record: Record<string, unknown>, key: 'probeHttpRedirect', label: string): ProbeHttpRedirectFn;
+function requireFunction(record: Record<string, unknown>, key: 'probeCert', label: string): ProbeCertFn;
+function requireFunction(record: Record<string, unknown>, key: 'probeDns', label: string): ProbeDnsFn;
+function requireFunction(record: Record<string, unknown>, key: 'fetchScripts', label: string): FetchScriptsFn;
+function requireFunction(record: Record<string, unknown>, key: 'evaluateSite', label: string): EvaluateSiteFn;
+function requireFunction(record: Record<string, unknown>, key: 'runTool', label: string): RunToolFn;
+function requireFunction(record: Record<string, unknown>, key: 'revocationCommand', label: string): RevocationCommandFn;
+function requireFunction(record: Record<string, unknown>, key: 'parseRevocationResult', label: string): ParseRevocationResultFn;
+function requireFunction(record: Record<string, unknown>, key: string, label: string): unknown {
   const value: unknown = record[key];
   if (typeof value !== 'function') {
     throw new TypeError(`${label} を取得できませんでした`);
   }
-  return value as unknown as T;
+  return value;
 }
 
 /**
@@ -134,12 +165,12 @@ interface FsPromisesLike {
 
 const fsPromisesSpecifier: string = 'node:fs/promises';
 const fsPromisesRecord: Record<string, unknown> = moduleRecord(await import(fsPromisesSpecifier), 'node:fs/promises');
-const readFile: FsPromisesLike['readFile'] = requireFunction<FsPromisesLike['readFile']>(fsPromisesRecord, 'readFile', 'node:fs/promises.readFile');
-const writeFile: FsPromisesLike['writeFile'] = requireFunction<FsPromisesLike['writeFile']>(fsPromisesRecord, 'writeFile', 'node:fs/promises.writeFile');
-const mkdir: FsPromisesLike['mkdir'] = requireFunction<FsPromisesLike['mkdir']>(fsPromisesRecord, 'mkdir', 'node:fs/promises.mkdir');
-const mkdtemp: FsPromisesLike['mkdtemp'] = requireFunction<FsPromisesLike['mkdtemp']>(fsPromisesRecord, 'mkdtemp', 'node:fs/promises.mkdtemp');
-const realpath: FsPromisesLike['realpath'] = requireFunction<FsPromisesLike['realpath']>(fsPromisesRecord, 'realpath', 'node:fs/promises.realpath');
-const rm: FsPromisesLike['rm'] = requireFunction<FsPromisesLike['rm']>(fsPromisesRecord, 'rm', 'node:fs/promises.rm');
+const readFile: FsPromisesLike['readFile'] = requireFunction(fsPromisesRecord, 'readFile', 'node:fs/promises.readFile');
+const writeFile: FsPromisesLike['writeFile'] = requireFunction(fsPromisesRecord, 'writeFile', 'node:fs/promises.writeFile');
+const mkdir: FsPromisesLike['mkdir'] = requireFunction(fsPromisesRecord, 'mkdir', 'node:fs/promises.mkdir');
+const mkdtemp: FsPromisesLike['mkdtemp'] = requireFunction(fsPromisesRecord, 'mkdtemp', 'node:fs/promises.mkdtemp');
+const realpath: FsPromisesLike['realpath'] = requireFunction(fsPromisesRecord, 'realpath', 'node:fs/promises.realpath');
+const rm: FsPromisesLike['rm'] = requireFunction(fsPromisesRecord, 'rm', 'node:fs/promises.rm');
 /** node:child_process の spawnSync（使う欄だけの最小型）。 */
 interface SpawnSyncOptions {
   readonly encoding?: string;
@@ -161,7 +192,7 @@ type SpawnSyncFn = (command: string, args: readonly string[], options?: SpawnSyn
 
 const childProcessSpecifier: string = 'node:child_process';
 const childProcessRecord: Record<string, unknown> = moduleRecord(await import(childProcessSpecifier), 'node:child_process');
-const spawnSync: SpawnSyncFn = requireFunction<SpawnSyncFn>(childProcessRecord, 'spawnSync', 'node:child_process.spawnSync');
+const spawnSync: SpawnSyncFn = requireFunction(childProcessRecord, 'spawnSync', 'node:child_process.spawnSync');
 
 /** node:crypto の createHash の戻り値（使う操作だけの最小型）。 */
 interface HashLike {
@@ -187,7 +218,7 @@ type X509CertificateCtor = new (data: string | ByteBuffer) => X509CertificateLik
 const cryptoSpecifier: string = 'node:crypto';
 const cryptoRecord: Record<string, unknown> = moduleRecord(await import(cryptoSpecifier), 'node:crypto');
 const createHash: (algorithm: string) => HashLike =
-  requireFunction<(algorithm: string) => HashLike>(cryptoRecord, 'createHash', 'node:crypto.createHash');
+  requireFunction(cryptoRecord, 'createHash', 'node:crypto.createHash');
 const x509Value: unknown = cryptoRecord['X509Certificate'];
 if (typeof x509Value !== 'function') {
   throw new TypeError('node:crypto の X509Certificate を取得できませんでした');
@@ -211,11 +242,11 @@ if (!isRecord(fsConstantsValue)) {
   throw new TypeError('node:fs の constants を取得できませんでした');
 }
 const fsConstants: FsSyncLike['constants'] = fsConstantsValue as unknown as FsSyncLike['constants'];
-const closeSync: FsSyncLike['closeSync'] = requireFunction<FsSyncLike['closeSync']>(fsRecord, 'closeSync', 'node:fs.closeSync');
-const existsSync: FsSyncLike['existsSync'] = requireFunction<FsSyncLike['existsSync']>(fsRecord, 'existsSync', 'node:fs.existsSync');
-const fstatSync: FsSyncLike['fstatSync'] = requireFunction<FsSyncLike['fstatSync']>(fsRecord, 'fstatSync', 'node:fs.fstatSync');
-const openSync: FsSyncLike['openSync'] = requireFunction<FsSyncLike['openSync']>(fsRecord, 'openSync', 'node:fs.openSync');
-const readSync: FsSyncLike['readSync'] = requireFunction<FsSyncLike['readSync']>(fsRecord, 'readSync', 'node:fs.readSync');
+const closeSync: FsSyncLike['closeSync'] = requireFunction(fsRecord, 'closeSync', 'node:fs.closeSync');
+const existsSync: FsSyncLike['existsSync'] = requireFunction(fsRecord, 'existsSync', 'node:fs.existsSync');
+const fstatSync: FsSyncLike['fstatSync'] = requireFunction(fsRecord, 'fstatSync', 'node:fs.fstatSync');
+const openSync: FsSyncLike['openSync'] = requireFunction(fsRecord, 'openSync', 'node:fs.openSync');
+const readSync: FsSyncLike['readSync'] = requireFunction(fsRecord, 'readSync', 'node:fs.readSync');
 
 /** node:os（使う関数だけの最小型）。 */
 interface OsLike {
@@ -226,8 +257,8 @@ interface OsLike {
 const osSpecifier: string = 'node:os';
 const osRecord: Record<string, unknown> = moduleRecord(await import(osSpecifier), 'node:os');
 const os: OsLike = {
-  homedir: requireFunction<OsLike['homedir']>(osRecord, 'homedir', 'node:os.homedir'),
-  tmpdir: requireFunction<OsLike['tmpdir']>(osRecord, 'tmpdir', 'node:os.tmpdir'),
+  homedir: requireFunction(osRecord, 'homedir', 'node:os.homedir'),
+  tmpdir: requireFunction(osRecord, 'tmpdir', 'node:os.tmpdir'),
 };
 
 /** node:path（使う関数だけの最小型）。 */
@@ -240,10 +271,10 @@ interface PathLike {
 
 const pathSpecifier: string = 'node:path';
 const pathRecord: Record<string, unknown> = moduleRecord(await import(pathSpecifier), 'node:path');
-const join: PathLike['join'] = requireFunction<PathLike['join']>(pathRecord, 'join', 'node:path.join');
-const dirname: PathLike['dirname'] = requireFunction<PathLike['dirname']>(pathRecord, 'dirname', 'node:path.dirname');
-const resolve: PathLike['resolve'] = requireFunction<PathLike['resolve']>(pathRecord, 'resolve', 'node:path.resolve');
-const isAbsolute: PathLike['isAbsolute'] = requireFunction<PathLike['isAbsolute']>(pathRecord, 'isAbsolute', 'node:path.isAbsolute');
+const join: PathLike['join'] = requireFunction(pathRecord, 'join', 'node:path.join');
+const dirname: PathLike['dirname'] = requireFunction(pathRecord, 'dirname', 'node:path.dirname');
+const resolve: PathLike['resolve'] = requireFunction(pathRecord, 'resolve', 'node:path.resolve');
+const isAbsolute: PathLike['isAbsolute'] = requireFunction(pathRecord, 'isAbsolute', 'node:path.isAbsolute');
 
 /** node:url（使う関数だけの最小型）。 */
 interface UrlLike {
@@ -253,7 +284,7 @@ interface UrlLike {
 const urlSpecifier: string = 'node:url';
 const urlRecord: Record<string, unknown> = moduleRecord(await import(urlSpecifier), 'node:url');
 const fileURLToPath: UrlLike['fileURLToPath'] =
-  requireFunction<UrlLike['fileURLToPath']>(urlRecord, 'fileURLToPath', 'node:url.fileURLToPath');
+  requireFunction(urlRecord, 'fileURLToPath', 'node:url.fileURLToPath');
 /* ---- probe／evaluate／exec は移行済み兄弟の型を import type で取り、
    実行時だけ文字列指定子の動的読込で .mjs を読む（AL34）。
    未移行の revocation-process（後掲）だけ局所の最小型を残す。 ---- */
@@ -285,20 +316,18 @@ type FetchScriptsFn = (
 
 const probeSpecifier: string = './probe.mjs';
 const probeRecord: Record<string, unknown> = moduleRecord(await import(probeSpecifier), './probe.mjs');
-const fetchPage: FetchPageFn = requireFunction<FetchPageFn>(probeRecord, 'fetchPage', './probe.mjs.fetchPage');
+const fetchPage: FetchPageFn = requireFunction(probeRecord, 'fetchPage', './probe.mjs.fetchPage');
 const probeHttpRedirect: ProbeHttpRedirectFn =
-  requireFunction<ProbeHttpRedirectFn>(probeRecord, 'probeHttpRedirect', './probe.mjs.probeHttpRedirect');
-const probeCert: ProbeCertFn = requireFunction<ProbeCertFn>(probeRecord, 'probeCert', './probe.mjs.probeCert');
-const probeDns: ProbeDnsFn = requireFunction<ProbeDnsFn>(probeRecord, 'probeDns', './probe.mjs.probeDns');
+  requireFunction(probeRecord, 'probeHttpRedirect', './probe.mjs.probeHttpRedirect');
+const probeCert: ProbeCertFn = requireFunction(probeRecord, 'probeCert', './probe.mjs.probeCert');
+const probeDns: ProbeDnsFn = requireFunction(probeRecord, 'probeDns', './probe.mjs.probeDns');
 const fetchScripts: FetchScriptsFn =
-  requireFunction<FetchScriptsFn>(probeRecord, 'fetchScripts', './probe.mjs.fetchScripts');
+  requireFunction(probeRecord, 'fetchScripts', './probe.mjs.fetchScripts');
 const userAgentValue: unknown = probeRecord['USER_AGENT'];
 if (typeof userAgentValue !== 'string') {
   throw new TypeError('./probe.mjs.USER_AGENT を取得できませんでした');
 }
-// 従来の modes.mjs と同じく取り込むが、送信には USER_AGENT_LAB を使うため値は使わない。
-const USER_AGENT: string = userAgentValue;
-void USER_AGENT;
+// 従来の modes.mjs と同じく取り込むが、送信には USER_AGENT_LAB を使うため値は使わない（取得できることの確認だけ行う）。
 
 /** evaluateSite の項目1件（evaluate.mts の公開型そのもの。旧名で再公開する）。 */
 export type EvaluationItem = SiblingEvaluationItem;
@@ -328,7 +357,7 @@ type EvaluateSiteFn = (
 const evaluateSpecifier: string = './evaluate.mjs';
 const evaluateRecord: Record<string, unknown> = moduleRecord(await import(evaluateSpecifier), './evaluate.mjs');
 const evaluateSite: EvaluateSiteFn =
-  requireFunction<EvaluateSiteFn>(evaluateRecord, 'evaluateSite', './evaluate.mjs.evaluateSite');
+  requireFunction(evaluateRecord, 'evaluateSite', './evaluate.mjs.evaluateSite');
 
 /** exec.mjs runTool の入力（exec.mts の公開型そのもの。旧名で再公開する）。 */
 export type RunToolOptions = ExecRunToolOptions;
@@ -352,7 +381,7 @@ type RunToolFn = (options: ExecRunToolOptions) => Promise<ToolRun>;
 
 const execSpecifier: string = './exec.mjs';
 const execRecord: Record<string, unknown> = moduleRecord(await import(execSpecifier), './exec.mjs');
-const runTool: RunToolFn = requireFunction<RunToolFn>(execRecord, 'runTool', './exec.mjs.runTool');
+const runTool: RunToolFn = requireFunction(execRecord, 'runTool', './exec.mjs.runTool');
 
 /** bin/revocation-process.mjs の検証器の実行結果（parseRevocationResult が読む欄だけ）。 */
 interface RevocationRunResult {
@@ -372,14 +401,14 @@ type OfflineRunVerifier = (request: {
   readonly kind: string;
   readonly directory: string;
   readonly untrustedChain?: boolean;
-}) => SpawnSyncResultLike;
+}) => SpawnSyncResultLike | Promise<SpawnSyncResultLike>;
 
 const revocationSpecifier: string = '../bin/revocation-process.mjs';
 const revocationRecord: Record<string, unknown> = moduleRecord(await import(revocationSpecifier), '../bin/revocation-process.mjs');
 const revocationCommand: RevocationCommandFn =
-  requireFunction<RevocationCommandFn>(revocationRecord, 'revocationCommand', '../bin/revocation-process.mjs.revocationCommand');
+  requireFunction(revocationRecord, 'revocationCommand', '../bin/revocation-process.mjs.revocationCommand');
 const parseRevocationResult: ParseRevocationResultFn =
-  requireFunction<ParseRevocationResultFn>(revocationRecord, 'parseRevocationResult', '../bin/revocation-process.mjs.parseRevocationResult');
+  requireFunction(revocationRecord, 'parseRevocationResult', '../bin/revocation-process.mjs.parseRevocationResult');
 const revocationMaxBytesValue: unknown = revocationRecord['REVOCATION_RESULT_MAX_BYTES'];
 if (typeof revocationMaxBytesValue !== 'number') {
   throw new TypeError('../bin/revocation-process.mjs.REVOCATION_RESULT_MAX_BYTES を取得できませんでした');
@@ -459,7 +488,7 @@ export async function openModesConsentGate({ consentRecord, host, diagnosisKind 
   return {
     assertConsent: () => watch.assertValid(),
     signal: watch.combinedSignal(signal),
-    stop: () => watch.stop(),
+    stop: () => { watch.stop(); },
   };
 }
 
@@ -594,7 +623,7 @@ export async function runSimple({ target, runDir, dkimSelector, now = new Date()
   const html = scanHtml(page.body, page.finalUrl);
   const jsDir = join(runDir, 'js');
   // 一括取得の途中でも止める: 各取得の直前に再検証し、取得中は信号で中断する。
-  const scripts = await fetchScripts(html.sameOriginScripts, { outDir: jsDir, log, signal: gate.signal, assertConsent: gate.assertConsent });
+  const scripts = await fetchScripts(html.sameOriginScripts, { outDir: jsDir, log, signal: gate.signal, assertConsent: () => { gate.assertConsent(); } });
   gate.assertConsent();
   const retire = await runRetireOn(jsDir, runDir, { signal: gate.signal });
   gate.assertConsent();
@@ -821,8 +850,8 @@ function canonicalIssuerName(rendered: string): string | null {
   const parts = [];
   let current = '';
   for (let i = 0; i < rendered.length; i += 1) {
-    const ch = rendered[i];
-    if (ch === '\\' && i + 1 < rendered.length) { current += rendered[i + 1]; i += 1; continue; }
+    const ch = rendered.charAt(i);
+    if (ch === '\\' && i + 1 < rendered.length) { current += rendered.charAt(i + 1); i += 1; continue; }
     if (ch === '\n' || ch === ',' || ch === '+') { parts.push(current); current = ''; continue; }
     current += ch;
   }
@@ -840,7 +869,7 @@ function canonicalIssuerName(rendered: string): string | null {
 const OPENSSL_MONTHS: Readonly<Record<string, number>> = Object.freeze({ Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 });
 
 function parseOpensslDate(value: string | null | undefined): string | null {
-  const match = /^([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})\s+GMT$/.exec(String(value ?? '').trim());
+  const match = /^([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})\s+GMT$/.exec((value ?? '').trim());
   if (!match) return null;
   const monthName = match[1];
   if (monthName === undefined || !(monthName in OPENSSL_MONTHS)) return null;
@@ -866,7 +895,7 @@ interface ParsedCrlText {
 }
 
 function parseCrlText(text: string): ParsedCrlText {
-  const lines = String(text).split('\n');
+  const lines = text.split('\n');
   const find = (pattern: RegExp): string | null => lines.map((line) => pattern.exec(line)).find(Boolean)?.[1] ?? null;
   const issuerRaw = find(/^\s*Issuer:\s*(.+?)\s*$/);
   const thisUpdate = parseOpensslDate(find(/^\s*Last Update:\s*(.+?)\s*$/));
@@ -1013,7 +1042,7 @@ export function normalizeOfflineRevocationManifest(manifest: unknown): Normalize
   if (manifest['runVerifier'] !== undefined && typeof manifest['runVerifier'] !== 'function') {
     throw offlineManifestError('runVerifier は関数で指定してください。');
   }
-  if (manifest['verifierLabel'] !== undefined && (typeof manifest['verifierLabel'] !== 'string' || !(manifest['verifierLabel'] as string).trim())) {
+  if (manifest['verifierLabel'] !== undefined && (typeof manifest['verifierLabel'] !== 'string' || !manifest['verifierLabel'].trim())) {
     throw offlineManifestError('verifierLabel は文字列で指定してください。');
   }
   let certificates: OfflineRevocationCertificate[];
@@ -1168,7 +1197,7 @@ async function loadOfflineCrlForCertificate(
       { leafSha256, issuerSha256, serialNumber: leaf.serialNumber });
   }
   let issued = false;
-  try { issued = Boolean(issuer.ca) && leaf.checkIssued(issuer) && leaf.verify(issuer.publicKey); } catch { issued = false; }
+  try { issued = issuer.ca && leaf.checkIssued(issuer) && leaf.verify(issuer.publicKey); } catch { issued = false; }
   if (!issued) {
     return fail(['issuer-mismatch'], ['発行者証明書がリーフ証明書の発行者として確認できませんでした。'],
       { leafSha256, issuerSha256, serialNumber: leaf.serialNumber });
@@ -1556,7 +1585,7 @@ function zapFailureRecord(code: string, failure: string, zapScript: string): Zap
 // existsFn が例外を投げたら存在しないものとして扱う（fail-closed）。
 function zapPathExists(existsFn: (path: string) => boolean, path: string): boolean {
   try {
-    return Boolean(existsFn(path));
+    return existsFn(path);
   } catch {
     return false;
   }
