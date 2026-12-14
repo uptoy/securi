@@ -201,3 +201,5 @@ securi/ 配下のため、親リポジトリには追跡されない。
 明示的な簡易・詳細モードでは、全回答の公開IPv4検証後に一つのIPへ固定し、SNIと証明書のホスト名を検証してHTTPSルートを1回GETします。HTMLは512 KiBを上限とし、条件外の本文は未確認とします。リダイレクト追従や資産の取得は行わず、本文の記述と公開DNSを解析します。CDNの参照がパッケージ名とファイルの版に矛盾する場合は照合候補から外します。Cookie名・値やDomain・Pathの実値を出力せず、属性は観測した応答の集計です。
 
 CVE・KEV・EOLは配信済みデータから照合し、版が不明な場合は未確認です。失効状態は有効な署名付き証跡が対象の証明書と一致した場合に限って判断します。一般ドメインの診断では外部のCAに問い合わせません。診断対象の設定で適用外になった項目はカバー率の分母から除きます。
+
+品質ゲートとして、型検査（`npm run typecheck`）、型の負テスト（`npm run test:types`）、型付きlint（`npm run lint`、error級・warning級とも0件を維持）、生成ドリフト検査（`npm run check:drift`）、依存方向検査（`npm run check:deps`）、動的import検査（`npm run check:imports`）、禁止パターン検査（`npm run check:no-new-violations`）、品質ラチェット（`npm run check:ratchet`）、診断カタログ検査と全テストを、CI（`.github/workflows/poc-checks.yml`）で必須ゲートとして実行します。詳細は [Type Safety Gates](../docs/development/TYPE-SAFETY.md) を参照してください。

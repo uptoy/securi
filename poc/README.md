@@ -266,3 +266,5 @@ Basic 認証の現行パスワードは推測されやすいため、変更す�
 任意入力を有効にするさくらVPSの設定は `PORTFOLIO_AUDIT_PUBLIC_LOOKUP=1` です。公開ドメインは登録なしで簡易・詳細を選べます。スキームなしのドメイン名も入力できます。一般の公開ドメインでは、検証済みの公開IPv4へのHTTPSルートGET 1回と公開DNSを使います。取得したHTMLは静的に読み取り、CMS・JavaScriptの参照、Cookie属性、混在コンテンツを確認します。詳細では追加ヘッダーと証明書情報を確認します。リダイレクト追従、外部資産へのアクセス、HTML内のコード実行、新規CA照会は行いません。[自社ドメイン] 固有の隔離ブラウザー再生や保存済み証跡の照合は、従来の経路で行います。
 
 診断項目ごとの出典・適用範囲は [参照規格の索引](research/STANDARDS-INDEX.md)、採点対象・配点・カバー率は [Securiの採点方法](research/standards-scoring.md) を参照してください。
+
+品質ゲートとして、型検査（`npm run typecheck`）、型の負テスト（`npm run test:types`）、型付きlint（`npm run lint`、error級・warning級とも0件を維持）、生成ドリフト検査（`npm run check:drift`）、依存方向検査（`npm run check:deps`）、動的import検査（`npm run check:imports`）、禁止パターン検査（`npm run check:no-new-violations`）、品質ラチェット（`npm run check:ratchet`）、診断カタログ検査と全テストを、CI（`.github/workflows/poc-checks.yml`）で必須ゲートとして実行します。詳細は [Type Safety Gates](../docs/development/TYPE-SAFETY.md) を参照してください。

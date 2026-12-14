@@ -23,8 +23,8 @@
       "OPEN": 1
     },
     "P1": {
-      "OPEN": 17,
-      "RESOLVED": 104,
+      "OPEN": 16,
+      "RESOLVED": 105,
       "DUPLICATE": 14,
       "OWNER-GATED": 5,
       "DEFERRED-BY-DESIGN": 9,
@@ -51,22 +51,22 @@
       "UNVERIFIED": 1
     },
     "TOTAL": {
+      "OPEN": 207,
+      "RESOLVED": 185,
       "OWNER-GATED": 11,
-      "RESOLVED": 184,
+      "UNVERIFIED": 50,
       "DUPLICATE": 19,
-      "OPEN": 208,
-      "DEFERRED-BY-DESIGN": 11,
       "FALSE-POSITIVE": 4,
-      "UNVERIFIED": 50
+      "DEFERRED-BY-DESIGN": 11
     },
     "byStatus": {
+      "OPEN": 207,
+      "RESOLVED": 185,
       "OWNER-GATED": 11,
-      "RESOLVED": 184,
+      "UNVERIFIED": 50,
       "DUPLICATE": 19,
-      "OPEN": 208,
-      "DEFERRED-BY-DESIGN": 11,
       "FALSE-POSITIVE": 4,
-      "UNVERIFIED": 50
+      "DEFERRED-BY-DESIGN": 11
     }
   },
   "findings": [
@@ -5892,10 +5892,10 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "OPEN",
-      "evidence_updated": "Still zero refs: grep TYPESCRIPT/typecheck/drift/build:ts in poc/README.md + poc/DESIGN.md = no hits at HEAD. Discoverability via AGENTS/docs only. OPEN.",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "poc/README.md + poc/DESIGN.md quality-gate paragraphs added 2026-12-14 (typecheck/test:types/lint 0-0/drift/deps/imports/no-new-violations/ratchet/catalog/CI wiring), linking docs/development/TYPE-SAFETY.md; parent-verified",
       "updatedAt": "2026-12-14",
-      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
+      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified. parent doc fix 2026-12-14"
     },
     {
       "id": "D07-01",
