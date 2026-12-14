@@ -15,7 +15,7 @@
 | アプリイメージ（通常） | `securi-portfolio:sakura-replay` | `poc/deploy/sakura/install-public-replay.sh` の `image=` |
 | アプリイメージ（`--modes` 時） | `securi-portfolio:sakura-modes`（TLS 参照 SHA-256 付き） | 同上。`--lease` 併用時は診断リース共有 |
 | 稼働コンテナ | `securi-works-candidate` | `securi-public.service` の `ExecStart` |
-| 検証用プレビューコンテナ | `securi-replay-preview`（既定ポート 18790） | `install-public-replay.sh` |
+| 検証用プレビューコンテナ | `securi-replay-preview`（ポート 18790 固定） | `install-public-replay.sh` の `make_app` 呼び出し |
 | ブラウザ再生ワーカーイメージ | `replay-broker.mjs` 固定の digest（`sha256:99280d18…`） | `poc/deploy/sakura/replay-broker.mjs` の `IMAGE` |
 | ネットワーク | `securi-public`（bridge 名 `securi-br0`、IPv6 無効、ICC 無効） | `install-public-egress.sh` |
 
@@ -48,14 +48,15 @@
 ### 実行制限（現行コードの値）
 
 - アプリコンテナ: `--memory 512m --memory-swap 512m --cpus 1 --pids-limit 128`、`--cap-drop ALL`、`--read-only`、`/tmp` は 32m の tmpfs、ログ上限は 10m×3（json-file）。
-- `securi-public.service` の `MemoryMax=512M` / `CPUQuota=100%` は `docker start --attach` クライアント側の上限であり、コンテナ自体の上限ではない（コンテナ側は作成時の `--memory` 等で固定される）。
-- 再生ブローカー: `MemoryMax=512M`、`CPUQuota=100%`、入力上限 2 MiB、出力上限 64 KiB、リース有効期間 120 秒。
+- Node のヒープ上限は作成時の `-e NODE_OPTIONS=--max-old-space-size=384` で固定される（R16-01）。
+- `securi-public.service` の `MemoryMax=128M` / `TasksMax=128` / `CPUQuota=100%` は `docker start --attach` クライアント側の上限であり、コンテナ自体の上限ではない（コンテナ側は作成時の `--memory` 等で固定される）。
+- 再生ブローカー（`securi-replay.service`）: `MemoryMax=256M` / `TasksMax=256` / `CPUQuota=100%`。`replay-broker.mjs` の入力上限 2 MiB（`INPUT_LIMIT`）、出力上限 64 KiB（`OUTPUT_LIMIT`）、リース有効期間 120 秒（`LEASE_LIFETIME`）。
 - 設計契約と全体上限の詳細は [RESOURCE-LIMITS](RESOURCE-LIMITS.md) を参照する。二重に転記しない。
 
 ### 死活確認
 
 - `GET /healthz` は認証不要で `ok` を返す。`securi-public-ready` は `http://127.0.0.1:18789/healthz` を最大20回試す。
-- Dockerfile の `HEALTHCHECK` は `Dockerfile`、`Dockerfile.basic`、`Dockerfile.engine` のすべてにあり、コンテナ内の `PORT`（既定8080）の `/healthz` を node で確認する。現行本番イメージ（`securi-portfolio:sakura-replay` 系）の基礎は stage-engine がステージする共通エンジン（`poc/deploy/cloud-run/Dockerfile.engine`）であり、`Dockerfile.basic`（旧 r2 系）と `Dockerfile`（IAP版）は履歴である。さくら用の薄層 Dockerfile 自体はツリーに無くホスト側にあるため、再現ビルドの正本は `Dockerfile.engine` と stage-engine 手順とする（D18-09）。
+- Dockerfile の `HEALTHCHECK` は `Dockerfile`、`Dockerfile.basic`、`Dockerfile.engine` のすべてにあり、コンテナ内の `PORT`（既定8080）の `/healthz` を node で確認する。`securi-portfolio:sakura-replay` / `sakura-modes` のビルド手順はツリーに無い（install スクリプトは image 名を参照するだけである）。そのためイメージの基礎の系譜はツリーからは確定できない。ツリー内で確認できる共通エンジンの配布経路は `poc/deploy/m1/stage-release.sh`（`stage-engine` と `poc/deploy/cloud-run/Dockerfile.engine` 等）であり、`Dockerfile.basic` と `Dockerfile`（IAP 版）は cloud-run 配下の履歴である（D18-09）。
 - 切替後確認の順序は §4 を参照する（疎通 → 匿名401 → 認証付き診断 → リプレイポケット、D18-12）。
 
 ## 2. 世代（crawl）の定義
@@ -77,33 +78,34 @@ install スクリプトは事前配置済みのツリーを前提とする（D18
 | --- | --- | --- |
 | 作業ツリー | `/home/ubuntu/.local/share/securi/public-candidate` | install スクリプトの `base`。units、ブローカー、検証スクリプト一式が配置済み |
 | 認証 env | `$base/works-auth.env` | `PORTFOLIO_BASIC_CREDENTIALS` 等。`docker create --env-file` でコンテナ作成時に固定される。ツリー外の秘密情報であり git に入れない |
-| egress env | `/etc/securi/egress.env` | `SECURI_PROD_IP` のみ（雛形は `poc/deploy/sakura/egress.env.example`）。本番 VPS IP は git に保存しない |
+| egress env | `/etc/securi/egress.env` | 必須: `SECURI_OWN_HOST`（install-public-egress.sh / install-public-replay.sh が未設定なら失敗する。`securi-replay.service` も読む）、`SECURI_PROD_IP`（`securi-egress.service` と install-public-egress.sh）。任意: `SECURI_TLS_TARGET_IP`（承認済み TLS 観測の対象 IP、`poc/bin/render-engine-profile.mjs`）、`SECURI_CONSENT_DIR`（既定オフ、install-public-replay.sh のみ）。雛形は `poc/deploy/sakura/egress.env.example`。本番 VPS IP と own host は git に保存しない |
 | 実行ファイル | `/usr/local/libexec/securi/node`、`replay-broker.mjs` | install スクリプトが作業ツリーから配置する |
 | systemd unit | `/etc/systemd/system/securi-{egress,public,replay}.service` | 対応する `poc/deploy/sakura/*.service` から配置する |
-| Caddy drop-in | `/etc/systemd/system/caddy.service.d/` | egress / public の依存を install スクリプトが書き出す |
+| systemd drop-in（public） | `/etc/systemd/system/securi-public.service.d/securi-public-replay.conf` | `poc/deploy/sakura/securi-public-replay.conf` を install-public-replay.sh（`install_replay_dropin`）が配置する |
+| Caddy drop-in | `/etc/systemd/system/caddy.service.d/` | egress 用 `securi-egress.conf`（install-public-egress.sh）と public 用 `securi-public.conf`（install-guarded-startup.sh）を書き出す |
 
 環境変数の置き場の規則（D18-11）:
 
 - コンテナの環境変数はイメージの `ENV`、実行時 `-e` / `--env-file`、コンテナ作成時の値で決まる。`securi-public.service` へ `Environment=` を追加しても稼働中コンテナには効かない。変えるときはコンテナを再作成する手順で反映する。
-- `securi-egress.service` が読むのは `/etc/securi/egress.env`（`SECURI_PROD_IP`）だけである。他の変数をこのファイルに書いても egress unit の ExecStart には使われない。
+- `securi-egress.service` は `/etc/securi/egress.env` を読むが、ExecStart で使うのは `SECURI_PROD_IP` だけである。`SECURI_OWN_HOST` などの他の変数は egress unit では使われず、コンテナへは install スクリプトが作成時に `-e SECURI_OWN_HOST=...` として渡す。
 - Web-Check ブリッジは既定無効（`PORTFOLIO_WEB_CHECK=0`）。有効化には実行時の `PORTFOLIO_WEB_CHECK=1` とループバックの `PORTFOLIO_WEB_CHECK_BASE_URL` が必要で、別途承認がいる（§5）。
 
 要ホスト確認事項:
 
-- `poc/deploy/sakura/securi-public-replay.conf`（`securi-public` への drop-in で、リプレイポケット待機を `ExecStartPre` に追加する）はツリーに存在するが、`install-public-replay.sh` は配置しない。実ホストに drop-in が適用されているかは、再デプロイ前にホストで確認すること。
-- `poc/deploy/sakura/journald-securi-limits.conf` は DRAFT（未適用）である。適用は別途承認がいる（[RESOURCE-LIMITS](RESOURCE-LIMITS.md)）。
+- `poc/deploy/sakura/securi-public-replay.conf`（`securi-public` への drop-in。`securi-replay.service` への Requires/After と、ソケットが `1000:600` になるまでの待機を `ExecStartPre` に追加する）は `install-public-replay.sh` が `/etc/systemd/system/securi-public.service.d/` へ配置する（`--modes` 指定時も同じ）。ホストへの適用状態は再デプロイ前に `systemctl cat securi-public` で確認すること。
+- DRAFT（未適用）の制限ファイルが 3 つツリーにある。`journald-securi-limits.conf`（適用は `install-journald-limits.sh --apply` のみ。既定は `--dry-run`、root、承認必須）、`caddy-securi-limits.conf`（どの install スクリプトからも参照されない）。`docker-daemon-limits.json` は §4 の guarded startup が初回のみ導入する。詳細は [RESOURCE-LIMITS](RESOURCE-LIMITS.md)。
 
 ## 4. install 手順（コードからの再構成）
 
 手順はスクリプトの実行順序を正とし、詳細は各スクリプト自体を読む。
 
 1. **egress**: `install-public-egress.sh`。Docker network `securi-public` を作成し、`SECURI-EGRESS` チェーンと `securi-egress.service` を有効化する。稼働コンテナが `securi-public` 上にない場合のみ、旧コンテナを保持して再作成し、`/healthz` と匿名401を確認する。
-2. **guarded startup（初回のみ）**: `install-guarded-startup.sh` は**一回限りのブートストラップ**であり、無条件で `systemctl reboot` を含む。通常運用での再実行は禁止する（D18-04 / R21-10）。`securi-public.service` を有効化し、Caddy の依存 drop-in をつけてから再起動する。
-3. **公開リプレイ**: `install-public-replay.sh`。再生ブローカーと `securi-replay.service` を配置・有効化し、プレビューコンテナ（18790）で候補を検証してから、旧コンテナを保持したまま稼働コンテナを差し替える（`securi-works-pre-replay-*` として旧版を保持）。引数 `--modes <tls-reference-sha256>` で `sakura-modes` イメージを使い、`--lease` で診断リース共有を有効化できる。
+2. **guarded startup（初回のみ）**: `install-guarded-startup.sh` は**一回限りのブートストラップ**であり、無条件で `systemctl reboot` を含む。通常運用での再実行は禁止する（D18-04 / R21-10）。`securi-public.service` を有効化し、Caddy の依存 drop-in（`securi-public.conf`）をつけてから再起動する。`docker-daemon-limits.json` は、既存の `/etc/docker/daemon.json` と異なれば拒否し、無い場合にのみ導入して reboot で反映する（R21-13）。
+3. **公開リプレイ**: `install-public-replay.sh`（root）。先頭引数 `--dry-run` は前提確認と計画表示だけを行い、変更しない。通常実行では drop-in を配置し、再生ブローカーと `securi-replay.service` を配置・有効化してから、プレビューコンテナ（18790）で候補を検証する。その後、旧コンテナを保持したまま稼働コンテナ（18789）を差し替える（`securi-works-pre-replay-*` として旧版を保持）。引数 `--modes <tls-reference-sha256>` で `sakura-modes` イメージを使い、`--lease` は `--modes` と併用して（`--modes <sha256> --lease`）診断リース共有を有効化する。
 
 切替後の確認は次の順序で行う（D18-12）: 疎通（`/healthz` が `ok`）→ 匿名アクセスで401 → 認証付き診断の成功 → リプレイポケット `/run/securi-replay/worker.sock` の所有者と権限（1000:600）。いずれか失敗したら §6 のロールバックを行う。
 
-承認がいる操作: 本番への反映そのもの、guarded startup の実行、DRAFT 制限ファイルの適用、既定無効オプションの有効化。install スクリプトに dry-run 形式はない。設定ファイルのコメントに手順を書く形の手本は `journald-securi-limits.conf`（DRAFT）にあるが、実行可能な install スクリプトの形ではない。
+承認がいる操作: 本番への反映そのもの、guarded startup の実行、DRAFT 制限ファイルの適用、既定無効オプションの有効化。dry-run は `install-public-replay.sh --dry-run` と、既定が dry-run の `install-journald-limits.sh` にある。`install-public-egress.sh` と `install-guarded-startup.sh` には dry-run がない。
 
 ## 5. デプロイゲート（D18-03 の内包）
 
@@ -117,7 +119,7 @@ crawl5 の保護規則は従来 `deploy/` 外の DEPLOY-GATES.md にしか無か
 ## 6. ロールバックと復旧
 
 - 一般のロールバックの正本は本書とする（従来の「poc/README.md 運用節が正本」という扱いは廃止する。poc/README の運用節は概要であり、手順の正本ではない）。
-- install スクリプトには復旧の仕組みがある: egress は再作成失敗時に旧コンテナへ名前を戻す `rollback` trap、リプレイ切替は失敗時に旧コンテナ名を復元して `securi-public` と Caddy を起動する `recover` trap。journald 制限ドラフト（`journald-securi-limits.conf`、DRAFT 未適用）のコメントにはバックアップ復旧の手順がある。guarded startup には復旧手順がないため、実行は初回に限る。
+- install スクリプトには復旧の仕組みがある: egress は再作成失敗時に旧コンテナへ名前を戻す `rollback` trap、リプレイ切替は失敗時に旧コンテナ名を復元して `securi-public` と Caddy を起動する `recover` trap。journald 制限の `install-journald-limits.sh`（DRAFT 未適用）は既存 drop-in をバックアップし、再起動失敗時に戻す。guarded startup は失敗時に rollback trap が `securi-public-ready`・`securi-public.service`・public 用 Caddy drop-in を戻し、コンテナを `unless-stopped` で起動し直して Caddy を起動し、reboot せずに終了する（R21-10）。成功後の再実行は禁止（D18-04）。
 - 手動ロールバックの要点: 旧コンテナを保持したまま名前を復元し、`securi-public` と Caddy を起動して、匿名401と認証付き診断を確認する。コンテナ再起動でメモリ内の診断結果は消失する。
 - Artifact Registry の保持方針（`poc/deploy/cloud-run/artifact-cleanup.json`）は、`viewer` で始まるパッケージの最新2版を保持し7日超を削除する。旧リポジトリ `portfolio`（Cloud Run 旧配信、処分は承認 (h) 待ち）に 2026-12-13 時点で残っており、`viewer` 41 版が対象だった（[CLOUDRUN-CLEANUP §3](../../securi-oss-audit-v2/CLOUDRUN-CLEANUP.md)）。第3版以降へのロールバックは削除後に不可能になる（R21 補足）。
 - **注意**: 現行本番（さくらVPS、`securi-portfolio:sakura-replay`）の資産にはこの方針は効かない。対象 prefix を `portfolio` や `securi-portfolio` に変えて適用すると、そのパッケージ名を持つリポジトリで旧版が削除対象になり得る。変更・再適用・解除は承認後に、削除対象の一覧（パッケージ・版・作成日時）を先に取得して行う。
@@ -127,7 +129,7 @@ crawl5 の保護規則は従来 `deploy/` 外の DEPLOY-GATES.md にしか無か
 
 ## 7. M1（検証・ステージング専用）
 
-- M1 は arm64 専用。`poc/deploy/m1/stage-release.sh` が `engine` と `build`（Dockerfile.engine 等）を tar 化し、`deploy-image.sh` が Colima 上で `securi-portfolio:<release-sha256>`（linux/arm64）をビルドする。ホスト名と path はスクリプト内の `<user>@<mac-host>` プレースホルダを環境に合わせて置き換える。
+- M1 は arm64 専用。`poc/deploy/m1/stage-release.sh` が `engine` と `build`（Dockerfile.engine 等）を tar 化し、`deploy-image.sh` が Colima 上で `securi-portfolio:<release-sha256>`（linux/arm64）をビルドする。ホスト名と path は `deploy-image.sh` 内の `host='<user>@<mac-host>'` プレースホルダを環境に合わせて置き換える。
 - プレビューコンテナは `securi-m1-preview`。`keep-preview-running.sh` が Colima の起動と guest egress（`guest-egress.sh`、bridge `securi-br0`、チェーン `SECURI-EGRESS`）の適用後にコンテナを起動する。M1 側の bridge 名とチェーン名はさくら側と同名だが、別ホストの別物である。
 - M1 でビルドした arm64 イメージ（`securi-portfolio:<release-sha256>`）をさくら本番の amd64 イメージと混同しない。arm64 イメージはそのままさくらへ配布しない。
 - `poc/deploy/com.aigentace.portfolio.plist.example` と LaunchDaemon 手順（`poc/deploy/README.md`）は、限定閲覧用の HTML・PDF 配信テンプレート（`127.0.0.1:8787`、Cloudflare Access 前提）であり、現行の診断本番（Caddy + Basic 認証 + さくらVPS）とは別物である。

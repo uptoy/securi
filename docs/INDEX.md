@@ -59,7 +59,7 @@
 
 ## operations
 
-- [INFRASTRUCTURE](operations/INFRASTRUCTURE.md#infrastructure)
+- [INFRASTRUCTURE](operations/INFRASTRUCTURE.md)
 - [DEPLOYMENT](operations/DEPLOYMENT.md#deployment)
 - [RESOURCE-LIMITS](operations/RESOURCE-LIMITS.md#resource-limits)
 - [DATA-UPDATE](operations/DATA-UPDATE.md)
