@@ -693,11 +693,12 @@ function enqueueLedgerMutation(ledger, task) {
     const tail = result.then(() => undefined, () => undefined);
     if (pathKey !== null) {
         ledgerPathMutationTails.set(pathKey, tail);
-        void tail.then(() => {
+        const removeTail = () => {
             if (ledgerPathMutationTails.get(pathKey) === tail) {
                 ledgerPathMutationTails.delete(pathKey);
             }
-        });
+        };
+        tail.then(removeTail, removeTail);
     }
     else {
         ledgerObjectMutationTails.set(ledger, tail);

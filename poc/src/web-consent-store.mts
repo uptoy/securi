@@ -537,14 +537,14 @@ export function parseConsentLedgerHeadText(
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(text as string);
+    parsed = JSON.parse(text);
   } catch {
     invalidLedger("ヘッドファイルが不正な JSON です");
   }
   if (!isPlainObject(parsed)) {
     invalidLedger("ヘッドファイルはオブジェクトでなければなりません");
   }
-  const obj = parsed as Record<string, unknown>;
+  const obj = parsed;
   for (const key of Object.keys(obj)) {
     if (!(LEDGER_HEAD_FILE_KEYS as readonly string[]).includes(key)) {
       invalidLedger(`ヘッドファイルに未知のフィールド "${key}" があります`);
@@ -989,11 +989,12 @@ function enqueueLedgerMutation<T>(
   );
   if (pathKey !== null) {
     ledgerPathMutationTails.set(pathKey, tail);
-    void tail.then(() => {
+    const removeTail = (): void => {
       if (ledgerPathMutationTails.get(pathKey) === tail) {
         ledgerPathMutationTails.delete(pathKey);
       }
-    });
+    };
+    tail.then(removeTail, removeTail);
   } else {
     ledgerObjectMutationTails.set(ledger, tail);
   }
