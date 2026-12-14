@@ -92,3 +92,6 @@ securi-oss-audit-v2/REMAINING-2026-12-13.md
 # re-entry path that scripts/check-secrets.sh and the CI secrets job
 # gate. If a sanitized copy is needed in git, commit it under a new
 # filename after the secret scan passes.
+
+# Browser review tool output (screenshots/logs, not source)
+.playwright-cli/
