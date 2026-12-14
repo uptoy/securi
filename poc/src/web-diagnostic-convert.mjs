@@ -53,7 +53,7 @@ function confidenceKeyFromLabel(label) {
  */
 export function confidenceKeyToLabel(key) {
     if (!Object.hasOwn(CONFIDENCE, key)) {
-        throw new TypeError(`confidenceKeyToLabel: unknown confidence key: ${String(key)}`);
+        throw new TypeError(`confidenceKeyToLabel: unknown confidence key: ${key}`);
     }
     return CONFIDENCE[key];
 }
@@ -65,7 +65,7 @@ export function confidenceKeyToLabel(key) {
 export function confidenceLabelToKey(label) {
     const key = confidenceKeyFromLabel(label);
     if (key === null) {
-        throw new TypeError(`confidenceLabelToKey: unknown confidence label: ${String(label)}`);
+        throw new TypeError(`confidenceLabelToKey: unknown confidence label: ${label}`);
     }
     return key;
 }
@@ -105,7 +105,8 @@ export function diagnosticToFinding(diagnostic, options = {}) {
     const tool = options.tool ?? '';
     const sources = options.sources !== undefined ? [...options.sources] : tool !== '' ? [tool] : [];
     // Finding.cve の型は string[] だが、出力では sources と同様に凍結する。
-    const cve = Object.freeze([...(options.cve ?? [])]);
+    const cve = [...(options.cve ?? [])];
+    Object.freeze(cve);
     return Object.freeze({
         id: parsed.id,
         tool,
