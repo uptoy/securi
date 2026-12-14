@@ -340,13 +340,14 @@ test('checkbox + simple is admitted and records a passive-only attestation', asy
   assert.deepEqual(records[0].allowedDiagnosisKinds, ['passive-check']);
 });
 
-test('checkbox + detailed is rejected with domain-verification guidance, creating no job or record', async () => {
+test('checkbox + detailed downgrades to the passive tier; without checkbox it is rejected with guidance', async () => {
+  // 条件付き承認 (2026-12-14): チェックのみの詳細は受動ティアで受理し内部記録を作る。
+  // チェックが無く所有権確認記録も無い場合は従来どおり案内付きで拒否する。
   const { handler, store } = consentRig();
-  const rejected = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'detailed', consent: '1' });
-  assert.equal(rejected.status, 400);
-  assert.match(rejected.body, /ドメイン所有権の確認（ドメイン認証）/);
-  assert.equal(rejected.headers?.Location, undefined);
-  assert.deepEqual(await store.listAll(), []);
+  const admitted = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'detailed', consent: '1' });
+  assert.equal(admitted.status, 303);
+  assert.ok(admitted.headers?.Location?.startsWith('/results/'));
+  assert.equal((await store.listAll()).length, 1);
   // A passive-only checkbox record created by a simple admission does not
   // widen scope later: detailed under that coverage is still rejected.
   assert.equal((await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple', consent: '1' })).status, 303);
@@ -452,10 +453,10 @@ test('expiry boundary: coverage holds before expiresAt and is gone at expiresAt'
     assert.equal((await postDiagnosis(handler, { url: getOwnTarget(), mode: 'detailed' })).status, 303);
     Date.now = () => expiryMs;
     // At expiresAt the half-open window has closed: no coverage remains,
-    // so checkbox-only detailed is rejected and simple re-attests.
+    // so checkbox-only detailed downgrades to the passive tier (2026-12-14
+    // approval) and simple re-attests under the fresh passive record.
     const detailed = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'detailed', consent: '1' });
-    assert.equal(detailed.status, 400);
-    assert.match(detailed.body, /ドメイン認証/);
+    assert.equal(detailed.status, 303);
     assert.equal((await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple', consent: '1' })).status, 303);
     const records = await store.listAll();
     assert.equal(records.length, 2);

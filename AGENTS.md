@@ -21,7 +21,7 @@
 
 ## 不変条件 (安全境界、要約。詳細は docs/security/)
 - 公開診断は DNS解決→全件非公開検査→固定IP接続、ポート80/443、リダイレクト不追従 (docs/security/NETWORK-SAFETY.md)
-- 同意ゲートの既定動作は条件付き: 台帳なしでは同意検証が走らない経路がある (既知のP0、R09-01)。迂回する変更をしない
+- 同意ゲートの既定動作は条件付き: 台帳ファイル未設定の配信では同意検証が走らない (R09-01/R09-02 のコード配線は済み、本番有効化は条件付き承認済み・導入設定待ち)。迂回する変更をしない
 - 判定不能≠安全。未確認を「設定なし」「合格」に書き換えない (docs/specifications/DIAGNOSTIC-RULES.md)
 - 報告書の禁止語と免責文を守る (poc/src/policy.mts BANNED_PHRASES、docs/specifications/REPORT-SPEC.md)
 - 秘密を new files に転記しない。envはファイル配置を守る (docs/security/SECRET-HANDLING.md)

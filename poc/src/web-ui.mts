@@ -2,7 +2,6 @@
 // 実行時動作は従来の web-ui.mjs と同一に保つ。
 // 移行済みの web-report.mjs / web-score.mjs / web-audit.mjs / own-host.mjs /
 // web-mode-comparison.mjs / web-types.mjs は実行時 import のまま型ごと受ける。
-import { getOwnHost } from './own-host.mjs';
 import { MODE_COMPARISON_NOTE, MODE_COMPARISON_ROWS, PUBLIC_MODE_COMPARISON_NOTE, PUBLIC_MODE_COMPARISON_ROWS } from './web-mode-comparison.mjs';
 import { checkDisplayLabel, isRecord } from './web-types.mjs';
 import { AUDIT_SUMMARY_CSS, escapeHtml, renderMetaList, renderReportSections } from './web-report.mjs';
@@ -276,25 +275,31 @@ function csrfField(csrfToken: string | undefined): string {
   return csrfToken !== undefined && csrfToken !== '' ? `<input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">` : '';
 }
 
-const MODE_LABELS: Readonly<Record<'simple' | 'detailed', string>> = Object.freeze({ simple: '簡易診断', detailed: '詳細診断' });
-// 本格診断は表示専用の案内です。フォームの mode 値にもジョブモードにもならず、
-// サーバーの許可リスト (simple/detailed/public/verified/challenge) の外にあるため、
-// 送信されても拒否されます。能動診断は管理者向けLab環境でのみ実施します。
+const MODE_LABELS: Readonly<Record<'simple' | 'detailed' | 'honkaku', string>> = Object.freeze({ simple: '簡易診断', detailed: '詳細診断', honkaku: '本格診断' });
+// 本格診断は公開情報の受動検査を最大限実施する方式です。フォームから選択でき、
+// サーバーでは public-honkaku（publicOnly + honkaku 実行系）に解決します。
+// 能動的な検査は事前許可済みの対象に限るためこのフォームでは実施せず、
+// 報告書に未実施項目として表示します。
 const HONKAKU_LABEL = '本格診断';
-const HONKAKU_REASON = '許可されたサイトへの能動診断は厳格な所有権確認が必要で、現在は管理者向けLab環境でのみ実施し一般公開フォームからは利用できません。';
+const HONKAKU_REASON = '本格診断では公開情報の確認を最大限実施します。能動的な検査は事前許可済みの対象に限るため、このフォームでは実施せず、報告書に未実施として表示します。';
 
 function modeChoice(detailedAllowed: boolean, selectedMode?: string): string {
   const detailedChecked = selectedMode === 'detailed' && detailedAllowed;
+  const honkakuChecked = selectedMode === 'honkaku';
   return `<fieldset class="mode-field">
       <legend>診断方法</legend>
       <div class="mode-options">
         <label class="mode-option" for="mode-simple">
-          <input id="mode-simple" type="radio" name="mode" value="simple" aria-labelledby="mode-simple-title" aria-describedby="mode-simple-summary"${detailedChecked ? '' : ' checked'}>
+          <input id="mode-simple" type="radio" name="mode" value="simple" aria-labelledby="mode-simple-title" aria-describedby="mode-simple-summary"${detailedChecked || honkakuChecked ? '' : ' checked'}>
           <span><strong id="mode-simple-title">${MODE_LABELS.simple}</strong><span id="mode-simple-summary" class="hint">トップページの公開設定<br>無料 · 数秒〜1分程度</span></span>
         </label>
         <label class="mode-option" for="mode-detailed">
           <input id="mode-detailed" type="radio" name="mode" value="detailed" aria-labelledby="mode-detailed-title" aria-describedby="mode-detailed-summary"${detailedChecked ? ' checked' : ''}${detailedAllowed ? '' : ' disabled'}>
           <span><strong id="mode-detailed-title">${MODE_LABELS.detailed}</strong><span id="mode-detailed-summary" class="hint">${detailedAllowed ? '証明書・公開リソースも確認<br>簡易より時間がかかります' : '現在の登録先では利用できません。'}</span></span>
+        </label>
+        <label class="mode-option" for="mode-honkaku">
+          <input id="mode-honkaku" type="radio" name="mode" value="honkaku" aria-labelledby="mode-honkaku-title" aria-describedby="mode-honkaku-summary"${honkakuChecked ? ' checked' : ''}>
+          <span><strong id="mode-honkaku-title">${MODE_LABELS.honkaku}</strong><span id="mode-honkaku-summary" class="hint">公開情報の確認を最大限実施<br>能動検査は事前許可済み対象のみ</span></span>
         </label>
       </div>
     </fieldset>`;
@@ -303,8 +308,8 @@ function modeChoice(detailedAllowed: boolean, selectedMode?: string): string {
 function modeDetails(consentEnabled: boolean): string {
   return `<details class="lp-mode-details"><summary>診断方法の違いと利用条件</summary>
     <h3>簡易診断</h3><div id="mode-simple-details" class="mode-details"><span>範囲：トップページの公開設定</span><span>時間：数秒〜1分程度</span><span>権限：自分で管理するか、点検の許可を得たサイトのみ</span><span>上限：トップページのみ（下層ページの巡回なし）</span></div>
-    <h3>詳細診断</h3><div id="mode-detailed-details" class="mode-details"><span>範囲：簡易に加えて、証明書の追加情報と同一サイト内の参照を確認</span><span>巡回：巡回が有効な環境では、同一オリジン内の下層ページの応答ヘッダーを確認する場合があります（上限内・robots遵守。初期設定ではトップページ中心で、確認しない場合もあります）</span><span>時間：簡易より長時間（数十秒かかる場合があります）</span><span>権限：${consentEnabled ? '自社ドメインは登録済みのみ。同意記録がある環境では、自社ドメインの詳細診断にDNS TXT等の所有権の確認記録が必要です。公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。' : '登録済みの自社ドメインに限ります（公開検索が有効な場合は公開ドメインも対象）。公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。'}</span><span>上限：同一オリジンのみ。ログイン後の画面は対象外です</span></div>
-    <h3 id="mode-honkaku-details">${HONKAKU_LABEL}</h3><p>${HONKAKU_REASON}</p>
+    <h3>詳細診断</h3><div id="mode-detailed-details" class="mode-details"><span>範囲：簡易に加えて、証明書の追加情報と同一サイト内の参照を確認</span><span>巡回：巡回が有効な環境では、同一オリジン内の下層ページの応答ヘッダーを確認する場合があります（上限内・robots遵守。初期設定ではトップページ中心で、確認しない場合もあります）</span><span>時間：簡易より長時間（数十秒かかる場合があります）</span><span>権限：${consentEnabled ? 'URL入力とチェックのみで開始できます。公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。自社ドメインの深い詳細確認にはDNS TXT等の所有権の確認記録が必要です。' : 'URL入力とチェックのみで開始できます（公開検索が有効な場合は公開ドメインも対象）。公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。'}</span><span>上限：同一オリジンのみ。ログイン後の画面は対象外です</span></div>
+    <h3 id="mode-honkaku-details">${HONKAKU_LABEL}</h3><div class="mode-details"><span>範囲：公開情報の確認を最大限実施（証明書・公開リソース・同一サイト内の参照を含む）</span><span>時間：詳細診断と同程度以上かかる場合があります</span><span>権限：URL入力とチェックのみで開始できます。会員登録やドメイン事前登録は不要です</span><span>能動検査：事前許可済みの対象に限ります。このフォームでは実施せず、未実施項目として報告書に表示します</span></div><p>${HONKAKU_REASON}</p>
     <a href="#mode-comparison">診断項目の比較表を見る</a>
   </details>`;
 }
@@ -315,12 +320,12 @@ function modeComparison(publicLookup: boolean | undefined): string {
   const note = isPublicLookup ? PUBLIC_MODE_COMPARISON_NOTE : MODE_COMPARISON_NOTE;
   return `<section id="mode-comparison" aria-labelledby="mode-comparison-title">
   <h2 id="mode-comparison-title">${isPublicLookup ? '一般の公開ドメインで確認できる項目' : '診断方法の比較（簡易診断・詳細診断・本格診断）'}</h2>
-  <p>まずは簡易で公開設定を確認できます。詳細では、証明書の追加情報と、ページに書かれた画像などの読み込み先を確認します。${isPublicLookup ? '外部サイトのファイル本体は取得しません。同一サイト内のファイルは詳細診断で上限の範囲で取得します。' : ''}ソフトウェアの手がかりは両方で確認します。本格診断（能動診断）は厳格な所有権確認が必要で、このフォームからは利用できません。</p>
+  <p>まずは簡易で公開設定を確認できます。詳細では、証明書の追加情報と、ページに書かれた画像などの読み込み先を確認します。${isPublicLookup ? '外部サイトのファイル本体は取得しません。同一サイト内のファイルは詳細診断で上限の範囲で取得します。' : ''}ソフトウェアの手がかりは両方で確認します。本格診断では公開可能な確認を最大限実施します。能動的な検査は事前許可済みの対象に限るため本格診断でも実施せず、未実施として表示します。</p>
   ${isPublicLookup ? '<p class="hint">実測例（example.com、2026年12月13日）では簡易24項目、詳細51項目。項目数はサイトの応答によって変わります。</p>' : ''}
   <details><summary>項目ごとの違いを表示</summary>
   <div class="lp-table-scroll" role="region" aria-label="診断項目の比較表" tabindex="0"><table class="lp-mode-comparison" aria-labelledby="mode-comparison-title" aria-describedby="mode-comparison-note">
     <thead><tr><th scope="col">診断項目</th><th scope="col">簡易診断</th><th scope="col">詳細診断</th><th scope="col">本格診断</th></tr></thead>
-    <tbody>${rows.map(([label, simple, detailed]) => `<tr><th scope="row">${escapeHtml(label)}</th><td>${escapeHtml(simple)}</td><td>${escapeHtml(detailed)}</td><td>利用できません</td></tr>`).join('')}</tbody>
+    <tbody>${rows.map(([label, simple, detailed]) => `<tr><th scope="row">${escapeHtml(label)}</th><td>${escapeHtml(simple)}</td><td>${escapeHtml(detailed)}</td><td>公開検査を最大限実施</td></tr>`).join('')}</tbody>
   </table></div>
   <p id="mode-comparison-note" class="hint">${escapeHtml(note)}</p></details>
   <details><summary>表の用語を日常の言葉で読む</summary>
@@ -342,7 +347,7 @@ function targetForm(allowedHosts: readonly string[] | null | undefined, csrfToke
   const publicChecks = allowPublicChecks === true;
   const publicLookup = allowPublicLookup === true;
   if (!hosts.length) {
-    return '<section id="diagnosis" tabindex="-1"><h2>診断対象</h2><p>管理者が診断対象ドメインを登録すると、ここから診断できます。簡易診断と詳細診断が選べます。本格診断（能動診断）は厳格な所有権確認が必要で、現在は管理者向けLab環境でのみ実施し一般公開フォームからは利用できません。</p></section>';
+    return '<section id="diagnosis" tabindex="-1"><h2>診断対象</h2><p>管理者が診断対象ドメインを登録すると、ここから診断できます。簡易診断・詳細診断・本格診断が選べます。本格診断では公開情報の確認を最大限実施します。能動的な検査は事前許可済みの対象に限ります。</p></section>';
   }
   return `<section id="diagnosis" tabindex="-1" aria-label="診断フォーム">
   ${publicLookup ? '' : `<p id="targets" class="hint">${publicChecks ? '一般の公開サイトも簡易確認できます。' : '診断対象は管理者が許可したサイトです。'}</p>`}
@@ -354,11 +359,11 @@ function targetForm(allowedHosts: readonly string[] | null | undefined, csrfToke
       placeholder="${publicLookup ? '例：example.com' : 'https://' + (hosts[0] ?? '') + '/'}"${(preserved?.url ?? '') !== '' ? ` value="${escapeHtml(preserved?.url)}"` : !publicChecks && !publicLookup && hosts.length === 1 ? ` value="https://${hosts[0] ?? ''}/"` : ''}${publicChecks || publicLookup ? '' : ' list="registered-urls"'}>
     ${publicChecks || publicLookup ? '' : `<datalist id="registered-urls">${hosts.map(host => `<option value="https://${host}/"></option>`).join('')}</datalist>
     <p id="registered-hosts" class="hint">登録済み　${hosts.join('、')}</p>`}
-    ${publicChecks ? `<p id="diagnosis-estimate" class="hint">${DURATION_ESTIMATE} ${HONKAKU_REASON}</p>` : modeChoice(publicLookup || hosts.includes(getOwnHost()), preserved?.mode)}
+    ${publicChecks ? `<p id="diagnosis-estimate" class="hint">${DURATION_ESTIMATE}</p>` : ''}${modeChoice(true, preserved?.mode)}
     <label class="lp-consent"><input type="checkbox" name="consent" value="1" required><span>必須　自分で管理するか、点検の許可を得たサイトです。</span></label>
     <button class="lp-submit" type="submit">診断を開始する</button>
     ${publicLookup ? '<p id="targets" class="hint">点検するサイトは登録不要です。</p>' : ''}
-    <details class="lp-consent-details"><summary>同意と診断範囲について</summary><p class="lp-consent-reason">${consentEnabled ? '診断は公開情報の確認のみです。簡易診断と公開ドメインの詳細診断は、このチェックで開始できます。確認できない項目は未確認と表示します。自社ドメインの詳細診断には、DNS TXTなどによる所有権の確認記録が必要です。DNSで所有権を確認する場合は、実行時にDNS TXTで確認します。' : '診断は公開情報の確認のみです。このチェックは、対象サイトを管理しているか点検の許可を得ていることの申告です。'}</p></details>
+    <details class="lp-consent-details"><summary>同意と診断範囲について</summary><p class="lp-consent-reason">${consentEnabled ? '診断は公開情報の確認のみです。簡易診断・詳細診断・本格診断は、このチェックで開始できます。確認できない項目は未確認と表示します。自社ドメインの深い詳細確認には、DNS TXTなどによる所有権の確認記録が必要です。DNSで所有権を確認する場合は、実行時にDNS TXTで確認します。' : '診断は公開情報の確認のみです。このチェックは、対象サイトを管理しているか点検の許可を得ていることの申告です。'}</p></details>
     ${publicChecks ? '' : modeDetails(consentEnabled)}
     ${publicChecks ? '<button class="lp-secondary" type="submit" name="mode" value="challenge">DNSで所有権を確認する</button>' : ''}
   </form>
@@ -396,8 +401,8 @@ function landingDetails(internal: boolean, allowPublicChecks: boolean | undefine
   <section id="faq"><h2>よくある質問</h2>
     <details><summary>費用と所要時間は？</summary><p>簡易診断の利用料は無料です。詳細診断の利用料は未定です。${DURATION_ESTIMATE}${publicChecks ? '' : ' 詳細診断は追加確認があるため、簡易診断より時間がかかり、数十秒かかる場合があります。'}</p></details>
     ${publicChecks
-      ? '<details><summary>攻撃や侵入を伴いますか？</summary><p>公開ルートと公開DNSの読み取りで確認します。本格診断（能動的な検査）は含みません。Webの詳細診断も受動的な確認のみで、侵入や悪用の再現は行いません。</p></details>'
-      : `<details><summary>簡易診断と詳細診断の違いは？</summary><p>${publicLookup ? '一般の公開ドメインでは、両モードで公開設定と公開ページの手がかりを確認します。詳細では追加のHTTPSヘッダー、証明書、静的な混在コンテンツを確認します。' : '簡易診断では、サイトの公開設定を中心に点検します。詳細診断では、証明書や公開リソースを追加で確認し、条件に合う保存素材を隔離ブラウザーで再生します。'} 本格診断（能動診断）は厳格な所有権確認が必要で、現在は管理者向けLab環境でのみ実施し一般公開フォームからは利用できません。確認できない項目は未確認と表示します。</p></details>
+      ? '<details><summary>攻撃や侵入を伴いますか？</summary><p>公開ルートと公開DNSの読み取りで確認します。本格診断でも能動的な検査は含みません。事前許可済みの対象への能動検査は管理者向けLab環境でのみ実施し、未実施項目として報告書に表示します。Webの詳細診断も受動的な確認のみで、侵入や悪用の再現は行いません。</p></details>'
+      : `<details><summary>簡易診断と詳細診断の違いは？</summary><p>${publicLookup ? '一般の公開ドメインでは、両モードで公開設定と公開ページの手がかりを確認します。詳細では追加のHTTPSヘッダー、証明書、静的な混在コンテンツを確認します。' : '簡易診断では、サイトの公開設定を中心に点検します。詳細診断では、証明書や公開リソースを追加で確認し、条件に合う保存素材を隔離ブラウザーで再生します。'} 本格診断では公開可能な確認を最大限実施します。能動的な検査は事前許可済みの対象に限るため実施せず、未実施として表示します。確認できない項目は未確認と表示します。</p></details>
     <details><summary>カバー率は何を表しますか？</summary><p>選んだ診断で対象になる項目のうち、判定できた割合です。未確認は分母に含み、対象外は除きます。</p></details>`}
     <details><summary>結果でサイトの安全性を判断できますか？</summary><p>結果は観測できた公開設定の評価です。取得できなかった情報と、版などから推定した候補は分けて表示します。</p></details>
   </section>
@@ -423,7 +428,7 @@ function statusMessage(job: AuditJobLike, jobPath: string): string {
   const phaseStep: readonly [string, number] | undefined = job.phase !== undefined && Object.hasOwn(PHASES, job.phase) ? PHASES[job.phase] : undefined;
   const step: readonly [string, number] = phaseStep ?? ['診断の実行枠を確認しています。', 0];
   const [phase, value]: readonly [string, number] = job.state === 'queued' ? ['受付済み', 0] : step;
-  const steps = Object.entries(PHASES).filter(([key]) => key !== 'tls' || job.mode === 'detailed');
+  const steps = Object.entries(PHASES).filter(([key]) => key !== 'tls' || job.mode === 'detailed' || job.mode === 'public-detailed' || job.mode === 'public-honkaku');
   const completedSteps = steps.filter(([, [, step]]) => step < value).length;
   return `<section data-audit-progress="${escapeHtml(job.state)}">
   <h2>診断状況</h2>
@@ -431,7 +436,7 @@ function statusMessage(job: AuditJobLike, jobPath: string): string {
   <progress aria-labelledby="phase" value="${String(completedSteps)}" max="${String(steps.length)}"></progress>
   <ol class="audit-stage">${steps.map(([key, [label, step]]) =>
     `<li data-audit-step="${String(step)}"${step === value ? ' aria-current="step"' : ''}>${PHASE_NAMES[key] ?? escapeHtml(label)}</li>`).join('')}</ol>
-  ${job.mode === 'detailed' ? '' : `<p class="hint">${DURATION_ESTIMATE}</p>`}
+  ${job.mode === 'detailed' || job.mode === 'public-detailed' || job.mode === 'public-honkaku' ? '' : `<p class="hint">${DURATION_ESTIMATE}</p>`}
   ${job.state === 'queued' ? `<noscript><form method="post" action="${jobPath}/run"><button type="submit">診断を開始</button></form></noscript>` : ''}
   <p>状況は自動で更新されます。 <a href="${jobPath}">表示が変わらないときは更新する</a></p>
 </section>`;
@@ -443,7 +448,7 @@ function scopeSummary(internal: boolean, publicLookup: boolean | undefined): str
   return `<section aria-labelledby="audit-scope">
   <h2 id="audit-scope">診断範囲</h2>
   <p>対象ホストの公開ルート（/）への応答と公開 DNS を確認します。簡易診断はトップページのみを確認します。詳細診断では、許可範囲と上限の範囲内で同一オリジンの下層ページを確認する場合があります（最大6〜10ページ・robots遵守。初期設定ではトップページ中心で、確認しない場合もあります）。</p>
-  <p class="hint">ログイン後の画面、外部オリジンのファイル本体、攻撃を用いた動作確認は診断範囲外です。本格診断（能動診断）はこのフォームからは利用できません。</p>
+  <p class="hint">ログイン後の画面、外部オリジンのファイル本体、攻撃を用いた動作確認は診断範囲外です。本格診断でも能動的な検査は実施しません。事前許可済みの対象への能動検査は管理者向けLab環境でのみ行い、未実施項目として報告書に表示します。</p>
   ${menu}
 </section>`;
 }

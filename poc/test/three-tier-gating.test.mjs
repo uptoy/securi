@@ -114,7 +114,7 @@ const FORWARD_ALLOWLIST = new Set([
   'allowedHosts', 'auditMode', 'consentRecord', 'leaseId', 'onProgress', 'publicOnly', 'targetHosts',
 ]);
 function assertSanitizedCapture(call) {
-  assert.ok(call.auditMode === undefined || call.auditMode === 'simple' || call.auditMode === 'detailed',
+  assert.ok(call.auditMode === undefined || call.auditMode === 'simple' || call.auditMode === 'detailed' || call.auditMode === 'honkaku',
     `unexpected auditMode forwarded: ${String(call.auditMode)}`);
   for (const key of call.keys) assert.ok(FORWARD_ALLOWLIST.has(key), `unexpected forwarded key: ${key}`);
   assert.doesNotMatch(JSON.stringify(call), /full|active|lab/i);
@@ -219,15 +219,19 @@ test('gate1: public lookup maps simple/detailed to public tiers only', async () 
   assert.equal(own.calls[0].publicOnly, false);
 });
 
-test('gate1: detailed for a foreign host without lookup is rejected outright', async () => {
-  // allowPublicChecks only: no public-detailed tier exists, and the routes
-  // detailed guard (web-audit-routes.mjs:347) refuses the foreign detailed
-  // request instead of downgrading or elevating it.
+test('gate1: detailed for a foreign host under allowPublicChecks resolves to public-detailed', async () => {
+  // 条件付き承認 (2026-12-14): 公開設定では詳細の受動検査を URL + チェックのみで
+  // 利用可能にする。allowPublicChecks のみの構成でも public-detailed に解決する。
   const { handler, calls } = rig({ allowPublicChecks: true });
-  const response = await postDiagnosis(handler, { url: FOREIGN, mode: 'detailed' });
-  assert.equal(response.status, 400);
-  assert.equal(response.headers?.Location, undefined);
-  assert.equal(calls.length, 0);
+  const created = await postDiagnosis(handler, { url: FOREIGN, mode: 'detailed' });
+  assert.equal(created.status, 303);
+  assert.ok(created.headers?.Location?.startsWith('/results/'));
+  assert.equal((await postRun(handler, jobIdOf(created))).status, 303);
+  assert.equal(calls.length, 1);
+  assertSanitizedCapture(calls[0]);
+  assert.equal(calls[0].publicOnly, true);
+  assert.equal(calls[0].auditMode, 'detailed');
+  assert.deepEqual(calls[0].targetHosts, [FOREIGN_HOST]);
 });
 
 test('gate1: detailed for a foreign host with no public flags is rejected', async () => {
@@ -419,21 +423,22 @@ function seedCoverage(store, overrides = {}, host = getOwnHost()) {
   }));
 }
 
-test('gate3: checkbox alone admits simple but never detailed (own host)', async () => {
+test('gate3: checkbox alone admits simple and downgrades own detailed to the passive tier', async () => {
+  // 条件付き承認 (2026-12-14): 自社ドメインの詳細も、所有権の確認記録が無ければ
+  // チェックのみで受動ティア (public-detailed) として開始できる。深い確認は
+  // 記録がある場合のみ (下の proof-verified テスト) で、ここでは実行しない。
   const { handler, calls, store } = consentRig();
   const detailed = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'detailed', consent: '1' });
-  assert.equal(detailed.status, 400);
-  assert.match(detailed.body, /ドメイン所有権の確認（ドメイン認証）/);
-  assert.deepEqual(await store.listAll(), []);
-  assert.equal(calls.length, 0);
-
-  const simple = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple', consent: '1' });
-  assert.equal(simple.status, 303);
+  assert.equal(detailed.status, 303);
+  assert.equal((await postRun(handler, jobIdOf(detailed))).status, 303);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].publicOnly, true);
+  assert.equal(calls[0].auditMode, 'detailed');
   const [record] = await store.listAll();
   assert.equal(record.ownershipVerificationMethod, 'manual-review');
   assert.deepEqual(record.allowedDiagnosisKinds, ['passive-check']);
 
-  // The passive-only record it just created does not widen to detailed.
+  // Without the checkbox the passive-only record still does not admit detailed.
   const widened = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'detailed' });
   assert.equal(widened.status, 400);
   assert.match(widened.body, /ドメイン認証/);
@@ -488,12 +493,18 @@ test('gate3: checkbox alone admits foreign public tiers under the PoC policy (20
   const covered = await postDiagnosis(coveredRig.handler, { url: `https://${FOREIGN_HOST}/`, mode: 'simple' });
   assert.equal(covered.status, 303);
 
-  // Own-target detailed + checkbox stays refused (unchanged): see the
-  // own-host test above; the checkbox never substitutes for coverage there.
+  // Own-target detailed + checkbox downgrades to the passive tier too
+  // (2026-12-14 conditional approval): admitted as public-detailed on a
+  // passive-only record, never the deep own-host stages.
   const ownRig = consentRig({ allowPublicLookup: true });
   const ownDetailed = await postDiagnosis(ownRig.handler, { url: getOwnTarget(), mode: 'detailed', consent: '1' });
-  assert.equal(ownDetailed.status, 400);
-  assert.deepEqual(await ownRig.store.listAll(), []);
+  assert.equal(ownDetailed.status, 303);
+  const [ownRecord] = await ownRig.store.listAll();
+  assert.equal(ownRecord.ownershipVerificationMethod, 'manual-review');
+  assert.deepEqual(ownRecord.allowedDiagnosisKinds, ['passive-check']);
+  assert.equal((await postRun(ownRig.handler, jobIdOf(ownDetailed))).status, 303);
+  assert.equal(ownRig.calls[0].publicOnly, true);
+  assert.equal(ownRig.calls[0].auditMode, 'detailed');
 });
 
 test('gate3: public-detailed core report flags the public scope explicitly', async () => {
@@ -512,7 +523,7 @@ test('gate3: public-detailed core report flags the public scope explicitly', asy
   assert.ok(model.outOfScope.some((line) => line.includes('暗号方式')));
 });
 
-test('gate3: syntax guards and lookup-off detailed refusal survive the PoC policy', async () => {
+test('gate3: syntax guards survive; checks-only detailed resolves to the passive tier', async () => {
   const { handler, store } = consentRig({ allowPublicLookup: true });
   // IP literals and explicit ports stay refused even with the checkbox.
   for (const url of ['https://93.184.216.34/', `${FOREIGN_HOST}:8443`]) {
@@ -520,15 +531,17 @@ test('gate3: syntax guards and lookup-off detailed refusal survive the PoC polic
     assert.equal(refused.status, 400, url);
   }
   assert.deepEqual(await store.listAll(), []);
-  // Without public lookup there is no public-detailed tier to degrade to:
-  // foreign detailed is still refused before the consent gate runs.
+  // allowPublicChecks のみの構成でも外部ドメインの詳細は受動ティアに解決する
+  // (2026-12-14 条件付き承認)。IP/ポートの構文ガードは上に残る。
   const checksOnly = consentRig({ allowPublicChecks: true });
-  const refused = await postDiagnosis(checksOnly.handler, { url: FOREIGN, mode: 'detailed', consent: '1' });
-  assert.equal(refused.status, 400);
-  assert.deepEqual(await checksOnly.store.listAll(), []);
+  const admitted = await postDiagnosis(checksOnly.handler, { url: FOREIGN, mode: 'detailed', consent: '1' });
+  assert.equal(admitted.status, 303);
+  const [checksRecord] = await checksOnly.store.listAll();
+  assert.equal(checksRecord.ownershipVerificationMethod, 'manual-review');
+  assert.deepEqual(checksRecord.allowedDiagnosisKinds, ['passive-check']);
 });
 
-test('gate3: proof-verified coverage admits detailed; passive-only coverage does not', async () => {
+test('gate3: proof-verified coverage admits full detailed; passive-only coverage downgrades to passive', async () => {
   const verified = consentRig();
   await seedCoverage(verified.store);
   assert.equal((await postDiagnosis(verified.handler, { url: getOwnTarget(), mode: 'detailed' })).status, 303);
@@ -537,9 +550,14 @@ test('gate3: proof-verified coverage admits detailed; passive-only coverage does
   await seedCoverage(passiveOnly.store, {
     id: 'gate3-seed-2', ownershipVerificationMethod: 'manual-review',
   });
-  const rejected = await postDiagnosis(passiveOnly.handler, { url: getOwnTarget(), mode: 'detailed', consent: '1' });
-  assert.equal(rejected.status, 400);
-  assert.equal(passiveOnly.calls.length, 0);
+  const downgraded = await postDiagnosis(passiveOnly.handler, { url: getOwnTarget(), mode: 'detailed', consent: '1' });
+  assert.equal(downgraded.status, 303);
+  assert.equal((await postRun(passiveOnly.handler, jobIdOf(downgraded))).status, 303);
+  assert.equal(passiveOnly.calls.length, 1);
+  assert.equal(passiveOnly.calls[0].publicOnly, true);
+  assert.equal(passiveOnly.calls[0].auditMode, 'detailed');
+  // 既存の受動記録を再利用し、新規発行はしない。
+  assert.equal((await passiveOnly.store.listAll()).length, 1);
 });
 
 test('gate3: checkbox does not substitute for DNS proof in the verified flow', async () => {

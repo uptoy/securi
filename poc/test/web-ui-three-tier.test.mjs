@@ -1,6 +1,6 @@
 // Three-tier form display (poc/src/web-ui.mjs) + server allowlist proof.
-// The form presents 簡易診断 / 詳細診断 as selectable radios and 本格診断 as a
-// display-only note in an optional disclosure.
+// The form presents 簡易診断 / 詳細診断 / 本格診断 as selectable radios
+// (2026-12-14 conditional approval: honkaku runs maximized passive checks).
 // Detailed crawl copy must stay conditional (only when crawl is enabled).
 // Run: SECURI_OWN_HOST=example.test node --test test/web-ui-three-tier.test.mjs
 import { getOwnHost, getOwnTarget } from '../src/own-host.mjs';
@@ -10,7 +10,7 @@ import { renderAuditPage } from '../src/web-ui.mjs';
 import { createAuditRoutes } from '../src/web-audit-routes.mjs';
 
 const ORIGIN = 'https://portfolio.example';
-const HONKAKU_REASON = '許可されたサイトへの能動診断は厳格な所有権確認が必要で、現在は管理者向けLab環境でのみ実施し一般公開フォームからは利用できません';
+const HONKAKU_REASON = '本格診断では公開情報の確認を最大限実施します。能動的な検査は事前許可済みの対象に限るため、このフォームでは実施せず、報告書に未実施として表示します。';
 
 function formRegion(html) {
   const start = html.indexOf('<form method="post" action="/diagnosis">');
@@ -25,7 +25,7 @@ function modeValues(form) {
     .map(([tag]) => tag.match(/value="([^"]*)"/)?.[1]);
 }
 
-test('form presents 3 tiers: selectable simple/detailed, honkaku explanation after submit with no mode control', () => {
+test('form presents 3 tiers: selectable simple/detailed/honkaku radios', () => {
   const html = renderAuditPage({
     allowedHosts: [getOwnHost()], csrfToken: 'test-csrf', audience: 'internal',
   });
@@ -34,9 +34,9 @@ test('form presents 3 tiers: selectable simple/detailed, honkaku explanation aft
     assert.ok(form.includes(label), `form shows ${label}`);
   }
   assert.match(form, /<button class="lp-submit"[^>]*>[^<]+<\/button>[\s\S]*<details class="lp-mode-details">/);
-  assert.doesNotMatch(form, /<input[^>]*id="mode-honkaku"/);
-  assert.doesNotMatch(form, /value="(honkaku|full|active)"/i);
-  assert.deepEqual(modeValues(form), ['simple', 'detailed']);
+  assert.match(form, /<input[^>]*id="mode-honkaku"[^>]*value="honkaku"/);
+  assert.doesNotMatch(form, /value="(full|active)"/i);
+  assert.deepEqual(modeValues(form), ['simple', 'detailed', 'honkaku']);
   assert.match(form, /<input[^>]*id="mode-simple"[^>]*value="simple"[^>]*checked/);
   assert.match(form, /<input[^>]*id="mode-detailed"[^>]*value="detailed"/);
   assert.doesNotMatch(form, /<input[^>]*id="mode-detailed"[^>]*\bdisabled\b[^>]*>/);
@@ -48,7 +48,7 @@ test('form presents 3 tiers: selectable simple/detailed, honkaku explanation aft
   assert.doesNotMatch(form, /詳細診断では同一サイト内の下層ページの応答ヘッダーも確認します/);
 });
 
-test('detailed stays disabled without own-host registration; honkaku remains an information-only note', () => {
+test('detailed and honkaku stay selectable without own-host registration (passive tiers)', () => {
   const html = renderAuditPage({
     allowedHosts: ['other.example'], csrfToken: 'test-csrf', audience: 'internal',
   });
@@ -56,10 +56,9 @@ test('detailed stays disabled without own-host registration; honkaku remains an 
   for (const label of ['簡易診断', '詳細診断', '本格診断']) {
     assert.ok(form.includes(label), `form shows ${label}`);
   }
-  assert.match(form, /<input[^>]*id="mode-detailed"[^>]*\bdisabled\b[^>]*>/);
-  assert.doesNotMatch(form, /<input[^>]*id="mode-honkaku"/);
-  assert.deepEqual(modeValues(form), ['simple', 'detailed']);
-  assert.doesNotMatch(form, /value="honkaku"/i);
+  assert.doesNotMatch(form, /<input[^>]*id="mode-detailed"[^>]*\bdisabled\b[^>]*>/);
+  assert.match(form, /<input[^>]*id="mode-honkaku"[^>]*value="honkaku"/);
+  assert.deepEqual(modeValues(form), ['simple', 'detailed', 'honkaku']);
 });
 
 function mockResponse() {
@@ -88,32 +87,34 @@ async function postDiagnosis(handler, fields) {
   return response;
 }
 
-test('server allowlist rejects mode=honkaku and creates no job', async () => {
-  let auditCalls = 0;
+test('server allowlist admits mode=honkaku as passive tier and rejects full/active', async () => {
+  const calls = [];
   const handler = createAuditRoutes({
     origin: ORIGIN,
     allowedHosts: [getOwnHost()],
-    audit: async (target) => {
-      auditCalls += 1;
+    audit: async (target, options) => {
+      calls.push({ target, options });
       return { target, observedAt: '2026-12-13T00:00:00Z', httpStatus: 200, checks: [] };
     },
   });
-  for (const mode of ['honkaku', 'full', 'active']) {
+  for (const mode of ['full', 'active']) {
     const response = await postDiagnosis(handler, { url: getOwnTarget(), mode });
     assert.equal(response.status, 400, `mode=${mode}`);
     assert.equal(response.headers?.Location, undefined, `mode=${mode}`);
   }
-  assert.equal(auditCalls, 0);
-  // Positive control: an allowlisted mode is still admitted.
+  assert.equal(calls.length, 0);
+  // Positive control: honkaku is admitted (passive tier, publicOnly).
+  const honkaku = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'honkaku' });
+  assert.equal(honkaku.status, 303);
+  assert.ok(honkaku.headers?.Location?.startsWith('/results/'));
   const created = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple' });
   assert.equal(created.status, 303);
-  assert.ok(created.headers?.Location?.startsWith('/results/'));
 });
 
-const STRICT_CONSENT_REASON = '診断は公開情報の確認のみです。簡易診断と公開ドメインの詳細診断は、このチェックで開始できます。確認できない項目は未確認と表示します。自社ドメインの詳細診断には、DNS TXTなどによる所有権の確認記録が必要です。DNSで所有権を確認する場合は、実行時にDNS TXTで確認します。';
+const STRICT_CONSENT_REASON = '診断は公開情報の確認のみです。簡易診断・詳細診断・本格診断は、このチェックで開始できます。確認できない項目は未確認と表示します。自社ドメインの深い詳細確認には、DNS TXTなどによる所有権の確認記録が必要です。DNSで所有権を確認する場合は、実行時にDNS TXTで確認します。';
 const DISABLED_CONSENT_REASON = '診断は公開情報の確認のみです。このチェックは、対象サイトを管理しているか点検の許可を得ていることの申告です。';
-const STRICT_CONSENT_MODE = '同意記録がある環境では、自社ドメインの詳細診断にDNS TXT等の所有権の確認記録が必要です。公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。';
-const DISABLED_CONSENT_MODE = '公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。';
+const STRICT_CONSENT_MODE = 'URL入力とチェックのみで開始できます。公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。自社ドメインの深い詳細確認にはDNS TXT等の所有権の確認記録が必要です。';
+const DISABLED_CONSENT_MODE = 'URL入力とチェックのみで開始できます（公開検索が有効な場合は公開ドメインも対象）。公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。';
 
 test('consent copy is conditional and collapsed into details when the ledger is disabled', () => {
   const disabled = formRegion(renderAuditPage({
@@ -219,6 +220,6 @@ test('price copy: scoped FAQ and neutral button also hold in allowPublicChecks b
   assert.ok(!html.includes('無料で点検する'), 'no free submit label');
   assert.ok(html.includes(PRICE_FAQ), 'FAQ price sentence is scoped in both branches');
   assert.ok(!html.includes('<p>利用料は無料です。'), 'no blanket free claim in FAQ');
-  // No mode cards in this branch, so the scoped FAQ sentence is the only 無料.
-  assert.equal([...html.matchAll(/無料/g)].length, 1, '無料 only in scoped FAQ here');
+  // Mode cards are shown in this branch too: BASIC card label + scoped FAQ.
+  assert.equal([...html.matchAll(/無料/g)].length, 2, '無料 only in BASIC card and scoped FAQ');
 });

@@ -285,12 +285,12 @@ test('T11 roles: mapped admin/operator non-owners still get an indistinguishable
   assert.equal(JSON.parse((await getPath(handler, `/results/${id}/status`)).body).state, 'completed');
 });
 
-test('roles do not widen consent gates: admin detailed admission still needs proof-verified coverage', async () => {
+test('roles do not widen consent gates: admin detailed downgrades to passive tier without proof coverage', async () => {
+  // 条件付き承認 (2026-12-14): ロールでは範囲を広げない。所有権確認記録が無いため
+  // 詳細は受動ティアに降格し (303)、深い確認は実行しない。
   const { handler, store } = consentRig({ roleByOwner: { boss: 'admin' } });
   const detailed = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'detailed', consent: '1' }, 'boss');
-  assert.equal(detailed.status, 400);
-  assert.match(detailed.body, /ドメイン認証/);
-  assert.deepEqual(await store.listAll(), []);
+  assert.equal(detailed.status, 303);
   // A checkbox record for the admin is still an authorized-agent attestation.
   assert.equal((await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple', consent: '1' }, 'boss')).status, 303);
   const [record] = await store.listAll();
@@ -364,17 +364,17 @@ test('T11/T03: another owner\'s verified coverage admits neither detailed nor ch
   assert.ok(records.some((record) => record.consenterId === 'owner' && record.status === 'active'));
 });
 
-test('T03: revoked-only coverage admits nothing; checkbox attestation creates a fresh record', async () => {
+test('T03: revoked-only coverage admits nothing without checkbox; detailed checkbox downgrades and creates a fresh record', async () => {
   const { handler, store } = consentRig();
   const seeded = await seedRecord(store);
   await store.revoke(seeded.id, { revokedAt: new Date().toISOString() });
-  const detailed = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'detailed', consent: '1' });
-  assert.equal(detailed.status, 400);
-  assert.match(detailed.body, /ドメイン認証/);
-  assert.equal(detailed.headers?.Location, undefined);
+  // 失効済み記録だけではチェックなしの簡易も通らない。
   assert.equal((await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple' })).status, 400);
   assert.equal((await store.listAll()).length, 1, 'rejected admissions create no record');
-  assert.equal((await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple', consent: '1' })).status, 303);
+  // 詳細 + チェックは受動ティアに降格して受理し、内部で新しい記録を作る (2026-12-14 承認)。
+  const detailed = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'detailed', consent: '1' });
+  assert.equal(detailed.status, 303);
+  assert.ok(detailed.headers?.Location?.startsWith('/results/'));
   const records = await store.listAll();
   assert.equal(records.length, 2);
   const fresh = records.find((record) => record.id !== seeded.id);
@@ -383,21 +383,22 @@ test('T03: revoked-only coverage admits nothing; checkbox attestation creates a 
   assert.deepEqual(fresh.allowedDiagnosisKinds, ['passive-check']);
 });
 
-test('T03: not-yet-valid coverage (consentedAt in the future) admits nothing', async () => {
+test('T03: not-yet-valid coverage (consentedAt in the future) admits nothing by itself', async () => {
   const { handler, store } = consentRig();
   const now = Date.now();
   await seedRecord(store, {
     consentedAt: new Date(now + 3600_000).toISOString(),
     expiresAt: new Date(now + 7200_000).toISOString(),
   });
-  const detailed = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'detailed', consent: '1' });
-  assert.equal(detailed.status, 400);
-  assert.equal(detailed.headers?.Location, undefined);
+  // 未来の記録だけではチェックなしは通らない。詳細 + チェックは受動ティアに降格する。
   assert.equal((await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple' })).status, 400);
   assert.equal((await store.listAll()).length, 1);
+  const detailed = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'detailed', consent: '1' });
+  assert.equal(detailed.status, 303);
+  assert.equal((await store.listAll()).length, 2);
 });
 
-test('T03: expired coverage seeded in the past does not admit detailed', async () => {
+test('T03: expired coverage seeded in the past does not admit full detailed; checkbox downgrades to passive', async () => {
   const { handler, store } = consentRig();
   const now = Date.now();
   await seedRecord(store, {
@@ -405,10 +406,12 @@ test('T03: expired coverage seeded in the past does not admit detailed', async (
     expiresAt: new Date(now - 3600_000).toISOString(),
   });
   const detailed = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'detailed', consent: '1' });
-  assert.equal(detailed.status, 400);
-  assert.match(detailed.body, /ドメイン認証/);
-  assert.equal(detailed.headers?.Location, undefined);
-  assert.equal((await store.listAll()).length, 1, 'checkbox on detailed must not create a passive record');
+  assert.equal(detailed.status, 303);
+  assert.ok(detailed.headers?.Location?.startsWith('/results/'));
+  const records = await store.listAll();
+  assert.equal(records.length, 2, 'checkbox on detailed creates a fresh passive record for the passive tier');
+  const fresh = records.find((record) => record.id !== 'consent-seed-1') ?? records[1];
+  assert.deepEqual(fresh.allowedDiagnosisKinds, ['passive-check']);
 });
 
 // ---- T12 マスキング at the handler layer ----

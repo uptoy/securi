@@ -43,20 +43,23 @@ async function postDiagnosis(handler, fields) {
   return response;
 }
 
-// G12 (rejection half only): 本格/active 系の mode 値はルートで拒否され、
-// 監査コアへ到達しない。"accepted with grant" は実装しない (production 許可は作らない)。
-test('G12: honkaku/active/lab mode values are rejected at POST and never reach the audit', async () => {
+// G12: active/lab 系の mode 値はルートで拒否され、監査コアへ到達しない。
+// honkaku は承認済みの受動最大化方式として受理する（2026-12-14 条件付き承認）。
+test('G12: active/lab mode values are rejected at POST; honkaku is admitted as passive tier', async () => {
   const calls = [];
   const audit = async (target, options) => {
     calls.push({ target, options });
     return { target, observedAt: '2026-12-13T00:00:00Z', httpStatus: 200, checks: [] };
   };
   const handler = createAuditRoutes({ origin: ORIGIN, allowedHosts: [getOwnHost()], audit });
-  for (const mode of ['honkaku', '本格', 'active', 'full', 'lab', 'detail', 'intensive']) {
+  for (const mode of ['本格', 'active', 'full', 'lab', 'detail', 'intensive']) {
     const response = await postDiagnosis(handler, { url: getOwnTarget(), mode });
     assert.equal(response.status, 400, `mode=${mode} must be rejected`);
   }
   assert.equal(calls.length, 0, 'audit core must never be called for rejected modes');
+  const honkaku = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'honkaku' });
+  assert.equal(honkaku.status, 303, 'mode=honkaku must be admitted as the passive tier');
+  assert.ok(honkaku.headers?.Location?.startsWith('/results/'));
 });
 
 function consentRecord(allowedDiagnosisKinds) {

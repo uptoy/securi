@@ -657,6 +657,7 @@
       ],
       "tests_direct": [
         "S7-active-scope.test.mjs",
+        "consent-ledger-e2e.test.mjs",
         "e2e-flow.test.mjs",
         "evaluate.test.mjs",
         "html.test.mjs",
@@ -1167,7 +1168,7 @@
       "path_mts": "poc/src/web-audit-routes.mts",
       "path_mjs": "poc/src/web-audit-routes.mjs",
       "pair_status": "paired",
-      "lines": 957,
+      "lines": 989,
       "responsibility": "診断ルート（入力画面・診断の受付・結果の表示）。実行時動作は従来の web-audit-routes.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:dns/promises / node:buffer は文字列指定子の 動的読込で最小型に絞る（同期APIのため top-level await で初期化時に読む。web-signals.mts と同じ作法）。 未移行の web-audit.mjs は文字列指定子の動的読込で最小型に絞る （web-dynamic.mts と同じ作法）。移行済みの own-host.mjs / web-ui.mjs",
       "exports": [
         "ACTOR_ROLES",
@@ -1205,6 +1206,7 @@
         "S7-active-scope.test.mjs",
         "S7-web-security.test.mjs",
         "architecture-fitness.test.mjs",
+        "consent-ledger-e2e.test.mjs",
         "r09-consent-gate.test.mjs",
         "spec-v3-matrix.test.mjs",
         "three-tier-gaps.test.mjs",
@@ -1527,6 +1529,7 @@
       "tests_direct": [
         "architecture-fitness.test.mjs",
         "cli-consent-watch.test.mjs",
+        "consent-ledger-e2e.test.mjs",
         "fuzz-consent-fault.test.mjs",
         "r09-consent-gate.test.mjs",
         "spec-v3-matrix.test.mjs",
@@ -1650,6 +1653,7 @@
         "env"
       ],
       "tests_direct": [
+        "consent-ledger-e2e.test.mjs",
         "fuzz-consent-fault.test.mjs",
         "lab-consent-watch.test.mjs",
         "lab-run-cli.test.mjs",
@@ -2582,7 +2586,7 @@
       "path_mts": "poc/src/web-score.mts",
       "path_mjs": "poc/src/web-score.mjs",
       "pair_status": "paired",
-      "lines": 2057,
+      "lines": 2059,
       "responsibility": "Web 簡易診断（公開設定評価）の採点。結果画面・HTML・PDF は、この関数の結果だけを使って表示する。 配点・等級・判定不能と上限・除外の規則は WEB_SCORE_METHOD に明文化し、版を付ける。",
       "exports": [
         "AdvisoryRow",
@@ -2887,13 +2891,12 @@
       "path_mts": "poc/src/web-ui.mts",
       "path_mjs": "poc/src/web-ui.mjs",
       "pair_status": "paired",
-      "lines": 605,
+      "lines": 610,
       "responsibility": "入力画面・進捗・結果画面。結果画面は HTML・PDF レポートと同じ表示モデルと本文の部品を使う。 実行時動作は従来の web-ui.mjs と同一に保つ。 移行済みの web-report.mjs / web-score.mjs / web-audit.mjs / own-host.mjs / web-mode-comparison.mjs / web-types.mjs は実行時 import のまま型ごと受ける。",
       "exports": [
         "renderAuditPage"
       ],
       "imports": [
-        "./own-host.mjs",
         "./web-audit.mjs",
         "./web-mode-comparison.mjs",
         "./web-report.mjs",

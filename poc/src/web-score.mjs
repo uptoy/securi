@@ -431,7 +431,7 @@ export const REPORT_AUDIENCES = Object.freeze({
     internal: '内部用（CISA KEV の照合結果を含む）',
     external: '外部提示用',
 });
-const AUDIT_MODE_LABELS = Object.freeze({ simple: '簡易診断', detailed: '詳細診断' });
+const AUDIT_MODE_LABELS = Object.freeze({ simple: '簡易診断', detailed: '詳細診断', honkaku: '本格診断' });
 const PRIORITY_CARDS = Object.freeze([
     ['P1', '優先対応', '通信の暗号化（SSL・TLS、HTTPS転送）の設定なし、証明書検証の拒否、平文の成功応答'],
     ['P2', '改善推奨', 'その他の項目で、設定なしまたは管理者による確認が必要なもの'],
@@ -1352,14 +1352,16 @@ export function buildAuditReportModel(report, { audience = 'internal' } = {}) {
     const publicLookup = report?.publicLookup === true;
     const audienceLabel = publicLookup && internal ? '公開情報の点検結果（ログイン利用者向け）' : REPORT_AUDIENCES[audience] ?? audience;
     const auditMode = report?.auditMode;
-    const mode = auditMode === 'simple' || auditMode === 'detailed' ? auditMode : null;
+    const mode = auditMode === 'simple' || auditMode === 'detailed' || auditMode === 'honkaku' ? auditMode : null;
     // ラベルは実行された監査モードから決める（フォームの選択値は使わない）。
     // public-simple/public-detailed は実行系で simple/detailed と記録されるが、素の値でも同じティアに寄せる。
     // モードの無い旧形式（verified 等）は詳細側の実行になるため詳細診断に寄せ、未実装ティアの名称は出さない。
     // mode 自体は従来どおり明示モードだけにし、カバー率の分母とレイアウトの判定は変えない。
-    const modeLabel = report?.auditMode === 'simple' || report?.auditMode === 'public-simple'
-        ? AUDIT_MODE_LABELS['simple'] ?? '簡易診断'
-        : AUDIT_MODE_LABELS['detailed'] ?? '詳細診断';
+    const modeLabel = report?.auditMode === 'honkaku'
+        ? AUDIT_MODE_LABELS['honkaku'] ?? '本格診断'
+        : report?.auditMode === 'simple' || report?.auditMode === 'public-simple'
+            ? AUDIT_MODE_LABELS['simple'] ?? '簡易診断'
+            : AUDIT_MODE_LABELS['detailed'] ?? '詳細診断';
     const modeProjection = modeProjectionView(report?.modeProjection);
     const checks = Array.isArray(report?.checks) ? report.checks : [];
     // 外部提示用は CISA KEV の結果を入力の段階で除く（KEV は採点外のため、点数と等級は変わらない）。

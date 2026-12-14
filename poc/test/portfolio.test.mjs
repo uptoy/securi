@@ -600,8 +600,8 @@ test('landing page states conditional subpage scope, duration estimate and detai
   // With consent records enabled, the DNS-record requirement is qualified
   // to the own host; foreign detailed runs public checks only (UX-F1).
   const consentEnabledLanding = renderAuditPage({ allowedHosts: ['site.example'], consentEnabled: true });
-  assert.match(consentEnabledLanding, /簡易診断と公開ドメインの詳細診断は、このチェックで開始できます/);
-  assert.match(consentEnabledLanding, /自社ドメインの詳細診断には、DNS TXTなどによる所有権の確認記録が必要です/);
+  assert.match(consentEnabledLanding, /簡易診断・詳細診断・本格診断は、このチェックで開始できます/);
+  assert.match(consentEnabledLanding, /自社ドメインの深い詳細確認には、DNS TXTなどによる所有権の確認記録が必要です/);
   assert.doesNotMatch(consentEnabledLanding, /このチェックは、対象サイトを管理しているか点検の許可を得ていることの申告です/);
   assert.doesNotMatch(consentEnabledLanding, /詳細診断にはDNS TXTなどによるドメイン所有権の確認が必要です/);
 

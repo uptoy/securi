@@ -29,8 +29,9 @@ esac
 # and tmpfs /tmp stay unchanged; this directory is then the only other
 # writable path. The mount alone enables nothing: consent stays off
 # until works-auth.env sets PORTFOLIO_CONSENT=1 with
-# PORTFOLIO_CONSENT_FILE under /run/securi-consent (separate approval,
-# not done here). Unset means startup conditions exactly as before.
+# PORTFOLIO_CONSENT_FILE under /run/securi-consent (conditional approval
+# granted 2026-12-14 in docs/operations/APPROVAL-REGISTRY.md; the operator
+# sets it during deployment). Unset means startup conditions exactly as before.
 # The directory must pre-exist (the ledger adapters never mkdir), mode
 # 0700 owned by the container uid (node in the image), or ledger writes
 # fail closed (503). A comma cannot appear (docker --mount CSV), and

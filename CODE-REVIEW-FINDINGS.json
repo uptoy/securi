@@ -1878,9 +1878,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "OWNER-GATED",
-      "evidence_updated": "Code fixed: poc/bin/portfolio.mjs:428-430 gate on when PORTFOLIO_CONSENT_FILE set (only =0 opts out), :510 buildConsentStore; commit 3c4a57e7. Prod enablement deferred: APPROVAL-LOG:30,44,86-88; poc/deploy/sakura/install-public-replay.sh:21-22 no mount set.",
+      "evidence_updated": "Code fixed and conditionally approved for prod enablement: gate on when PORTFOLIO_CONSENT_FILE set (only =0 opts out, portfolio.mjs:466-469); admission auto-creates an internal passive-check record from the checkbox for passive tiers incl. honkaku (public-honkaku) and downgrades own detailed without proof coverage to public-detailed (web-audit-routes.mts admission gate; consent-ledger-e2e.test.mjs enabled-vs-disabled matrix). Remaining: operator deployment setting (SECURI_CONSENT_DIR mount + PORTFOLIO_CONSENT=1 in works-auth.env) per APPROVAL-REGISTRY 2026-12-14 conditional approval; installer preparation exists, default off (install-public-replay.sh consent mount comments).",
       "updatedAt": "2026-12-14",
-      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
+      "method": "Integrate HEAD re-verification 2026-12-14 (conditional prod-enablement approval): code read + consent-ledger-e2e routes tests pass; deployment setting remains operator-side."
     },
     {
       "id": "R09-02",
@@ -1897,9 +1897,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "OWNER-GATED",
-      "evidence_updated": "Code fixed: poc/bin/diagnose.mjs:201-213 builds store + getter, poc/src/modes.mts:572-611 resolveCliConsentRecord/createCliConsentRecordGetter; commit 3c4a57e7+e816717a. Same prod enablement gate as R09-01.",
+      "evidence_updated": "Code fixed, same conditional prod enablement as R09-01: CLI builds the same store via isConsentGateEnabled/buildConsentStore when the ledger file is configured (diagnose.mjs:204-213; modes.mts resolveCliConsentRecord/createCliConsentRecordGetter) and checks simple/tls/detail before execution. Unconfigured CLI keeps legacy range enforcement only. Remaining enablement is the shared operator deployment setting above.",
       "updatedAt": "2026-12-14",
-      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
+      "method": "Integrate HEAD re-verification 2026-12-14 (conditional prod-enablement approval): code read + consent-ledger-e2e routes tests pass; deployment setting remains operator-side."
     },
     {
       "id": "R09-03",

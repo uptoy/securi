@@ -296,7 +296,7 @@ const auditIntervalMs = 10_000;
 const maxJobs = 20;
 const retentionMs = 30 * 60 * 1000;
 const REGISTERED_MODES: ReadonlySet<string> = new Set(['simple', 'detailed']);
-const FORM_MODES: ReadonlySet<string> = new Set([...REGISTERED_MODES, 'public', 'verified', 'challenge']);
+const FORM_MODES: ReadonlySet<string> = new Set([...REGISTERED_MODES, 'public', 'verified', 'challenge', 'honkaku']);
 // Mirrors CONSENT_DENIAL_REASONS in web-consent-store.mjs; only these
 // reasons earn a denial-log row, stale/check failures do not.
 const consentDenialReasons: ReadonlySet<string> = new Set([
@@ -568,9 +568,10 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
       const jobConsentId: string | undefined = record.consentId;
       const report: unknown = await runAudit(record.target, {
         allowedHosts,
-        targetHosts: ['public', 'public-simple', 'public-detailed', 'verified'].includes(recordMode) ? [host] : allowedHosts,
-        publicOnly: ['public', 'public-simple', 'public-detailed'].includes(recordMode),
-        ...(recordMode === 'public-detailed' ? { auditMode: 'detailed' }
+        targetHosts: ['public', 'public-simple', 'public-detailed', 'public-honkaku', 'verified'].includes(recordMode) ? [host] : allowedHosts,
+        publicOnly: ['public', 'public-simple', 'public-detailed', 'public-honkaku'].includes(recordMode),
+        ...(recordMode === 'public-honkaku' ? { auditMode: 'honkaku' }
+          : recordMode === 'public-detailed' ? { auditMode: 'detailed' }
           : recordMode === 'public-simple' ? { auditMode: 'simple' }
           : REGISTERED_MODES.has(recordMode) ? { auditMode: recordMode } : {}),
         ...(lease ? { leaseId: lease.id } : {}),
@@ -810,11 +811,15 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
       }
       if (allowPublicChecks || allowPublicLookup) {
         if (form.mode === 'verified') mode = 'verified';
-        else if (form.mode === 'detailed' && allowPublicLookup && target !== getOwnTarget()) mode = 'public-detailed';
+        else if (form.mode === 'honkaku') mode = 'public-honkaku';
+        else if (form.mode === 'detailed' && target !== getOwnTarget()) mode = 'public-detailed';
         else if (form.mode === 'public' || !allowedHosts.includes(host)) {
           mode = allowPublicLookup && form.mode === 'simple' ? 'public-simple' : 'public';
         }
       }
+      // 本格診断は公開情報の受動検査を最大限実施する方式として常時解決する。
+      // 能動検査は実行しない（事前許可済み対象のみ。未実施は報告書に表示する）。
+      if (form.mode === 'honkaku' && mode === undefined) mode = 'public-honkaku';
       if (form.mode === 'detailed' && mode !== 'public-detailed'
           && (target !== getOwnTarget() || !allowedHosts.includes(getOwnHost()))) {
         dashboard(response, '詳細診断は登録済みの自社ドメインに限ります。');
@@ -868,11 +873,15 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
       // need no membership, DNS or file authentication — the checkbox
       // alone admits them on a passive-check record. Foreign 'detailed'
       // resolves to 'public-detailed' above (publicOnly at /run, skipped
-      // items listed in the report), so it sits in the public tier here;
-      // own-target 'detailed', unspecified own-host mode, and the
-      // verified DNS-proof flow are unchanged.
+      // items listed in the report), so it sits in the public tier here.
+      // 'honkaku' likewise resolves to 'public-honkaku' (passive checks
+      // maximized, active checks never run on this path).
+      // Own-target 'detailed' with proof coverage keeps the full own-host
+      // path; with only the checkbox it downgrades to 'public-detailed'
+      // passive below (deep own stages skipped and listed). Unspecified
+      // own-host mode and the verified DNS-proof flow are unchanged.
       const detailedMode: boolean = mode === undefined || mode === 'detailed';
-      const publicTier: boolean = mode === 'simple' || mode === 'public' || mode === 'public-simple' || mode === 'public-detailed';
+      const publicTier: boolean = mode === 'simple' || mode === 'public' || mode === 'public-simple' || mode === 'public-detailed' || mode === 'public-honkaku';
       const proofVerified: ReadonlySet<string> = new Set(['dns-txt', 'well-known-file', 'html-meta-tag', 'email-confirmation']);
       const hasPassiveCheck = (record: ConsentRecord): boolean => Array.isArray(record.allowedDiagnosisKinds)
         && record.allowedDiagnosisKinds.includes('passive-check');
@@ -892,6 +901,29 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         : covered.find(hasPassiveCheck);
       if (governing !== undefined) {
         consentId = governing.id;
+      } else if (detailedMode && mode === 'detailed' && consentValues.length === 1 && consentValues[0] === '1'
+        && (covered.length === 0 || covered.some(hasPassiveCheck))) {
+        // Own-target detailed with only the checkbox: admit the passive
+        // tier (public-detailed) on a passive-check record, creating it
+        // internally when absent. Deep own stages stay gated on proof
+        // coverage above and are listed as not run in the report.
+        try {
+          const existingPassive: ConsentRecord | undefined = covered.find(hasPassiveCheck);
+          consentId = existingPassive !== undefined ? existingPassive.id : (await consentStore.add(createConsentRecord({
+            id: randomUUID(),
+            targetHosts: [{ host: consentHost, includeSubdomains: false }],
+            consentedAt: new Date(now).toISOString(),
+            expiresAt: new Date(now + (consentTtlMs ?? defaultConsentTtlMs)).toISOString(),
+            consenterKind: 'authorized-agent',
+            consenterId: owner,
+            ownershipVerificationMethod: 'manual-review',
+            allowedDiagnosisKinds: ['passive-check'],
+          }))).id;
+          mode = 'public-detailed';
+        } catch {
+          dashboard(response, '同意台帳を確認できませんでした。少し時間をおいてお試しください。', 503);
+          return true;
+        }
       } else if (!covered.length && consentValues.length === 1 && consentValues[0] === '1' && !detailedMode
         && (publicTier || mode === 'verified')) {
         try {

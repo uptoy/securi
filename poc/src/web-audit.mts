@@ -288,8 +288,13 @@ const SHA256 = /^[a-f0-9]{64}$/;
 // 8 s -- poc/DESIGN.md:19 still describes only the Tier1-sized profile
 // (4 / 128 KiB / 3 s) and is stale on this point (D21-07; docs fix).
 export function assetBudgetForMode(auditMode: string | undefined, publicOnly: boolean): AssetBudget {
-  if (auditMode !== 'detailed') {
+  if (auditMode !== 'detailed' && auditMode !== 'honkaku') {
     return { maxScripts: 0, maxStylesheets: 0, maxAssetBytes: 0, maxTotalBytes: 0, timeoutMs: 0 };
+  }
+  // honkaku は能動検査を一切実行しない受動方式のため、publicOnly でなくても
+  // Tier1（公開詳細）予算に固定する（防御側の固定。経路側は常に publicOnly）。
+  if (auditMode === 'honkaku') {
+    return { maxScripts: 4, maxStylesheets: 4, maxAssetBytes: 128 * 1024, maxTotalBytes: 1024 * 1024, timeoutMs: 3000 };
   }
   if (publicOnly) {
     return { maxScripts: 4, maxStylesheets: 4, maxAssetBytes: 128 * 1024, maxTotalBytes: 1024 * 1024, timeoutMs: 3000 };
@@ -304,7 +309,8 @@ const WEB_CHECK_PUBLIC_HANDLERS = Object.freeze([
 ]);
 
 export function webCheckBudgetForMode(auditMode: string | undefined, publicOnly: boolean): WebCheckBudget {
-  if (auditMode !== 'detailed') return { handlers: [], timeoutMs: 0, deadlineMs: 0 };
+  if (auditMode !== 'detailed' && auditMode !== 'honkaku') return { handlers: [], timeoutMs: 0, deadlineMs: 0 };
+  if (auditMode === 'honkaku') return { handlers: WEB_CHECK_PUBLIC_HANDLERS, timeoutMs: 3000, deadlineMs: 15000 };
   if (publicOnly) return { handlers: WEB_CHECK_PUBLIC_HANDLERS, timeoutMs: 3000, deadlineMs: 15000 };
   return { handlers: ALLOWED_WEB_CHECK_HANDLERS, timeoutMs: 8000, deadlineMs: 30000 };
 }
@@ -617,12 +623,12 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
     const canonical = validatePassiveTarget(target, targetHosts);
     const host = new URL(canonical).hostname;
     const ownPage = canonical === getOwnTarget() && allowedHosts.includes(host);
-    if (auditMode === 'detailed' && !ownPage && !publicOnly) {
+    if ((auditMode === 'detailed' || auditMode === 'honkaku') && !ownPage && !publicOnly) {
       throw new PassiveAuditError('host-not-allowed', '詳細診断は登録済みの自社ドメインに限ります。');
     }
     // Requests from existing clients keep the own-host details when no mode was sent.
     const detailed = !publicOnly && auditMode !== 'simple' && ownPage;
-    const explicitMode = auditMode === 'simple' || auditMode === 'detailed';
+    const explicitMode = auditMode === 'simple' || auditMode === 'detailed' || auditMode === 'honkaku';
     const publicHtml = publicOnly && explicitMode;
     // External abort (factory-wide and/or per-call signal): phase boundaries
     // below stop promptly and return the checks collected so far with
@@ -699,7 +705,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
     let result: PassiveAuditResult;
     try {
       result = await raceWithAbort(transport(canonical, {
-        allowedHosts: targetHosts, includeHtml: !publicOnly || publicHtml, detailedHeaders: auditMode === 'detailed',
+        allowedHosts: targetHosts, includeHtml: !publicOnly || publicHtml, detailedHeaders: (auditMode === 'detailed' || auditMode === 'honkaku'),
         signal: effectiveSignal,
         onProgress(phase) {
           if (phase === 'requesting') transportProgress.requestingSeen = true;
@@ -719,7 +725,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
         // Detailed tier only: retain the verified peer's leaf/issuer DER and
         // any OCSP staple from the same handshake for in-process verification
         // below. Other tiers never receive (or retain) certificate bytes.
-        ...(auditMode === 'detailed' ? {
+        ...((auditMode === 'detailed' || auditMode === 'honkaku') ? {
           onCertificateEvidence: (value) => { certificateEvidence = value; },
         } : {}),
       }).catch((error: unknown) => {
@@ -844,7 +850,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
     const signals: WebCheck[] = inspectPublicHtml(markupRef.value, {
       target: canonical,
       headers: signalHeaders,
-      separateInfrastructure: publicHtml && auditMode === 'detailed',
+      separateInfrastructure: publicHtml && (auditMode === 'detailed' || auditMode === 'honkaku'),
       onScriptReferences: (references, hints, conflicts) => {
         scriptReferences = references;
         scriptHints = hints.flatMap(({ url, name, version }) => {
@@ -1035,7 +1041,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
     // never to a failed audit, mirroring the crawl/replay stages. An
     // abort leaves the partial report without offline evidence.
     let offlineRevocationResults: OfflineRevocationEntry | readonly OfflineRevocationEntry[] | null | undefined;
-    if (offlineRevocation !== undefined && auditMode === 'detailed' && tlsObservation) {
+    if (offlineRevocation !== undefined && (auditMode === 'detailed' || auditMode === 'honkaku') && tlsObservation) {
       try {
         offlineRevocationResults = await raceWithAbort(
           offlineRevocation({ host, now: new Date() }), effectiveSignal);
@@ -1048,7 +1054,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
     let secondTls: SecondModernTlsResult | null = null;
     // Own-host detailed (detailed) and public detailed both already fetched
     // the target's pinned address; the second handshake reuses that address.
-    if (inspectModernTls && (detailed || (publicOnly && auditMode === 'detailed'))
+    if (inspectModernTls && (detailed || (publicOnly && (auditMode === 'detailed' || auditMode === 'honkaku')))
         && address !== undefined && address !== '' && tlsObservation?.authorized === true && !abortedNow()) {
       onProgress?.('tls');
       await assertConsent();
@@ -1090,7 +1096,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
       ...result.checks.filter(check => !publicHtml || check.category !== 'https'),
       ...mailChecks, ...dnsChecks, ...webCheckChecks, ...signals.filter(check => !advisoryIds.has(check.id)), ...errorResponseChecks, ...assetChecks, ...crawlChecks,
       ...passiveTlsChecks(tlsObservation, secondTls).map((check) => ({ ...check })),
-      ...(auditMode === 'detailed' ? [
+      ...((auditMode === 'detailed' || auditMode === 'honkaku') ? [
         ...(!publicHtml ? [{ ...detailedNegotiatedCipherCheck(tlsObservation, secondTls) }] : []),
         ...(publicHtml ? [{ ...passiveCertificateSignatureCheck(tlsObservation) }] : []),
         ...detailedTlsRevocationChecks(tlsObservation,
@@ -1105,7 +1111,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
       { ...inspectLocalPsbl(address, localPsbl) },
       ...(snapshot || refreshCarpathian ? [{ ...inspectCarpathianSnapshot(address, snapshot) }] : []),
     ];
-    if (auditMode === 'detailed') checks.push(...inspectDetailedPublicResponse(signalHeaders).map((check) => ({ ...check })));
+    if ((auditMode === 'detailed' || auditMode === 'honkaku')) checks.push(...inspectDetailedPublicResponse(signalHeaders).map((check) => ({ ...check })));
     let offlineReplay: ReplayObservation | undefined;
     if (replayAllowed && !abortedNow()) {
       await assertConsent();
@@ -1120,7 +1126,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
         // Replay evidence is optional and does not change the passive assessment.
       }
     }
-    if (auditMode === 'detailed' && !publicHtml) {
+    if ((auditMode === 'detailed' || auditMode === 'honkaku') && !publicHtml) {
       checks.push(isolatedReplayCheck(offlineReplayView(offlineReplay, { counted: true }) ? offlineReplay ?? null : null));
     }
     await assertConsent();
