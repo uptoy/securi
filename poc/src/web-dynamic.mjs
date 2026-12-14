@@ -8,24 +8,12 @@
 //   実装（Playwright の context.route、CDP の Fetch.requestPaused など）は全要求で decide を呼び、
 //   allow が false の要求を中断する。遮断した要求も返す。許可外なのに遮断していない要求があれば結果を捨てる。
 // 実行時動作は従来の web-dynamic.mjs と同一に保つ。
-// node:buffer（Buffer.byteLength）は @types/node の静的 import で受ける。
-// 未移行の web-passive.mjs（cspDirectiveNames / summarizeCookieAttributes）は実行時 import のまま
-// 最小の局所型へ絞る（web-eol.mts と同じ作法。inspectResourceLoading / runDynamicAnalysis は
-// 同期的に各関数を使うため top-level await で初期化時に読む）。
+// node:buffer（Buffer.byteLength）と web-passive.mjs の
+// cspDirectiveNames / summarizeCookieAttributes は静的 import で型を受ける
+// （web-passive.mts は移行済み。web-audit.mts と同じ作法）。
 import { Buffer } from 'node:buffer';
+import { cspDirectiveNames, summarizeCookieAttributes } from './web-passive.mjs';
 import { isRecord } from './web-types.mjs';
-const passiveSpecifier = './web-passive.mjs';
-const passiveModule = await import(passiveSpecifier);
-const cspDirectiveNamesValue = isRecord(passiveModule) ? passiveModule['cspDirectiveNames'] : undefined;
-if (typeof cspDirectiveNamesValue !== 'function') {
-    throw new TypeError('./web-passive.mjs の cspDirectiveNames を取得できませんでした');
-}
-const cspDirectiveNames = cspDirectiveNamesValue;
-const summarizeCookieAttributesValue = isRecord(passiveModule) ? passiveModule['summarizeCookieAttributes'] : undefined;
-if (typeof summarizeCookieAttributesValue !== 'function') {
-    throw new TypeError('./web-passive.mjs の summarizeCookieAttributes を取得できませんでした');
-}
-const summarizeCookieAttributes = summarizeCookieAttributesValue;
 export const LAB_ORIGIN = 'http://127.0.0.1:3000';
 // 動的解析を許可する対象。承認範囲（検証環境だけ）をコードで固定する。変更は人の承認を経る。
 const APPROVED_DYNAMIC_ORIGINS = Object.freeze([LAB_ORIGIN]);
@@ -115,6 +103,8 @@ export class DynamicAnalysisError extends Error {
 function attributes(raw) {
     const parsed = new Map();
     for (const [, key, doubleQuoted, singleQuoted, bare] of raw.matchAll(ATTRIBUTE)) {
+        if (key === undefined)
+            continue;
         const name = key.toLowerCase();
         if (!parsed.has(name))
             parsed.set(name, doubleQuoted ?? singleQuoted ?? bare ?? '');
@@ -122,11 +112,12 @@ function attributes(raw) {
     return parsed;
 }
 function decodeAttribute(ref) {
-    let unsupportedEntity = false;
+    const unsupportedEntities = [];
     const decoded = ref.replace(/&(?:#(x[0-9a-f]+|[0-9]+);?|([a-z][a-z0-9]*);)/gi, (entity, numeric, name) => {
         if (name) {
             const character = NAMED_ENTITIES.get(name);
-            unsupportedEntity ||= character === undefined;
+            if (character === undefined)
+                unsupportedEntities.push(entity);
             return character ?? entity;
         }
         const hex = numeric[0]?.toLowerCase() === 'x';
@@ -134,7 +125,7 @@ function decodeAttribute(ref) {
         return codePoint > 0 && codePoint <= 0x10ffff && (codePoint < 0xd800 || codePoint > 0xdfff)
             ? String.fromCodePoint(codePoint) : '�';
     });
-    return unsupportedEntity ? undefined : decoded;
+    return unsupportedEntities.length === 0 ? decoded : undefined;
 }
 function resolveReference(ref, base, alreadyDecoded = false) {
     const decoded = alreadyDecoded ? ref : decodeAttribute(ref);
@@ -155,11 +146,19 @@ function imageCandidates(raw, limit) {
     let position = 0;
     const space = /[\t\n\f\r ]/;
     while (position < value.length) {
-        while (position < value.length && (space.test(value[position]) || value[position] === ','))
+        while (position < value.length) {
+            const skipped = value[position];
+            if (skipped === undefined || (!space.test(skipped) && skipped !== ','))
+                break;
             position += 1;
+        }
         const start = position;
-        while (position < value.length && !space.test(value[position]))
+        while (position < value.length) {
+            const current = value[position];
+            if (current === undefined || space.test(current))
+                break;
             position += 1;
+        }
         const token = value.slice(start, position);
         if (!token)
             break;
@@ -215,7 +214,8 @@ function retainExtra(found, resource) {
         found.unparsed.extra += 1;
 }
 function sriAttributes(attrs) {
-    return { integrity: attrs.has('integrity') ? decodeAttribute(attrs.get('integrity')) : null, crossorigin: attrs.has('crossorigin') };
+    const integrity = attrs.get('integrity');
+    return { integrity: integrity === undefined ? null : decodeAttribute(integrity), crossorigin: attrs.has('crossorigin') };
 }
 function recordScript(found, attrs, content) {
     const scriptType = decodeAttribute(attrs.get('type') ?? '')?.trim().toLowerCase();
@@ -232,7 +232,7 @@ function recordScript(found, attrs, content) {
         return;
     }
     const ref = attrs.get('src');
-    if (ref?.trim())
+    if (ref !== undefined && ref.trim() !== '')
         retain(found, { kind: 'script', ref, mixed: 'blockable', module, sri: sriAttributes(attrs) });
 }
 function linkKind(relation, attrs) {
@@ -249,7 +249,7 @@ function linkKind(relation, attrs) {
 }
 function recordLink(found, attrs) {
     const ref = attrs.get('href');
-    if (!ref?.trim())
+    if (ref === undefined || ref.trim() === '')
         return;
     const relation = decodeAttribute(attrs.get('rel') ?? '');
     if (relation === undefined) {
@@ -315,8 +315,9 @@ function recordMeta(found, attrs) {
         return;
     }
     const refreshMatch = /^[\s\d.]*[;,]\s*(?:url\s*=\s*)?([\s\S]*)$/i.exec(content);
-    const target = refreshMatch ? refreshMatch[1].trim().replace(/^(['"])(.*)\1$/s, '$2') : undefined;
-    if (target)
+    const captured = refreshMatch?.[1];
+    const target = captured === undefined ? undefined : captured.trim().replace(/^(['"])(.*)\1$/s, '$2');
+    if (target !== undefined && target !== '')
         retainExtra(found, { kind: 'navigation', ref: target, decoded: true, mixed: 'other' });
 }
 function countScriptSignals(found, tag, attrs) {
@@ -332,12 +333,12 @@ function countScriptSignals(found, tag, attrs) {
 }
 function recordCoveredSource(found, tag, attrs, depth) {
     const ref = attrs.get('src');
-    if (ref?.trim()) {
+    if (ref !== undefined && ref.trim() !== '') {
         const kind = tag === 'iframe' ? 'frame' : (tag === 'img' ? 'image' : 'media');
         retain(found, { kind, ref, mixed: tag === 'iframe' ? 'blockable' : 'upgradable' });
     }
     const srcset = !depth.foreign && (tag === 'img' || (tag === 'source' && depth.picture)) ? attrs.get('srcset') : undefined;
-    if (!srcset?.trim())
+    if (srcset === undefined || srcset.trim() === '')
         return;
     const candidates = imageCandidates(srcset, MAX_RESOURCES - found.covered.length);
     // srcset・picture の候補は自動 HTTPS 化の対象外（遮断される種類）として扱う。
@@ -351,8 +352,9 @@ function recordElement(found, tag, attrs, depth, content) {
     if (!depth.foreign && tag === 'base' && found.baseRef === undefined)
         found.baseRef = attrs.get('href');
     countScriptSignals(found, tag, attrs);
-    if (attrs.has('style'))
-        recordStyle(found, attrs.get('style'), false);
+    const style = attrs.get('style');
+    if (style !== undefined)
+        recordStyle(found, style, false);
     if (tag === 'script') {
         recordScript(found, attrs, content);
         return;
@@ -375,8 +377,8 @@ function recordElement(found, tag, attrs, depth, content) {
         return;
     for (const [element, name, kind, mixed] of EXTRA_REFERENCES) {
         const ref = tag === element ? attrs.get(name) : undefined;
-        if (ref?.trim())
-            retainExtra(found, { kind: kind, ref, mixed: mixed });
+        if (ref !== undefined && ref.trim() !== '')
+            retainExtra(found, { kind, ref, mixed });
     }
 }
 // template の中は不活性。svg・math の中は一部の資産を数えない（web-signals.mjs と同じ）。
@@ -415,11 +417,11 @@ function scanMarkup(html) {
     let token; // secretscan:allow type annotation, not a credential
     while ((token = scanner.exec(html)) !== null) {
         const [, end, rawTag, rawAttrs] = token;
-        if (!rawTag || rawAttrs === undefined)
+        if (rawTag === undefined || rawTag === '' || rawAttrs === undefined)
             continue;
         const tag = rawTag.toLowerCase();
         const selfClosing = /\/\s*$/.test(rawAttrs);
-        if (!trackDepth(depth, tag, Boolean(end), selfClosing) || end)
+        if (!trackDepth(depth, tag, Boolean(end), selfClosing) || (end !== undefined && end !== ''))
             continue;
         if (tag === 'plaintext')
             break;
@@ -462,16 +464,29 @@ function sriState({ integrity, crossorigin }, module) {
     const tokens = (integrity ?? '').split(/[\t\n\f\r ]+/).filter(Boolean);
     if (!tokens.length)
         return 'missing';
-    const valid = tokens.map((token) => SRI_TOKEN.exec(token)).filter((match) => match !== null);
-    if (!valid.length)
+    const parsed = [];
+    for (const token of tokens) {
+        const match = SRI_TOKEN.exec(token);
+        if (match === null)
+            continue;
+        const algorithm = match[1];
+        const digest = match[2];
+        if (algorithm === undefined || digest === undefined)
+            continue;
+        const rank = ALGORITHM_RANK[algorithm];
+        const expectedLength = DIGEST_CHARS[algorithm];
+        if (rank === undefined || expectedLength === undefined)
+            continue;
+        parsed.push({ rank, digestLength: digest.replace(/=+$/, '').length, expectedLength });
+    }
+    if (!parsed.length)
         return 'invalid';
-    const strongest = Math.max(...valid.map(([, algorithm]) => ALGORITHM_RANK[algorithm]));
-    const matchable = valid.some(([, algorithm, digest]) => ALGORITHM_RANK[algorithm] === strongest
-        && digest.replace(/=+$/, '').length === DIGEST_CHARS[algorithm]);
+    const strongest = Math.max(...parsed.map((entry) => entry.rank));
+    const matchable = parsed.some((entry) => entry.rank === strongest && entry.digestLength === entry.expectedLength);
     if (!matchable)
         return 'unmatchable';
     // 通常のスクリプト・スタイルシートは crossorigin がないと CORS で取得されず、整合性を検証できない。
-    return module || crossorigin ? 'protected' : 'no-cors';
+    return module === true || crossorigin ? 'protected' : 'no-cors';
 }
 function displayHost(url) {
     const host = url.hostname;
@@ -491,13 +506,14 @@ function formatHosts(groups) {
     if (!groups.length)
         return 'なし';
     const listed = groups.slice(0, MAX_LISTED_HOSTS)
-        .map(({ host, labels }) => `${host}（${[...labels].map(([label, count]) => `${label} ${count}`).join('、')}）`);
-    return listed.join('、') + (groups.length > listed.length ? `、ほか ${groups.length - listed.length} 件` : '');
+        .map(({ host, labels }) => `${host}（${[...labels].map(([label, count]) => `${label} ${String(count)}`).join('、')}）`);
+    return listed.join('、') + (groups.length > listed.length ? `、ほか ${String(groups.length - listed.length)} 件` : '');
 }
 function candidateHost(raw, page) {
     const host = URL.parse(`https://${raw}/`)?.hostname;
     const labels = host?.split('.') ?? [];
-    if (!host || labels.length < 2 || !/[a-z]/.test(labels.at(-1)) || host === page.hostname || IGNORED_CANDIDATE_HOSTS.has(host))
+    const lastLabel = labels.at(-1);
+    if (host === undefined || host === '' || labels.length < 2 || lastLabel === undefined || !/[a-z]/.test(lastLabel) || host === page.hostname || IGNORED_CANDIDATE_HOSTS.has(host))
         return null;
     return /^[a-z0-9.-]{1,253}$/.test(host) ? host : null;
 }
@@ -511,7 +527,7 @@ function inlineHints(scripts, page) {
         }
         for (const match of code.matchAll(URL_LITERAL)) {
             const host = candidateHost(match[1] ?? match[3] ?? '', page);
-            if (!host || candidates.has(host))
+            if (host === null || candidates.has(host))
                 continue;
             candidateTotal += 1;
             if (candidates.size < MAX_CANDIDATE_HOSTS)
@@ -522,7 +538,8 @@ function inlineHints(scripts, page) {
 }
 function analyzeStatic(html, page) {
     const found = scanMarkup(html);
-    const declared = found.baseRef?.trim() ? resolveReference(found.baseRef, page) : page;
+    const baseRef = found.baseRef;
+    const declared = baseRef !== undefined && baseRef.trim() !== '' ? resolveReference(baseRef, page) : page;
     const base = declared === null || (declared !== undefined && ['data:', 'javascript:'].includes(declared.protocol)) ? page : declared;
     const covered = resolveResources(found.covered, base);
     const extra = resolveResources(found.extra, base);
@@ -564,7 +581,7 @@ const MIXED_EXTRA = {
 };
 const SRI_ISSUES = [['missing', 'integrity なし'], ['invalid', '書式が無効（検証されない）'], ['unmatchable', 'ハッシュ長が不正（読み込みが止まる）'], ['no-cors', 'crossorigin なし（読み込みが止まる）']];
 function sriCheck(analysis, page) {
-    const candidates = analysis.covered.resolved.filter(({ sri, url }) => sri && url.origin !== page.origin);
+    const candidates = analysis.covered.resolved.filter((resource) => resource.sri !== undefined && resource.url.origin !== page.origin);
     const tally = { protected: 0, missing: 0, invalid: 0, unmatchable: 0, 'no-cors': 0, unparsed: 0 };
     for (const { sri, module } of candidates)
         tally[sriState(sri, module)] += 1;
@@ -575,8 +592,8 @@ function sriCheck(analysis, page) {
         ...SRI,
         status: issues.length ? 'review' : (unresolved ? 'unverified' : (candidates.length ? 'observed' : 'not-applicable')),
         observedValue: [
-            `静的解析: 別オリジンのスクリプト ${scripts} 件・スタイルシート ${candidates.length - scripts} 件のうち有効な integrity ${tally.protected} 件`,
-            ...issues.map(([key, label]) => `${label} ${tally[key]} 件`), ...(unresolved ? [`未解析 ${unresolved} 件`] : []),
+            `静的解析: 別オリジンのスクリプト ${String(scripts)} 件・スタイルシート ${String(candidates.length - scripts)} 件のうち有効な integrity ${String(tally.protected)} 件`,
+            ...issues.map(([key, label]) => `${label} ${String(tally[key])} 件`), ...(unresolved ? [`未解析 ${String(unresolved)} 件`] : []),
             '動的に追加されるスクリプト: 未確認',
         ].join(' ／ '),
         evidence: 'HTML の integrity・crossorigin 属性だけを確認しました。配信中のファイルとハッシュの一致、動的に追加されるスクリプトは未確認です。',
@@ -596,8 +613,8 @@ function externalDomainsCheck(analysis, includeHostNames, runtimeScope) {
             verify: 'ブラウザーのネットワーク表示で実際の通信先を確認し、再診断で件数を確認してください。',
         }),
         status: unresolved ? 'unverified' : 'observed',
-        observedValue: [`静的解析: 外部ホスト ${hosts.length} 件${includeHostNames && hosts.length ? ' — ' + formatHosts(hosts) : ''}`,
-            ...(unresolved ? [`未解析 ${unresolved} 件`] : []), runtimeScope].join(' ／ '),
+        observedValue: [`静的解析: 外部ホスト ${String(hosts.length)} 件${includeHostNames && hosts.length ? ' — ' + formatHosts(hosts) : ''}`,
+            ...(unresolved ? [`未解析 ${String(unresolved)} 件`] : []), runtimeScope].join(' ／ '),
         evidence: (unresolved ? '解析できなかった参照があるため、すべての参照を把握できていない可能性があります。' : 'HTML に書かれた参照を数えました。')
             + 'スクリプトが実行時に読み込む通信先と、外部 CSS・iframe の中の参照は含みません。',
         metrics: { hosts: hosts.length, references: hosts.reduce((total, group) => total + group.total, 0), unresolved },
@@ -611,10 +628,11 @@ function mixedExtraCheck(analysis, page, upgradeHeader, runtimeScope) {
     if (page.protocol !== 'https:') {
         return { ...MIXED_EXTRA, status: 'not-applicable', observedValue: 'HTTPS 以外のページのため対象外です。', evidence: '混在コンテンツは HTTPS ページだけが対象です。' };
     }
-    const insecure = analysis.resolved.filter(({ url, mixed }) => url.protocol === 'http:' && mixed);
-    const extraHttp = analysis.extra.resolved.filter(({ url, mixed }) => url.protocol === 'http:' && mixed);
-    const extraKinds = Object.keys(KIND_LABELS).map((kind) => [KIND_LABELS[kind], uniqueCount(extraHttp.filter((item) => item.kind === kind))])
-        .filter(([, count]) => count);
+    const insecure = analysis.resolved.filter(({ url, mixed }) => url.protocol === 'http:' && mixed !== null);
+    const extraHttp = analysis.extra.resolved.filter(({ url, mixed }) => url.protocol === 'http:' && mixed !== null);
+    const extraKinds = Object.entries(KIND_LABELS)
+        .map(([kind, label]) => [label, uniqueCount(extraHttp.filter((item) => item.kind === kind))])
+        .filter(([, count]) => count !== 0);
     const buckets = MIXED_LABELS.map(([bucket, label]) => [bucket, label, uniqueCount(insecure.filter(({ mixed }) => mixed === bucket))]);
     const resourceTypes = ['image', 'script', 'stylesheet', 'frame'];
     const resourceCounts = resourceTypes.map((kind) => [KIND_LABELS[kind], uniqueCount(insecure.filter((item) => item.kind === kind))]);
@@ -628,11 +646,11 @@ function mixedExtraCheck(analysis, page, upgradeHeader, runtimeScope) {
         ...MIXED_EXTRA,
         status: extraCount ? 'review' : (unresolved ? 'unverified' : 'observed'),
         observedValue: [
-            `静的解析: フォーム・埋め込み・先読み・CSS などの HTTP 参照 ${extraCount} 件${extraKinds.length ? `（${extraKinds.map(([label, count]) => `${label} ${count}`).join('、')}）` : ''}`,
-            `HTTP 参照の種類別（既存項目の対象を含む）: ${buckets.map(([, label, count]) => `${label} ${count} 件`).join('、')}`,
-            `HTML 上の HTTP 参照: ${resourceCounts.map(([label, count]) => `${label} ${count} 件`).join('、')}`,
+            `静的解析: フォーム・埋め込み・先読み・CSS などの HTTP 参照 ${String(extraCount)} 件${extraKinds.length ? `（${extraKinds.map(([label, count]) => `${label} ${String(count)}`).join('、')}）` : ''}`,
+            `HTTP 参照の種類別（既存項目の対象を含む）: ${buckets.map(([, label, count]) => `${label} ${String(count)} 件`).join('、')}`,
+            `HTML 上の HTTP 参照: ${resourceCounts.map(([label, count]) => `${label} ${String(count)} 件`).join('、')}`,
             `upgrade-insecure-requests: 応答ヘッダー ${headerLabels[String(upgradeHeader)] ?? '未確認'}、meta ${analysis.found.metaUpgrade ? 'あり' : 'なし'}`,
-            ...(unresolved ? [`未解析 ${unresolved} 件`] : []), runtimeScope,
+            ...(unresolved ? [`未解析 ${String(unresolved)} 件`] : []), runtimeScope,
         ].join(' ／ '),
         evidence: (extraCount ? '静的 HTML に HTTP の送信先・参照先があります。ブラウザーの実際の動作は未確認です。'
             : (unresolved ? '解析できなかった参照があるため、HTTP 参照の有無を判定できません。'
@@ -641,16 +659,18 @@ function mixedExtraCheck(analysis, page, upgradeHeader, runtimeScope) {
         metrics: { extraHttp: extraCount, ...Object.fromEntries(buckets.map(([bucket, , count]) => [bucket, count])), unresolved },
     };
 }
-// ---- 所見（動的解析。結果がなければ未確認） ----
-const DYNAMIC_REASONS = new Map([
-    ['not-run', 'ブラウザーでのスクリプト実行（動的解析）は今回実施していません。'],
-    ['not-approved', '動的解析は承認済みの検証環境（http://127.0.0.1:3000）だけで実行します。この対象では実行していません。'],
-    ['failed', '動的解析を完了できませんでした。'],
-    ['timeout', '動的解析が制限時間に達しました。'],
-    ['invalid', '動的解析の結果の形式を検証できなかったため使用していません。'],
-    ['isolation-breach', '許可していない通信先への要求が遮断されずに記録されたため、結果を使用していません。隔離の設定を確認してください。'],
-    ['target-mismatch', '動的解析の対象がこの診断の対象と一致しないため使用していません。'],
-]);
+const DYNAMIC_REASONS = {
+    'not-run': 'ブラウザーでのスクリプト実行（動的解析）は今回実施していません。',
+    'not-approved': '動的解析は承認済みの検証環境（http://127.0.0.1:3000）だけで実行します。この対象では実行していません。',
+    'failed': '動的解析を完了できませんでした。',
+    'timeout': '動的解析が制限時間に達しました。',
+    'invalid': '動的解析の結果の形式を検証できなかったため使用していません。',
+    'isolation-breach': '許可していない通信先への要求が遮断されずに記録されたため、結果を使用していません。隔離の設定を確認してください。',
+    'target-mismatch': '動的解析の対象がこの診断の対象と一致しないため使用していません。',
+};
+function isDynamicReason(value) {
+    return Object.hasOwn(DYNAMIC_REASONS, value);
+}
 const DYNAMIC_LOADS = {
     id: 'dynamic-loads', category: 'external', scoreable: false, analysis: 'dynamic',
     title: 'スクリプトが実行時に決める読み込み先',
@@ -669,37 +689,37 @@ function staticHintText(analysis, page, includeHostNames) {
     const { found, scripts, hints: { counts, candidates, candidateTotal } } = analysis;
     const external = scripts.filter(({ url }) => url.origin !== page.origin).length;
     const frames = analysis.covered.resolved.filter(({ kind }) => kind === 'frame').length + found.srcdocFrames;
-    const loaders = LOADER_HINTS.filter(([id]) => id !== 'cookie' && counts.get(id)).map(([id, label]) => `${label} ${counts.get(id)}`);
+    const loaders = LOADER_HINTS.filter(([id]) => id !== 'cookie' && (counts.get(id) ?? 0) !== 0).map(([id, label]) => `${label} ${String(counts.get(id))}`);
     return [
-        `静的解析の手がかり: 外部スクリプト ${external} 件、同一オリジンのスクリプト ${scripts.length - external} 件、インラインスクリプト ${found.inline.length} 件、実行されない script ${found.inertScripts} 件、イベント属性 ${found.handlers} 件、javascript: URL ${found.javascriptUrls} 件、iframe ${frames} 件`
-            + (found.runtimeRules ? `、importmap・speculationrules ${found.runtimeRules} 件` : ''),
+        `静的解析の手がかり: 外部スクリプト ${String(external)} 件、同一オリジンのスクリプト ${String(scripts.length - external)} 件、インラインスクリプト ${String(found.inline.length)} 件、実行されない script ${String(found.inertScripts)} 件、イベント属性 ${String(found.handlers)} 件、javascript: URL ${String(found.javascriptUrls)} 件、iframe ${String(frames)} 件`
+            + (found.runtimeRules ? `、importmap・speculationrules ${String(found.runtimeRules)} 件` : ''),
         `インラインスクリプトの動的読み込みの記述: ${loaders.length ? loaders.join('、') : 'なし'}`,
         ...(candidateTotal ? [includeHostNames
-                ? `インラインスクリプト内の URL 文字列のホスト（候補・未確認）: ${candidates.join('、')}${candidateTotal > candidates.length ? `、ほか ${candidateTotal - candidates.length} 件` : ''}`
-                : `インラインスクリプト内の URL 文字列のホスト（候補・未確認）: ${candidateTotal} 件`] : []),
+                ? `インラインスクリプト内の URL 文字列のホスト（候補・未確認）: ${candidates.join('、')}${candidateTotal > candidates.length ? `、ほか ${String(candidateTotal - candidates.length)} 件` : ''}`
+                : `インラインスクリプト内の URL 文字列のホスト（候補・未確認）: ${String(candidateTotal)} 件`] : []),
     ];
 }
 function dynamicReason(dynamic, page) {
     if (dynamic === undefined || dynamic === null)
         return 'not-run';
     if (dynamic.state !== 'observed')
-        return DYNAMIC_REASONS.has(dynamic.state) ? dynamic.state : 'invalid';
+        return isDynamicReason(dynamic.state) ? dynamic.state : 'invalid';
     return dynamic.target === page.origin ? null : 'target-mismatch';
 }
 function observedLoads(dynamic, page) {
-    const network = dynamic.requests.filter(({ host }) => host);
-    const blockedRequests = network.filter((request) => request.blocked);
-    const fetched = network.filter((request) => !request.blocked);
+    const network = dynamic.requests.filter((request) => request.host !== undefined && request.host !== null && request.host !== '');
+    const blockedRequests = network.filter((request) => request.blocked === true);
+    const fetched = network.filter((request) => request.blocked !== true);
     const insecure = page.protocol === 'https:' ? network.filter(({ scheme }) => scheme === 'http:' || scheme === 'ws:').length : 0;
-    const listOf = (requests) => formatHosts(groupByHost(requests.map(({ host, resourceType }) => ({ host: host, label: resourceType }))));
+    const listOf = (requests) => formatHosts(groupByHost(requests.map(({ host, resourceType }) => ({ host, label: String(resourceType) }))));
     return {
         ...DYNAMIC_LOADS, dynamicState: 'observed',
-        status: insecure ? 'review' : (dynamic.truncated || blockedRequests.length ? 'unverified' : 'observed'),
-        source: `動的解析（${dynamic.engine}、${dynamic.observedAt ?? '観測時刻不明'}。許可外の通信先は遮断）`,
-        observedValue: [`動的解析: 要求 ${network.length} 件（取得 ${fetched.length} 件、遮断 ${blockedRequests.length} 件）`,
+        status: insecure ? 'review' : (dynamic.truncated === true || blockedRequests.length !== 0 ? 'unverified' : 'observed'),
+        source: `動的解析（${String(dynamic.engine)}、${dynamic.observedAt ?? '観測時刻不明'}。許可外の通信先は遮断）`,
+        observedValue: [`動的解析: 要求 ${String(network.length)} 件（取得 ${String(fetched.length)} 件、遮断 ${String(blockedRequests.length)} 件）`,
             `取得した通信先: ${listOf(fetched)}`, `遮断した要求の宛先（未取得）: ${listOf(blockedRequests)}`,
-            ...(insecure ? [`HTTP の要求 ${insecure} 件`] : []), ...(dynamic.truncated ? ['上限で打ち切り'] : [])].join(' ／ '),
-        evidence: blockedRequests.length || dynamic.truncated
+            ...(insecure ? [`HTTP の要求 ${String(insecure)} 件`] : []), ...(dynamic.truncated === true ? ['上限で打ち切り'] : [])].join(' ／ '),
+        evidence: blockedRequests.length !== 0 || dynamic.truncated === true
             ? '遮断した通信先や、打ち切りの後に読み込まれるはずだった先は未確認です。宛先はホスト名だけを記録しています。'
             : '検証環境で 1 回表示した間の要求です。操作や時間経過で発生する読み込みは未確認です。',
         metrics: { requests: network.length, fetched: fetched.length, blocked: blockedRequests.length, insecure },
@@ -707,28 +727,29 @@ function observedLoads(dynamic, page) {
 }
 function observedCookies(dynamic) {
     const base = { ...DYNAMIC_COOKIES, dynamicState: 'observed',
-        source: `動的解析（${dynamic.engine}、${dynamic.observedAt ?? '観測時刻不明'}）` };
+        source: `動的解析（${String(dynamic.engine)}、${dynamic.observedAt ?? '観測時刻不明'}）` };
     if (!dynamic.cookies.length) {
-        return { ...base, status: dynamic.truncated ? 'unverified' : 'not-applicable', observedValue: '動的解析: Cookie 0 件',
-            evidence: dynamic.truncated
+        return { ...base, status: dynamic.truncated === true ? 'unverified' : 'not-applicable', observedValue: '動的解析: Cookie 0 件',
+            evidence: dynamic.truncated === true
                 ? '打ち切りまでに記録した Cookie は 0 件です。表示完了時と操作後の Cookie は未確認です。'
                 : '観測終了時の Cookie ストアは空でした。操作後の Cookie は未確認です。' };
     }
     const { status, observations } = summarizeCookieAttributes(dynamic.cookies, { label: 'Cookie' });
     return {
-        ...base, status: status === 'observed' && dynamic.truncated ? 'unverified' : status,
+        ...base, status: status === 'observed' && dynamic.truncated === true ? 'unverified' : status,
         observedValue: `動的解析: ${observations.join(' / ')}`,
-        evidence: (dynamic.truncated
+        evidence: (dynamic.truncated === true
             ? '記録できた Cookie の属性を集計しました。上限や打ち切りのため、全体の属性は未確認です。'
             : '観測終了時の Cookie ストアにあった Cookie の属性を集計しました。')
             + '名前・値・用途は扱っていません。',
     };
 }
 function dynamicChecks(analysis, page, dynamic, includeHostNames) {
-    const reason = dynamicReason(dynamic, page);
-    if (!reason)
+    if (dynamic !== undefined && dynamic !== null && dynamicReason(dynamic, page) === null) {
         return [observedLoads(dynamic, page), observedCookies(dynamic)];
-    const why = DYNAMIC_REASONS.get(reason);
+    }
+    const reason = dynamicReason(dynamic, page) ?? 'invalid';
+    const why = DYNAMIC_REASONS[reason];
     const cookieHints = analysis?.hints.counts.get('cookie');
     const common = { status: 'unverified', dynamicState: reason, source: `動的解析: 未実施。手がかりは${STATIC_SOURCE}` };
     return [{
@@ -738,7 +759,7 @@ function dynamicChecks(analysis, page, dynamic, includeHostNames) {
         }, {
             ...DYNAMIC_COOKIES, ...common,
             observedValue: ['動的解析: 未実施（スクリプトが設定する Cookie は未確認）',
-                analysis ? `インラインスクリプトの document.cookie への代入の記述 ${cookieHints} 件` : NO_HTML.observedValue].join(' ／ '),
+                analysis ? `インラインスクリプトの document.cookie への代入の記述 ${String(cookieHints)} 件` : NO_HTML.observedValue].join(' ／ '),
             evidence: `${why}Set-Cookie で発行される Cookie は cookie-flags で確認しています。`,
         }];
 }
@@ -843,27 +864,43 @@ function normalizeCookie(entry) {
     };
 }
 function dynamicResult(state, fields = {}) {
-    return Object.freeze({ analysis: 'dynamic', state, ...fields });
+    return Object.freeze({
+        analysis: 'dynamic',
+        state,
+        ...(fields.target !== undefined ? { target: fields.target } : {}),
+        ...(fields.engine !== undefined ? { engine: fields.engine } : {}),
+        ...(fields.observedAt !== undefined ? { observedAt: fields.observedAt } : {}),
+        ...(fields.truncated !== undefined ? { truncated: fields.truncated } : {}),
+        requests: fields.requests ?? Object.freeze([]),
+        cookies: fields.cookies ?? Object.freeze([]),
+    });
 }
 /** 観測結果は信用せずに検証し、ホスト名・種類・属性だけに絞る（URL のパス・クエリ、Cookie の名前と値は捨てる）。 */
 export function normalizeDynamicObservation(raw, policy) {
-    if (!isRecord(raw) || !Array.isArray(raw['requests'])
-        || (raw['cookies'] !== undefined && !Array.isArray(raw['cookies'])))
+    if (!isRecord(raw))
         return dynamicResult('invalid');
-    const rawRequests = raw['requests'];
-    const rawCookies = Array.isArray(raw['cookies']) ? raw['cookies'] : [];
+    const requestsValue = raw['requests'];
+    const cookiesValue = raw['cookies'];
+    if (!Array.isArray(requestsValue) || (cookiesValue !== undefined && !Array.isArray(cookiesValue)))
+        return dynamicResult('invalid');
+    const rawRequests = requestsValue;
+    const rawCookies = cookiesValue === undefined ? [] : cookiesValue;
     const requests = [];
     for (const entry of rawRequests.slice(0, MAX_DYNAMIC_REQUESTS)) {
         const request = normalizeRequest(entry, policy);
-        if (request.breach)
+        if (request.breach === true)
             return dynamicResult('isolation-breach');
-        if (request.invalid)
+        if (request.invalid === true)
             return dynamicResult('invalid');
         requests.push(Object.freeze(request));
     }
-    const cookies = rawCookies.slice(0, MAX_DYNAMIC_COOKIES).map(normalizeCookie);
-    if (cookies.includes(null))
-        return dynamicResult('invalid');
+    const cookies = [];
+    for (const entry of rawCookies.slice(0, MAX_DYNAMIC_COOKIES)) {
+        const cookie = normalizeCookie(entry);
+        if (cookie === null)
+            return dynamicResult('invalid');
+        cookies.push(cookie);
+    }
     const engineValue = raw['engine'];
     const engine = typeof engineValue === 'string' && /^[\w .()+-]{1,60}$/.test(engineValue) ? engineValue : 'ブラウザー（名称不明）';
     const observedAtValue = raw['observedAt'];
