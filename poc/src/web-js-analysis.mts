@@ -662,7 +662,7 @@ function maskPrivateKeyBlocks(text: string): string {
   for (const span of spans) {
     maskedText +=
       text.slice(copiedUpTo, span.index) +
-      `********[len=${span.end - span.index}]`;
+      `********[len=${String(span.end - span.index)}]`;
     copiedUpTo = span.end;
   }
   maskedText += text.slice(copiedUpTo);
@@ -684,7 +684,7 @@ function maskKnownSecretValue(kind: string, value: string): string {
   if (kind === "google-api-key") return "********";
   const prefix = value.slice(0, 4).replace(/[^A-Za-z0-9]/g, "");
   const head = prefix.length > 0 ? prefix : "****";
-  return `${head}********[len=${value.length}]`;
+  return `${head}********[len=${String(value.length)}]`;
 }
 
 /** 機密らしき値をマスクして返す。平文が残らないようにする。 */
@@ -1499,7 +1499,7 @@ export function findPossibleSecrets(content: string): readonly SecretCandidate[]
     while ((match = pattern.regex.exec(content)) !== null) {
       const value = match[0];
       const line = lineAt(match.index);
-      const key = `${pattern.kind}:${line}:${value.length}`;
+      const key = `${pattern.kind}:${String(line)}:${String(value.length)}`;
       if (seen.has(key)) continue;
       seen.add(key);
       found.push({
@@ -1515,14 +1515,14 @@ export function findPossibleSecrets(content: string): readonly SecretCandidate[]
   for (const span of findPrivateKeyBlocks(content)) {
     const line = lineAt(span.index);
     const spanLength = span.end - span.index;
-    const key = `private-key-block:${line}:${spanLength}`;
+    const key = `private-key-block:${String(line)}:${String(spanLength)}`;
     if (seen.has(key)) continue;
     seen.add(key);
     found.push({
       kind: "private-key-block",
       key: null,
       line,
-      maskedValue: `********[len=${spanLength}]`,
+      maskedValue: `********[len=${String(spanLength)}]`,
     });
   }
 
@@ -1533,14 +1533,14 @@ export function findPossibleSecrets(content: string): readonly SecretCandidate[]
     if (value.length < 8 || isPlaceholderSecret(value)) continue;
     if (!isReportableSecretKey(keyName)) continue;
     const line = lineAt(assignment.keyStart);
-    const dedupeKey = `secret-assignment:${line}:${keyName.toLowerCase()}`;
+    const dedupeKey = `secret-assignment:${String(line)}:${keyName.toLowerCase()}`;
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
     found.push({
       kind: "secret-assignment",
       key: keyName,
       line,
-      maskedValue: `********[len=${value.length}]`,
+      maskedValue: `********[len=${String(value.length)}]`,
     });
   }
 

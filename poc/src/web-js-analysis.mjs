@@ -522,7 +522,7 @@ function maskPrivateKeyBlocks(text) {
     for (const span of spans) {
         maskedText +=
             text.slice(copiedUpTo, span.index) +
-                `********[len=${span.end - span.index}]`;
+                `********[len=${String(span.end - span.index)}]`;
         copiedUpTo = span.end;
     }
     maskedText += text.slice(copiedUpTo);
@@ -544,7 +544,7 @@ function maskKnownSecretValue(kind, value) {
         return "********";
     const prefix = value.slice(0, 4).replace(/[^A-Za-z0-9]/g, "");
     const head = prefix.length > 0 ? prefix : "****";
-    return `${head}********[len=${value.length}]`;
+    return `${head}********[len=${String(value.length)}]`;
 }
 /** 機密らしき値をマスクして返す。平文が残らないようにする。 */
 export function maskSecretValues(text) {
@@ -1301,7 +1301,7 @@ export function findPossibleSecrets(content) {
         while ((match = pattern.regex.exec(content)) !== null) {
             const value = match[0];
             const line = lineAt(match.index);
-            const key = `${pattern.kind}:${line}:${value.length}`;
+            const key = `${pattern.kind}:${String(line)}:${String(value.length)}`;
             if (seen.has(key))
                 continue;
             seen.add(key);
@@ -1317,7 +1317,7 @@ export function findPossibleSecrets(content) {
     for (const span of findPrivateKeyBlocks(content)) {
         const line = lineAt(span.index);
         const spanLength = span.end - span.index;
-        const key = `private-key-block:${line}:${spanLength}`;
+        const key = `private-key-block:${String(line)}:${String(spanLength)}`;
         if (seen.has(key))
             continue;
         seen.add(key);
@@ -1325,7 +1325,7 @@ export function findPossibleSecrets(content) {
             kind: "private-key-block",
             key: null,
             line,
-            maskedValue: `********[len=${spanLength}]`,
+            maskedValue: `********[len=${String(spanLength)}]`,
         });
     }
     for (const assignment of scanSecretAssignments(content)) {
@@ -1337,7 +1337,7 @@ export function findPossibleSecrets(content) {
         if (!isReportableSecretKey(keyName))
             continue;
         const line = lineAt(assignment.keyStart);
-        const dedupeKey = `secret-assignment:${line}:${keyName.toLowerCase()}`;
+        const dedupeKey = `secret-assignment:${String(line)}:${keyName.toLowerCase()}`;
         if (seen.has(dedupeKey))
             continue;
         seen.add(dedupeKey);
@@ -1345,7 +1345,7 @@ export function findPossibleSecrets(content) {
             kind: "secret-assignment",
             key: keyName,
             line,
-            maskedValue: `********[len=${value.length}]`,
+            maskedValue: `********[len=${String(value.length)}]`,
         });
     }
     found.sort((a, b) => a.line - b.line || a.kind.localeCompare(b.kind));
