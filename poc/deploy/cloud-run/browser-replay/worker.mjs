@@ -91,7 +91,9 @@ async function readFixture() {
 
 async function replay(chromium, fixture) {
   const browser = await chromium.launch({
-    headless: true, chromiumSandbox: false, timeout: 6_000,
+    // Chromium sandbox is enabled by default (R21-02). An explicit
+    // CHROMIUM_SANDBOX=0 opt-out is recorded in the capabilities report.
+    headless: true, chromiumSandbox: process.env.CHROMIUM_SANDBOX !== '0', timeout: 6_000,
     args: [
       '--disable-background-networking', '--disable-component-update', '--disable-sync', '--no-pings',
       '--proxy-server=http://127.0.0.1:9', '--host-resolver-rules=MAP * ~NOTFOUND',
@@ -175,7 +177,7 @@ async function replay(chromium, fixture) {
       cookies: { total: replayCookies.length, truncated: replayCookies.length > COOKIE_LIMIT, attributes: cookies },
       capabilities: {
         ...(/^\d{1,4}(?:\.\d{1,6}){3}$/.test(chromiumVersion) && { chromiumVersion }),
-        chromiumSandbox: 'disabled',
+        chromiumSandbox: process.env.CHROMIUM_SANDBOX === '0' ? 'disabled-explicit-opt-out' : 'enabled',
         processGuard: 'non-root-capabilities-empty-no-new-privileges-seccomp-filter',
         networkGuard: 'loopback-only-at-start',
         httpPolicy: 'fixture-only',

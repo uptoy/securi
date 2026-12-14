@@ -10,10 +10,10 @@
   },
   "refresh": {
     "refreshedAt": "2026-12-14",
-    "head": "106ed5357b988570a2ccf8901a2ef0bd20671a19",
+    "head": "3747230d37ef5807cf4813fe92ffd4c999db35fa",
     "baseReverify": "0d9e9259 (P0P1-REVERIFY-20261214.md, 177 rows)",
     "deltaCommits": "c6435275..b2000206 (34 commits incl. 8 integ merges into integrate/20261214) + this refresh",
-    "note": "Original fields preserved verbatim incl. audit-era status/review. Updated classification in status_updated/evidence_updated. status_updated in this file is the current classification source; LEDGER-487-REFRESH-20261214.md was regenerated from this file at the same HEAD. Revision 2026-12-14 (HEAD 106ed5357): R09-01/R09-02 OWNER-GATED -> RESOLVED (production consent ledger enabled and live-verified)."
+    "note": "Original fields preserved verbatim incl. audit-era status/review. Updated classification in status_updated/evidence_updated. status_updated in this file is the current classification source; LEDGER-487-REFRESH-20261214.md was regenerated from this file at the same HEAD. Revision 2026-12-14 (HEAD 106ed5357): R09-01/R09-02 OWNER-GATED -> RESOLVED (production consent ledger enabled and live-verified). Goal Phase1確定（3747230でGit単一正本化、deployスクリプト統合）で再検証。R21-02修正、R12-03/D09-02/D09-04/D10-06/R11-01をDEFERRED-BY-DESIGN、R21-01/R21-06/R21-08をOWNER-GATEDへ確定。"
   },
   "summary": {
     "P2": {
@@ -26,11 +26,11 @@
       "DEFERRED-BY-DESIGN": 2
     },
     "P1": {
-      "RESOLVED": 112,
+      "RESOLVED": 113,
       "DUPLICATE": 14,
-      "OPEN": 8,
-      "OWNER-GATED": 5,
-      "DEFERRED-BY-DESIGN": 10,
+      "OPEN": 3,
+      "OWNER-GATED": 4,
+      "DEFERRED-BY-DESIGN": 15,
       "FALSE-POSITIVE": 1
     },
     "P3": {
@@ -48,22 +48,13 @@
       "DUPLICATE": 1
     },
     "TOTAL": {
-      "OPEN": 232,
-      "RESOLVED": 201,
-      "OWNER-GATED": 9,
-      "FALSE-POSITIVE": 6,
+      "OPEN": 227,
+      "RESOLVED": 202,
+      "OWNER-GATED": 8,
       "UNVERIFIED": 5,
       "DUPLICATE": 19,
-      "DEFERRED-BY-DESIGN": 15
-    },
-    "byStatus": {
-      "OPEN": 232,
-      "RESOLVED": 201,
-      "OWNER-GATED": 9,
       "FALSE-POSITIVE": 6,
-      "UNVERIFIED": 5,
-      "DUPLICATE": 19,
-      "DEFERRED-BY-DESIGN": 15
+      "DEFERRED-BY-DESIGN": 20
     }
   },
   "findings": [
@@ -2288,8 +2279,8 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "OPEN",
-      "evidence_updated": "History immutable: inflow gates exist (scripts/check-secrets.sh + CI) but pre-existing history content remains by definition. OPEN.",
+      "status_updated": "DEFERRED-BY-DESIGN",
+      "evidence_updated": "History immutable: inflow gates exist (scripts/check-secrets.sh + CI) but pre-existing history content remains by definition. OPEN. | 2026-12-14 Goal確定: 履歴は書き換えない方針のため不変。今後の混入はcheck-secretsゲート（pre-commit/CI）で防止する。",
       "updatedAt": "2026-12-14",
       "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
     },
@@ -2548,8 +2539,8 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "OWNER-GATED",
-      "evidence_updated": "Engines still differ by design: docs/adr/ADR-004-two-diagnostic-engines.md (coexist, unification undecided), docs/adr/INDEX.md:8; grade freeze approval APPROVAL-LOG:14 (f). Convergence decision awaits owner.",
+      "status_updated": "DEFERRED-BY-DESIGN",
+      "evidence_updated": "Engines still differ by design: docs/adr/ADR-004-two-diagnostic-engines.md (coexist, unification undecided), docs/adr/INDEX.md:8; grade freeze approval APPROVAL-LOG:14 (f). Convergence decision awaits owner. | 2026-12-14 Goal確定: ADR-004（エンジン共存・統一未決定）およびAPPROVAL-LOG (f) の等級凍結により設計上保留。統一決定はオーナー事項としてADRに残置。",
       "updatedAt": "2026-12-14",
       "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
     },
@@ -4855,8 +4846,8 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "OPEN",
-      "evidence_updated": "poc/deploy/sakura/securi-replay.service:15 User=ubuntu + :17 SupplementaryGroups=docker unchanged (root-equivalent via docker socket). | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row).",
+      "status_updated": "OWNER-GATED",
+      "evidence_updated": "poc/deploy/sakura/securi-replay.service:15 User=ubuntu + :17 SupplementaryGroups=docker unchanged (root-equivalent via docker socket). | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row). | 2026-12-14 Goal確定: ブローカ専用ユーザ分離（User=ubuntu + dockerグループのroot同等性解消）は設計承認後に実施する（Phase4 P4-8で設計を提示）。現行構成は既知の残存リスクとして維持。",
       "updatedAt": "2026-12-14",
       "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
     },
@@ -4873,8 +4864,8 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "OPEN",
-      "evidence_updated": "poc/deploy/cloud-run/browser-replay/worker.mjs:94 chromiumSandbox:false, :178 'disabled' unchanged. | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row).",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "poc/deploy/cloud-run/browser-replay/worker.mjs:94 chromiumSandbox:false, :178 'disabled' unchanged. | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row). | 2026-12-14 Goal確定: chromiumSandboxを既定有効化（CHROMIUM_SANDBOX=0の明示opt-out時のみ無効化し、capabilities報告に記録）。cloud-run worker.mjsを修正。",
       "updatedAt": "2026-12-14",
       "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
     },
@@ -4936,8 +4927,8 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "OPEN",
-      "evidence_updated": "Partially improved, still OPEN: technical guard refuses Trivy beside production unless SECURI_TRIVY_OVERRIDE=1 with SECURI_TRIVY_MAINTENANCE_EVIDENCE (maintenance-window ticket string), fail-closed (poc/deploy/sakura/run-trivy-advisories.sh). Remaining owner decisions: (1) evidence governance (any non-empty string is accepted today; tightening to a verifiable ticket/record format is an ops policy call), (2) memory caps 1g/2g unchanged for supervised manual lab use per the script header analysis — lowering them would break the manual DB-refresh use case. No code-safe closure without those decisions.",
+      "status_updated": "OWNER-GATED",
+      "evidence_updated": "Partially improved, still OPEN: technical guard refuses Trivy beside production unless SECURI_TRIVY_OVERRIDE=1 with SECURI_TRIVY_MAINTENANCE_EVIDENCE (maintenance-window ticket string), fail-closed (poc/deploy/sakura/run-trivy-advisories.sh). Remaining owner decisions: (1) evidence governance (any non-empty string is accepted today; tightening to a verifiable ticket/record format is an ops policy call), (2) memory caps 1g/2g unchanged for supervised manual lab use per the script header analysis — lowering them would break the manual DB-refresh use case. No code-safe closure without those decisions. | 2026-12-14 Goal確定: ガード実装済み。残件は証跡ガバナンス（Trivy証跡の扱い）のオーナー判断事項。",
       "updatedAt": "2026-12-14",
       "method": "HEAD re-verification 2026-12-14: run-trivy-advisories.sh guard read end-to-end."
     },
@@ -4972,8 +4963,8 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "OPEN",
-      "evidence_updated": "Plaintext env-file injection remains: --env-file works-auth.env in sakura installers (approval (d) console-only distribution is operational mitigation, mechanism unchanged). | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row).",
+      "status_updated": "OWNER-GATED",
+      "evidence_updated": "Plaintext env-file injection remains: --env-file works-auth.env in sakura installers (approval (d) console-only distribution is operational mitigation, mechanism unchanged). | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row). | 2026-12-14 Goal確定: 平文env注入の解消はroot所有デプロイ移行（/etc/securi配下root所有env）で対応する。移行実施はホストコンソール作業が前提（Phase4 P4-3/P4-4）。",
       "updatedAt": "2026-12-14",
       "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
     },
@@ -6397,8 +6388,8 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "OWNER-GATED",
-      "evidence_updated": "Internal averaged score (poc/src/web-score.mts:866) still diverges from worst-category grade (:868-871,918) by frozen v3 design; documented docs/specifications/DIAGNOSTIC-RULES.md:3. Acceptance frozen per APPROVAL-LOG (f) + AK306.",
+      "status_updated": "DEFERRED-BY-DESIGN",
+      "evidence_updated": "Internal averaged score (poc/src/web-score.mts:866) still diverges from worst-category grade (:868-871,918) by frozen v3 design; documented docs/specifications/DIAGNOSTIC-RULES.md:3. Acceptance frozen per APPROVAL-LOG (f) + AK306. | 2026-12-14 Goal確定: 等級凍結（APPROVAL-LOG (f)）とDIAGNOSTIC-RULES.mdの現行規則で正式に保留。一般向け数値非表示はコード実現済み（showScore/showScores）。",
       "updatedAt": "2026-12-14",
       "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
     },
@@ -6434,8 +6425,8 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "OWNER-GATED",
-      "evidence_updated": "Unconfirmed/withheld conditions still differ across engines by ADR-004 design: docs/adr/ADR-004-two-diagnostic-engines.md; unification decision pending owner (INDEX.md:8).",
+      "status_updated": "DEFERRED-BY-DESIGN",
+      "evidence_updated": "Unconfirmed/withheld conditions still differ across engines by ADR-004 design: docs/adr/ADR-004-two-diagnostic-engines.md; unification decision pending owner (INDEX.md:8). | 2026-12-14 Goal確定: ADR-004の設計差異として凍結（R12-03と同一決定）。統一はオーナー事項。",
       "updatedAt": "2026-12-14",
       "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
     },
@@ -6657,8 +6648,8 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "OWNER-GATED",
-      "evidence_updated": "Vendored reproduction intentionally partial under approved layout: APPROVAL-LOG (a2)/(e) exclude+fetch default, web-check opt-in only; tools/fetch-vendored.sh group gates (root4 FETCH_ROOT4=1). Tree-hash verifiability itself fixed under R13-01.",
+      "status_updated": "DEFERRED-BY-DESIGN",
+      "evidence_updated": "Vendored reproduction intentionally partial under approved layout: APPROVAL-LOG (a2)/(e) exclude+fetch default, web-check opt-in only; tools/fetch-vendored.sh group gates (root4 FETCH_ROOT4=1). Tree-hash verifiability itself fixed under R13-01. | 2026-12-14 Goal確定: APPROVAL-LOG (a2)/(e) の承認済みレイアウト（exclude+fetch、web-check opt-in）の下で意図的に部分再現。fetch-vendored.shのグループゲート維持。",
       "updatedAt": "2026-12-14",
       "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
     },

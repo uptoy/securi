@@ -1,0 +1,112 @@
+// Verifies CODE-REVIEW-FINDINGS.json (487-row audit ledger):
+// - row count, unique ids, id order identical to the base commit ledger
+// - summary and priority_counts recomputed from status_updated x priority
+// - status_updated values within the allowed classification set
+// - refresh.head exists in git and is an ancestor of HEAD (or HEAD itself)
+// Exit 0 only when every check passes. Read-only: never rewrites the ledger.
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const ledgerPath = resolve(root, 'CODE-REVIEW-FINDINGS.json');
+const ALLOWED = new Set([
+  'RESOLVED', 'OPEN', 'OWNER-GATED', 'DUPLICATE',
+  'FALSE-POSITIVE', 'DEFERRED-BY-DESIGN', 'UNVERIFIED',
+]);
+// (base ledger = earliest tracked version of CODE-REVIEW-FINDINGS.json)
+
+const failures = [];
+const fail = (msg) => failures.push(msg);
+
+const ledger = JSON.parse(readFileSync(ledgerPath, 'utf8'));
+const rows = ledger.findings;
+if (!Array.isArray(rows)) {
+  console.error('ledger487: findings is not an array');
+  process.exit(1);
+}
+if (rows.length !== 487) fail(`row count ${rows.length} !== 487`);
+
+const ids = rows.map((r) => r.id);
+if (new Set(ids).size !== ids.length) fail('duplicate finding ids');
+
+try {
+  // The ledger file was first tracked after the audit commit recorded in
+  // its `commit` field; use the earliest tracked version as the order base.
+  const firstCommit = execFileSync('git', ['log', '--reverse', '--format=%H', '-1', '--', 'CODE-REVIEW-FINDINGS.json'], {
+    cwd: root, encoding: 'utf8',
+  }).trim();
+  const baseRaw = execFileSync('git', ['show', `${firstCommit}:CODE-REVIEW-FINDINGS.json`], {
+    cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+  });
+  const baseIds = JSON.parse(baseRaw).findings.map((r) => r.id);
+  if (baseIds.length !== ids.length || baseIds.some((id, i) => id !== ids[i])) {
+    fail(`finding id order differs from earliest tracked ledger (${firstCommit.slice(0, 8)})`);
+  }
+} catch (err) {
+  fail(`cannot read base ledger from git: ${err.message.split('\n')[0]}`);
+}
+
+for (const row of rows) {
+  if (!ALLOWED.has(row.status_updated)) {
+    fail(`${row.id}: status_updated "${row.status_updated}" not in allowed set`);
+  }
+  if (row.updatedAt !== '2026-12-14') fail(`${row.id}: updatedAt "${row.updatedAt}" !== 2026-12-14`);
+}
+
+// Recompute summary from status_updated x priority.
+const recomputed = {};
+const totals = {};
+for (const row of rows) {
+  recomputed[row.priority] ??= {};
+  recomputed[row.priority][row.status_updated] = (recomputed[row.priority][row.status_updated] ?? 0) + 1;
+  totals[row.status_updated] = (totals[row.status_updated] ?? 0) + 1;
+}
+const expectedPriorityCounts = {};
+for (const row of rows) expectedPriorityCounts[row.priority] = (expectedPriorityCounts[row.priority] ?? 0) + 1;
+for (const [sev, count] of Object.entries(expectedPriorityCounts)) {
+  if (ledger.priority_counts[sev] !== count) {
+    fail(`priority_counts.${sev}=${ledger.priority_counts[sev]} !== recomputed ${count}`);
+  }
+}
+recomputed.TOTAL = totals;
+const summary = ledger.summary ?? {};
+const allSev = new Set([...Object.keys(recomputed), ...Object.keys(summary)]);
+for (const sev of allSev) {
+  const exp = recomputed[sev] ?? {};
+  const act = summary[sev] ?? {};
+  const keys = new Set([...Object.keys(exp), ...Object.keys(act)]);
+  for (const status of keys) {
+    if ((exp[status] ?? 0) !== (act[status] ?? 0)) {
+      fail(`summary.${sev}.${status}=${act[status] ?? 0} !== recomputed ${exp[status] ?? 0}`);
+    }
+  }
+}
+
+// refresh.head must exist and be reachable from HEAD.
+const head = ledger.refresh?.head;
+if (!head) {
+  fail('refresh.head is missing');
+} else {
+  try {
+    execFileSync('git', ['rev-parse', '--verify', `${head}^{commit}`], { cwd: root, stdio: 'pipe' });
+    try {
+      execFileSync('git', ['merge-base', '--is-ancestor', head, 'HEAD'], { cwd: root, stdio: 'pipe' });
+    } catch {
+      fail(`refresh.head ${head.slice(0, 8)} is not an ancestor of HEAD`);
+    }
+  } catch {
+    fail(`refresh.head ${String(head).slice(0, 8)} does not exist in git`);
+  }
+}
+
+if (failures.length > 0) {
+  console.error(`ledger487: ${failures.length} check(s) failed`);
+  for (const f of failures.slice(0, 30)) console.error(`  - ${f}`);
+  process.exit(1);
+}
+const p0open = rows.filter((r) => r.priority === 'P0' && r.status_updated === 'OPEN').length;
+const p1open = rows.filter((r) => r.priority === 'P1' && r.status_updated === 'OPEN').length;
+const gated = rows.filter((r) => r.status_updated === 'OWNER-GATED').length;
+console.log(`ledger487: OK rows=487 P0-OPEN=${p0open} P1-OPEN=${p1open} OWNER-GATED=${gated} refresh.head=${head.slice(0, 8)}`);

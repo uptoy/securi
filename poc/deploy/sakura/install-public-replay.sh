@@ -200,10 +200,15 @@ make_app() {
   # can only lower the mode budgets). Unset keeps startup exactly as before.
   if [ -n "${PORTFOLIO_AUDIT_CRAWL_MAX_PAGES:-}" ]; then set -- "$@" -e "PORTFOLIO_AUDIT_CRAWL_MAX_PAGES=$PORTFOLIO_AUDIT_CRAWL_MAX_PAGES"; fi
   # Consent ledger mount, prep only (SECURI_CONSENT_DIR guard above):
-  # active container only, so the preview container never shares the
-  # production ledger (exactly one writer process per ledger file).
-  if [ -n "${SECURI_CONSENT_DIR:-}" ] && [ "$name" = "$active" ]; then
-    set -- "$@" --mount "type=bind,src=$SECURI_CONSENT_DIR,dst=/run/securi-consent"
+  # active container uses the production ledger (exactly one writer process
+  # per ledger file); the preview container gets its own empty ledger dir
+  # at $proof/consent so candidate checks never share the production ledger.
+  if [ -n "${SECURI_CONSENT_DIR:-}" ]; then
+    if [ "$name" = "$active" ]; then
+      set -- "$@" --mount "type=bind,src=$SECURI_CONSENT_DIR,dst=/run/securi-consent"
+    elif [ -d "$proof/consent" ]; then
+      set -- "$@" --mount "type=bind,src=$proof/consent,dst=/run/securi-consent"
+    fi
   fi
   # Heap cap (R16-01): --memory 512m bounds the cgroup, but Node's default
   # heap ignores it and can OOM-kill mid-diagnosis. Cap old-space at 384
@@ -225,6 +230,8 @@ make_app() {
     -e "PORTFOLIO_WEB_CHECK_BASE_URL=${PORTFOLIO_WEB_CHECK_BASE_URL:-}" \
     --env-file "$config" "$@" -e NODE_OPTIONS=--max-old-space-size=384 "$image" >/dev/null
 }
+mkdir -m 0700 "$proof/consent"
+chown 1000:1000 "$proof/consent"
 make_app "$preview" 18790 "$proof/app.env"
 trap 'docker rm -f "$preview" >/dev/null 2>&1 || true' EXIT
 docker start "$preview" >/dev/null

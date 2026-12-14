@@ -22,6 +22,8 @@
     "check:ratchet": "node tools/check-quality-ratchet.mjs",
     "check:unused": "knip --include-entry-exports",
     "check:knip-baseline": "node tools/check-knip-baseline.mjs",
+    "check:ledger": "node ../scripts/check-ledger487.mjs",
+    "check:all": "npm run build:ts && npm run typecheck && npm run check:drift && npm run lint && npm run check:ledger && npm test",
     "mutation": "stryker run stryker.conf.json",
     "check:mutation-baseline": "node tools/check-mutation-baseline.mjs"
   },
