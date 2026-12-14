@@ -18,6 +18,34 @@
 認証はBasic/Cloudflare/IAP切替 (portfolio.mjs)。診断設定がある場合はBasic必須。環境変数は下表の58種で、portfolioの起動引数はない。roleは解決されるが権限判定に使われない (D07-08/R08-02)。
 CLI契約は入口ごとに違う (diagnose/diagnose-shared/diagnose-offline/run-lab)。終了コードと--helpの有無はD07-10/11/12参照。OpenAPI自動生成は不可 (手書き部分スキーマのみ可、D07-13)。
 
+## フォーム mode の写像 (`/diagnosis`、D07-04)
+
+フォーム入力として許されるのは `simple` / `detailed` / `public` / `verified` / `challenge` の5値 (`poc/src/web-audit-routes.mts` の `FORM_MODES`。`simple` / `detailed` が登録モード)。設定フラグ (`PORTFOLIO_AUDIT_PUBLIC_CHECKS` / `PORTFOLIO_AUDIT_PUBLIC_LOOKUP`、下表) で内部の記録モードが決まる。これを省略すると、フォームの値をそのまま診断モードと読み誤る。
+
+| フォーム入力 | 条件 | 内部の記録モードと扱い |
+|---|---|---|
+| `challenge` | 公開チェック設定あり | ジョブは作らず、DNS TXT の確認コードを表示するだけ |
+| `verified` | 公開チェック設定あり | `verified`。実行時 (`/run`) に所有証明を再確認し、無ければ失敗にする |
+| `detailed` | 公開検索設定あり、かつ自ホスト以外 | `public-detailed`（公開専用。対象ホスト単独を許可し、監査モードは `detailed` 相当） |
+| `simple` | 公開検索設定あり | `public-simple`（公開専用。監査モードは `simple` 相当） |
+| `public`、または未登録ホスト | いずれかの公開設定あり | `public`（公開専用） |
+| `simple` / `detailed` | 登録ホストへの通常入力 | そのまま（登録モード） |
+| `challenge` / `verified` | 公開チェック設定なし | 使えない旨を表示し、別診断へ黙って落とさない |
+| 任意 | 公開設定が両方なし、かつ未登録ホスト | 拒否（従来の登録モードと同じ） |
+
+- 詳細診断（`detailed`）は自社ドメインに限る旨が入口で強制される。自ホスト以外は上表の `public-detailed` になる場合だけ通る。
+- 同意台帳の受付可否はこの内部モードで決まる（公開系はチェックボックスの passive 記録で足り、詳細系は所有証明が必要）。詳細は [AUTHORIZATION](../security/AUTHORIZATION.md) と [CONSENT-POLICY](../security/CONSENT-POLICY.md) を参照。
+
+## Lab の入口（二系統、D07-12）
+
+Lab には到達方法の異なる2系統があり、混同しない。
+
+1. スタンドアロンCLI: `poc/tools/lab/run-lab.mjs` の `main()` が条件付きランナーを直列に実行し、要約JSONを標準出力する。終了コードは 0=ok（未導入・未実行を含む）、2=rejected（拒否・使い方違反）、1=failed/timeout/aborted、および要約の保存失敗。診断CLI（`diagnose.mjs` 等）とは別入口である。
+2. 結果変換の経路: ランナーの生結果を共通形にする層で、(a) `poc/tools/lab/lab-normalize-bridge.mjs` はツール別アダプタで `Finding[]` を作る（例外を投げない契約）、(b) `poc/src/web-lab-result.mts` の `normalizeLabResult` は共通の結果封筒（installed/not-installed/rejected/succeeded/failed）を作る。両層は別物であり、(a) は (b) を適用しない。
+   - 封筒の既定の終了コード対応は 0→succeeded、2→rejected、それ以外→failed。ただし未導入は終了コード0でも明示分類を優先し、Trivy/Semgrep の「指摘あり」による終了コード1は走査完了として succeeded に読み替える（`web-lab-result.mts` 冒頭の対応表）。
+
+Lab の実行には stage-engine の共通イメージを使わない（Lab はツリーから実行する。ADR-008 参照）。
+
 ## 環境変数一覧 (58種)
 
 抽出範囲: `poc/src/` と `poc/bin/` の `.mts` / `.mjs` における `env.*` と `process.env.*` の直接参照 (`poc/bin/portfolio.mjs` の `loadPortfolioAuditSettings(env = process.env)` と `startPortfolio(env = process.env)` を含む)。`poc/src/exec.mjs` の `CHILD_ENV_KEYS` は `process.env[key]` 経由の動的継承であり、本表の直接参照58種には数えない。`SECURi_VERIFIER_PATH` は大文字小文字が異なる別の名前としてコードに現れるため、別行に数える。

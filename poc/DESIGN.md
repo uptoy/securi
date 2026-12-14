@@ -29,7 +29,7 @@ Basic 認証と固定 Origin 検証後に受け付け、結果をリクエスト
 
 登録画面と結果画面を分離し、結果画面が開始 POST を送る。処理中はそのリクエストを保持し、画面内で状態を取得する。有料DB、ブラウザー実行、詳細診断ツールの追加を必要としない。
 
-閲覧先は Cloud Run。ポートフォリオの合成レポートと診断結果は認証付きで配信する。以下の M1 配信構成は従来案。[Cloud Run 構成](deploy/cloud-run/README.md)
+閲覧先は Cloud Run。【履歴】現行の公開先はさくらVPS（本書冒頭を参照）。ポートフォリオの合成レポートと診断結果は認証付きで配信する。以下の M1 配信構成は従来案。[Cloud Run 構成](deploy/cloud-run/README.md)
 
 ## 限定閲覧の設計
 
@@ -44,8 +44,9 @@ securi/ 配下のため、親リポジトリには追跡されない。
 
 ## 1. 目的と範囲
 
-- 無料・ローカル実行で、次の 3 種を同じ形式の結果にする。
+- 無料・ローカル実行で、次の 4 種を同じ形式の結果にする。【現行】CLIのモードは simple/tls/detail/internal の4種（`bin/diagnose.mjs`）。
   - 簡易診断：自社サイトの設定診断（営業・初期調査向け）。
+  - TLS詳細：自社サイトのTLS設定の詳細診断（testssl.sh、1回）。
   - 詳細診断：検証環境（ローカルの OWASP Juice Shop）での能動的診断。
   - 内部診断：このリポジトリの依存関係（脆弱性のみ）。
 - 対象は 1 回の実行で 1 つ。一括・リスト入力は実装しない。
@@ -80,9 +81,9 @@ securi/ 配下のため、親リポジトリには追跡されない。
 | OSV-Scanner | — | Apache-2.0（GitHub API） | — | — | 依存関係 | 不採用。Trivy と重複。online モードは依存情報を外部 API に送る 【現行も不採用】OSV-Scanner本体は診断経路に接続していない。検証環境向けに外部送信しないオフライン照合モジュール `poc/tools/lab/osv-offline-matcher.mjs`（`README-osv.md`）があるが、本番同梱・実行は対象外。新規採用には別途承認を要し、記録先は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md) |
 | OWASP Juice Shop | 20.5.0（git clone） | MIT（GitHub API） | Node 22–26（この環境の Node 26 で可） | — | 検証対象（127.0.0.1 のみ） | 採用 |
 
-- 有料機能は使わない。Docker も使わない。
+- 有料機能は使わない。Docker も使わない。【現行】Docker不使用は検証環境ツールの旧方針であり、現行の共通エンジン・さくら本番コンテナ（Docker）には適用しない（[OVERVIEW](../docs/architecture/OVERVIEW.md)、[INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md)）。
 - 外部データの取得（inbound）：Nuclei テンプレート、Trivy DB、Retire.js のリポジトリ、CISA KEV の公開 JSON。対象の情報は送らない。取得時間は別に記録する。
-- CISA KEV（catalogVersion 2026.12.11）は `poc/data/kev/SOURCE.json` で CC0 1.0 と記載される（SHA-256 照合済み）が、ライセンスファイルはリポジトリにまだなく配布 packaging のブロッカー。報告書では内部用にだけ表示する。配布前の条件確認は未了。
+- CISA KEV（catalogVersion 2026.12.11）は `poc/data/kev/SOURCE.json` で CC0 1.0 と記載される（SHA-256 照合済み）が、ライセンスファイルはリポジトリにまだなく配布 packaging のブロッカー。報告書では内部用にだけ表示する。配布前の条件確認は未了。【現行 2026-12-14】ライセンスファイルは収録済みである（`poc/data/kev/LICENSE-CISA-KEV.txt`。出典と条件は `poc/data/kev/SOURCE.json` に記録）。「まだなく」は解消した。
 
 ## 4. 出力と共通形式
 
@@ -105,13 +106,13 @@ securi/ 配下のため、親リポジトリには追跡されない。
 | AC4 | 見込み先向けの出力に、禁止語・点数・等級・CVSS がない | 生成時チェック（テスト、出力への grep） |
 | AC5 | 各ツールの出力を共通形式に変換する | fixture を使うテスト（normalize.test.mjs） |
 | AC6 | 処理時間、版、件数を実測して記録する | `/usr/bin/time -l` と timings.json |
-| AC7 | 報告書を HTML と PDF で出す | ポートフォリオの PDF は `src/web-report.mjs` の手組み PDF（埋め込みフォントなし、事前定義の HeiseiKakuGo CID フォント）で作成し、ページ数を確認する。当初の Chrome headless による作成（Skia）は旧 CLI `bin/diagnose.mjs` 専用の経路として残る |
+| AC7 | 報告書を HTML と PDF で出す | ポートフォリオの PDF は `src/web-report.mjs` の手組み PDF（埋め込みフォントなし、事前定義の HeiseiKakuGo CID フォント）で作成し、ページ数を確認する。当初の Chrome headless による作成（Skia）は旧 CLI `bin/diagnose.mjs` 専用の経路として残る。【現行】「埋め込みフォントなし」は旧記述であり、現行の手組みPDFは Noto Sans JP サブセットを埋め込む（`poc/src/web-report.mts`。サブセットが読めない環境でのみ HeiseiKakuGo へフォールバック） |
 | AC8 | 導入 OSS とライセンスを記載する | 本書の 3 章と報告書の OSS 表 |
 
 ## 6. 残存課題（設計時点）
 
 - 自社の本番への能動的診断は未実施（別途承認）。
-- CISA KEV の条件確認は配布 packaging 向けに未了（`poc/data/kev/SOURCE.json` は CC0 1.0 と記載するが、ライセンスファイル未収録）。
+- CISA KEV の条件確認は配布 packaging 向けに未了（`poc/data/kev/SOURCE.json` は CC0 1.0 と記載するが、ライセンスファイル未収録）。【現行】ライセンスファイルは収録済み（本書3章の【現行】注記を参照）。
 - Nikto の商用利用条件は、COPYING の独自条文を人が確認する。
 - Juice Shop の結果は検証環境での挙動であり、本番の評価ではない。
 - 誤検知の精査は手動の検証が必要。本ツールの範囲外。
@@ -161,7 +162,7 @@ securi/ 配下のため、親リポジトリには追跡されない。
   - 正規化の防御（不正な要素の型、未知の重大度の警告、CWE の対応表）は一部のみ。
   - Trivy の DB は初回に公開の DB を 1 回取得する（外部。対象の情報は送らない）。
   - Juice Shop は、ロックの下で、対象の確認後に起動・停止する（検証の後に停止すること）。
-- 未確認：NVD の利用条件。CISA KEV（2026.12.11）は CC0 1.0 と記載されるが、ライセンスファイル未収録のため配布 packaging の確認は未了。Nikto の商用条件（cirt.net の方針は 404 で確認できず）。
+- 未確認：NVD の利用条件。CISA KEV（2026.12.11）は CC0 1.0 と記載されるが、ライセンスファイル未収録のため配布 packaging の確認は未了。【現行】KEVのライセンスファイルは収録済み。Nikto の商用条件（cirt.net の方針は 404 で確認できず）。
 - 外部へ送ったもの：コードレビューのため、securi/poc のコードを Codex と Muse のサービスへ送った（対象のデータは送っていない）。
 
 ## 公開診断の追加検証と評価

@@ -1,0 +1,21 @@
+{
+  "dataset": "製品アドバイザリ（product-advisories-v1。提供元を確認した勧告レコードの curated データ）",
+  "file": "../product-advisories.json",
+  "format": "product-advisories-v1",
+  "reviewedAt": "2026-12-12T16:04:17.695Z",
+  "records": [
+    {
+      "vendor": "nginx",
+      "product": "nginx",
+      "cve": "CVE-2024-35200",
+      "sourceUrl": "https://nginx.org/en/security_advisories.html",
+      "sourceSha256": "b5fcc9232054fe276b6d2744f5cf1b178836658f473a47f5bb193084cea252e2"
+    }
+  ],
+  "count": 1,
+  "sha256": "3804c08c87f696b6643bd4177b9d042bf9d550c806c6af53bb5df52522eca8c1",
+  "bytes": 562,
+  "generation": "生成CLIはない。提供元を確認したレコードを手作業で記録する curated データであり、ステージング時に同梱されるが実行時の照合は opt-in（PORTFOLIO_AUDIT_PRODUCT_ADVISORIES と _SHA256 の設定時だけ読み込む。Dockerfile はどちらも設定しない）。鮮度ゲートは無く、古いスナップショットは未検証の行に寄る（stage-engine のコメント参照）",
+  "update": "提供元を確認するたびに records と reviewedAt を記録し直し、本ファイルの count・sha256・bytes を更新する（reviewedAt を確認なしに進めない。DATA-UPDATE.md の規則）",
+  "verified": "2026-12-14 docs wave: poc/data/product-advisories.json の SHA-256 とバイト数を実測し、本ファイルの値と一致を確認した"
+}

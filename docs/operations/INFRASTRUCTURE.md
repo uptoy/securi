@@ -55,7 +55,7 @@
 ### 死活確認
 
 - `GET /healthz` は認証不要で `ok` を返す。`securi-public-ready` は `http://127.0.0.1:18789/healthz` を最大20回試す。
-- Dockerfile の `HEALTHCHECK` は `Dockerfile`、`Dockerfile.basic`、`Dockerfile.engine` のすべてにあり、コンテナ内の `PORT`（既定8080）の `/healthz` を node で確認する。
+- Dockerfile の `HEALTHCHECK` は `Dockerfile`、`Dockerfile.basic`、`Dockerfile.engine` のすべてにあり、コンテナ内の `PORT`（既定8080）の `/healthz` を node で確認する。現行本番イメージ（`securi-portfolio:sakura-replay` 系）の基礎は stage-engine がステージする共通エンジン（`poc/deploy/cloud-run/Dockerfile.engine`）であり、`Dockerfile.basic`（旧 r2 系）と `Dockerfile`（IAP版）は履歴である。さくら用の薄層 Dockerfile 自体はツリーに無くホスト側にあるため、再現ビルドの正本は `Dockerfile.engine` と stage-engine 手順とする（D18-09）。
 - 切替後確認の順序は §4 を参照する（疎通 → 匿名401 → 認証付き診断 → リプレイポケット、D18-12）。
 
 ## 2. 世代（crawl）の定義

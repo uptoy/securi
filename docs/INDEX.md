@@ -2,6 +2,8 @@
 
 正本の階層は [AGENTS.md](../AGENTS.md) の優先順位を参照。履歴文書 (RESUME.md等) はここでは扱わない。各項目は実在ファイルへの Markdown リンクであり、単純な見出しを持つファイルは見出しアンカー付きで辿れる。
 
+履歴コーパス (`securi-oss-audit-v2/`、`RESUME.md`、`REMAINING-*.md`) は tier-6 であり、本索引の対象外である。置換済みの草案 (`REMAINING-ROUND4-DRAFT.md`、`REMAINING-ROUND5-DRAFT.md` 等) は現行主張として引用しない (使用禁止)。同コーパス内の `<home>` プレースホルダのリンクは解決しない前提で扱い、上記の実在リンクの主張は正本文書にだけ適用する。本番URL・イメージ名・ポート・ダイジェストなどの数値の正本は [INFRASTRUCTURE](operations/INFRASTRUCTURE.md) と [API](specifications/API.md) であり、履歴側の重複転記は時点記録として扱う (D20-04/D20-05/D20-06)。
+
 目次: [ai](#ai) / [architecture](#architecture) / [specifications](#specifications) / [security](#security) / [development](#development) / [operations](#operations) / [adr](#adr) / [generated](#generated)
 
 ## ai

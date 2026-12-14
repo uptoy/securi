@@ -1,5 +1,6 @@
-// Web-Check 2.4.7（ローカル起動分）へのブリッジ。新規ファイルのみで作り、
-// web-audit / modes への取り込みは行わない（統合は後続ステップ）。
+// Web-Check 2.4.7（ローカル起動分）へのブリッジ。本体は変更せず、
+// web-check-adapter.mts 経由で web-audit の詳細診断に既定OFFで接続済み
+// （PORTFOLIO_WEB_CHECK=1 のみ有効。ADR-002。sidecar は未同梱）。
 //
 // 前提（V01 監査）:
 // - Web-Check は 127.0.0.1 にだけ束縛して使うローカル専用。対象URLは外部へ送らない。

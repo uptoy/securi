@@ -15,7 +15,7 @@
 
 ローカルでは `node bin/diagnose-shared.mjs <新しい出力ディレクトリ>` で、Cloud Run の Web 管理画面と同じ診断エンジンと環境変数設定を使用できます。保存済み TLS 詳細と隔離 Chromium の参考所見を別に検証する場合は `bin/diagnose-offline.mjs` を使用します。[共通化の計測結果](research/R4-SHARED-ENGINE-VERIFICATION.md)
 
-自社サイト `[自社ドメイン]` をローカルの入力フォームから2回診断し、いずれも HTTPS 200、A・90点を得ました。実測・画面・HTML・PDF・未確認事項は [r2 実サイト検証](research/R2-LIVE-VERIFICATION.md) を参照してください。
+自社サイト `[自社ドメイン]` をローカルの入力フォームから2回診断し、いずれも HTTPS 200、A・90点を得ました。【r2時点（2026-12-13）の実測であり、現行の等級ではない】実測・画面・HTML・PDF・未確認事項は [r2 実サイト検証](research/R2-LIVE-VERIFICATION.md) を参照してください。
 
 Basic 認証後のトップ `/` に登録済み URL の入力欄を表示します。`/results/:id` に進捗、総合所見、設定別結果、改善方法、HTML・PDF の取得リンクを表示します。登録対象の通常診断は公開 HTTPS ルートの GET、HTTP 転送確認の HEAD、公開 DNS を使います。取得できなかった版、外部資料未設定の照合、TLS 詳細は未確認とします。[Cloud Run 設定](deploy/cloud-run/README.md)
 
@@ -38,7 +38,7 @@ Web診断のHTTP経路は次のとおりです（コードの正本は `src/web-
 
 （履歴）通常の本番配信は `portfolio-r3-b0a50f` の100%でした。現行はさくらVPS（https://securi.aigent-works.com/）です。招待制LPから診断を始められます。LP には診断例、分野別レーダー、対象範囲、利用条件、データの取り扱い、上下の診断フォームがあります。以下の M1 配信構成は従来案です。
 
-Cloud Run の r3 実測では DNSSEC の A 応答、TLS 1.2・1.3、登録済み DKIM 公開鍵、Carpathian の観測リストを照合しました。判定済み28/39、未確認10、対象外1、カバー率71.8%、A・91点です。[実測とリリース状況](research/R2-LIVE-VERIFICATION.md)
+Cloud Run の r3 実測では DNSSEC の A 応答、TLS 1.2・1.3、登録済み DKIM 公開鍵、Carpathian の観測リストを照合しました。判定済み28/39、未確認10、対象外1、カバー率71.8%、A・91点です。【r3 Cloud Run時点の実測であり、現行の等級ではない】[実測とリリース状況](research/R2-LIVE-VERIFICATION.md)
 
 ## 限定閲覧ポートフォリオ
 
@@ -73,7 +73,7 @@ Node.js 22 以上で `node bin/build-portfolio-demo.mjs <未作成の出力デ�
 |---|---|---|
 | http://127.0.0.1:3000/（Juice Shop） | detail（Nuclei、Wapiti、ZAP。Nikto はオプトイン） | 他のポート、localhost（名前）、他のホスト |
 | [自社ドメイン]、[自社ドメイン] | simple（読み取り）、tls（1 回） | detail（能動的ツール）。別途承認が必要。自社の既定以外のポート |
-| その他のドメイン | なし | すべて拒否。別途承認が必要 |
+| その他のドメイン | なし（CLI診断では拒否） | すべて拒否。別途承認が必要。Webの公開設定チェック（`PORTFOLIO_AUDIT_PUBLIC_LOOKUP=1`）を有効にした環境では公開ドメインも対象にできる（「本番公開版」および「さくらのVPS公開版の運用」を参照） |
 
 - 1 回の実行で対象は 1 つ。リストや一括の入力は受け付けない。
 - 認証情報（ユーザー名・パスワード）を含む URL は、ホストが正しくても拒否する。
@@ -126,7 +126,7 @@ node --require ../lab/loopback-only.cjs build/app
 | tls-checks.json | TLS 詳細6項目の判定と根拠（tls のみ） |
 | request-log.json | 読み取りの記録（simple のみ） |
 | prospect.txt | 見込み先向けの文章（simple のみ。等級・点数・CVSS・KEV を含めない） |
-| report.html、report.pdf | 内部用の報告書（ポートフォリオの PDF は `src/web-report.mjs` が手組みする。埋め込みフォントはなく、事前定義の HeiseiKakuGo CID フォントを使う。Chrome headless で印刷する経路（Skia）は旧 CLI `bin/diagnose.mjs` 専用で、通信はローカルのプロキシ 127.0.0.1:9 で止める） |
+| report.html、report.pdf | 内部用の報告書（ポートフォリオの PDF は `src/web-report.mjs` が手組みする。Noto Sans JP サブセットを埋め込む（読めない環境でのみ事前定義の HeiseiKakuGo CID フォントへフォールバック）【現行】。Chrome headless で印刷する経路（Skia）は旧 CLI `bin/diagnose.mjs` 専用で、通信はローカルのプロキシ 127.0.0.1:9 で止める） |
 | egress.json | 工程ごとの通信先（lsof で 1 秒間隔に採取。TCP のみ。PDF の工程を含む） |
 | timings.json | 工程ごとの版、処理時間、終了コード、時間超過 |
 | tool-outputs/、tool-logs/ | 各ツールの生の出力と標準出力・標準エラー |
@@ -176,7 +176,7 @@ npm test                                                                    # �
 
 個別のツールの設定（コードの値。2026-12-12 時点）：
 
-- Nuclei：`-t securi/tools/nuclei-templates/http -tags misconfig,tech,cve,xss,sqli -etags dos,fuzz,intrusive,brute-force,default-login,token-spray,oast,exposure,panel,ssrf,lfi,rce,file-upload -ni -duc -rl 20 -timeout 10 -jsonl`。`-duc` は更新確認を止める。XSS と SQLi のテンプレートは能動的（検証環境だけで実行する）。
+- Nuclei：`-t securi/tools/nuclei-templates/http -tags misconfig,tech,cve,xss,sqli -etags dos,fuzz,intrusive,brute-force,default-login,token-spray,oast,exposure,panel,ssrf,lfi,rce,file-upload -eid <N1除外マニフェスト（コードの `NUCLEI_N1_EID`）> -ni -duc -rl 20 -timeout 10 -jsonl`。`-duc` は更新確認を止める。XSS と SQLi のテンプレートは能動的（検証環境だけで実行する）。
 - ZAP：`zap.sh -silent -dir <作業用> -config oast.callback.localaddr=127.0.0.1 -config callback.localaddr=127.0.0.1 -cmd -autorun <plan>`。計画は `securi/poc/zap/plan-lab.template.yaml` から作る。spider は robots.txt・sitemap・.git・SVN を読まない。能動的ルールは XSS（40012・40014・40016・40017）、SQLi（40018〜40022。40024（SQLite）は 2.17.1 の同梱版に無いため外した）、CRLF（40003）に限り、defaultThreshold を off にして他を無効にする。OAST のコールバックは 127.0.0.1 だけで待ち受ける（既定の 0.0.0.0 を上書き。2026-12-12 に観察して確認）。
 - Wapiti：`--scope folder -s <対象>/rest/products/search?q=apple -s <対象>/api/Products -m xss,sql,crlf,csrf,cookieflags,csp,http_headers,permanentxss,redirect --max-scan-time 300 --max-attack-time 240 --max-links-per-page 40 --max-files-per-dir 10 --max-parameters 10 --tasks 3 --timeout 10 --no-bugreport -f json`
 - Nikto（オプトイン）：`-Tuning 49b -Format json -nointeractive -nocheck -maxtime 300s -timeout 10`。2349b は管理画面・非公開らしい URI を検出したため使わない（規則「管理画面・非公開ファイルは探索しない」と矛盾）。
@@ -243,7 +243,7 @@ npm test                                                                    # �
 
 ### 診断結果の読み方
 
-接続・転送・DNS・Cookie 属性は公開応答に基づきます。CMS、JS の版、CVE・KEV・サポート終了は表示を区別し、公開HTMLからの推定とデータ上の候補を、対象サイトへの影響確定として扱いません。確認済み、設定なし、要確認、未確認、対象外を分けます。[参考サービスとの比較・ライセンス](research/WEB-AUDIT-COMPARISON.md)
+接続・転送・DNS・Cookie 属性は公開応答に基づきます。CMS、JS の版、CVE・KEV・サポート終了は表示を区別し、公開HTMLからの推定とデータ上の候補を、対象サイトへの影響確定として扱いません。Web画面の状態は「設定を確認」「設定なし」「管理者による確認が必要」「未確認」「対象外」に分けます（表示ラベルの正本は [FINDING-STATES](../docs/specifications/FINDING-STATES.md) と `poc/src/web-score.mts` の `WEB_STATUS_LABELS`。「要確認」は表示ラベルではない）。[参考サービスとの比較・ライセンス](research/WEB-AUDIT-COMPARISON.md)
 
 Web の公開設定評価 v2 は、TLS・HTTPS 転送・HTTP ヘッダーの所見が不足すると総合等級を判定不能にします。メール認証・混在コンテンツの所見が不足する場合は総合等級の上限が A になります。ポートフォリオの結果画面・HTML・PDF は同じ評価データを使います。営業向け出力では等級・点数・配点根拠・内部用 KEV 情報を非表示にします。CLI 簡易診断の等級は別の評価規則に従います。【旧版。本段落は公開設定評価 v2 時点の記述。現行は v3（2026-12-14）。エンジン別の扱いは [DIAGNOSTIC-RULES](../docs/specifications/DIAGNOSTIC-RULES.md)と [ADR-004](../docs/adr/ADR-004-two-diagnostic-engines.md)を参照する】
 
