@@ -49,7 +49,7 @@ error級0件・warn級0件（`src/**/*.mts` 76件。`npx eslint "src/**/*.mts" -
 | EX-T2 | no-unsafe-type-assertion（2026-12-14 error昇格済み） | EX-T1と同根。unknown経由キャストは実行時検証後に限る | EX-T1と同条件（昇格済み） |
 | EX-T3 | restrict-template-expressions / strict-boolean-expressions / no-unnecessary-condition（2026-12-14 error昇格済み） | 文字列化・真値判定の暗黙変換は既存表示・判定と直結し、一括書き換えは退行リスクが高い | 昇格済み（2026-12-14、実測0件）。波次解消は完了し、以降はerrorとして維持する |
 | EX-T4 | 型負テスト内の `@ts-expect-error` | 意図的に誤った型使用を拒否されることの証明（spec 08）。src/ への拡張は禁止 | 恒常（負テストの仕組み自体） |
-| EX-A1 | `modes.mts` から未移行の `bin/revocation-process.mjs` への計算specifier動的読込（dependency-cruiser の warn 規則） | 検証器は子プロセス実行が本質で、静的import化すると起動経路と同梱閉包（S7）が変わる。specifierは定数 `revocationSpecifier` へ固定し、`check:imports` が新規の計算importを拒否する。対象はこの1辺のみ | revocation-process が .mts へ移行し静的import化できた時点で解消 |
+| EX-A1 | （解消済み）`modes.mts` から `bin/revocation-process.mjs` への計算specifier動的読込 | 失効検証器を `src/revocation-process.mts` へ移行し、`modes.mts` は静的importする（R01-05）。bin側は再公開のみで、src→binの辺は0。旧例外の対象はこの1辺だけだった | 2026-12-14 解消。`.dependency-cruiser.mjs` の EX-A1 対応規則はテスト（architecture-fitness）が参照するため残す |
 
 増加禁止の機械検査（`check:no-new-violations`）は全error級規則の規則別件数を
 `tools/lint-baseline.json`（全エントリ0）と照合し、件数がベースラインを超えることと

@@ -2,7 +2,7 @@
 
 - 入口: Web (portfolio.mjs) / CLI診断 (diagnose.mjs) / Lab (poc/tools/lab/run-lab.mjs) / 離線 (diagnose-offline.mjs)
 - Web診断フロー: routes受付→web-audit直列フェーズ (consent再検証→passive→DNS/mail→WebCheck任意→assets→crawl→offlineRevocation→TLS→Carpathian→replay) → web-score採点 → web-report描画 (D08)
-- 依存方向は bin→src が原則。例外: src/modes.mts→bin/revocation-process.mjs の逆流 (R01-05、修正方針は原簿参照)
+- 依存方向は bin→src に統一されている（src→bin の辺はない。失効検証器の逆流は R01-05 で解消）
 - 循環依存はないとされた (R01)。辺数とfan-inの実数は転記せず、DEPENDENCY-GRAPH.md と docs/generated/MODULE-MAP.json の imports から求める
 - 生成物同居方式: .mts正本→tsc→同階層.mjs。VPS薄層イメージは生成物のみcopyするため (poc/TYPESCRIPT.md方式節)
 - stage-engine契約: `poc/bin/stage-engine.mjs` が共通イメージの閉包ステージングを行う。対象は `COMPONENTS` の portfolio+diagnose-shared のみで、Lab/OSSバイナリは同梱しない（禁止集合に diagnose/modes/exec/probe/target-lock とブラウザ自動化系を含む）。境界は ADR-008 を参照
