@@ -52,10 +52,16 @@ function asRecord(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};
 }
 
-// ?? の意味を保ちながら文字列化する。null / undefined のときだけ undefined を返す。
+// 文字列・数値・真理値・bigint だけを文字列にする。オブジェクトや配列は undefined にし、"[object Object]" を作らない。
+function scalarText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value);
+  return undefined;
+}
+
+// ?? の意味を保ちながら文字列化する。null / undefined や文字列化できない値は undefined を返す。
 function stringField(record: Record<string, unknown>, key: string): string | undefined {
-  const value = record[key];
-  return value === undefined || value === null ? undefined : String(value);
+  return scalarText(record[key]);
 }
 
 // 配列の要素をレコードとして取り出す。配列でなければ空の一覧にする。
@@ -65,7 +71,7 @@ function childRecords(record: Record<string, unknown>, key: string): Record<stri
 }
 
 function severityOf(value: unknown): FindingSeverity {
-  const key = String(value ?? '').trim().toUpperCase();
+  const key = (scalarText(value) ?? '').trim().toUpperCase();
   return Object.hasOwn(SEMGREP_SEVERITY, key) ? SEMGREP_SEVERITY[key] ?? 'info' : 'info';
 }
 

@@ -25,10 +25,17 @@ function isRecord(value) {
 function asRecord(value) {
     return isRecord(value) ? value : {};
 }
-// ?? の意味を保ちながら文字列化する。null / undefined のときだけ undefined を返す。
+// 文字列・数値・真理値・bigint だけを文字列にする。オブジェクトや配列は undefined にし、"[object Object]" を作らない。
+function scalarText(value) {
+    if (typeof value === 'string')
+        return value;
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint')
+        return String(value);
+    return undefined;
+}
+// ?? の意味を保ちながら文字列化する。null / undefined や文字列化できない値は undefined を返す。
 function stringField(record, key) {
-    const value = record[key];
-    return value === undefined || value === null ? undefined : String(value);
+    return scalarText(record[key]);
 }
 // 配列の要素をレコードとして取り出す。配列でなければ空の一覧にする。
 function childRecords(record, key) {
@@ -36,7 +43,7 @@ function childRecords(record, key) {
     return Array.isArray(raw) ? raw.map((item) => asRecord(item)) : [];
 }
 function severityOf(value) {
-    const key = String(value ?? '').trim().toUpperCase();
+    const key = (scalarText(value) ?? '').trim().toUpperCase();
     return Object.hasOwn(SEMGREP_SEVERITY, key) ? SEMGREP_SEVERITY[key] ?? 'info' : 'info';
 }
 // 位置（start / end）の line。1 以上の有限数だけ採り、整数にそろえる。それ以外は undefined。
