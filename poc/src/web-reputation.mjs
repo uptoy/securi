@@ -4,17 +4,23 @@
 // 最小型に絞る（prepare 系は同期 API のため top-level await で初期化時に読む。
 // carpathian-projection.mts と同じ作法）。
 import { isRecord } from './web-types.mjs';
+function isCreateHashFn(value) {
+    return typeof value === 'function';
+}
+function isIsIPv4Fn(value) {
+    return typeof value === 'function';
+}
 const cryptoSpecifier = 'node:crypto';
 const cryptoModule = await import(cryptoSpecifier);
 const createHashValue = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (typeof createHashValue !== 'function') {
+if (!isCreateHashFn(createHashValue)) {
     throw new TypeError('node:crypto の createHash を取得できませんでした');
 }
 const createHash = createHashValue;
 const netSpecifier = 'node:net';
 const netModule = await import(netSpecifier);
 const isIPv4Value = isRecord(netModule) ? netModule['isIPv4'] : undefined;
-if (typeof isIPv4Value !== 'function') {
+if (!isIsIPv4Fn(isIPv4Value)) {
     throw new TypeError('node:net の isIPv4 を取得できませんでした');
 }
 const isIPv4 = isIPv4Value;
@@ -40,8 +46,19 @@ function verifiedSnapshot(provider, metadata, ips) {
     provenance.set(snapshot, { provider, ips: new Set(ips) });
     return snapshot;
 }
+function isUnknownArray(value) {
+    return Array.isArray(value);
+}
+function isIpv4List(value) {
+    if (!isUnknownArray(value))
+        return false;
+    return value.every((entry) => typeof entry === 'string' && isIPv4(entry));
+}
 function isoDate(value) {
-    const time = Date.parse((value ?? ''));
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean' && typeof value !== 'bigint') {
+        return null;
+    }
+    const time = Date.parse(String(value));
     return Number.isFinite(time) ? new Date(time).toISOString() : null;
 }
 function unverifiedResult(basic, state, evidence, source) {
@@ -54,23 +71,31 @@ export function validateReputationSnapshot(snapshot, provider) {
 }
 export function prepareCarpathianSnapshot(data, expectedDigest) {
     const digest = createHash('sha256').update(data).digest('hex');
-    if (!SHA256.test(expectedDigest ?? '') || digest !== expectedDigest) {
+    if (!SHA256.test(expectedDigest) || digest !== expectedDigest) {
         throw new Error('Invalid Carpathian projection digest.');
     }
-    const document = JSON.parse(data.toString('utf8'));
-    const start = isoDate(document?.generatedAt);
-    const end = isoDate(document?.expiresAt);
-    if (document?.format !== 'carpathian-inbound-ipv4-v1' || document.source !== CARPATHIAN
+    const parsed = JSON.parse(data.toString('utf8'));
+    if (!isRecord(parsed)) {
+        throw new Error('Invalid Carpathian projection or provenance.');
+    }
+    const document = parsed;
+    const start = isoDate(document.generatedAt);
+    const end = isoDate(document.expiresAt);
+    const originSha256 = document.originSha256;
+    const manifestSha256 = document.manifestSha256;
+    const ipv4 = document.ipv4;
+    if (document.format !== 'carpathian-inbound-ipv4-v1' || document.source !== CARPATHIAN
         || document.feed !== CARPATHIAN_FEED || document.attribution !== 'Carpathian, LLC'
         || document.licenseUrl !== 'https://creativecommons.org/licenses/by/4.0/'
-        || !start || !end || Date.parse(end) - Date.parse(start) !== CARPATHIAN_WINDOW
-        || !SHA256.test((document.originSha256 ?? '')) || !SHA256.test((document.manifestSha256 ?? ''))
-        || !Array.isArray(document.ipv4) || !document.ipv4.length || !document.ipv4.every(isIPv4)
-        || new Set(document.ipv4).size !== document.ipv4.length) {
+        || start === null || end === null || Date.parse(end) - Date.parse(start) !== CARPATHIAN_WINDOW
+        || typeof originSha256 !== 'string' || !SHA256.test(originSha256)
+        || typeof manifestSha256 !== 'string' || !SHA256.test(manifestSha256)
+        || !isIpv4List(ipv4) || ipv4.length === 0
+        || new Set(ipv4).size !== ipv4.length) {
         throw new Error('Invalid Carpathian projection or provenance.');
     }
     return verifiedSnapshot('carpathian', { generatedAt: start, expiresAt: end, digest,
-        originSha256: document.originSha256, entries: document.ipv4.length }, document.ipv4);
+        originSha256, entries: ipv4.length }, ipv4);
 }
 export function inspectCarpathianSnapshot(address, snapshot, now = Date.now()) {
     const basic = {
@@ -87,9 +112,14 @@ export function inspectCarpathianSnapshot(address, snapshot, now = Date.now()) {
     if (!(now >= Date.parse(snapshot.generatedAt) && now <= Date.parse(snapshot.expiresAt))) {
         return unverifiedResult(basic, 'stale', '提供元の生成日時から2時間以内のスナップショットを確認できませんでした。', source);
     }
-    if (!isIPv4(address ?? ''))
+    const addressValue = address ?? '';
+    if (!isIPv4(addressValue))
         return unverifiedResult(basic, 'no-address', '照合先を確認できませんでした。', source);
-    const listed = provenanceRecord(snapshot).ips.has(address);
+    const record = provenanceRecord(snapshot);
+    if (record === undefined || record.provider !== 'carpathian') {
+        throw new Error('Unverified reputation snapshot.');
+    }
+    const listed = record.ips.has(addressValue);
     return {
         ...basic, status: listed ? 'review' : 'observed', lookupState: listed ? 'listed' : 'not-listed', source,
         observedValue: listed ? 'このリストに掲載' : 'このスナップショットに未掲載',
@@ -117,19 +147,19 @@ export function inspectLocalPsbl(address, snapshot, now = Date.now()) {
         sourceUrl: PSBL,
     };
     const record = provenanceRecord(snapshot);
-    if (record?.provider !== 'psbl') {
+    if (record?.provider !== 'psbl' || snapshot === undefined) {
         return unverifiedResult(basic, 'unavailable', '端末内のPSBLスナップショットが設定されていないため、掲載の有無は判定していません。', '未取得・未照合');
     }
-    const verified = snapshot;
-    const source = `PSBL ／ 取得日時 ${verified.collectedAt} ／ 有効期限 ${verified.expiresAt}（取得から48時間） ／ SHA-256 ${verified.digest}`;
-    const age = now - Date.parse(verified.collectedAt);
+    const source = `PSBL ／ 取得日時 ${snapshot.collectedAt} ／ 有効期限 ${snapshot.expiresAt}（取得から48時間） ／ SHA-256 ${snapshot.digest}`;
+    const age = now - Date.parse(snapshot.collectedAt);
     if (!(age >= 0 && age <= MAX_AGE)) {
-        return unverifiedResult(basic, 'stale', `取得日時から48時間以内の範囲外です（有効期限 ${verified.expiresAt}）。掲載の有無は判定していません。`, source);
+        return unverifiedResult(basic, 'stale', `取得日時から48時間以内の範囲外です（有効期限 ${snapshot.expiresAt}）。掲載の有無は判定していません。`, source);
     }
-    if (!isIPv4(address ?? '')) {
+    const addressValue = address ?? '';
+    if (!isIPv4(addressValue)) {
         return unverifiedResult(basic, 'no-address', '照合対象の公開IPv4を確認できませんでした。', source);
     }
-    const listed = record.ips.has(address);
+    const listed = record.ips.has(addressValue);
     return {
         ...basic, status: listed ? 'review' : 'observed', lookupState: listed ? 'listed' : 'not-listed', source,
         observedValue: listed ? '接続先の公開IPv4がPSBLに掲載' : '接続先の公開IPv4はこのPSBLスナップショットにありません',
@@ -145,6 +175,9 @@ export const FEODO_FAILURE_REASONS = Object.freeze({
     redirect: '転送の応答（追跡しない）', 'too-large': 'サイズ上限を超過', format: '推奨リストの形式・件数・時刻の検証に失敗',
     write: 'キャッシュへの書き込みに失敗', 'cache-invalid': 'キャッシュとメタ情報の照合に失敗',
 });
+function isFeodoFailureReason(value) {
+    return Object.hasOwn(FEODO_FAILURE_REASONS, value);
+}
 export function prepareFeodoSnapshot(data, collectedAt, expectedDigest) {
     const fetched = Date.parse(collectedAt);
     const digest = createHash('sha256').update(data).digest('hex');
@@ -161,23 +194,24 @@ export function prepareFeodoSnapshot(data, collectedAt, expectedDigest) {
     const stampTime = stamp?.[2];
     const publishedAt = stampDate !== undefined && stampTime !== undefined ? `${stampDate}T${stampTime}Z` : null;
     const published = Date.parse(publishedAt ?? '');
-    const declared = /^# END (\d{1,6}) entries?\s*$/.exec(lines.at(-1));
-    const ips = lines.filter(line => line && !line.startsWith('#')).map(line => line.trim());
-    if (!Number.isFinite(published) || new Date(published).toISOString() !== publishedAt.replace('Z', '.000Z')
+    const declared = /^# END (\d{1,6}) entries?\s*$/.exec(lines.at(-1) ?? '');
+    const ips = lines.filter(line => line !== '' && !line.startsWith('#')).map(line => line.trim());
+    if (publishedAt === null || !Number.isFinite(published) || new Date(published).toISOString() !== publishedAt.replace('Z', '.000Z')
         || published > fetched || !declared || Number(declared[1]) !== ips.length
         || ips.some(ip => !isIPv4(ip)) || new Set(ips).size !== ips.length) {
         throw new Error('Incomplete or invalid recommended Feodo snapshot.');
     }
     const expiresAt = new Date(published + FEODO_MAX_AGE).toISOString();
-    return verifiedSnapshot('feodo', { collectedAt, publishedAt: publishedAt, expiresAt, digest, entries: ips.length }, ips);
+    return verifiedSnapshot('feodo', { collectedAt, publishedAt, expiresAt, digest, entries: ips.length }, ips);
 }
 // 最新の取得試行が失敗した、またはキャッシュを検証できなかった状態。照合には使えない（未照合になる）。
-export function recordFeodoFailure({ attemptedAt = null, reason, previous } = {}) {
+export function recordFeodoFailure({ attemptedAt = null, reason, previous } = { reason: '' }) {
     if (!Object.hasOwn(FEODO_FAILURE_REASONS, reason))
         throw new Error('Unknown Feodo failure reason.');
-    const previousView = previous;
-    const prior = previousView && isoDate(previousView.collectedAt) && isoDate(previousView.publishedAt)
-        ? Object.freeze({ collectedAt: isoDate(previousView.collectedAt), publishedAt: isoDate(previousView.publishedAt) }) : null;
+    const priorCollectedAt = isRecord(previous) ? isoDate(previous['collectedAt']) : null;
+    const priorPublishedAt = isRecord(previous) ? isoDate(previous['publishedAt']) : null;
+    const prior = priorCollectedAt !== null && priorPublishedAt !== null
+        ? Object.freeze({ collectedAt: priorCollectedAt, publishedAt: priorPublishedAt }) : null;
     return verifiedSnapshot('feodo', { failure: reason, attemptedAt: isoDate(attemptedAt), previous: prior }, []);
 }
 function feodoSource(snapshot) {
@@ -188,39 +222,43 @@ function feodoSource(snapshot) {
         return `abuse.ch Feodo Tracker 推奨リスト ／ ${label}${previous}`;
     }
     return `abuse.ch Feodo Tracker 推奨リスト（CC0、利用規約 §3.4） ／ 提供元の更新 ${snapshot.publishedAt}`
-        + ` ／ 取得 ${snapshot.collectedAt} ／ 有効期限 ${snapshot.expiresAt} ／ ${snapshot.entries}件 ／ SHA-256 ${snapshot.digest}`;
+        + ` ／ 取得 ${snapshot.collectedAt} ／ 有効期限 ${snapshot.expiresAt} ／ ${String(snapshot.entries)}件 ／ SHA-256 ${snapshot.digest}`;
 }
 // データセット単位の判定（接続IPに依存しない）。fresh 以外は照合に使わない。判定の優先順は
 // 未取得 → キャッシュ不整合・取得失敗 → 鮮度不足 → 0件。
 export function describeFeodoSnapshot(snapshot, now = Date.now()) {
     const record = provenanceRecord(snapshot);
-    if (record?.provider !== 'feodo')
+    if (record?.provider !== 'feodo' || snapshot === undefined)
         return { state: 'unavailable', evidence: '照合用のスナップショットがありません（未取得）。掲載の有無は判定していません。' };
-    const verified = snapshot;
-    if ('failure' in verified && verified.failure === 'cache-invalid') {
+    if ('failure' in snapshot && snapshot.failure === 'cache-invalid') {
         return { state: 'cache-invalid', evidence: 'キャッシュのデータとメタ情報が一致しないか、形式の検証に失敗しました。掲載の有無は判定していません。' };
     }
-    if ('failure' in verified) {
-        return { state: 'fetch-failed', evidence: `最新の取得が失敗しました（${FEODO_FAILURE_REASONS[verified.failure]}）。以前に取得したデータには戻らず、掲載の有無は判定していません。` };
+    if ('failure' in snapshot) {
+        const failureLabel = isFeodoFailureReason(snapshot.failure) ? FEODO_FAILURE_REASONS[snapshot.failure] : snapshot.failure;
+        return { state: 'fetch-failed', evidence: `最新の取得が失敗しました（${failureLabel}）。以前に取得したデータには戻らず、掲載の有無は判定していません。` };
     }
-    if (Date.parse(verified.collectedAt) > now) {
+    if (Date.parse(snapshot.collectedAt) > now) {
         return { state: 'stale', evidence: '取得日時が現在時刻より後のため、鮮度を確認できません。掲載の有無は判定していません。' };
     }
-    const age = now - Date.parse(verified.publishedAt);
+    const age = now - Date.parse(snapshot.publishedAt);
     if (!(age >= 0 && age <= FEODO_MAX_AGE)) {
-        return { state: 'stale', evidence: `提供元の更新日時（${verified.publishedAt}）から15分を超えています（有効期限 ${verified.expiresAt}）。提供元が更新しない限り、取得し直しても照合できません。` };
+        return { state: 'stale', evidence: `提供元の更新日時（${snapshot.publishedAt}）から15分を超えています（有効期限 ${snapshot.expiresAt}）。提供元が更新しない限り、取得し直しても照合できません。` };
     }
     if (!record.ips.size)
         return { state: 'empty', evidence: '提供元のスナップショットが0件のため、未掲載とは判定しません。' };
     return { state: 'fresh' };
 }
 function feodoState(record, snapshot, address, now) {
-    const { state, evidence } = describeFeodoSnapshot(snapshot, now);
-    if (state !== 'fresh')
-        return [state, evidence];
-    if (!isIPv4(address ?? ''))
-        return ['no-address', '対象に接続した公開IPv4を確認できませんでした。'];
-    return [record.ips.has(address) ? 'listed' : 'not-listed'];
+    const description = describeFeodoSnapshot(snapshot, now);
+    if (description.state !== 'fresh')
+        return { state: description.state, evidence: description.evidence };
+    const addressValue = address ?? '';
+    if (!isIPv4(addressValue))
+        return { state: 'no-address', evidence: '対象に接続した公開IPv4を確認できませんでした。' };
+    if (record === undefined || record.provider !== 'feodo') {
+        return { state: 'unavailable', evidence: '照合用のスナップショットがありません（未取得）。掲載の有無は判定していません。' };
+    }
+    return { state: record.ips.has(addressValue) ? 'listed' : 'not-listed' };
 }
 export function inspectFeodoSnapshot(address, snapshot, now = Date.now()) {
     const basic = {
@@ -231,14 +269,15 @@ export function inspectFeodoSnapshot(address, snapshot, now = Date.now()) {
         sourceUrl: [FEODO_PAGE, FEODO_TERMS],
     };
     const record = provenanceRecord(snapshot);
-    const source = record?.provider === 'feodo' ? feodoSource(snapshot) : '未取得・未照合';
-    const dataset = record?.provider === 'feodo' ? { dataset: { ...snapshot } } : {};
-    const [state, evidence] = feodoState(record, snapshot, address, now);
-    if (evidence)
-        return { ...unverifiedResult(basic, state, evidence, source), ...dataset };
-    const listed = state === 'listed';
+    const presentSnapshot = record?.provider === 'feodo' && snapshot !== undefined ? snapshot : undefined;
+    const source = presentSnapshot !== undefined ? feodoSource(presentSnapshot) : '未取得・未照合';
+    const dataset = presentSnapshot !== undefined ? { dataset: { ...presentSnapshot } } : {};
+    const outcome = feodoState(record, snapshot, address, now);
+    if ('evidence' in outcome)
+        return { ...unverifiedResult(basic, outcome.state, outcome.evidence, source), ...dataset };
+    const listed = outcome.state === 'listed';
     return {
-        ...basic, ...dataset, status: listed ? 'review' : 'observed', lookupState: state, source,
+        ...basic, ...dataset, status: listed ? 'review' : 'observed', lookupState: outcome.state, source,
         observedValue: listed ? '照合した接続先IPv4が推奨リストに掲載' : '照合した接続先IPv4はこのスナップショットに未掲載',
         evidence: listed ? '特定のボットネットの指令サーバーに関する掲載情報です。共有IPや再割り当ての可能性があり、サイトへの侵害は判定していません。'
             : 'このスナップショット限りの照合結果です。特定のボットネットの指令サーバーに関する掲載情報であり、他のリスト、今後の掲載、サイトへの侵害、メールの送信評判は判定していません。',
