@@ -1,12 +1,14 @@
 // 入力画面・進捗・結果画面。結果画面は HTML・PDF レポートと同じ表示モデルと本文の部品を使う。
 // 実行時動作は従来の web-ui.mjs と同一に保つ。
-// @types/node が無いため、未移行の web-report.mjs / web-score.mjs / web-audit.mjs は
-// 文字列指定子の動的読込で最小型に絞る（同期APIのため top-level await で
-// 初期化時に読む。render.mts と同じ作法）。移行済みの own-host.mjs /
-// web-mode-comparison.mjs / web-types.mjs は実行時 import のまま使う。
+// 移行済みの web-report.mjs / web-score.mjs / web-audit.mjs / own-host.mjs /
+// web-mode-comparison.mjs / web-types.mjs は実行時 import のまま型ごと受ける。
 import { getOwnHost } from './own-host.mjs';
 import { MODE_COMPARISON_NOTE, MODE_COMPARISON_ROWS, PUBLIC_MODE_COMPARISON_NOTE, PUBLIC_MODE_COMPARISON_ROWS } from './web-mode-comparison.mjs';
 import { checkLabel, isRecord } from './web-types.mjs';
+import { AUDIT_SUMMARY_CSS, escapeHtml, renderMetaList, renderReportSections } from './web-report.mjs';
+import { auditScope, buildAuditReportModel } from './web-score.mjs';
+import type { FindingView, FindingListRow, ItemScoreRow, ReportModel, ScoreReportInput } from './web-score.mjs';
+import { WEB_DIAGNOSTIC_PHASES } from './web-audit.mjs';
 
 /** 診断ジョブ（入力画面・進捗・結果画面が読む形）。レポート本体は未検証のまま保持する。 */
 interface AuditJobLike {
@@ -26,17 +28,6 @@ interface ChallengeLike {
   readonly target: string;
 }
 
-/** buildAuditReportModel の結果（結果画面が読む形）。読まない欄は未検証のまま保持し、そのまま部品へ渡す。 */
-interface AuditReportModelLike {
-  readonly mode?: string | null;
-  readonly modeLabel?: string | null;
-  readonly audienceLabel: string;
-  readonly meta: unknown;
-  readonly intro: string;
-  readonly modeProjection?: unknown;
-  readonly [key: string]: unknown;
-}
-
 /** renderAuditPage の受け口。 */
 interface RenderAuditPageOptions {
   readonly job?: AuditJobLike | null;
@@ -49,56 +40,6 @@ interface RenderAuditPageOptions {
   readonly challenge?: ChallengeLike;
   readonly audience?: string;
 }
-
-type EscapeHtmlFn = (value: unknown) => string;
-type RenderMetaListFn = (meta: unknown) => string;
-type RenderReportSectionsFn = (model: AuditReportModelLike, options?: { readonly collapsible?: boolean }) => string;
-type AuditScopeFn = (internal?: boolean, publicLookup?: boolean) => readonly (readonly [string, string])[];
-type BuildAuditReportModelFn = (report: unknown, options?: { readonly audience?: string }) => AuditReportModelLike;
-
-const webReportSpecifier: string = './web-report.mjs';
-const webReportModule: unknown = await import(webReportSpecifier);
-const auditSummaryCssValue: unknown = isRecord(webReportModule) ? webReportModule['AUDIT_SUMMARY_CSS'] : undefined;
-if (typeof auditSummaryCssValue !== 'string') {
-  throw new TypeError('./web-report.mjs の AUDIT_SUMMARY_CSS を取得できませんでした');
-}
-const AUDIT_SUMMARY_CSS: string = auditSummaryCssValue;
-const escapeHtmlValue: unknown = isRecord(webReportModule) ? webReportModule['escapeHtml'] : undefined;
-if (typeof escapeHtmlValue !== 'function') {
-  throw new TypeError('./web-report.mjs の escapeHtml を取得できませんでした');
-}
-const escapeHtml: EscapeHtmlFn = escapeHtmlValue as EscapeHtmlFn;
-const renderMetaListValue: unknown = isRecord(webReportModule) ? webReportModule['renderMetaList'] : undefined;
-if (typeof renderMetaListValue !== 'function') {
-  throw new TypeError('./web-report.mjs の renderMetaList を取得できませんでした');
-}
-const renderMetaList: RenderMetaListFn = renderMetaListValue as RenderMetaListFn;
-const renderReportSectionsValue: unknown = isRecord(webReportModule) ? webReportModule['renderReportSections'] : undefined;
-if (typeof renderReportSectionsValue !== 'function') {
-  throw new TypeError('./web-report.mjs の renderReportSections を取得できませんでした');
-}
-const renderReportSections: RenderReportSectionsFn = renderReportSectionsValue as RenderReportSectionsFn;
-
-const webScoreSpecifier: string = './web-score.mjs';
-const webScoreModule: unknown = await import(webScoreSpecifier);
-const auditScopeValue: unknown = isRecord(webScoreModule) ? webScoreModule['auditScope'] : undefined;
-if (typeof auditScopeValue !== 'function') {
-  throw new TypeError('./web-score.mjs の auditScope を取得できませんでした');
-}
-const auditScope: AuditScopeFn = auditScopeValue as AuditScopeFn;
-const buildAuditReportModelValue: unknown = isRecord(webScoreModule) ? webScoreModule['buildAuditReportModel'] : undefined;
-if (typeof buildAuditReportModelValue !== 'function') {
-  throw new TypeError('./web-score.mjs の buildAuditReportModel を取得できませんでした');
-}
-const buildAuditReportModel: BuildAuditReportModelFn = buildAuditReportModelValue as BuildAuditReportModelFn;
-
-const webAuditSpecifier: string = './web-audit.mjs';
-const webAuditModule: unknown = await import(webAuditSpecifier);
-const diagnosticPhasesValue: unknown = isRecord(webAuditModule) ? webAuditModule['WEB_DIAGNOSTIC_PHASES'] : undefined;
-if (!isRecord(diagnosticPhasesValue) || !Object.values(diagnosticPhasesValue).every((label: unknown): label is string => typeof label === 'string')) {
-  throw new TypeError('./web-audit.mjs の WEB_DIAGNOSTIC_PHASES を取得できませんでした');
-}
-const WEB_DIAGNOSTIC_PHASES: Readonly<Record<string, string>> = diagnosticPhasesValue as Readonly<Record<string, string>>;
 
 const DURATION_ESTIMATE = '所要時間の目安は数秒〜1分程度です。対象の応答時間などによって変わります。';
 
@@ -315,7 +256,7 @@ function frame(title: string, contents: string, pending: boolean = false, landin
 }
 
 function csrfField(csrfToken: string | undefined): string {
-  return csrfToken ? `<input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">` : '';
+  return csrfToken !== undefined && csrfToken !== '' ? `<input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">` : '';
 }
 
 const MODE_LABELS: Readonly<Record<'simple' | 'detailed', string>> = Object.freeze({ simple: '簡易診断', detailed: '詳細診断' });
@@ -347,12 +288,13 @@ function modeChoice(detailedAllowed: boolean, consentEnabled: boolean = false): 
 }
 
 function modeComparison(publicLookup: boolean | undefined): string {
-  const rows = publicLookup ? PUBLIC_MODE_COMPARISON_ROWS : MODE_COMPARISON_ROWS;
-  const note = publicLookup ? PUBLIC_MODE_COMPARISON_NOTE : MODE_COMPARISON_NOTE;
+  const isPublicLookup = publicLookup === true;
+  const rows = isPublicLookup ? PUBLIC_MODE_COMPARISON_ROWS : MODE_COMPARISON_ROWS;
+  const note = isPublicLookup ? PUBLIC_MODE_COMPARISON_NOTE : MODE_COMPARISON_NOTE;
   return `<section id="mode-comparison" aria-labelledby="mode-comparison-title">
-  <h2 id="mode-comparison-title">${publicLookup ? '一般の公開ドメインで確認できる項目' : '診断方法の比較（簡易診断・詳細診断・本格診断）'}</h2>
-  <p>まずは簡易で公開設定を確認できます。詳細では、証明書の追加情報と、ページに書かれた画像などの読み込み先を確認します。${publicLookup ? '外部サイトのファイル本体は取得しません。同一サイト内のファイルは詳細診断で上限の範囲で取得します。' : ''}ソフトウェアの手がかりは両方で確認します。本格診断（能動診断）は厳格な所有権確認が必要で、このフォームからは利用できません。</p>
-  ${publicLookup ? '<p class="hint">実測例（example.com、2026年12月13日）では簡易24項目、詳細51項目。項目数はサイトの応答によって変わります。</p>' : ''}
+  <h2 id="mode-comparison-title">${isPublicLookup ? '一般の公開ドメインで確認できる項目' : '診断方法の比較（簡易診断・詳細診断・本格診断）'}</h2>
+  <p>まずは簡易で公開設定を確認できます。詳細では、証明書の追加情報と、ページに書かれた画像などの読み込み先を確認します。${isPublicLookup ? '外部サイトのファイル本体は取得しません。同一サイト内のファイルは詳細診断で上限の範囲で取得します。' : ''}ソフトウェアの手がかりは両方で確認します。本格診断（能動診断）は厳格な所有権確認が必要で、このフォームからは利用できません。</p>
+  ${isPublicLookup ? '<p class="hint">実測例（example.com、2026年12月13日）では簡易24項目、詳細51項目。項目数はサイトの応答によって変わります。</p>' : ''}
   <table class="lp-mode-comparison" aria-labelledby="mode-comparison-title" aria-describedby="mode-comparison-note">
     <thead><tr><th scope="col">診断項目</th><th scope="col">簡易診断</th><th scope="col">詳細診断</th><th scope="col">本格診断</th></tr></thead>
     <tbody>${rows.map(([label, simple, detailed]) => `<tr><th scope="row">${escapeHtml(label)}</th><td>${escapeHtml(simple)}</td><td>${escapeHtml(detailed)}</td><td>利用できません</td></tr>`).join('')}</tbody>
@@ -370,30 +312,34 @@ function modeComparison(publicLookup: boolean | undefined): string {
 
 function targetForm(allowedHosts: readonly string[] | null | undefined, csrfToken: string | undefined, allowPublicChecks: boolean | undefined, allowPublicLookup: boolean | undefined, consentEnabled: boolean = false): string {
   const hosts = Array.from(allowedHosts ?? [], escapeHtml);
+  const publicChecks = allowPublicChecks === true;
+  const publicLookup = allowPublicLookup === true;
   if (!hosts.length) {
     return '<section id="diagnosis" tabindex="-1"><h2>診断対象</h2><p>管理者が診断対象ドメインを登録すると、ここから診断できます。簡易診断と詳細診断が選べます。本格診断（能動診断）は厳格な所有権確認が必要で、現在は管理者向けLab環境でのみ実施し一般公開フォームからは利用できません。</p></section>';
   }
   return `<section id="diagnosis" tabindex="-1" aria-label="診断フォーム">
-  <p id="targets" class="hint lp-access-note">${allowPublicLookup ? '<span>Securiにログイン済み</span><span>点検するサイトは登録不要</span>' : allowPublicChecks ? '一般の公開サイトも簡易確認できます。' : '診断対象は管理者が許可したサイトです。'}</p>
+  <p id="targets" class="hint lp-access-note">${publicLookup ? '<span>Securiにログイン済み</span><span>点検するサイトは登録不要</span>' : publicChecks ? '一般の公開サイトも簡易確認できます。' : '診断対象は管理者が許可したサイトです。'}</p>
   <form method="post" action="/diagnosis">
     ${csrfField(csrfToken)}
     <label for="target-url">調べたいサイトのアドレス</label>
-    <input id="target-url" name="url" type="${allowPublicLookup ? 'text' : 'url'}" inputmode="url" required maxlength="2048"
-      autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="targets${allowPublicChecks ? ' diagnosis-estimate' : allowPublicLookup ? '' : ' registered-hosts'}"
-      placeholder="${allowPublicLookup ? '例：example.com' : 'https://' + (hosts[0] ?? '') + '/'}"${!allowPublicChecks && !allowPublicLookup && hosts.length === 1 ? ` value="https://${hosts[0]}/"` : ''}${allowPublicChecks || allowPublicLookup ? '' : ' list="registered-urls"'}>
-    ${allowPublicChecks || allowPublicLookup ? '' : `<datalist id="registered-urls">${hosts.map(host => `<option value="https://${host}/"></option>`).join('')}</datalist>
+    <input id="target-url" name="url" type="${publicLookup ? 'text' : 'url'}" inputmode="url" required maxlength="2048"
+      autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="targets${publicChecks ? ' diagnosis-estimate' : publicLookup ? '' : ' registered-hosts'}"
+      placeholder="${publicLookup ? '例：example.com' : 'https://' + (hosts[0] ?? '') + '/'}"${!publicChecks && !publicLookup && hosts.length === 1 ? ` value="https://${hosts[0] ?? ''}/"` : ''}${publicChecks || publicLookup ? '' : ' list="registered-urls"'}>
+    ${publicChecks || publicLookup ? '' : `<datalist id="registered-urls">${hosts.map(host => `<option value="https://${host}/"></option>`).join('')}</datalist>
     <p id="registered-hosts" class="hint">登録済み　${hosts.join('、')}</p>`}
-    ${allowPublicChecks ? `<p id="diagnosis-estimate" class="hint">${DURATION_ESTIMATE} ${HONKAKU_REASON}</p>` : modeChoice(allowPublicLookup || hosts.includes(getOwnHost()), consentEnabled)}
+    ${publicChecks ? `<p id="diagnosis-estimate" class="hint">${DURATION_ESTIMATE} ${HONKAKU_REASON}</p>` : modeChoice(publicLookup || hosts.includes(getOwnHost()), consentEnabled)}
     <label class="lp-consent"><input type="checkbox" name="consent" value="1" required aria-describedby="consent-reason"><span>必須　自分で管理するか、点検の許可を得たサイトです。</span></label>
     <p id="consent-reason" class="lp-consent-reason">${consentEnabled ? '同意台帳が有効な環境では、チェックボックスの確認だけでは簡易診断のみ実行できます。詳細診断にはDNS TXTなどによるドメイン所有権の確認が必要です。' : '同意台帳はこの環境では有効ではありません。そのためドメイン所有権の確認は実行されず、チェックボックスは送信前に確認するための項目です。同意台帳が有効な環境では、詳細診断にDNS TXTなどによる所有権確認が必要になります。'}</p>
     <button class="lp-submit" type="submit">診断を開始する</button>
-    ${!allowPublicChecks ? `<p class="lp-result-note">${allowPublicLookup ? 'アドレスは https:// を省略できます。簡易診断はトップページのみを確認します。詳細診断では、許可範囲と上限の範囲内で同一オリジンの下層ページを確認する場合があります（最大6〜10ページ・robots遵守。初期設定ではトップページ中心で、確認しない場合もあります）。 ' : ''}<a href="#mode-comparison">診断項目の違いを見る</a></p>` : ''}
-    ${allowPublicChecks ? '<button class="lp-secondary" type="submit" name="mode" value="challenge">DNSで所有権を確認する</button>' : ''}
+    ${!publicChecks ? `<p class="lp-result-note">${publicLookup ? 'アドレスは https:// を省略できます。簡易診断はトップページのみを確認します。詳細診断では、許可範囲と上限の範囲内で同一オリジンの下層ページを確認する場合があります（最大6〜10ページ・robots遵守。初期設定ではトップページ中心で、確認しない場合もあります）。 ' : ''}<a href="#mode-comparison">診断項目の違いを見る</a></p>` : ''}
+    ${publicChecks ? '<button class="lp-secondary" type="submit" name="mode" value="challenge">DNSで所有権を確認する</button>' : ''}
   </form>
 </section>`;
 }
 
 function landingSample(allowPublicChecks: boolean | undefined, allowPublicLookup: boolean | undefined): string {
+  const publicChecks = allowPublicChecks === true;
+  const publicLookup = allowPublicLookup === true;
   return `<section id="sample">
   <h2>診断結果の見本</h2>
   <p><code>example.com</code> の実際の診断結果から、見直しを依頼するまでの例です。</p>
@@ -403,7 +349,7 @@ function landingSample(allowPublicChecks: boolean | undefined, allowPublicLookup
     <div><dt>なぜ見直すのか</dt><dd>万が一、意図しないプログラムがページに混入したとき、読み込みを抑える対策の一つが使えません。今回の診断で被害の有無は確認していません。</dd></div>
     <div><dt>制作会社や管理会社への依頼例</dt><dd>「トップページのCSP設定を確認してください。必要な配信元を洗い出し、普段の操作に影響がないか確認したうえで、許可する配信元を絞れますか。」</dd></div>
   </dl>
-  <p class="hint">${allowPublicLookup || allowPublicChecks ? '一般の公開ドメインの診断では、確認できた項目ごとに結果を表示します。総合点は付けません。' : '結果は確認できた公開設定の範囲を示します。'}</p>
+  <p class="hint">${publicLookup || publicChecks ? '一般の公開ドメインの診断では、確認できた項目ごとに結果を表示します。総合点は付けません。' : '結果は確認できた公開設定の範囲を示します。'}</p>
   <nav class="actions lp-actions" aria-label="サンプルレポート">
     <a href="/report.html">帳票の書式見本を見る</a>
     <a href="/report.pdf" download>書式見本のPDFを保存</a>
@@ -412,21 +358,23 @@ function landingSample(allowPublicChecks: boolean | undefined, allowPublicLookup
 }
 
 function landingDetails(internal: boolean, allowPublicChecks: boolean | undefined, allowPublicLookup: boolean | undefined): string {
+  const publicChecks = allowPublicChecks === true;
+  const publicLookup = allowPublicLookup === true;
   return `<div class="lp-grid">
   <section id="how"><h2>使い方</h2>
     <ol><li>許可されたサイトのURLを入力します。</li><li>診断方法を選び、公開設定の確認を開始します。</li><li>優先順位と改善方法を読み、必要に応じてPDFを共有します。</li></ol>
     <p>サイト公開前の確認や、リニューアル後に制作会社へ修正を依頼するときに使えます。</p>
   </section>
   <section id="faq"><h2>よくある質問</h2>
-    <details><summary>費用と所要時間は？</summary><p>簡易診断の利用料は無料です。詳細診断の利用料は未定です。${DURATION_ESTIMATE}${allowPublicChecks ? '' : ' 詳細診断は追加確認があるため、簡易診断より時間がかかり、数十秒かかる場合があります。'}</p></details>
-    ${allowPublicChecks
+    <details><summary>費用と所要時間は？</summary><p>簡易診断の利用料は無料です。詳細診断の利用料は未定です。${DURATION_ESTIMATE}${publicChecks ? '' : ' 詳細診断は追加確認があるため、簡易診断より時間がかかり、数十秒かかる場合があります。'}</p></details>
+    ${publicChecks
       ? '<details><summary>攻撃や侵入を伴いますか？</summary><p>公開ルートと公開DNSの読み取りで確認します。本格診断（能動的な検査）は含みません。Webの詳細診断も受動的な確認のみで、侵入や悪用の再現は行いません。</p></details>'
-      : `<details><summary>簡易診断と詳細診断の違いは？</summary><p>${allowPublicLookup ? '一般の公開ドメインでは、両モードで公開設定と公開ページの手がかりを確認します。詳細では追加のHTTPSヘッダー、証明書、静的な混在コンテンツを確認します。' : '簡易診断では、サイトの公開設定を中心に点検します。詳細診断では、証明書や公開リソースを追加で確認し、条件に合う保存素材を隔離ブラウザーで再生します。'} 本格診断（能動診断）は厳格な所有権確認が必要で、現在は管理者向けLab環境でのみ実施し一般公開フォームからは利用できません。確認できない項目は未確認と表示します。</p></details>
+      : `<details><summary>簡易診断と詳細診断の違いは？</summary><p>${publicLookup ? '一般の公開ドメインでは、両モードで公開設定と公開ページの手がかりを確認します。詳細では追加のHTTPSヘッダー、証明書、静的な混在コンテンツを確認します。' : '簡易診断では、サイトの公開設定を中心に点検します。詳細診断では、証明書や公開リソースを追加で確認し、条件に合う保存素材を隔離ブラウザーで再生します。'} 本格診断（能動診断）は厳格な所有権確認が必要で、現在は管理者向けLab環境でのみ実施し一般公開フォームからは利用できません。確認できない項目は未確認と表示します。</p></details>
     <details><summary>カバー率は何を表しますか？</summary><p>選んだ診断で対象になる項目のうち、判定できた割合です。未確認は分母に含み、対象外は除きます。</p></details>`}
     <details><summary>結果でサイトの安全性を判断できますか？</summary><p>結果は観測できた公開設定の評価です。取得できなかった情報と、版などから推定した候補は分けて表示します。</p></details>
   </section>
 </div>
-${scopeSummary(internal, allowPublicLookup)}
+${scopeSummary(internal, publicLookup)}
 <footer class="lp-footer">
   <h2>運営・利用条件・データの取り扱い</h2>
   <p>運営は AIGENT ACE株式会社です。本サービスは招待制です。</p>
@@ -437,23 +385,24 @@ ${scopeSummary(internal, allowPublicLookup)}
 
 function statusMessage(job: AuditJobLike, jobPath: string): string {
   if (job.state === 'failed') {
-    const connectionIssue = !job.error || /応答|接続/u.test(job.error);
+    const connectionIssue = job.error === undefined || job.error === null || job.error === '' || /応答|接続/u.test(job.error);
     return `<section><h2>診断を完了できませんでした</h2>
   <p class="feedback" role="alert">${escapeHtml(job.error ?? 'サイトから応答を確認できませんでした。')}</p>
   ${connectionIssue ? `<h3>点検し直す前に確認すること</h3>
   <ol><li>サイトのアドレスに入力間違いがないか。</li><li>ブラウザーで、そのサイトのトップページを開けるか。</li><li>社内ネットワークやログインを必要とするページになっていないか。</li></ol>` : ''}
   <p><a href="/#diagnosis">アドレスを入力し直す</a></p></section>`;
   }
-  const step: readonly [string, number] = Object.hasOwn(PHASES, job.phase as string) ? PHASES[job.phase as string] ?? ['診断の実行枠を確認しています。', 0] : ['診断の実行枠を確認しています。', 0];
+  const phaseStep: readonly [string, number] | undefined = job.phase !== undefined && Object.hasOwn(PHASES, job.phase) ? PHASES[job.phase] : undefined;
+  const step: readonly [string, number] = phaseStep ?? ['診断の実行枠を確認しています。', 0];
   const [phase, value]: readonly [string, number] = job.state === 'queued' ? ['受付済み', 0] : step;
   const steps = Object.entries(PHASES).filter(([key]) => key !== 'tls' || job.mode === 'detailed');
   const completedSteps = steps.filter(([, [, step]]) => step < value).length;
   return `<section data-audit-progress="${escapeHtml(job.state)}">
   <h2>診断状況</h2>
   <p id="phase" role="status">${phase}</p>
-  <progress aria-labelledby="phase" value="${completedSteps}" max="${steps.length}"></progress>
+  <progress aria-labelledby="phase" value="${String(completedSteps)}" max="${String(steps.length)}"></progress>
   <ol class="audit-stage">${steps.map(([key, [label, step]]) =>
-    `<li data-audit-step="${step}"${step === value ? ' aria-current="step"' : ''}>${PHASE_NAMES[key] ?? escapeHtml(label)}</li>`).join('')}</ol>
+    `<li data-audit-step="${String(step)}"${step === value ? ' aria-current="step"' : ''}>${PHASE_NAMES[key] ?? escapeHtml(label)}</li>`).join('')}</ol>
   ${job.mode === 'detailed' ? '' : `<p class="hint">${DURATION_ESTIMATE}</p>`}
   ${job.state === 'queued' ? `<noscript><form method="post" action="${jobPath}/run"><button type="submit">診断を開始</button></form></noscript>` : ''}
   <p>状況は自動で更新されます。 <a href="${jobPath}">表示が変わらないときは更新する</a></p>
@@ -488,6 +437,7 @@ function challengeSection(challenge: ChallengeLike, csrfToken: string | undefine
 
 function toolbar(job: AuditJobLike, jobPath: string, csrfToken: string | undefined, completed: boolean): string {
   const canRetry = completed || job.state === 'failed';
+  const mode = job.mode;
   return `<div class="toolbar${completed ? ' toolbar-completed' : ''}">
     <nav class="actions" aria-label="診断ページ">
       ${completed ? `<a class="download-report" href="${jobPath}/report.pdf" download>PDF をダウンロード</a>` : ''}
@@ -496,7 +446,7 @@ function toolbar(job: AuditJobLike, jobPath: string, csrfToken: string | undefin
     ${canRetry ? `<form class="retry-form" method="post" action="/diagnosis">
       ${csrfField(csrfToken)}
       <input type="hidden" name="url" value="${escapeHtml(job.target)}">
-      ${job.mode ? `<input type="hidden" name="mode" value="${escapeHtml(job.mode.replace(/^public-(?=simple$|detailed$)/u, ''))}">` : ''}
+      ${mode !== undefined && mode !== null && mode !== '' ? `<input type="hidden" name="mode" value="${escapeHtml(mode.replace(/^public-(?=simple$|detailed$)/u, ''))}">` : ''}
       <button type="submit">この URL を再診断</button>
     </form>` : ''}
   </div>`;
@@ -505,28 +455,30 @@ function toolbar(job: AuditJobLike, jobPath: string, csrfToken: string | undefin
 // 所見タイトルが項目IDのまま（タイトル欠落時の表示フォールバック）なら、項目ラベル辞書の日本語名に置く。
 // HTML・PDF レポート（web-report の withCheckLabels）と同じ条件・対象にそろえる。
 // 件数・判定・順序には触れない。表示モデルは結果画面用に組み立てたばかりのため、その場で直してよい。
-function applyCheckLabels(model: AuditReportModelLike): AuditReportModelLike {
-  const fix = (row: unknown): void => {
-    if (!isRecord(row)) return;
-    const id: unknown = row['id'];
-    if (typeof id === 'string' && row['title'] === id) row['title'] = checkLabel(id, id);
+/** 公開 API の unknown 入力を web-score の入力形へ寄せる。記録でない値は null と同義（web-report.mts と同じ作法）。 */
+function scoreReportInput(value: unknown): ScoreReportInput | null {
+  return isRecord(value) ? value : null;
+}
+
+/** 内部検査数の行を持たない表示モデル（簡易診断の結果画面用）。 */
+function withoutModeProjection(model: ReportModel): ReportModel {
+  const copy: ReportModel = { ...model };
+  delete copy.modeProjection;
+  return copy;
+}
+
+function applyCheckLabels(model: ReportModel): ReportModel {
+  const fix = (row: FindingView | FindingListRow | ItemScoreRow): void => {
+    if (row.title === row.id) row.title = checkLabel(row.id, row.title);
   };
-  const fixRows = (value: unknown): void => {
-    if (Array.isArray(value)) for (const row of value) fix(row);
-  };
-  const fixGroups = (value: unknown): void => {
-    if (Array.isArray(value)) for (const group of value) if (isRecord(group)) fixRows(group['findings']);
-  };
-  fixRows(model['findings']);
-  if (isRecord(model['executive'])) fixRows(model['executive']['actions']);
-  fixGroups(model['findingGroups']);
-  fixGroups(model['commonFindingGroups']);
-  fixGroups(model['additionalFindingGroups']);
-  if (Array.isArray(model['itemScores'])) {
-    for (const group of model['itemScores']) if (isRecord(group)) fixRows(group['rows']);
-  }
-  fixRows(model['unconfirmed']);
-  fixRows(model['notApplicable']);
+  for (const finding of model.findings) fix(finding);
+  for (const action of model.executive.actions) fix(action);
+  for (const group of model.findingGroups) for (const finding of group.findings) fix(finding);
+  for (const group of model.commonFindingGroups ?? []) for (const finding of group.findings) fix(finding);
+  for (const group of model.additionalFindingGroups ?? []) for (const finding of group.findings) fix(finding);
+  for (const group of model.itemScores) for (const row of group.rows) fix(row);
+  for (const row of model.unconfirmed) fix(row);
+  for (const row of model.notApplicable) fix(row);
   return model;
 }
 
@@ -539,7 +491,7 @@ export function renderAuditPage({ job, error, allowedHosts, csrfToken, allowPubl
   <a class="lp-brand" href="/">Securi</a>
   <div class="lp-nav-links"><a href="#how">使い方</a><a href="#audit-scope">診断範囲</a><a href="#faq">よくある質問</a></div>
 </nav>
-${error ? `<p class="feedback" role="alert">${escapeHtml(error)}</p>` : ''}
+${error !== undefined && error !== '' ? `<p class="feedback" role="alert">${escapeHtml(error)}</p>` : ''}
 <header class="lp-hero">
   <div>
     <h1>自社サイトのセキュリティ設定を点検</h1>
@@ -548,9 +500,9 @@ ${error ? `<p class="feedback" role="alert">${escapeHtml(error)}</p>` : ''}
   </div>
   ${targetForm(allowedHosts, csrfToken, allowPublicChecks, allowPublicLookup, consentEnabled)}
 </header>
-${allowPublicLookup ? '<p class="lp-outcome">お客様のサイトは誰でも見られるページだけを点検します。結果は項目別で、総合点はありません。</p>' : ''}
+${allowPublicLookup === true ? '<p class="lp-outcome">お客様のサイトは誰でも見られるページだけを点検します。結果は項目別で、総合点はありません。</p>' : ''}
 ${internal ? landingSample(allowPublicChecks, allowPublicLookup) : ''}
-${!allowPublicChecks && allowedHosts?.length ? modeComparison(allowPublicLookup) : ''}
+${allowPublicChecks !== true && (allowedHosts?.length ?? 0) > 0 ? modeComparison(allowPublicLookup) : ''}
 <section id="evaluation-criteria" aria-labelledby="evaluation-criteria-title">
   <h2 id="evaluation-criteria-title">診断の評価基準</h2>
   <p>国際的なセキュリティ基準や公的機関の情報を参考に、Webサイトの公開設定を点検します。確認できたことと、情報が足りず判断できなかったことを分け、見直す方法を示します。</p>
@@ -572,24 +524,25 @@ ${landingDetails(internal, allowPublicChecks, allowPublicLookup)}`, false, true)
   const pending = job?.state === 'queued' || job?.state === 'running';
   // 結果画面は HTML・PDF と同じ表示モデル（同じ評価関数の結果）を表示する。audience は HTML・PDF と同じ値を渡す。
   // タイトル欠落の項目IDは HTML・PDF と同じ辞書ラベルに置く（applyCheckLabels）。
-  const builtModel = completed ? applyCheckLabels(buildAuditReportModel(job.report, { audience })) : null;
+  const builtModel = completed ? applyCheckLabels(buildAuditReportModel(scoreReportInput(job.report), { audience })) : null;
   const displayMode = job?.mode?.replace(/^public-(?=simple$|detailed$)/u, '');
   // 内部検査数の行は簡易診断の結果画面だけに載せる。行の書式はレポート側の共通部品が作る。
-  const model = builtModel && displayMode !== 'simple' && builtModel.mode !== 'simple'
-    ? { ...builtModel, modeProjection: undefined }
+  const model: ReportModel | null = builtModel && displayMode !== 'simple' && builtModel.mode !== 'simple'
+    ? withoutModeProjection(builtModel)
     : builtModel;
   // 結果ヘッダーのラベルは実行済みレポートのモードからだけ決める（フォーム／ジョブの選択値は使わない）。
   const modeLabel = model?.modeLabel ?? null;
   const header = `<header>
   <h1>${pending ? 'セキュリティ診断中' : job ? 'セキュリティ診断結果' : 'Webサイトセキュリティ診断'}</h1>
   ${job ? `<p class="target">${escapeHtml(job.target)}</p>` : ''}
-  ${modeLabel ? `<p class="diagnosis-mode">${escapeHtml(modeLabel)}</p>` : ''}
+  ${modeLabel !== null && modeLabel !== '' ? `<p class="diagnosis-mode">${escapeHtml(modeLabel)}</p>` : ''}
   ${job ? toolbar(job, jobPath, csrfToken, completed) : ''}
   ${model ? `<details><summary>診断条件と評価基準</summary><p><span class="rpt-badge">${escapeHtml(model.audienceLabel)}</span></p>${renderMetaList(model.meta)}<p class="hint">${escapeHtml(model.intro)}</p></details>` : ''}
 </header>`;
-  let body;
+  let body: string;
   if (model) body = renderReportSections(model, { collapsible: true });
   else if (job) body = statusMessage(job, jobPath);
-  else body = challengeSection(challenge as ChallengeLike, csrfToken);
+  else if (challenge) body = challengeSection(challenge, csrfToken);
+  else body = '';
   return frame('Web セキュリティ診断', `${header}${body}`, pending);
 }
