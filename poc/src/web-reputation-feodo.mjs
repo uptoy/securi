@@ -15,6 +15,7 @@ import { parseArgs } from 'node:util';
 import { Buffer } from 'node:buffer';
 import { describeFeodoSnapshot, FEODO_FAILURE_REASONS, FEODO_MAX_AGE, FEODO_PAGE, FEODO_TERMS, prepareFeodoSnapshot, } from './web-reputation.mjs';
 import { DEFAULT_FEODO_DIR, FEODO_DATA_FILE, FEODO_META_FILE, loadFeodoCache, MAX_BYTES, META_FORMAT, readMeta, } from './web-feodo-cache.mjs';
+import { isRecord } from './web-types.mjs';
 export { DEFAULT_FEODO_DIR, FEODO_DATA_FILE, FEODO_META_FILE, loadFeodoCache } from './web-feodo-cache.mjs';
 export const FEODO_FEED = Object.freeze({
     url: 'https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt',
@@ -29,14 +30,15 @@ const TIMEOUT_MS = 15_000;
 const USER_AGENT = 'site-check-poc';
 const failure = (reason) => Object.assign(new Error(reason), { reason });
 function errorField(error, field) {
-    return (typeof error === 'object' && error !== null) || typeof error === 'function'
-        ? error[field]
-        : undefined;
+    return isRecord(error) ? error[field] : undefined;
 }
 const timedOut = (error) => errorField(error, 'name') === 'TimeoutError' || errorField(error, 'name') === 'AbortError';
+function isFeodoFailureReason(value) {
+    return typeof value === 'string' && Object.hasOwn(FEODO_FAILURE_REASONS, value);
+}
 function errorReason(error) {
     const reason = errorField(error, 'reason');
-    return typeof reason === 'string' ? reason : undefined;
+    return isFeodoFailureReason(reason) ? reason : undefined;
 }
 function metadataJson({ lastAttempt, lastSuccess }) {
     return JSON.stringify({
@@ -49,7 +51,7 @@ function metadataJson({ lastAttempt, lastSuccess }) {
 }
 // 一時ファイルに書いてから置き換える。データを先、メタ情報を最後に書くため、途中で止まってもローダーがハッシュの不一致で検出する。
 async function writeAtomic(path, content) {
-    const temporary = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+    const temporary = `${path}.${String(process.pid)}.${randomBytes(4).toString('hex')}.tmp`;
     await writeFile(temporary, content, { flag: 'wx', mode: 0o644 });
     await rename(temporary, path);
 }
@@ -68,6 +70,27 @@ async function readBody(response, maxBytes) {
         }
     }
     return Buffer.concat(chunks);
+}
+/** 既定の fetch を FeodoFetchLike へ寄せるアダプタ（転送は manual 既定で追跡しない）。 */
+async function defaultFetch(url, init) {
+    const response = await globalThis.fetch(url, {
+        redirect: init.redirect === 'follow' || init.redirect === 'error' || init.redirect === 'manual' ? init.redirect : 'manual',
+        signal: init.signal,
+        headers: { ...init.headers },
+    });
+    const body = response.body;
+    return {
+        type: response.type,
+        status: response.status,
+        headers: { get: (name) => response.headers.get(name) },
+        body: body === null ? null : {
+            [Symbol.asyncIterator]() { return body[Symbol.asyncIterator](); },
+            cancel() { return body.cancel(); },
+        },
+    };
+}
+function isFeodoSnapshotBytes(value) {
+    return value instanceof Buffer;
 }
 async function download(fetchImpl, { timeoutMs, maxBytes }) {
     let response;
@@ -107,13 +130,16 @@ async function recordFailure(dir, meta, attemptedAt, reason) {
         return result;
     }
 }
-export async function updateFeodoCache({ dir = DEFAULT_FEODO_DIR, fetch: fetchImpl = globalThis.fetch, now = Date.now, minIntervalMs = FEODO_MIN_INTERVAL_MS, timeoutMs = TIMEOUT_MS, maxBytes = MAX_BYTES, } = {}) {
+export async function updateFeodoCache({ dir = DEFAULT_FEODO_DIR, fetch: fetchImpl = defaultFetch, now = Date.now, minIntervalMs = FEODO_MIN_INTERVAL_MS, timeoutMs = TIMEOUT_MS, maxBytes = MAX_BYTES, } = {}) {
     const { meta } = await readMeta(dir);
     const started = now();
-    const attempt = meta?.lastAttempt;
-    const last = Date.parse((attempt?.at ?? ''));
+    const lastAttemptValue = meta?.lastAttempt;
+    const attempt = isRecord(lastAttemptValue) ? lastAttemptValue : null;
+    const atValue = attempt?.at;
+    const lastAttemptAt = typeof atValue === 'string' ? atValue : '';
+    const last = Date.parse(lastAttemptAt);
     if (started - last >= 0 && started - last < minIntervalMs) {
-        return { outcome: 'skipped', lastAttemptAt: attempt?.at, nextAllowedAt: new Date(last + minIntervalMs).toISOString() };
+        return { outcome: 'skipped', lastAttemptAt, nextAllowedAt: new Date(last + minIntervalMs).toISOString() };
     }
     const attemptedAt = new Date(started).toISOString();
     let body;
@@ -125,11 +151,15 @@ export async function updateFeodoCache({ dir = DEFAULT_FEODO_DIR, fetch: fetchIm
     }
     const collectedAt = new Date(now()).toISOString();
     const sha256 = createHash('sha256').update(body).digest('hex');
+    // web-reputation.mts の引数型 (BufferBytes) と Buffer の toString 引数型が異なるため、
+    // 実行時に Buffer であることを確認して境界で寄せる。
+    const bodyValue = body;
+    if (!isFeodoSnapshotBytes(bodyValue)) {
+        return recordFailure(dir, meta, attemptedAt, 'format');
+    }
     let snapshot;
     try {
-        // web-reputation.mts の引数型は未移行の構造型 (BufferBytes) のままで、実 Buffer は
-        // toString の引数型 (string vs BufferEncoding) の違いで代入できないため境界で寄せる。
-        snapshot = prepareFeodoSnapshot(body, collectedAt, sha256);
+        snapshot = prepareFeodoSnapshot(bodyValue, collectedAt, sha256);
     }
     catch {
         return recordFailure(dir, meta, attemptedAt, 'format');
@@ -167,13 +197,14 @@ export async function runFeodoCommand(argv, { log = (text) => { console.log(text
         warn(USAGE);
         return 2;
     }
-    if (positionals.length !== 1 || !['update', 'status'].includes(positionals[0])) {
+    const command = positionals[0];
+    if (positionals.length !== 1 || (command !== 'update' && command !== 'status')) {
         warn(USAGE);
         return 2;
     }
     const dir = resolve(dirOption ?? DEFAULT_FEODO_DIR);
-    if (positionals[0] === 'update') {
-        const result = await updateFeodoCache({ dir, ...(now ? { now } : {}) });
+    if (command === 'update') {
+        const result = await updateFeodoCache({ dir, ...(now !== undefined ? { now } : {}) });
         log(JSON.stringify(result, null, 2));
         return result.outcome === 'failed' ? 1 : 0;
     }
@@ -183,7 +214,7 @@ export async function runFeodoCommand(argv, { log = (text) => { console.log(text
 }
 function isMainModule() {
     const entry = process.argv[1];
-    if (!entry)
+    if (entry === undefined || entry === '')
         return false;
     let entryPath;
     try {
@@ -206,7 +237,9 @@ if (isMainModule()) {
     runFeodoCommand(process.argv.slice(2)).then((code) => {
         process.exitCode = code;
     }, (error) => {
-        console.error(`Feodo の処理に失敗しました（${errorField(error, 'code') ?? 'unknown'}）。`);
+        const code = errorField(error, 'code');
+        const codeLabel = typeof code === 'string' ? code : typeof code === 'number' ? String(code) : 'unknown';
+        console.error(`Feodo の処理に失敗しました（${codeLabel}）。`);
         process.exitCode = 2;
     });
 }
