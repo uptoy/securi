@@ -16,13 +16,15 @@
     "test:types": "tsc --noEmit -p type-tests/tsconfig.json",
     "check:deps": "depcruise --config .dependency-cruiser.mjs src bin",
     "check:imports": "node bin/check-computed-imports.mjs",
-    "check:no-new-violations": "node tools/check-no-new-violations.mjs"
+    "check:no-new-violations": "node tools/check-no-new-violations.mjs",
+    "check:unused": "knip --include-entry-exports"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "22.20.8",
     "dependency-cruiser": "18.9.1",
     "eslint": "10.17.0",
+    "knip": "6.56.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.75.0"
   }

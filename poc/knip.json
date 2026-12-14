@@ -1,0 +1,52 @@
+{
+  "$schema": "https://unpkg.com/knip@6.56.0/schema.json",
+  "entry": [
+    "bin/*.mjs",
+    "tools/**/*.mjs",
+    "test/**/*.test.mjs",
+    "deploy/**/*.mjs",
+    "eslint.config.mjs",
+    ".dependency-cruiser.mjs",
+    "type-tests/**/*.mts"
+  ],
+  "project": [
+    "src/**/*.mjs",
+    "bin/**/*.mjs",
+    "tools/**/*.mjs",
+    "test/**/*.mjs",
+    "deploy/**/*.mjs",
+    "eslint.config.mjs",
+    ".dependency-cruiser.mjs",
+    "type-tests/**/*.mts"
+  ],
+  "ignoreFiles": [
+    "src/**/*.mts",
+    "tools/semgrep-venv/**",
+    "tools/bench-synth/healthy/**",
+    "tools/bench-synth/healthy-assets/**",
+    "tools/bench-synth/vulnerable/**",
+    "tools/bench-synth/vuln-assets/**",
+    "out/**"
+  ],
+  "ignoreDependencies": [
+    "playwright-core"
+  ],
+  "rules": {
+    "files": "warn",
+    "exports": "warn",
+    "types": "warn",
+    "nsExports": "warn",
+    "nsTypes": "warn",
+    "enumMembers": "warn",
+    "namespaceMembers": "warn",
+    "duplicates": "warn",
+    "dependencies": "warn",
+    "devDependencies": "warn",
+    "unlisted": "warn",
+    "binaries": "warn",
+    "unresolved": "warn",
+    "catalog": "warn",
+    "catalogReferences": "warn",
+    "subpaths": "warn"
+  }
+}
