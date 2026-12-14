@@ -5,6 +5,8 @@ COPY --from=playwright_core / ./node_modules/playwright-core/
 COPY deploy/cloud-run/browser-replay/worker.mjs ./
 # worker.mjs imports ../../../src/own-host.mjs, which resolves to /src/own-host.mjs from /replay/.
 COPY --chmod=0444 src/own-host.mjs /src/own-host.mjs
+COPY --chmod=0444 src/web-types.mjs /src/web-types.mjs
+RUN chmod 0555 /src
 RUN --network=none node -e "if (require('playwright-core/package.json').version !== '1.57.0') process.exit(1)"
 
 ENV HOME=/tmp
@@ -22,6 +24,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /replay
 COPY --from=browser-replay /replay/ /replay/
 COPY --from=browser-replay --chmod=0444 /src/own-host.mjs /src/own-host.mjs
+COPY --from=browser-replay --chmod=0444 /src/web-types.mjs /src/web-types.mjs
+RUN chmod 0555 /src
 COPY --from=browser-replay /ms-playwright/chromium_headless_shell-1200/ /ms-playwright/chromium_headless_shell-1200/
 RUN --network=none ldd /ms-playwright/chromium_headless_shell-1200/chrome-headless-shell-linux64/chrome-headless-shell > /tmp/browser-libraries \
     && ! grep -q 'not found' /tmp/browser-libraries \
