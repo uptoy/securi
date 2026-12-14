@@ -13,7 +13,7 @@ import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { classifyTarget, assertModeAllowed, redactUrl, BANNED_PHRASES } from '../src/policy.mjs';
-import { runSimple, runTls, runDetailLab, runInternal, resolveCliConsentRecord, POC_ROOT, SECURI_ROOT } from '../src/modes.mjs';
+import { runSimple, runTls, runDetailLab, runInternal, resolveCliConsentRecord, createCliConsentRecordGetter, POC_ROOT, SECURI_ROOT } from '../src/modes.mjs';
 import { buildConsentStore, isConsentGateEnabled } from './portfolio.mjs';
 import { renderSimpleReport, renderFindingsReport, renderProspectText } from '../src/render.mjs';
 import { runTool, killAllGroups } from '../src/exec.mjs';
@@ -199,9 +199,18 @@ async function main() {
   // 声を上げる。判定は modes 側でも行う（直接呼び出しの迂回防止）ため、
   // ここでは出力先を作る前に拒否できるよう先行確認する。
   let consentStore;
+  let consentRecord;
+  let consentIntervalMs;
   if ((mode === 'simple' || mode === 'tls' || mode === 'detail') && isConsentGateEnabled(process.env)) {
-    consentStore = (await buildConsentStore(process.env)).consentStore;
-    await resolveCliConsentRecord({ consentStore, mode, host: classifyTarget(args.target).host });
+    const built = await buildConsentStore(process.env);
+    consentStore = built.consentStore;
+    consentIntervalMs = built.consentIntervalMs;
+    const consentHost = classifyTarget(args.target).host;
+    await resolveCliConsentRecord({ consentStore, mode, host: consentHost });
+    // 実行中の同意監視（bin/diagnose-shared.mjs と同型）: ストアを再読込する
+    // getter を渡し、途中の失効・期限切れ・ストアの失敗で fail-closed に止める。
+    // ゲート無効時は undefined のまま（従来どおり監視なし）。
+    consentRecord = createCliConsentRecordGetter({ consentStore, mode, host: consentHost });
   }
   if (mode === 'detail') await assertLabEnvironment(classifyTarget(args.target));
 
@@ -218,7 +227,7 @@ async function main() {
   let failedRuns = [];
   let report = '';
   if (mode === 'simple') {
-    const result = await runSimple({ target: args.target, runDir, dkimSelector: args['dkim-selector'], consentStore });
+    const result = await runSimple({ target: args.target, runDir, dkimSelector: args['dkim-selector'], consentStore, consentRecord, consentIntervalMs });
     findings = result.findings;
     timings.push({ label: 'retire', version: '6.1.2', durationMs: result.retireSummary?.durationMs ?? 0, exitCode: result.retireSummary?.exitCode ?? null, timedOut: result.retireSummary?.timedOut ?? false });
     // Retire.js の失敗（終了コード、または DB の取得の失敗）は、工程の失敗として残す（R1-14）。
@@ -241,7 +250,7 @@ async function main() {
       hoReference: result.hoReference, log: result.log, timings, egress,
     });
   } else if (mode === 'tls') {
-    const result = await runTls({ target: args.target, runDir, consentStore });
+    const result = await runTls({ target: args.target, runDir, consentStore, consentRecord, consentIntervalMs });
     findings = result.findings;
     timings.push({ label: 'testssl', version: result.version, durationMs: result.run.durationMs, exitCode: result.run.exitCode, timedOut: result.run.timedOut });
     if (result.run.failed) failedRuns.push({ label: 'testssl', failure: maskText(result.run.failure) });
@@ -262,7 +271,7 @@ async function main() {
     const tools = (args.tools ?? 'nuclei,wapiti,zap').split(',').map((t) => t.trim()).filter(Boolean);
     if (tools.length === 0) throw new Error('--tools に工程がありません');
     if (new Set(tools).size !== tools.length) throw new Error('--tools に同じ工程が重複しています');
-    const result = await runDetailLab({ target: args.target, runDir, tools, consentStore });
+    const result = await runDetailLab({ target: args.target, runDir, tools, consentStore, consentRecord, consentIntervalMs });
     findings = result.findings;
     for (const r of result.runs) {
       timings.push({ label: r.label, version: TOOL_VERSIONS[r.label] ?? '', durationMs: r.durationMs, exitCode: r.exitCode, timedOut: r.timedOut, egress: r.egress });

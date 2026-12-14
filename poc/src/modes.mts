@@ -528,6 +528,33 @@ export async function resolveCliConsentRecord({ consentStore, mode, host, now = 
   return record;
 }
 
+/** 同意監視がモードごとに要求する種別（runSimple/runTls は passive-check、Lab は active-check）。 */
+export const CLI_CONSENT_WATCH_KIND_BY_MODE = Object.freeze({
+  simple: 'passive-check',
+  tls: 'passive-check',
+  detail: 'active-check',
+} as const satisfies Record<string, DiagnosisKind>);
+
+/**
+ * ストアを再読込する同意記録 getter（bin/diagnose-shared.mjs の配線と同型）。
+ * 毎回の監視チェックで loadByHost を読み直すため、実行中の失効・期限切れが
+ * 検出できる。有効な記録が無ければ null を返し（監視側で fail-closed）、
+ * ストアの例外はそのまま伝播して監視側で check-error として中断する。
+ * consentStore が無ければ undefined を返し、監視なしの従来どおりにする。
+ */
+export function createCliConsentRecordGetter({ consentStore, mode, host, nowFn = Date.now }: {
+  readonly consentStore?: CliConsentStoreLike | undefined;
+  readonly mode: string;
+  readonly host: string;
+  readonly nowFn?: (() => ConsentTimeInput) | undefined;
+}): ConsentRecordSource | undefined {
+  if (consentStore === undefined) return undefined;
+  const kind: DiagnosisKind | undefined =
+    (CLI_CONSENT_WATCH_KIND_BY_MODE as Readonly<Record<string, DiagnosisKind>>)[mode];
+  if (kind === undefined) throw new Error(`同意ゲートが未対応のモードです: ${mode}`);
+  return async () => findConsentRecordForDiagnosis(consentStore, host, kind, nowFn());
+}
+
 // ---- 自社サイトの簡易診断 ----
 
 /** 簡易診断の入力（同意関連は openModesConsentGate と同形）。 */
