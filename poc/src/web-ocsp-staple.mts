@@ -38,8 +38,7 @@ type VerifyFn = (algorithm: string | null, data: Uint8Array, key: unknown, signa
 
 /** バイト列（実行時は node:buffer の Buffer）。 */
 interface BufferBytes extends Uint8Array {
-  toString(): string;
-  toString(encoding: string): string;
+  toString(encoding?: string): string;
   subarray(start?: number, end?: number): BufferBytes;
   equals(other: Uint8Array): boolean;
 }
@@ -70,8 +69,8 @@ if (!isRecord(constantsValue)
   throw new TypeError('node:crypto の constants を取得できませんでした');
 }
 const constants: CryptoConstantsLike = {
-  RSA_PKCS1_PADDING: constantsValue['RSA_PKCS1_PADDING'] as number,
-  RSA_PKCS1_PSS_PADDING: constantsValue['RSA_PKCS1_PSS_PADDING'] as number,
+  RSA_PKCS1_PADDING: constantsValue['RSA_PKCS1_PADDING'],
+  RSA_PKCS1_PSS_PADDING: constantsValue['RSA_PKCS1_PSS_PADDING'],
 };
 
 const x509Value: unknown = isRecord(cryptoModule) ? cryptoModule['X509Certificate'] : undefined;
