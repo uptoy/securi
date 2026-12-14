@@ -3,29 +3,42 @@
 // 文字列指定子の動的読込で最小型に絞る。createQuery は同期処理のため
 // 読込はモジュール初期化時に top-level await で行う（carpathian-projection.mts と同じ作法）。
 import { isRecord } from './web-types.mjs';
+/** node:crypto の randomInt（関数であるもの）を判定する型述語。 */
+function isRandomIntFn(value) {
+    return typeof value === 'function';
+}
 const cryptoSpecifier = 'node:crypto';
 const cryptoModule = await import(cryptoSpecifier);
 const randomIntValue = isRecord(cryptoModule) ? cryptoModule['randomInt'] : undefined;
-if (typeof randomIntValue !== 'function') {
+if (!isRandomIntFn(randomIntValue)) {
     throw new TypeError('node:crypto の randomInt を取得できませんでした');
 }
 const randomInt = randomIntValue;
+/** node:dgram の createSocket（関数であるもの）を判定する型述語。 */
+function isCreateSocketFn(value) {
+    return typeof value === 'function';
+}
 const dgramSpecifier = 'node:dgram';
 const dgramModule = await import(dgramSpecifier);
 const createSocketValue = isRecord(dgramModule) ? dgramModule['createSocket'] : undefined;
-if (typeof createSocketValue !== 'function') {
+if (!isCreateSocketFn(createSocketValue)) {
     throw new TypeError('node:dgram の createSocket を取得できませんでした');
 }
 const createSocket = createSocketValue;
+/** Buffer コンストラクタ（alloc / concat / from を関数として持つもの）を判定する型述語。 */
+function isBufferConstructorLike(value) {
+    return typeof value === 'function'
+        && typeof Reflect.get(value, 'alloc') === 'function'
+        && typeof Reflect.get(value, 'concat') === 'function'
+        && typeof Reflect.get(value, 'from') === 'function';
+}
 const bufferSpecifier = 'node:buffer';
 const bufferModule = await import(bufferSpecifier);
 const bufferValue = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
 if (typeof bufferValue !== 'function') {
     throw new TypeError('node:buffer の Buffer を取得できませんでした');
 }
-const bufferRecord = bufferValue;
-if (typeof bufferRecord['alloc'] !== 'function' || typeof bufferRecord['concat'] !== 'function'
-    || typeof bufferRecord['from'] !== 'function') {
+if (!isBufferConstructorLike(bufferValue)) {
     throw new TypeError('node:buffer の Buffer.alloc / Buffer.concat / Buffer.from を取得できませんでした');
 }
 const bufferCtor = bufferValue;
@@ -159,7 +172,7 @@ function classifyResponse(packet, { header, question }) {
 // Unbound instance. AD and EDE are statements from that trusted local process.
 export async function validateUnboundDnssec(name, { signal } = {}) {
     const query = createQuery(name);
-    if (!query || signal?.aborted)
+    if (!query || signal?.aborted === true)
         return 'error';
     return new Promise((resolve) => {
         const socket = createSocket('udp4');
@@ -173,7 +186,9 @@ export async function validateUnboundDnssec(name, { signal } = {}) {
             socket.close();
             resolve(result);
         };
-        const cancel = () => finish('error');
+        const cancel = () => {
+            finish('error');
+        };
         const timer = setTimeout(cancel, TIMEOUT_MS);
         signal?.addEventListener('abort', cancel, { once: true });
         socket.on('error', cancel);

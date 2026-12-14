@@ -34,21 +34,39 @@ interface UdpSocketLike {
 
 type CreateSocketFn = (type: string) => UdpSocketLike;
 
+/** node:crypto の randomInt（関数であるもの）を判定する型述語。 */
+function isRandomIntFn(value: unknown): value is RandomIntFn {
+  return typeof value === 'function';
+}
+
 const cryptoSpecifier: string = 'node:crypto';
 const cryptoModule: unknown = await import(cryptoSpecifier);
 const randomIntValue: unknown = isRecord(cryptoModule) ? cryptoModule['randomInt'] : undefined;
-if (typeof randomIntValue !== 'function') {
+if (!isRandomIntFn(randomIntValue)) {
   throw new TypeError('node:crypto の randomInt を取得できませんでした');
 }
-const randomInt: RandomIntFn = randomIntValue as RandomIntFn;
+const randomInt: RandomIntFn = randomIntValue;
+
+/** node:dgram の createSocket（関数であるもの）を判定する型述語。 */
+function isCreateSocketFn(value: unknown): value is CreateSocketFn {
+  return typeof value === 'function';
+}
 
 const dgramSpecifier: string = 'node:dgram';
 const dgramModule: unknown = await import(dgramSpecifier);
 const createSocketValue: unknown = isRecord(dgramModule) ? dgramModule['createSocket'] : undefined;
-if (typeof createSocketValue !== 'function') {
+if (!isCreateSocketFn(createSocketValue)) {
   throw new TypeError('node:dgram の createSocket を取得できませんでした');
 }
-const createSocket: CreateSocketFn = createSocketValue as CreateSocketFn;
+const createSocket: CreateSocketFn = createSocketValue;
+
+/** Buffer コンストラクタ（alloc / concat / from を関数として持つもの）を判定する型述語。 */
+function isBufferConstructorLike(value: unknown): value is BufferConstructorLike {
+  return typeof value === 'function'
+    && typeof Reflect.get(value, 'alloc') === 'function'
+    && typeof Reflect.get(value, 'concat') === 'function'
+    && typeof Reflect.get(value, 'from') === 'function';
+}
 
 const bufferSpecifier: string = 'node:buffer';
 const bufferModule: unknown = await import(bufferSpecifier);
@@ -56,12 +74,10 @@ const bufferValue: unknown = isRecord(bufferModule) ? bufferModule['Buffer'] : u
 if (typeof bufferValue !== 'function') {
   throw new TypeError('node:buffer の Buffer を取得できませんでした');
 }
-const bufferRecord: Record<string, unknown> = bufferValue as unknown as Record<string, unknown>;
-if (typeof bufferRecord['alloc'] !== 'function' || typeof bufferRecord['concat'] !== 'function'
-    || typeof bufferRecord['from'] !== 'function') {
+if (!isBufferConstructorLike(bufferValue)) {
   throw new TypeError('node:buffer の Buffer.alloc / Buffer.concat / Buffer.from を取得できませんでした');
 }
-const bufferCtor: BufferConstructorLike = bufferValue as unknown as BufferConstructorLike;
+const bufferCtor: BufferConstructorLike = bufferValue;
 
 const HOST = '127.0.0.1';
 const PORT = 15353;
@@ -193,7 +209,7 @@ export async function validateUnboundDnssec(
   { signal }: { signal?: AbortSignal | null } = {},
 ): Promise<DnssecClassification> {
   const query = createQuery(name);
-  if (!query || signal?.aborted) return 'error';
+  if (!query || signal?.aborted === true) return 'error';
 
   return new Promise<DnssecClassification>((resolve) => {
     const socket = createSocket('udp4');
@@ -206,7 +222,9 @@ export async function validateUnboundDnssec(
       socket.close();
       resolve(result);
     };
-    const cancel = (): void => finish('error');
+    const cancel = (): void => {
+      finish('error');
+    };
     const timer = setTimeout(cancel, TIMEOUT_MS);
     signal?.addEventListener('abort', cancel, { once: true });
     socket.on('error', cancel);
