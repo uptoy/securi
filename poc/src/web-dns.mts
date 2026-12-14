@@ -303,7 +303,7 @@ function dnssecResult(): DnsResultFields {
 }
 
 /** 外部から注入される DNSSEC 検証器。戻り値は検証後に分類へ寄せるため unknown で受ける。 */
-export type ValidateDnssecFn = (name: string, options: { readonly signal: AbortSignal }) => Promise<unknown> | unknown;
+export type ValidateDnssecFn = (name: string, options: { readonly signal: AbortSignal }) => unknown;
 
 function assertDnsSignal(signal: AbortSignal | null | undefined): void {
   if (signal == null) return;
@@ -330,7 +330,7 @@ async function inspectDnssec(name: string, validateDnssec: ValidateDnssecFn | un
     }, timeoutMs);
   });
   const aborted = new Promise<string>((resolve) => {
-    signal?.addEventListener('abort', () => resolve('error'), { once: true });
+    signal?.addEventListener('abort', () => { resolve('error'); }, { once: true });
   });
   try {
     const result: unknown = await Promise.race([
@@ -413,7 +413,7 @@ export async function inspectPublicDns(host: string, { makeResolver = () => new 
     }, timeoutMs);
   });
   const abortOutcome = new Promise<LookupOutcome>((resolve) => {
-    signal?.addEventListener('abort', () => resolve(FAILED), { once: true });
+    signal?.addEventListener('abort', () => { resolve(FAILED); }, { once: true });
   });
   const lookup: LookupFn = (method, queryName) => {
     // 中断後に新規照会を開始しない (R09-05/R16-02)。CAA 遡上もここで止まる。

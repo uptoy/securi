@@ -248,7 +248,7 @@ async function inspectDnssec(name, validateDnssec, timeoutMs, signal) {
         }, timeoutMs);
     });
     const aborted = new Promise((resolve) => {
-        signal?.addEventListener('abort', () => resolve('error'), { once: true });
+        signal?.addEventListener('abort', () => { resolve('error'); }, { once: true });
     });
     try {
         const result = await Promise.race([
@@ -322,7 +322,7 @@ export async function inspectPublicDns(host, { makeResolver = () => new Resolver
         }, timeoutMs);
     });
     const abortOutcome = new Promise((resolve) => {
-        signal?.addEventListener('abort', () => resolve(FAILED), { once: true });
+        signal?.addEventListener('abort', () => { resolve(FAILED); }, { once: true });
     });
     const lookup = (method, queryName) => {
         // 中断後に新規照会を開始しない (R09-05/R16-02)。CAA 遡上もここで止まる。
