@@ -238,7 +238,7 @@ const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['grade', 'score', 'cvss', '
 
 export function assertNoInternalFields(value: unknown, path: string = 'input'): void {
   if (Array.isArray(value)) {
-    value.forEach((v: unknown, i: number) => assertNoInternalFields(v, `${path}[${i}]`));
+    value.forEach((v: unknown, i: number) => { assertNoInternalFields(v, `${path}[${i}]`); });
     return;
   }
   if (value && typeof value === 'object') {
@@ -274,7 +274,8 @@ function isOwnHost(host: string): boolean {
 
 // 記録が読み取りだけで、自社のホストに限られていることを確かめる（証拠の一つ）。
 export function assertReadOnlyLog(requestLog: readonly SalesRequestLogEntry[]): void {
-  if (!Array.isArray(requestLog)) throw new Error('request-log.json の形式が不正です');
+  const raw: unknown = requestLog;
+  if (!Array.isArray(raw)) throw new Error('request-log.json の形式が不正です');
   for (const entry of requestLog) {
     const allowed: readonly string[] | undefined = READ_METHODS[entry.kind];
     if (!allowed || !allowed.includes(entry.method)) {
@@ -316,7 +317,7 @@ function assertFinding(f: SalesFinding): void {
   }
   if (!PRIORITY_VALUES.includes(f.priority)) throw new Error(`指摘 ${owner} の優先の目安が不正です`);
   if (!Array.isArray(f.sourceKeys) || f.sourceKeys.length === 0) throw new Error(`指摘 ${owner} に一次資料がありません`);
-  f.sourceKeys.forEach((key: string) => assertSourceKey(key, owner));
+  f.sourceKeys.forEach((key: string) => { assertSourceKey(key, owner); });
 }
 
 function assertFact(f: SalesFact): void {
@@ -526,7 +527,7 @@ export function salesInputFromSimpleRun({ items, findings, requestLog, target, d
   const js: SalesItem = need('js');
   if (js.grade !== '未確認' && js.grade !== '対象外') throw new Error('JavaScript ライブラリの状態が見本の想定と違う');
   for (const label of ['DNSSEC', 'ブラックリスト']) {
-    if (!String(refs.get(label) ?? '').startsWith('未確認')) throw new Error(`${label} の状態が見本の想定と違う`);
+    if (!(refs.get(label) ?? '').startsWith('未確認')) throw new Error(`${label} の状態が見本の想定と違う`);
   }
 
   const unknowns: string[] = [SALES_TEXT.unknownDkim];
@@ -667,8 +668,8 @@ export function renderSalesReport({ target, date, findings, facts = [], unknowns
   if (!Array.isArray(findings)) throw new Error('指摘は配列で渡してください');
   findings.forEach(assertFinding);
   facts.forEach(assertFact);
-  unknowns.forEach((u: string) => assertText(u, '確認できなかったこと'));
-  sources.forEach((key: string) => assertSourceKey(key, '一次資料の指定'));
+  unknowns.forEach((u: string) => { assertText(u, '確認できなかったこと'); });
+  sources.forEach((key: string) => { assertSourceKey(key, '一次資料の指定'); });
   const keys: ReadonlySet<string> = new Set([
     ...sources,
     ...findings.flatMap((f: SalesFinding) => f.sourceKeys),

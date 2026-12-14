@@ -127,7 +127,7 @@ export const SALES_LAB_CATEGORIES = Object.freeze({
 const FORBIDDEN_KEYS = new Set(['grade', 'score', 'cvss', 'kev', 'severity', 'cve', 'overall', 'areas', 'items', 'rank', 'counts']);
 export function assertNoInternalFields(value, path = 'input') {
     if (Array.isArray(value)) {
-        value.forEach((v, i) => assertNoInternalFields(v, `${path}[${i}]`));
+        value.forEach((v, i) => { assertNoInternalFields(v, `${path}[${i}]`); });
         return;
     }
     if (value && typeof value === 'object') {
@@ -161,7 +161,8 @@ function isOwnHost(host) {
 }
 // 記録が読み取りだけで、自社のホストに限られていることを確かめる（証拠の一つ）。
 export function assertReadOnlyLog(requestLog) {
-    if (!Array.isArray(requestLog))
+    const raw = requestLog;
+    if (!Array.isArray(raw))
         throw new Error('request-log.json の形式が不正です');
     for (const entry of requestLog) {
         const allowed = READ_METHODS[entry.kind];
@@ -208,7 +209,7 @@ function assertFinding(f) {
         throw new Error(`指摘 ${owner} の優先の目安が不正です`);
     if (!Array.isArray(f.sourceKeys) || f.sourceKeys.length === 0)
         throw new Error(`指摘 ${owner} に一次資料がありません`);
-    f.sourceKeys.forEach((key) => assertSourceKey(key, owner));
+    f.sourceKeys.forEach((key) => { assertSourceKey(key, owner); });
 }
 function assertFact(f) {
     if (f.group === 'scope') {
@@ -423,7 +424,7 @@ export function salesInputFromSimpleRun({ items, findings, requestLog, target, d
     if (js.grade !== '未確認' && js.grade !== '対象外')
         throw new Error('JavaScript ライブラリの状態が見本の想定と違う');
     for (const label of ['DNSSEC', 'ブラックリスト']) {
-        if (!String(refs.get(label) ?? '').startsWith('未確認'))
+        if (!(refs.get(label) ?? '').startsWith('未確認'))
             throw new Error(`${label} の状態が見本の想定と違う`);
     }
     const unknowns = [SALES_TEXT.unknownDkim];
@@ -563,8 +564,8 @@ export function renderSalesReport({ target, date, findings, facts = [], unknowns
         throw new Error('指摘は配列で渡してください');
     findings.forEach(assertFinding);
     facts.forEach(assertFact);
-    unknowns.forEach((u) => assertText(u, '確認できなかったこと'));
-    sources.forEach((key) => assertSourceKey(key, '一次資料の指定'));
+    unknowns.forEach((u) => { assertText(u, '確認できなかったこと'); });
+    sources.forEach((key) => { assertSourceKey(key, '一次資料の指定'); });
     const keys = new Set([
         ...sources,
         ...findings.flatMap((f) => f.sourceKeys),
