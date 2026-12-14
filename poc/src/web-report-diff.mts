@@ -88,8 +88,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function isCheckStatus(value: unknown): value is CheckStatus {
+  return typeof value === 'string' && STATUS_SET.has(value);
+}
+
+function isSeverity(value: unknown): value is Severity {
+  return typeof value === 'string' && SEVERITY_SET.has(value);
+}
+
 function parseCheck(raw: unknown, label: string, index: number): ParsedCheck {
-  const path = `checks[${index}]`;
+  const path = `checks[${String(index)}]`;
   if (!isRecord(raw)) {
     fail(label, path, 'must be an object');
   }
@@ -98,18 +106,18 @@ function parseCheck(raw: unknown, label: string, index: number): ParsedCheck {
     fail(label, `${path}.id`, 'must be a non-empty string');
   }
   const status: unknown = raw['status'];
-  if (typeof status !== 'string' || !STATUS_SET.has(status)) {
+  if (!isCheckStatus(status)) {
     fail(label, `${path}.status`, 'must be one of the supported statuses');
   }
   const rawSeverity: unknown = raw['severity'];
   let severity: Severity | null = null;
   if (rawSeverity !== undefined && rawSeverity !== null) {
-    if (typeof rawSeverity !== 'string' || !SEVERITY_SET.has(rawSeverity)) {
+    if (!isSeverity(rawSeverity)) {
       fail(label, `${path}.severity`, 'must be one of the supported severities or null');
     }
-    severity = rawSeverity as Severity;
+    severity = rawSeverity;
   }
-  return { id, status: status as CheckStatus, severity };
+  return { id, status, severity };
 }
 
 // status / severity / id 以外のフィールド (観測値や詳細文など) は読み取らず結果に含めない。
@@ -126,7 +134,7 @@ export function parseReport(input: unknown, label: string = 'report'): ParsedRep
   for (let i = 0; i < rawChecks.length; i += 1) {
     const check = parseCheck(rawChecks[i], label, i);
     if (seen.has(check.id)) {
-      fail(label, `checks[${i}].id`, 'duplicates an earlier check id');
+      fail(label, `checks[${String(i)}].id`, 'duplicates an earlier check id');
     }
     seen.add(check.id);
     checks.push(check);
@@ -179,7 +187,7 @@ function toIndex(report: ParsedReport): Map<string, ParsedCheck> {
 }
 
 function wasAfterEvaluated(id: string, options: DiffOptions): boolean {
-  if (options.afterUnevaluatedIds?.includes(id)) return false;
+  if (options.afterUnevaluatedIds?.includes(id) === true) return false;
   if (options.afterEvaluatedIds !== undefined) return options.afterEvaluatedIds.includes(id);
   return true;
 }
@@ -233,7 +241,13 @@ export function diffReports(beforeInput: unknown, afterInput: unknown, options: 
 
   const beforeSummary = summarize(before);
   const afterSummary = summarize(after);
-  const deltaByStatus = {} as Record<CheckStatus, number>;
+  const deltaByStatus: Record<CheckStatus, number> = {
+    observed: 0,
+    missing: 0,
+    review: 0,
+    unconfirmed: 0,
+    'not-applicable': 0,
+  };
   for (const status of CHECK_STATUSES) {
     deltaByStatus[status] = afterSummary.byStatus[status] - beforeSummary.byStatus[status];
   }
