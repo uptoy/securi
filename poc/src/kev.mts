@@ -5,14 +5,15 @@
 // 照合に使えるのは、記録した SHA-256 と一致し、カタログ版の日付から 45 日以内の一覧だけ（満たさなければ未照合）。
 // 項目名（cveID、catalogVersion、dateReleased、count、vulnerabilities）は公開スキーマに基づく。
 // 実行時動作は従来の kev.mjs と同一に保つ。
-// @types/node が無いため、node:crypto / node:fs/promises / node:path は
-// 文字列指定子の動的読込で最小型に絞る（parseKev / kevCatalogStatus は同期 API のため
-// top-level await で初期化時に読む。web-feodo-cache.mts と同じ作法）。
+// node:crypto / node:fs/promises / node:path は静的 import し、利用箇所では最小形だけを使う。
+import { createHash as nodeCreateHash, randomUUID as nodeRandomUUID } from 'node:crypto';
+import { mkdir as nodeMkdir, readFile as nodeReadFile, rename as nodeRename, rm as nodeRm, writeFile as nodeWriteFile } from 'node:fs/promises';
+import { dirname as nodeDirname } from 'node:path';
 import { MAX_DATA_AGE_DAYS, isKevCatalogFresh } from './web-advisories.mjs';
 import { isRecord } from './web-types.mjs';
 
 /** バイト列（実行時は node:buffer の Buffer。toString('utf8') が utf8 として働く）。 */
-type BufferBytes = Uint8Array & { toString(encoding: string): string };
+type BufferBytes = Uint8Array & { toString(encoding?: BufferEncoding): string };
 
 interface HashLike {
   update(data: string | Uint8Array): HashLike;
@@ -28,96 +29,16 @@ type WriteFileTextFn = (path: string, data: string,
   options: { readonly flag: string; readonly mode: number }) => Promise<void>;
 type DirnameFn = (path: string) => string;
 
-/** node:crypto の createHash（関数であるもの）を判定する型述語。 */
-function isCreateHashFn(value: unknown): value is CreateHashFn {
-  return typeof value === 'function';
-}
-
-/** node:crypto の randomUUID（関数であるもの）を判定する型述語。 */
-function isRandomUuidFn(value: unknown): value is RandomUuidFn {
-  return typeof value === 'function';
-}
-
-/** node:fs/promises の readFile（関数であるもの）を判定する型述語。 */
-function isReadFileFn(value: unknown): value is ReadFileFn {
-  return typeof value === 'function';
-}
-
-/** node:fs/promises の mkdir（関数であるもの）を判定する型述語。 */
-function isMkdirFn(value: unknown): value is MkdirFn {
-  return typeof value === 'function';
-}
-
-/** node:fs/promises の rename（関数であるもの）を判定する型述語。 */
-function isRenameFn(value: unknown): value is RenameFn {
-  return typeof value === 'function';
-}
-
-/** node:fs/promises の rm（関数であるもの）を判定する型述語。 */
-function isRmFn(value: unknown): value is RmFn {
-  return typeof value === 'function';
-}
-
-/** node:fs/promises の writeFile（関数であるもの）を判定する型述語。 */
-function isWriteFileFn(value: unknown): value is WriteFileTextFn {
-  return typeof value === 'function';
-}
-
-/** node:path の dirname（関数であるもの）を判定する型述語。 */
-function isDirnameFn(value: unknown): value is DirnameFn {
-  return typeof value === 'function';
-}
-
-const cryptoSpecifier: string = 'node:crypto';
-const cryptoModule: unknown = await import(cryptoSpecifier);
-const createHashValue: unknown = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (!isCreateHashFn(createHashValue)) {
-  throw new TypeError('node:crypto の createHash を取得できませんでした');
-}
-const createHash: CreateHashFn = createHashValue;
-const randomUuidValue: unknown = isRecord(cryptoModule) ? cryptoModule['randomUUID'] : undefined;
-if (!isRandomUuidFn(randomUuidValue)) {
-  throw new TypeError('node:crypto の randomUUID を取得できませんでした');
-}
-const randomUUID: RandomUuidFn = randomUuidValue;
-
-const fsPromisesSpecifier: string = 'node:fs/promises';
-const fsPromisesModule: unknown = await import(fsPromisesSpecifier);
-const readFileValue: unknown = isRecord(fsPromisesModule) ? fsPromisesModule['readFile'] : undefined;
-if (!isReadFileFn(readFileValue)) {
-  throw new TypeError('node:fs/promises の readFile を取得できませんでした');
-}
-const readFile: ReadFileFn = readFileValue;
-const mkdirValue: unknown = isRecord(fsPromisesModule) ? fsPromisesModule['mkdir'] : undefined;
-if (!isMkdirFn(mkdirValue)) {
-  throw new TypeError('node:fs/promises の mkdir を取得できませんでした');
-}
-const mkdir: MkdirFn = mkdirValue;
-const renameValue: unknown = isRecord(fsPromisesModule) ? fsPromisesModule['rename'] : undefined;
-if (!isRenameFn(renameValue)) {
-  throw new TypeError('node:fs/promises の rename を取得できませんでした');
-}
-const rename: RenameFn = renameValue;
-const rmValue: unknown = isRecord(fsPromisesModule) ? fsPromisesModule['rm'] : undefined;
-if (!isRmFn(rmValue)) {
-  throw new TypeError('node:fs/promises の rm を取得できませんでした');
-}
-const rm: RmFn = rmValue;
-const writeFileValue: unknown = isRecord(fsPromisesModule) ? fsPromisesModule['writeFile'] : undefined;
-if (!isWriteFileFn(writeFileValue)) {
-  throw new TypeError('node:fs/promises の writeFile を取得できませんでした');
-}
-const writeFile: WriteFileTextFn = writeFileValue;
-
-const pathSpecifier: string = 'node:path';
-const pathModule: unknown = await import(pathSpecifier);
-const dirnameValue: unknown = isRecord(pathModule) ? pathModule['dirname'] : undefined;
-if (!isDirnameFn(dirnameValue)) {
-  throw new TypeError('node:path の dirname を取得できませんでした');
-}
-const dirname: DirnameFn = dirnameValue;
-
-
+const createHash: CreateHashFn = (algorithm: string): HashLike => nodeCreateHash(algorithm);
+const randomUUID: RandomUuidFn = (): string => nodeRandomUUID();
+const readFile: ReadFileFn = async (path: string): Promise<BufferBytes> => nodeReadFile(path);
+const mkdir: MkdirFn = async (path: string, options: { readonly recursive: boolean }): Promise<unknown> =>
+  nodeMkdir(path, options);
+const rename: RenameFn = async (from: string, to: string): Promise<void> => { await nodeRename(from, to); };
+const rm: RmFn = async (path: string, options: { readonly force: boolean }): Promise<void> => { await nodeRm(path, options); };
+const writeFile: WriteFileTextFn = async (path: string, data: string,
+  options: { readonly flag: string; readonly mode: number }): Promise<void> => { await nodeWriteFile(path, data, options); };
+const dirname: DirnameFn = (path: string): string => nodeDirname(path);
 
 export const KEV_FEED_URL = 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json';
 export const KEV_MAX_AGE_DAYS = MAX_DATA_AGE_DAYS;

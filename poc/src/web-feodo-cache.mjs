@@ -1,48 +1,17 @@
 // Feodo のローカルキャッシュを読み込み、整合性を検証する。通信は行わない。
 // 実行時動作は従来の web-feodo-cache.mjs と同一に保つ。
-// @types/node が無いため、node:fs/promises / node:path / node:url は
-// 文字列指定子の動的読込で最小型に絞る（loadFeodoCache と readMeta は非同期 API のため
-// top-level await で初期化時に読む）。
+// node:fs/promises / node:path / node:url は静的 import し、利用箇所では最小形だけを使う。
+import { readFile as nodeReadFile, stat as nodeStat } from 'node:fs/promises';
+import { join as nodeJoin } from 'node:path';
+import { fileURLToPath as nodeFileURLToPath } from 'node:url';
 import { FEODO_FAILURE_REASONS, prepareFeodoSnapshot, recordFeodoFailure } from './web-reputation.mjs';
 import { isRecord } from './web-types.mjs';
-function isReadFileFn(value) {
-    return typeof value === 'function';
+async function readFile(path, encoding) {
+    return encoding === undefined ? nodeReadFile(path) : nodeReadFile(path, 'utf8');
 }
-function isStatFn(value) {
-    return typeof value === 'function';
-}
-function isJoinFn(value) {
-    return typeof value === 'function';
-}
-function isFileUrlToPathFn(value) {
-    return typeof value === 'function';
-}
-const fsPromisesSpecifier = 'node:fs/promises';
-const fsPromisesModule = await import(fsPromisesSpecifier);
-const readFileUtf8Value = isRecord(fsPromisesModule) ? fsPromisesModule['readFile'] : undefined;
-if (!isReadFileFn(readFileUtf8Value)) {
-    throw new TypeError('node:fs/promises の readFile を取得できませんでした');
-}
-const readFile = readFileUtf8Value;
-const statValue = isRecord(fsPromisesModule) ? fsPromisesModule['stat'] : undefined;
-if (!isStatFn(statValue)) {
-    throw new TypeError('node:fs/promises の stat を取得できませんでした');
-}
-const stat = statValue;
-const pathSpecifier = 'node:path';
-const pathModule = await import(pathSpecifier);
-const joinValue = isRecord(pathModule) ? pathModule['join'] : undefined;
-if (!isJoinFn(joinValue)) {
-    throw new TypeError('node:path の join を取得できませんでした');
-}
-const join = joinValue;
-const urlSpecifier = 'node:url';
-const urlModule = await import(urlSpecifier);
-const fileUrlToPathValue = isRecord(urlModule) ? urlModule['fileURLToPath'] : undefined;
-if (!isFileUrlToPathFn(fileUrlToPathValue)) {
-    throw new TypeError('node:url の fileURLToPath を取得できませんでした');
-}
-const fileURLToPath = fileUrlToPathValue;
+const stat = async (path) => nodeStat(path);
+const join = (...parts) => nodeJoin(...parts);
+const fileURLToPath = (url) => nodeFileURLToPath(url);
 export const DEFAULT_FEODO_DIR = fileURLToPath(new URL('../data/feodo/', import.meta.url));
 export const FEODO_DATA_FILE = 'ipblocklist_recommended.txt';
 export const FEODO_META_FILE = 'metadata.json';

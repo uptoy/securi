@@ -5,89 +5,20 @@
 // 照合に使えるのは、記録した SHA-256 と一致し、カタログ版の日付から 45 日以内の一覧だけ（満たさなければ未照合）。
 // 項目名（cveID、catalogVersion、dateReleased、count、vulnerabilities）は公開スキーマに基づく。
 // 実行時動作は従来の kev.mjs と同一に保つ。
-// @types/node が無いため、node:crypto / node:fs/promises / node:path は
-// 文字列指定子の動的読込で最小型に絞る（parseKev / kevCatalogStatus は同期 API のため
-// top-level await で初期化時に読む。web-feodo-cache.mts と同じ作法）。
+// node:crypto / node:fs/promises / node:path は静的 import し、利用箇所では最小形だけを使う。
+import { createHash as nodeCreateHash, randomUUID as nodeRandomUUID } from 'node:crypto';
+import { mkdir as nodeMkdir, readFile as nodeReadFile, rename as nodeRename, rm as nodeRm, writeFile as nodeWriteFile } from 'node:fs/promises';
+import { dirname as nodeDirname } from 'node:path';
 import { MAX_DATA_AGE_DAYS, isKevCatalogFresh } from './web-advisories.mjs';
 import { isRecord } from './web-types.mjs';
-/** node:crypto の createHash（関数であるもの）を判定する型述語。 */
-function isCreateHashFn(value) {
-    return typeof value === 'function';
-}
-/** node:crypto の randomUUID（関数であるもの）を判定する型述語。 */
-function isRandomUuidFn(value) {
-    return typeof value === 'function';
-}
-/** node:fs/promises の readFile（関数であるもの）を判定する型述語。 */
-function isReadFileFn(value) {
-    return typeof value === 'function';
-}
-/** node:fs/promises の mkdir（関数であるもの）を判定する型述語。 */
-function isMkdirFn(value) {
-    return typeof value === 'function';
-}
-/** node:fs/promises の rename（関数であるもの）を判定する型述語。 */
-function isRenameFn(value) {
-    return typeof value === 'function';
-}
-/** node:fs/promises の rm（関数であるもの）を判定する型述語。 */
-function isRmFn(value) {
-    return typeof value === 'function';
-}
-/** node:fs/promises の writeFile（関数であるもの）を判定する型述語。 */
-function isWriteFileFn(value) {
-    return typeof value === 'function';
-}
-/** node:path の dirname（関数であるもの）を判定する型述語。 */
-function isDirnameFn(value) {
-    return typeof value === 'function';
-}
-const cryptoSpecifier = 'node:crypto';
-const cryptoModule = await import(cryptoSpecifier);
-const createHashValue = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (!isCreateHashFn(createHashValue)) {
-    throw new TypeError('node:crypto の createHash を取得できませんでした');
-}
-const createHash = createHashValue;
-const randomUuidValue = isRecord(cryptoModule) ? cryptoModule['randomUUID'] : undefined;
-if (!isRandomUuidFn(randomUuidValue)) {
-    throw new TypeError('node:crypto の randomUUID を取得できませんでした');
-}
-const randomUUID = randomUuidValue;
-const fsPromisesSpecifier = 'node:fs/promises';
-const fsPromisesModule = await import(fsPromisesSpecifier);
-const readFileValue = isRecord(fsPromisesModule) ? fsPromisesModule['readFile'] : undefined;
-if (!isReadFileFn(readFileValue)) {
-    throw new TypeError('node:fs/promises の readFile を取得できませんでした');
-}
-const readFile = readFileValue;
-const mkdirValue = isRecord(fsPromisesModule) ? fsPromisesModule['mkdir'] : undefined;
-if (!isMkdirFn(mkdirValue)) {
-    throw new TypeError('node:fs/promises の mkdir を取得できませんでした');
-}
-const mkdir = mkdirValue;
-const renameValue = isRecord(fsPromisesModule) ? fsPromisesModule['rename'] : undefined;
-if (!isRenameFn(renameValue)) {
-    throw new TypeError('node:fs/promises の rename を取得できませんでした');
-}
-const rename = renameValue;
-const rmValue = isRecord(fsPromisesModule) ? fsPromisesModule['rm'] : undefined;
-if (!isRmFn(rmValue)) {
-    throw new TypeError('node:fs/promises の rm を取得できませんでした');
-}
-const rm = rmValue;
-const writeFileValue = isRecord(fsPromisesModule) ? fsPromisesModule['writeFile'] : undefined;
-if (!isWriteFileFn(writeFileValue)) {
-    throw new TypeError('node:fs/promises の writeFile を取得できませんでした');
-}
-const writeFile = writeFileValue;
-const pathSpecifier = 'node:path';
-const pathModule = await import(pathSpecifier);
-const dirnameValue = isRecord(pathModule) ? pathModule['dirname'] : undefined;
-if (!isDirnameFn(dirnameValue)) {
-    throw new TypeError('node:path の dirname を取得できませんでした');
-}
-const dirname = dirnameValue;
+const createHash = (algorithm) => nodeCreateHash(algorithm);
+const randomUUID = () => nodeRandomUUID();
+const readFile = async (path) => nodeReadFile(path);
+const mkdir = async (path, options) => nodeMkdir(path, options);
+const rename = async (from, to) => { await nodeRename(from, to); };
+const rm = async (path, options) => { await nodeRm(path, options); };
+const writeFile = async (path, data, options) => { await nodeWriteFile(path, data, options); };
+const dirname = (path) => nodeDirname(path);
 export const KEV_FEED_URL = 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json';
 export const KEV_MAX_AGE_DAYS = MAX_DATA_AGE_DAYS;
 const CVE_PATTERN = /^CVE-\d{4}-\d{4,}$/;

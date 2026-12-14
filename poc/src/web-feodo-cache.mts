@@ -1,13 +1,12 @@
 // Feodo のローカルキャッシュを読み込み、整合性を検証する。通信は行わない。
 // 実行時動作は従来の web-feodo-cache.mjs と同一に保つ。
-// @types/node が無いため、node:fs/promises / node:path / node:url は
-// 文字列指定子の動的読込で最小型に絞る（loadFeodoCache と readMeta は非同期 API のため
-// top-level await で初期化時に読む）。
+// node:fs/promises / node:path / node:url は静的 import し、利用箇所では最小形だけを使う。
+import { readFile as nodeReadFile, stat as nodeStat } from 'node:fs/promises';
+import { join as nodeJoin } from 'node:path';
+import { fileURLToPath as nodeFileURLToPath } from 'node:url';
 import { FEODO_FAILURE_REASONS, prepareFeodoSnapshot, recordFeodoFailure } from './web-reputation.mjs';
 import { isRecord } from './web-types.mjs';
 
-type ReadFileUtf8Fn = (path: string, encoding: string) => Promise<string>;
-type ReadFileBytesFn = (path: string) => Promise<Uint8Array>;
 type StatFn = (path: string) => Promise<{ readonly size: number }>;
 type JoinFn = (...parts: string[]) => string;
 type FileUrlToPathFn = (url: URL) => string;
@@ -29,50 +28,14 @@ export interface FeodoFailureView {
 }
 
 
-function isReadFileFn(value: unknown): value is ReadFileUtf8Fn & ReadFileBytesFn {
-  return typeof value === 'function';
+async function readFile(path: string): Promise<Uint8Array>;
+async function readFile(path: string, encoding: string): Promise<string>;
+async function readFile(path: string, encoding?: string): Promise<string | Uint8Array> {
+  return encoding === undefined ? nodeReadFile(path) : nodeReadFile(path, 'utf8');
 }
-
-function isStatFn(value: unknown): value is StatFn {
-  return typeof value === 'function';
-}
-
-function isJoinFn(value: unknown): value is JoinFn {
-  return typeof value === 'function';
-}
-
-function isFileUrlToPathFn(value: unknown): value is FileUrlToPathFn {
-  return typeof value === 'function';
-}
-
-const fsPromisesSpecifier: string = 'node:fs/promises';
-const fsPromisesModule: unknown = await import(fsPromisesSpecifier);
-const readFileUtf8Value: unknown = isRecord(fsPromisesModule) ? fsPromisesModule['readFile'] : undefined;
-if (!isReadFileFn(readFileUtf8Value)) {
-  throw new TypeError('node:fs/promises の readFile を取得できませんでした');
-}
-const readFile: ReadFileUtf8Fn & ReadFileBytesFn = readFileUtf8Value;
-const statValue: unknown = isRecord(fsPromisesModule) ? fsPromisesModule['stat'] : undefined;
-if (!isStatFn(statValue)) {
-  throw new TypeError('node:fs/promises の stat を取得できませんでした');
-}
-const stat: StatFn = statValue;
-
-const pathSpecifier: string = 'node:path';
-const pathModule: unknown = await import(pathSpecifier);
-const joinValue: unknown = isRecord(pathModule) ? pathModule['join'] : undefined;
-if (!isJoinFn(joinValue)) {
-  throw new TypeError('node:path の join を取得できませんでした');
-}
-const join: JoinFn = joinValue;
-
-const urlSpecifier: string = 'node:url';
-const urlModule: unknown = await import(urlSpecifier);
-const fileUrlToPathValue: unknown = isRecord(urlModule) ? urlModule['fileURLToPath'] : undefined;
-if (!isFileUrlToPathFn(fileUrlToPathValue)) {
-  throw new TypeError('node:url の fileURLToPath を取得できませんでした');
-}
-const fileURLToPath: FileUrlToPathFn = fileUrlToPathValue;
+const stat: StatFn = async (path: string): Promise<{ readonly size: number }> => nodeStat(path);
+const join: JoinFn = (...parts: string[]): string => nodeJoin(...parts);
+const fileURLToPath: FileUrlToPathFn = (url: URL): string => nodeFileURLToPath(url);
 
 export const DEFAULT_FEODO_DIR: string = fileURLToPath(new URL('../data/feodo/', import.meta.url));
 export const FEODO_DATA_FILE = 'ipblocklist_recommended.txt';

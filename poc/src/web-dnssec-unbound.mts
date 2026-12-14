@@ -1,8 +1,8 @@
 // ローカル Unbound（127.0.0.1:15353）の検証応答を UDP で照合し、DNSSEC の状態を分類する。実行時動作は従来の web-dnssec-unbound.mjs と同一に保つ。
-// @types/node が無いため、node:crypto / node:dgram / node:buffer は
-// 文字列指定子の動的読込で最小型に絞る。createQuery は同期処理のため
-// 読込はモジュール初期化時に top-level await で行う（carpathian-projection.mts と同じ作法）。
-import { isRecord } from './web-types.mjs';
+// node:crypto / node:dgram / node:buffer は静的 import し、利用箇所では最小形だけを使う。
+import { Buffer as NodeBuffer } from 'node:buffer';
+import { randomInt as nodeRandomInt } from 'node:crypto';
+import { createSocket as nodeCreateSocket, type SocketType } from 'node:dgram';
 
 interface BufferLike extends Uint8Array {
   writeUInt16BE(value: number, offset: number): number;
@@ -14,7 +14,7 @@ interface BufferLike extends Uint8Array {
 interface BufferConstructorLike {
   alloc(size: number): BufferLike;
   concat(list: readonly BufferLike[]): BufferLike;
-  from(data: string, encoding: string): BufferLike;
+  from(data: string, encoding: BufferEncoding): BufferLike;
   from(data: readonly number[]): BufferLike;
 }
 
@@ -32,52 +32,18 @@ interface UdpSocketLike {
   close(): void;
 }
 
-type CreateSocketFn = (type: string) => UdpSocketLike;
+type CreateSocketFn = (type: SocketType) => UdpSocketLike;
 
-/** node:crypto の randomInt（関数であるもの）を判定する型述語。 */
-function isRandomIntFn(value: unknown): value is RandomIntFn {
-  return typeof value === 'function';
-}
+const randomInt: RandomIntFn = (max: number): number => nodeRandomInt(max);
 
-const cryptoSpecifier: string = 'node:crypto';
-const cryptoModule: unknown = await import(cryptoSpecifier);
-const randomIntValue: unknown = isRecord(cryptoModule) ? cryptoModule['randomInt'] : undefined;
-if (!isRandomIntFn(randomIntValue)) {
-  throw new TypeError('node:crypto の randomInt を取得できませんでした');
-}
-const randomInt: RandomIntFn = randomIntValue;
+const createSocket: CreateSocketFn = (type: SocketType): UdpSocketLike => nodeCreateSocket(type);
 
-/** node:dgram の createSocket（関数であるもの）を判定する型述語。 */
-function isCreateSocketFn(value: unknown): value is CreateSocketFn {
-  return typeof value === 'function';
-}
-
-const dgramSpecifier: string = 'node:dgram';
-const dgramModule: unknown = await import(dgramSpecifier);
-const createSocketValue: unknown = isRecord(dgramModule) ? dgramModule['createSocket'] : undefined;
-if (!isCreateSocketFn(createSocketValue)) {
-  throw new TypeError('node:dgram の createSocket を取得できませんでした');
-}
-const createSocket: CreateSocketFn = createSocketValue;
-
-/** Buffer コンストラクタ（alloc / concat / from を関数として持つもの）を判定する型述語。 */
-function isBufferConstructorLike(value: unknown): value is BufferConstructorLike {
-  return typeof value === 'function'
-    && typeof Reflect.get(value, 'alloc') === 'function'
-    && typeof Reflect.get(value, 'concat') === 'function'
-    && typeof Reflect.get(value, 'from') === 'function';
-}
-
-const bufferSpecifier: string = 'node:buffer';
-const bufferModule: unknown = await import(bufferSpecifier);
-const bufferValue: unknown = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (typeof bufferValue !== 'function') {
-  throw new TypeError('node:buffer の Buffer を取得できませんでした');
-}
-if (!isBufferConstructorLike(bufferValue)) {
-  throw new TypeError('node:buffer の Buffer.alloc / Buffer.concat / Buffer.from を取得できませんでした');
-}
-const bufferCtor: BufferConstructorLike = bufferValue;
+const bufferCtor: BufferConstructorLike = {
+  alloc: (size: number): BufferLike => NodeBuffer.alloc(size),
+  concat: (list: readonly BufferLike[]): BufferLike => NodeBuffer.concat(list),
+  from: (data: string | readonly number[], encoding?: BufferEncoding): BufferLike =>
+    (typeof data === 'string' ? NodeBuffer.from(data, encoding ?? 'utf8') : NodeBuffer.from(data)),
+};
 
 const HOST = '127.0.0.1';
 const PORT = 15353;
