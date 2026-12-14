@@ -7,8 +7,9 @@
 // 最小型に絞る（同期APIのため top-level await で初期化時に読む）。
 // 型は移行済み兄弟モジュール (.mts) から import type で取り、
 // 実行時 import は文字列指定子の動的読込 (.mjs) のまま使う（AL34）。
-// 未移行の bin/revocation-process.mjs だけは局所の最小型を残す。
+// 失効検証器は src/revocation-process.mts へ移行済みのため静的 import する（EX-A1 解消）。
 import { getOwnHost } from './own-host.mjs';
+import { REVOCATION_RESULT_MAX_BYTES, parseRevocationResult, revocationCommand } from './revocation-process.mjs';
 import { readNucleiFindings } from './normalize/nuclei.mjs';
 import { classifyTarget, assertModeAllowed, redactUrl } from './policy.mjs';
 import { scanHtml } from './html.mjs';
@@ -181,15 +182,6 @@ const runTool = requireFunction(execRecord, 'runTool', './exec.mjs.runTool');
 function isOfflineRunVerifier(value) {
     return typeof value === 'function';
 }
-const revocationSpecifier = '../bin/revocation-process.mjs';
-const revocationRecord = moduleRecord(await import(revocationSpecifier), '../bin/revocation-process.mjs');
-const revocationCommand = requireFunction(revocationRecord, 'revocationCommand', '../bin/revocation-process.mjs.revocationCommand');
-const parseRevocationResult = requireFunction(revocationRecord, 'parseRevocationResult', '../bin/revocation-process.mjs.parseRevocationResult');
-const revocationMaxBytesValue = revocationRecord['REVOCATION_RESULT_MAX_BYTES'];
-if (typeof revocationMaxBytesValue !== 'number') {
-    throw new TypeError('../bin/revocation-process.mjs.REVOCATION_RESULT_MAX_BYTES を取得できませんでした');
-}
-const REVOCATION_RESULT_MAX_BYTES = revocationMaxBytesValue;
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const POC_ROOT = join(HERE, '..');
 export const SECURI_ROOT = join(POC_ROOT, '..');

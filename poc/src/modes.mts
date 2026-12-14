@@ -7,8 +7,9 @@
 // 最小型に絞る（同期APIのため top-level await で初期化時に読む）。
 // 型は移行済み兄弟モジュール (.mts) から import type で取り、
 // 実行時 import は文字列指定子の動的読込 (.mjs) のまま使う（AL34）。
-// 未移行の bin/revocation-process.mjs だけは局所の最小型を残す。
+// 失効検証器は src/revocation-process.mts へ移行済みのため静的 import する（EX-A1 解消）。
 import { getOwnHost } from './own-host.mjs';
+import { REVOCATION_RESULT_MAX_BYTES, parseRevocationResult, revocationCommand } from './revocation-process.mjs';
 import { readNucleiFindings } from './normalize/nuclei.mjs';
 import { classifyTarget, assertModeAllowed, redactUrl } from './policy.mjs';
 import { scanHtml } from './html.mjs';
@@ -93,8 +94,6 @@ function requireFunction(record: Record<string, unknown>, key: 'probeDns', label
 function requireFunction(record: Record<string, unknown>, key: 'fetchScripts', label: string): FetchScriptsFn;
 function requireFunction(record: Record<string, unknown>, key: 'evaluateSite', label: string): EvaluateSiteFn;
 function requireFunction(record: Record<string, unknown>, key: 'runTool', label: string): RunToolFn;
-function requireFunction(record: Record<string, unknown>, key: 'revocationCommand', label: string): RevocationCommandFn;
-function requireFunction(record: Record<string, unknown>, key: 'parseRevocationResult', label: string): ParseRevocationResultFn;
 function requireFunction(record: Record<string, unknown>, key: string, label: string): unknown {
   const value: unknown = record[key];
   if (typeof value !== 'function') {
@@ -333,8 +332,7 @@ const urlRecord: Record<string, unknown> = moduleRecord(await import(urlSpecifie
 const fileURLToPath: UrlLike['fileURLToPath'] =
   requireFunction(urlRecord, 'fileURLToPath', 'node:url.fileURLToPath');
 /* ---- probe／evaluate／exec は移行済み兄弟の型を import type で取り、
-   実行時だけ文字列指定子の動的読込で .mjs を読む（AL34）。
-   未移行の revocation-process（後掲）だけ局所の最小型を残す。 ---- */
+   実行時だけ文字列指定子の動的読込で .mjs を読む（AL34）。 ---- */
 
 // probe の各関数の型。戻り値と signal 以外の入力は probe.mts の公開型そのもの。
 // signal だけは modes の gate が AbortSignal | null | undefined を返すため
@@ -431,20 +429,6 @@ const execSpecifier: string = './exec.mjs';
 const execRecord: Record<string, unknown> = moduleRecord(await import(execSpecifier), './exec.mjs');
 const runTool: RunToolFn = requireFunction(execRecord, 'runTool', './exec.mjs.runTool');
 
-/** bin/revocation-process.mjs の検証器の実行結果（parseRevocationResult が読む欄だけ）。 */
-interface RevocationRunResult {
-  readonly status?: number | null;
-  readonly stdout?: unknown;
-  readonly error?: unknown;
-  readonly signal?: unknown;
-}
-
-type RevocationCommandFn = (
-  kind: string,
-  evidenceDirectory: string,
-  options?: { readonly untrustedChain?: boolean | undefined },
-) => { readonly file: string; readonly args: string[] };
-type ParseRevocationResultFn = (kind: string, result: RevocationRunResult) => string;
 type OfflineRunVerifier = (request: {
   readonly kind: string;
   readonly directory: string;
@@ -456,17 +440,6 @@ function isOfflineRunVerifier(value: unknown): value is OfflineRunVerifier {
   return typeof value === 'function';
 }
 
-const revocationSpecifier: string = '../bin/revocation-process.mjs';
-const revocationRecord: Record<string, unknown> = moduleRecord(await import(revocationSpecifier), '../bin/revocation-process.mjs');
-const revocationCommand: RevocationCommandFn =
-  requireFunction(revocationRecord, 'revocationCommand', '../bin/revocation-process.mjs.revocationCommand');
-const parseRevocationResult: ParseRevocationResultFn =
-  requireFunction(revocationRecord, 'parseRevocationResult', '../bin/revocation-process.mjs.parseRevocationResult');
-const revocationMaxBytesValue: unknown = revocationRecord['REVOCATION_RESULT_MAX_BYTES'];
-if (typeof revocationMaxBytesValue !== 'number') {
-  throw new TypeError('../bin/revocation-process.mjs.REVOCATION_RESULT_MAX_BYTES を取得できませんでした');
-}
-const REVOCATION_RESULT_MAX_BYTES: number = revocationMaxBytesValue;
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const POC_ROOT = join(HERE, '..');
