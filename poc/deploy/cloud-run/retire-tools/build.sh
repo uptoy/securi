@@ -16,7 +16,7 @@ trap 'exit 1' HUP INT TERM
 mkdir -p "$stage/poc/bin" "$stage/poc/src" "$stage/tools/retire/node_modules" "$stage/retire.js/repository"
 cp "$here/Dockerfile" "$stage/"
 cp "$securi/poc/bin/engine-retire.mjs" "$stage/poc/bin/"
-cp "$securi/poc/src/web-advisories.mjs" "$stage/poc/src/"
+cp "$securi/poc/src/web-advisories.mjs" "$securi/poc/src/web-types.mjs" "$stage/poc/src/"
 cp "$tool/package-lock.json" "$stage/tools/retire/"
 for dependency in astronomical commander meriyah retire walkdir zod; do
   cp -R "$tool/node_modules/$dependency" "$stage/tools/retire/node_modules/"

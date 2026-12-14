@@ -23,6 +23,11 @@
     <string>REPLACE_WITH_ACCESS_APPLICATION_AUDIENCE</string>
     <key>PORTFOLIO_ACCESS_JWKS</key>
     <string>/opt/aigentace-portfolio/config/access-jwks.json</string>
+    <!-- SECURI_OWN_HOST is required (no code default): the bare approved
+         own hostname, also listed in PORTFOLIO_AUDIT_HOSTS. Blank fails
+         closed at the first own-host determination (src/own-host.mjs). -->
+    <key>SECURI_OWN_HOST</key>
+    <string>REPLACE_WITH_APPROVED_OWN_HOST</string>
     <!-- Web-Check bridge is default-off (DEPLOY-CONSISTENCY M3). To enable, set
          PORTFOLIO_WEB_CHECK to 1 and PORTFOLIO_WEB_CHECK_BASE_URL to a loopback
          URL such as http://127.0.0.1:3000; no Web-Check sidecar is deployed here. -->

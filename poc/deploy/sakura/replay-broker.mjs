@@ -1,3 +1,4 @@
+import { getOwnOrigin } from '../../src/own-host.mjs';
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { chmod, lstat, unlink } from 'node:fs/promises';
@@ -8,14 +9,18 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const UID = 1000;
-const ORIGIN = 'https://aigent-ace.com';
 const RUNTIME = '/run/securi-replay';
 const SOCKET = RUNTIME + '/worker.sock';
 const STATE = '/home/ubuntu/.local/share/securi';
 const LOCK = STATE + '/diagnostic.lock';
 const IMAGE = 'sha256:99280d18b71e0b4aa1badc39599007b1d5aeffb17308ab59c5231f63c63f5c40';
 const DOCKER = '/usr/bin/docker';
-const ENV = { PATH: '/usr/bin:/bin', HOME: '/home/ubuntu', DOCKER_CONFIG: RUNTIME };
+const ENV = {
+  PATH: '/usr/bin:/bin', HOME: '/home/ubuntu', DOCKER_CONFIG: RUNTIME,
+  // Only SECURI_OWN_HOST passes through: spawned broker children resolve the
+  // own origin (getOwnOrigin) from it. Unset stays unset (fails closed there).
+  ...(process.env.SECURI_OWN_HOST !== undefined ? { SECURI_OWN_HOST: process.env.SECURI_OWN_HOST } : {}),
+};
 const INPUT_LIMIT = 2 * 1024 * 1024;
 const OUTPUT_LIMIT = 64 * 1024;
 const LEASE_LIFETIME = 120_000;
@@ -58,7 +63,7 @@ function count(value, max) {
 }
 
 function validateFixture(value) {
-  if (!keys(value, ['origin', 'html', 'assets']) || value.origin !== ORIGIN
+  if (!keys(value, ['origin', 'html', 'assets']) || value.origin !== getOwnOrigin()
       || typeof value.html !== 'string' || !value.html.length || Buffer.byteLength(value.html) > 512 * 1024
       || !Array.isArray(value.assets) || value.assets.length > 48) throw new Error('invalid fixture');
   const seen = new Set();
@@ -66,8 +71,8 @@ function validateFixture(value) {
     if (!keys(asset, ['path', 'contentType', 'body']) || typeof asset.path !== 'string' || asset.path.length > 2048
         || !ASSET_TYPES.has(asset.contentType) || typeof asset.body !== 'string'
         || Buffer.byteLength(asset.body) > 128 * 1024) throw new Error('invalid asset');
-    const parsed = new URL(asset.path, ORIGIN);
-    if (parsed.origin !== ORIGIN || parsed.username || parsed.password || parsed.hash || parsed.pathname === '/'
+    const parsed = new URL(asset.path, getOwnOrigin());
+    if (parsed.origin !== getOwnOrigin() || parsed.username || parsed.password || parsed.hash || parsed.pathname === '/'
         || parsed.pathname + parsed.search !== asset.path || seen.has(asset.path)) throw new Error('invalid asset path');
     seen.add(asset.path);
   }
@@ -192,7 +197,9 @@ async function worker(input) {
       '--init', '--network', 'none', '--user', '1001:1001', '--cap-drop', 'ALL',
       '--security-opt', 'no-new-privileges', '--read-only', '--tmpfs', '/tmp:rw,nosuid,nodev,size=96m',
       '--pids-limit', '128', '--memory', '512m', '--memory-swap', '512m', '--cpus', '1',
-      '--log-driver', 'json-file', '--log-opt', 'max-size=10m', '--log-opt', 'max-file=3', IMAGE,
+      '--log-driver', 'json-file', '--log-opt', 'max-size=10m', '--log-opt', 'max-file=3',
+      ...(ENV.SECURI_OWN_HOST !== undefined ? ['-e', `SECURI_OWN_HOST=${ENV.SECURI_OWN_HOST}`] : []),
+      IMAGE,
     ], { timeout: 1_100, maximum: 512 });
     if (creation.code !== 0 || !/^[a-f0-9]{64}$/.test(creation.text.trim())) {
       throw new BrokerError('broker-unavailable');

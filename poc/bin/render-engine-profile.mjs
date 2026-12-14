@@ -1,3 +1,4 @@
+import { getOwnHost, getOwnTarget } from '../src/own-host.mjs';
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { escapeHtml, renderExecutionEvidencePdf } from '../src/web-report.mjs';
@@ -29,7 +30,7 @@ const CERTIFICATES = new Map([
 const LOCAL_TITLE = 'ローカル診断ツールの実行証跡';
 const VPS_TITLE = 'VPS オフライン診断ツールの実行証跡';
 const APPROVED_TLS_TITLE = 'VPS 承認済みホストの TLS プロトコル構成（管理者向け）';
-const APPROVED_TLS_TARGET = 'https://aigent-ace.com/';
+const APPROVED_TLS_TARGET = getOwnTarget();
 // Host-local setting (not in git). Unset => empty => no observation matches (fails closed).
 const APPROVED_TLS_IP = process.env.SECURI_TLS_TARGET_IP ?? '';
 const TLS_PROTOCOL_LABELS = new Map([
@@ -46,7 +47,7 @@ const CLOUD_SBOM_TITLE = 'Cloud Run Trivy のイメージ構成一覧（管理�
 const CLOUD_RETIRE_TITLE = 'Cloud Run Retire.js の保存済み JavaScript 照合（管理者向け）';
 const CLOUD_SBOM_ADVISORIES_TITLE = 'Cloud Run Trivy の SBOM 脆弱性照合（管理者向け）';
 const SBOM_TRIVY_IMAGE = 'aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36';
-const RETIRE_APPROVED_ARCHIVE = 'simple-aigent-ace.com_-20261212-184808';
+const RETIRE_APPROVED_ARCHIVE = `simple-${getOwnHost()}_-20261212-184808`;
 const TRIVY_SEVERITIES = ['UNKNOWN', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 const SBOM_SUMMARY_FIELDS = ['components', 'imageArchiveSha256', 'sbomSha256', 'specVersion'];
 const TRIVY_ADVISORY_FIELDS = [

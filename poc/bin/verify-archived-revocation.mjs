@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TLS_DETAIL_MAX_AGE_MS } from '../src/web-tls.mjs';
 import { isRevocationKind, parseRevocationResult, revocationCommand, REVOCATION_RESULT_MAX_BYTES } from './revocation-process.mjs';
-import { loadTlsArchive, parseJson, readBounded, TLS_ARCHIVE_HOST } from './tls-archive.mjs';
+import { loadTlsArchive, parseJson, readBounded } from './tls-archive.mjs';
+import { getOwnHost } from '../src/own-host.mjs';
 
 // Locally built and exercised by out/r4-crypto-docker-4uQ57B/results.json.
 const CRYPTO_IMAGE = 'sha256:6d72df93648ba8044f41d5df8dec3fc016fafaf7a13a5318602e210b0a94ff0d';
@@ -130,7 +131,7 @@ function bindCapture(capturePath, expectedSha, { leaf, issuer, now }) {
   if (!capture || typeof capture !== 'object' || Array.isArray(capture)
       || Object.keys(capture).length !== CAPTURE_FIELDS.length || propertyCount !== CAPTURE_FIELDS.length
       || !CAPTURE_FIELDS.every((field) => Object.hasOwn(capture, field))
-      || capture.schema !== 1 || capture.method !== CAPTURE_METHOD || capture.host !== TLS_ARCHIVE_HOST
+      || capture.schema !== 1 || capture.method !== CAPTURE_METHOD || capture.host !== getOwnHost()
       || typeof capture.leafSha256 !== 'string' || !SHA256_PATTERN.test(capture.leafSha256)
       || typeof capture.issuerSha256 !== 'string' || !SHA256_PATTERN.test(capture.issuerSha256)
       || typeof capture.observedAt !== 'string' || !UTC_TIMESTAMP.test(capture.observedAt)) {
@@ -146,7 +147,7 @@ function bindCapture(capturePath, expectedSha, { leaf, issuer, now }) {
   }
   const validFrom = leaf.validFromDate ?? new Date(leaf.validFrom);
   const validTo = leaf.validToDate ?? new Date(leaf.validTo);
-  if (leaf.ca || !leaf.checkHost(TLS_ARCHIVE_HOST, { subject: 'never', partialWildcards: false })
+  if (leaf.ca || !leaf.checkHost(getOwnHost(), { subject: 'never', partialWildcards: false })
       || !(validFrom <= observedAt && observedAt <= validTo)) {
     throw new Error('The matching captured leaf did not cover the hostname and capture time.');
   }

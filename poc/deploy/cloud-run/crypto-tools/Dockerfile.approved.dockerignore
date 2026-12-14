@@ -4,9 +4,14 @@
 !bin/revocation-process.mjs
 !bin/tls-archive.mjs
 !src/
+!src/own-host.mjs
 !src/web-tls.mjs
 !src/web-tls-checks.mjs
 !src/evaluate.mjs
+!src/web-types.mjs
+!src/web-ocsp-staple.mjs
+!src/tls-reference.mjs
+!src/web-revocation.mjs
 !src/normalize/
 !src/normalize/testssl.mjs
 !src/normalize/common.mjs

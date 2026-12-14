@@ -1,9 +1,10 @@
+import { getOwnHost } from '../src/own-host.mjs';
 import { createHash, X509Certificate } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { runPassiveAudit } from '../src/web-passive.mjs';
 
-const HOST = 'aigent-ace.com';
+const HOST = getOwnHost();
 const [output, ...extra] = process.argv.slice(2);
 if (!output || extra.length) throw new Error('Usage: capture-revocation-peer.mjs <new-output-directory>');
 

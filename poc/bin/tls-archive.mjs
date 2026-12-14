@@ -1,3 +1,4 @@
+import { getOwnHost } from '../src/own-host.mjs';
 // Local evidence parser. This module reads archived files and performs no network or process operations.
 import { createHash, X509Certificate } from 'node:crypto';
 import { constants, openSync, closeSync, fstatSync, readSync } from 'node:fs';
@@ -5,7 +6,6 @@ import { isIPv4 } from 'node:net';
 import { basename, join } from 'node:path';
 import { assessTestssl, tlsDetailChecks } from '../src/web-tls.mjs';
 
-export const TLS_ARCHIVE_HOST = 'aigent-ace.com';
 const INPUT_BYTES = 2 * 1024 * 1024;
 const METADATA_BYTES = 64 * 1024;
 
@@ -38,7 +38,7 @@ export function parseJson(bytes, label) {
 
 function archiveTime(runDir) {
   const name = basename(runDir);
-  const match = /^tls-aigent-ace\.com_-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})$/.exec(name);
+  const match = new RegExp(`^tls-${getOwnHost().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}_-(\\d{4})(\\d{2})(\\d{2})-(\\d{2})(\\d{2})(\\d{2})$`).exec(name);
   if (!match) throw new Error('The original dated TLS run directory is required.');
   const [, year, month, day, hour, minute, second] = match;
   const jst = `${year}-${month}-${day}T${hour}:${minute}:${second}`;
@@ -90,7 +90,7 @@ function verifyArchivedLeaf(path, raw, observedAt) {
   return {
     sha256,
     matchedArchiveEndpoints: [...new Set(fingerprints.map((entry) => entry.ip))].sort(),
-    dnsSanMatches: Boolean(leaf.checkHost(TLS_ARCHIVE_HOST, { subject: 'never', partialWildcards: false })),
+    dnsSanMatches: Boolean(leaf.checkHost(getOwnHost(), { subject: 'never', partialWildcards: false })),
     validFrom: validFrom.toISOString(),
     validTo: validTo.toISOString(),
     validAtCapture: validFrom <= observedAt && observedAt <= validTo,
@@ -109,7 +109,7 @@ export function loadTlsArchive(runDir, expectedDigest, now = new Date(), { leafP
     if (String(entry?.port) !== '443' || typeof entry.ip !== 'string') throw new Error('Unexpected TLS archive scope.');
     if (entry.ip === '/') continue; // testssl emits tool-level metadata with no endpoint.
     const [host, ip, rest] = entry.ip.split('/');
-    if (host !== TLS_ARCHIVE_HOST || !isIPv4(ip) || rest !== undefined) throw new Error('Unexpected TLS archive scope.');
+    if (host !== getOwnHost() || !isIPv4(ip) || rest !== undefined) throw new Error('Unexpected TLS archive scope.');
     endpoints.add(ip);
   }
   const complete = raw.filter((entry) => entry.id === 'scanTime');
@@ -127,7 +127,7 @@ export function loadTlsArchive(runDir, expectedDigest, now = new Date(), { leafP
     throw new Error('TLS archive egress does not match the recorded target.');
   }
   const { start, finish } = captureBounds(runDir, endpoints, timing.durationMs);
-  const assessment = assessTestssl(raw, { host: TLS_ARCHIVE_HOST, scannedAt: start, now });
+  const assessment = assessTestssl(raw, { host: getOwnHost(), scannedAt: start, now });
   if (finish > now || assessment.blocker || assessment.phoneOut || assessment.reasons?.length || assessment.scan !== 'completed') {
     throw new Error('TLS archive failed completed-scan, freshness or no-external-lookup validation.');
   }

@@ -4,7 +4,7 @@ import { constants, realpathSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { OWN_HOSTS } from '../src/policy.mjs';
+import { getOwnHosts } from '../src/policy.mjs';
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -40,7 +40,7 @@ function indexFiles(rows, kind) {
   for (const row of rows) {
     const url = typeof row?.url === 'string' && row.url.length <= 2048 && URL.canParse(row.url) ? new URL(row.url) : null;
     if (!url || row.url !== url.href || url.origin !== 'https://' + url.hostname
-        || url.username || url.password || url.hash || !OWN_HOSTS.includes(url.hostname)
+        || url.username || url.password || url.hash || !getOwnHosts().includes(url.hostname)
         || !/\.m?js$/i.test(url.pathname) || typeof row.sha256 !== 'string'
         || !SHA256.test(row.sha256) || files.has(row.url)) throw new Error(`Invalid or duplicate ${kind} asset.`);
     files.set(row.url, row);

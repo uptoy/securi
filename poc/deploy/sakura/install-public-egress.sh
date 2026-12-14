@@ -3,6 +3,13 @@ set -eu
 # Production VPS IP is read from the host environment, never stored in git.
 # Set it in /etc/securi/egress.env (see deploy/sakura/egress.env.example).
 : "${SECURI_PROD_IP:?set SECURI_PROD_IP (e.g. in /etc/securi/egress.env)}"
+# Same for the own (approved) host: a container recreated below must carry
+# it, or the first own-host determination inside it throws (src/own-host.mjs).
+: "${SECURI_OWN_HOST:?set SECURI_OWN_HOST (e.g. in /etc/securi/egress.env)}"
+case "$SECURI_OWN_HOST" in
+  *[![:space:]]*) ;;
+  *) echo 'SECURI_OWN_HOST is blank. Set it in /etc/securi/egress.env.' >&2; exit 2 ;;
+esac
 
 base=/home/ubuntu/.local/share/securi/public-candidate
 cd "$base"
@@ -43,7 +50,7 @@ if [ "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$active")" != sec
     --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
     --publish 127.0.0.1:18789:8080 --memory 512m --memory-swap 512m --cpus 1 --pids-limit 128 \
     --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,size=32m \
-    --sysctl net.ipv6.conf.all.disable_ipv6=1 -e PORTFOLIO_WEB_CHECK=0 \
+    --sysctl net.ipv6.conf.all.disable_ipv6=1 -e "SECURI_OWN_HOST=$SECURI_OWN_HOST" -e PORTFOLIO_WEB_CHECK=0 \
     -e "PORTFOLIO_WEB_CHECK_BASE_URL=${PORTFOLIO_WEB_CHECK_BASE_URL:-}" \
     --env-file "$base/works-auth.env" "$image" >/dev/null
   for attempt in $(seq 1 20); do

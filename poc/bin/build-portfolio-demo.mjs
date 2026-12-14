@@ -1,16 +1,17 @@
 #!/usr/bin/env node
-import { execFile } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { promisify } from 'node:util';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { esc } from '../src/render.mjs';
 import { describeSummary, summarizeWebAudit } from '../src/web-score.mjs';
+import { renderAuditHtml, renderAuditPdf } from '../src/web-report.mjs';
 
-const run = promisify(execFile);
-const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+// Product renderers fail closed without SECURI_OWN_HOST (src/own-host.mjs,
+// resolved lazily). This synthetic demo targets portfolio.example, so
+// default to the test own-host, as AK261-gen and the package test script do.
+if (!process.env.SECURI_OWN_HOST?.trim()) process.env.SECURI_OWN_HOST = 'example.test';
+
 const observedAt = '2026-12-12 10:00 JST（見本の日時）';
 const observations = [
   ['DEMO-01', '優先1', '確認済み', '読み込み元の許可範囲', '見本の応答でスクリプトの許可範囲が広い。', '必要な配信元を棚卸しし、許可範囲の縮小を検証する。'],
@@ -25,9 +26,19 @@ const demoChecks = [
   ['csp', 'headers', 'review'],
   ['nosniff', 'headers', 'observed'],
   ['referrer', 'headers', 'observed'],
+  ['frame', 'headers', 'observed'],
   ['spf', 'mail', 'unconfirmed'],
   ['mixed-content', 'mixed', 'unconfirmed'],
 ].map(([id, category, status]) => ({ id, category, status }));
+
+// Product-path demo report (AK261-gen): same 9 checks and target, rendered
+// by renderAuditHtml + renderAuditPdf from src/web-report.mjs.
+export const demoReport = {
+  target: 'https://portfolio.example/',
+  observedAt: '2026-12-12T01:00:00.000Z',
+  httpStatus: 200,
+  checks: demoChecks,
+};
 
 export function renderPortfolioDemo({ pdf = true } = {}) {
   const evaluation = describeSummary(summarizeWebAudit({ checks: demoChecks }));
@@ -88,30 +99,12 @@ ${pdf ? '<p class="pdf-link"><a href="./report.pdf" download>レポートを PDF
 </main></body></html>`;
 }
 
-async function printPdf(html) {
-  if (process.platform !== 'darwin') throw new Error('PDF 生成は macOS が必要です。');
-  const profile = await mkdtemp(join(tmpdir(), 'portfolio-chrome-'));
-  try {
-    const htmlPath = join(profile, 'source.html');
-    const pdfPath = join(profile, 'rendered.pdf');
-    await writeFile(htmlPath, html, { flag: 'wx', mode: 0o600 });
-    // Chrome cannot stack its native sandbox here. Render only the built-in
-    // static fixture inside a macOS sandbox that permits local Unix sockets.
-    await run('/usr/bin/sandbox-exec', [
-      '-p', '(version 1)(allow default)(deny network-outbound (remote ip))(deny network-inbound (local ip))',
-      chrome, '--headless=new', '--no-sandbox', '--disable-background-networking', '--disable-component-update',
-      '--proxy-server=http://127.0.0.1:9', '--host-resolver-rules=MAP * ~NOTFOUND',
-      '--disable-sync', '--no-first-run', '--no-pdf-header-footer', '--disable-gpu',
-      `--user-data-dir=${profile}`, `--print-to-pdf=${pdfPath}`, pathToFileURL(htmlPath).href,
-    ], { timeout: 60_000, maxBuffer: 1024 * 1024 });
-    const pdf = await readFile(pdfPath);
-    if (pdf.length < 100 || pdf.subarray(0, 5).toString() !== '%PDF-') {
-      throw new Error('PDF 出力が確認できませんでした。');
-    }
-    return pdf;
-  } finally {
-    await rm(profile, { recursive: true, force: true });
+function renderDemoPdf() {
+  const pdf = renderAuditPdf(demoReport);
+  if (pdf.length < 100 || pdf.subarray(0, 8).toString() !== '%PDF-1.7') {
+    throw new Error('PDF 出力が確認できませんでした。');
   }
+  return pdf;
 }
 
 async function main(args) {
@@ -121,12 +114,16 @@ async function main(args) {
   }
   const output = resolve(destination);
   await mkdir(output, { mode: 0o700 });
-  const html = renderPortfolioDemo({ pdf: !option });
-  await writeFile(join(output, 'report.html'), html, { flag: 'wx', mode: 0o600 });
-  if (!option) {
-    const pdf = await printPdf(html);
-    await writeFile(join(output, 'report.pdf'), pdf, { flag: 'wx', mode: 0o600 });
+  if (option) {
+    // --html-only keeps the legacy portfolio sample HTML path unchanged.
+    const html = renderPortfolioDemo({ pdf: false });
+    await writeFile(join(output, 'report.html'), html, { flag: 'wx', mode: 0o600 });
+    return;
   }
+  const html = renderAuditHtml(demoReport);
+  const pdf = renderDemoPdf();
+  await writeFile(join(output, 'report.html'), html, { flag: 'wx', mode: 0o600 });
+  await writeFile(join(output, 'report.pdf'), pdf, { flag: 'wx', mode: 0o600 });
 }
 
 function isMainModule() {

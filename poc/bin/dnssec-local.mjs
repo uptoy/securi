@@ -4,7 +4,7 @@ import { realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { OWN_HOSTS } from '../src/policy.mjs';
+import { getOwnHosts } from '../src/policy.mjs';
 import { claimTargetLock } from '../src/target-lock.mjs';
 
 const exec = promisify(execFile);
@@ -25,7 +25,7 @@ export function classifyUnboundResult({ stdout = '', stderr = '' }) {
 }
 
 export async function validateLocalDnssec(name, { signal } = {}) {
-  if (!OWN_HOSTS.some(host => name === `${host}.`) || signal?.aborted) return 'error';
+  if (!getOwnHosts().some(host => name === `${host}.`) || signal?.aborted) return 'error';
   try {
     const result = await exec(UNBOUND_HOST, ['-r', '-v', '-f', ANCHOR, '-t', 'A', name], {
       encoding: 'utf8',
@@ -61,7 +61,7 @@ function isMainModule() {
 
 if (isMainModule()) {
   const [host, ...extra] = process.argv.slice(2);
-  if (extra.length || !OWN_HOSTS.includes(host)) {
+  if (extra.length || !getOwnHosts().includes(host)) {
     console.error('使い方  node bin/dnssec-local.mjs <登録済み自社ホスト>');
     process.exitCode = 2;
   } else {

@@ -6,7 +6,7 @@ const scope = 'approved-javascript-archive';
 const manifest = JSON.parse(readFileSync('/approved/manifest.json', 'utf8'));
 const { files, archive } = manifest;
 if (process.getuid() === 0 || !process.allowedNodeEnvironmentFlags.has('--allow-net')
-    || !/^simple-aigent-ace\.com_-\d{8}-\d{6}$/.test(archive ?? '')
+    || !new RegExp(`^simple-${(process.env.SECURI_OWN_HOST ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}_-\\d{8}-\\d{6}$`).test(archive ?? '')
     || !Array.isArray(files) || !files.length || files.length > 16
     || files.some(({ name, sha256 }) => !/^\d{2}\.js$/.test(name) || !/^[a-f0-9]{64}$/.test(sha256))) {
   throw new Error('Invalid approved Retire.js archive configuration.');

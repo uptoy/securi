@@ -1,10 +1,10 @@
+import { getOwnOrigin } from '../../../src/own-host.mjs';
 import { readFile, readdir } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { createConnection } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const ORIGIN = 'https://replay.invalid';
-const APPROVED_REPLAY_ORIGIN = 'https://aigent-ace.com';
 const INPUT_LIMIT = 2 * 1024 * 1024;
 const HTML_LIMIT = 512 * 1024;
 const ASSET_LIMIT = 128 * 1024;
@@ -73,7 +73,7 @@ async function readFixture() {
     throw new ReplayError('invalid-fixture');
   }
   const origin = value.origin === undefined ? ORIGIN : value.origin;
-  if (origin !== ORIGIN && origin !== APPROVED_REPLAY_ORIGIN) throw new ReplayError('invalid-fixture-origin');
+  if (origin !== ORIGIN && origin !== getOwnOrigin()) throw new ReplayError('invalid-fixture-origin');
   const assets = new Map();
   for (const asset of value.assets ?? []) {
     const path = asset?.path;

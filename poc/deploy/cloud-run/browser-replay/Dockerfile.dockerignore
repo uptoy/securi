@@ -1,0 +1,8 @@
+**
+!deploy/
+!deploy/cloud-run/
+!deploy/cloud-run/browser-replay/
+!deploy/cloud-run/browser-replay/worker.mjs
+!deploy/cloud-run/browser-replay/seccomp-preflight.c
+!src/
+!src/own-host.mjs

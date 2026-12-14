@@ -5,7 +5,7 @@ here=$(CDPATH='' cd "$(dirname "$0")" && pwd -P)
 fixtures=$(CDPATH='' cd "$here/../../../test/fixtures/retire" && pwd -P)
 image=${1:-portfolio-retire-tools:local}
 
-result=$(docker run --rm --pull never --network none --read-only --memory 512m --memory-swap 512m \
+result=$(docker run --rm --pull never --network none --read-only --memory 512m --memory-swap 512m --cpus 1 \
   --pids-limit 64 --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   --mount "type=bind,src=$fixtures/control-banner.js,dst=/fixtures/control-banner.js,readonly" \
   --mount "type=bind,src=$fixtures/control-banner-clean.js,dst=/fixtures/control-banner-clean.js,readonly" \

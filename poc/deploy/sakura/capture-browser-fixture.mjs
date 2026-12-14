@@ -1,10 +1,11 @@
+import { getOwnHost } from '../../src/own-host.mjs';
 // Run this module on stdin inside the deployed diagnostic container.
 import { createPinnedScriptReader, runPassiveAudit } from '/app/src/web-passive.mjs';
 import { inspectPublicHtml } from '/app/src/web-signals.mjs';
 import { createWebAudit } from '/app/src/web-audit.mjs';
 import { loadPortfolioAuditSettings } from '/app/bin/portfolio.mjs';
 
-const host = 'aigent-ace.com';
+const host = getOwnHost();
 const target = `https://${host}/`;
 let html;
 let address;

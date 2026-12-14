@@ -2,7 +2,7 @@ ARG CRYPTO_IMAGE=portfolio-crypto-tools:local
 FROM ${CRYPTO_IMAGE} AS approved-worker
 USER root
 COPY --chmod=0444 bin/verify-archived-revocation.mjs bin/revocation-process.mjs bin/tls-archive.mjs /app/bin/
-COPY --chmod=0444 src/web-tls.mjs src/web-tls-checks.mjs src/evaluate.mjs /app/src/
+COPY --chmod=0444 src/own-host.mjs src/web-tls.mjs src/web-tls-checks.mjs src/evaluate.mjs src/web-types.mjs src/web-ocsp-staple.mjs src/tls-reference.mjs src/web-revocation.mjs /app/src/
 COPY --chmod=0444 src/normalize/testssl.mjs src/normalize/common.mjs /app/src/normalize/
 COPY --chmod=0444 deploy/cloud-run/crypto-tools/approved-archive.mjs /app/deploy/cloud-run/crypto-tools/
 COPY --from=approved /manifest.json /leaf.pem /issuer.pem /roots.pem /response.der /approved/
@@ -16,7 +16,8 @@ CMD ["node", "/app/deploy/cloud-run/crypto-tools/approved-archive.mjs"]
 
 FROM approved-worker AS archived
 ARG TLS_ARCHIVE
-RUN printf '%s\n' "$TLS_ARCHIVE" | grep -Ex 'tls-aigent-ace\.com_-[0-9]{8}-[0-9]{6}'
+ARG SECURI_OWN_HOST
+RUN printf '%s\n' "$TLS_ARCHIVE" | grep -Ex "tls-$(printf '%s' "$SECURI_OWN_HOST" | sed 's/[.]/\\./g')_-[0-9]{8}-[0-9]{6}"
 COPY --from=approved /archive/${TLS_ARCHIVE}/timings.json /archive/${TLS_ARCHIVE}/egress.json /approved/archive/${TLS_ARCHIVE}/
 COPY --from=approved /archive/${TLS_ARCHIVE}/tool-outputs/testssl.json /approved/archive/${TLS_ARCHIVE}/tool-outputs/
 COPY --from=approved /archive/${TLS_ARCHIVE}/tool-logs/testssl.stdout /approved/archive/${TLS_ARCHIVE}/tool-logs/

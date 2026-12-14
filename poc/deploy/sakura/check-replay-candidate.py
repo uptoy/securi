@@ -1,6 +1,7 @@
 import base64
 import fcntl
 import http.client
+import os
 import re
 import sys
 import time
@@ -9,7 +10,10 @@ import urllib.parse
 password = sys.stdin.readline().strip()
 auth = base64.b64encode(f"preview:{password}".encode()).decode()
 origin = "https://securi.aigent-works.com"
-target = "https://aigent-ace.com/"
+_raw_host = os.environ.get("SECURI_OWN_HOST", "")
+if not _raw_host.strip():
+    raise SystemExit("SECURI_OWN_HOST is not set. Set it in the host-local environment (for example /etc/securi/egress.env).")
+target = f"https://{_raw_host.strip().lower()}/"
 
 
 def request(path, status, method="GET", body=None, authenticated=True):

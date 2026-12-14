@@ -4,14 +4,23 @@ import { join } from 'node:path';
 import { parseJson, readBounded } from '../../../bin/tls-archive.mjs';
 import { verifyArchivedRevocationWithRunner, verifyCapturedRevocationWithRunner } from '../../../bin/verify-archived-revocation.mjs';
 import { REVOCATION_RESULT_MAX_BYTES, revocationCommand } from '../../../bin/revocation-process.mjs';
+import { getOwnHost } from '../../../src/own-host.mjs';
 
 const root = '/approved';
 const metadata = parseJson(readBounded(join(root, 'manifest.json'), 4096), 'Approval manifest');
 const { archive, capture, kind, sourceSha256 } = metadata ?? {};
 const useCapture = capture === true && archive === undefined;
 const verifierImage = process.env.VERIFIER_IMAGE_DIGEST;
+let ownHost = null;
+if (!useCapture) {
+  try {
+    ownHost = getOwnHost();
+  } catch {
+    ownHost = null;
+  }
+}
 if (process.getuid() === 0 || !['ocsp', 'crl'].includes(kind)
-    || (!useCapture && (capture !== undefined || !/^tls-aigent-ace\.com_-\d{8}-\d{6}$/.test(archive ?? '')))
+    || (!useCapture && (capture !== undefined || ownHost === null || !new RegExp(`^tls-${(ownHost ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}_-\\d{8}-\\d{6}$`).test(archive ?? '')))
     || !/^[a-f0-9]{64}$/.test(sourceSha256 ?? '')
     || !/^sha256:[a-f0-9]{64}$/.test(verifierImage ?? '')) {
   throw new Error('Invalid approved archive worker configuration.');

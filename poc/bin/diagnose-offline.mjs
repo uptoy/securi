@@ -7,11 +7,12 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderAuditHtml, renderAuditPdf } from '../src/web-report.mjs';
 import { buildAuditReportModel, WEB_STATUS_LABELS } from '../src/web-score.mjs';
-import { loadTlsArchive, parseJson, readBounded, TLS_ARCHIVE_HOST } from './tls-archive.mjs';
+import { loadTlsArchive, parseJson, readBounded } from './tls-archive.mjs';
+import { getOwnHost } from '../src/own-host.mjs';
 import { verifyArchivedRevocation } from './verify-archived-revocation.mjs';
 import { renderAuditPage } from '../src/web-ui.mjs';
 
-const TARGET = `https://${TLS_ARCHIVE_HOST}/`;
+const TARGET = `https://${getOwnHost()}/`;
 const REPLAY_IMAGE = 'securi-browser-replay:local';
 const DOCKER_ENV = { PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME };
 const INPUT_BYTES = 2 * 1024 * 1024;
