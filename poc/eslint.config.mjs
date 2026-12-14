@@ -14,7 +14,9 @@ const typedPreset = tseslint.configs.strictTypeChecked.map((config) => ({
 }));
 
 export default tseslint.config(
-  { ignores: ['node_modules/**', 'out/**'] },
+  // test/fixtures/fitness/: intentional architecture violations, staged
+  // into a temp mirror tree by test/architecture-fitness.test.mjs.
+  { ignores: ['node_modules/**', 'out/**', 'test/fixtures/fitness/**'] },
   ...typedPreset,
   {
     files: ['src/**/*.mts'],
