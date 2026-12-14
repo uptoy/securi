@@ -1,5 +1,7 @@
 # Web-Check wiring plan (read-only plan, no code changed)
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 Status: plan only. This file changes no code.
 Scope: wire the existing local Web-Check bridge into the passive web audit.
 Sources read in full: `poc/src/web-check-bridge.mts` (730 lines),

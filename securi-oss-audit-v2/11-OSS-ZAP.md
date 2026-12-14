@@ -1,4 +1,7 @@
 # OWASP ZAP 詳細監査
+
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 ## 調査範囲
 受動解析、アラート、構造化出力、拡張機能。これは確認候補であり、当該版の全機能と断定しない。
 ## 調査手順

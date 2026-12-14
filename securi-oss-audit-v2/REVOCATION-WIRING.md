@@ -1,18 +1,20 @@
 # Offline CRL wiring for the dormant revocation verifier
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 Scope: design only. No source was edited for this document. The only
 revocation mechanism designed here is **offline CRL**: certificate and CRL
 files already on disk, verified locally. Live CRL downloads, live OCSP
 queries, `--phone-out`, and any JS fetcher that touches a CA remain
 approval-gated and out of scope.
 
-Inputs read: [TLS-GAP.md](<home>/Desktop/securi/securi-oss-audit-v2/TLS-GAP.md),
-[poc/src/web-revocation.mjs](<home>/Desktop/securi/poc/src/web-revocation.mjs:331),
-[poc/src/tls-reference.mjs](<home>/Desktop/securi/poc/src/tls-reference.mjs:15),
-[poc/src/modes.mjs](<home>/Desktop/securi/poc/src/modes.mjs:201),
-[poc/src/web-tls.mjs](<home>/Desktop/securi/poc/src/web-tls.mjs:481),
-[poc/src/web-tls-checks.mjs](<home>/Desktop/securi/poc/src/web-tls-checks.mjs:55),
-[poc/src/web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:550),
+Inputs read: [TLS-GAP.md](./TLS-GAP.md),
+[poc/src/web-revocation.mjs](../poc/src/web-revocation.mjs),
+[poc/src/tls-reference.mjs](../poc/src/tls-reference.mjs),
+[poc/src/modes.mjs](../poc/src/modes.mjs),
+[poc/src/web-tls.mjs](../poc/src/web-tls.mjs),
+[poc/src/web-tls-checks.mjs](../poc/src/web-tls-checks.mjs),
+[poc/src/web-audit.mjs](../poc/src/web-audit.mjs),
 and the offline C verifiers under `poc/bin/`.
 
 ## Dormant-code health (tests run for this design)
@@ -28,20 +30,20 @@ requires fixing `web-revocation.mjs` itself.
 ## Current callers: none in production
 
 `poc/src/web-revocation.mjs` (built from `web-revocation.mts`) exports
-`verifyCrlRevocation` ([web-revocation.mjs](<home>/Desktop/securi/poc/src/web-revocation.mjs:331)),
-`verifyOcspRevocation` ([web-revocation.mjs](<home>/Desktop/securi/poc/src/web-revocation.mjs:550)),
+`verifyCrlRevocation` ([web-revocation.mjs](../poc/src/web-revocation.mjs)),
+`verifyOcspRevocation` ([web-revocation.mjs](../poc/src/web-revocation.mjs)),
 `verifyRevocationEvidence`, `combineRevocationResults`, the
 `fetchAndVerify*` family, `normalizeSerialNumber`, and
 `DEFAULT_REVOCATION_MAX_AGE_MS` (7 days).
 
 A caller search over `poc/src`, `poc/tools`, and `poc/bin` finds **no
 production import**. The only importer is
-[poc/test/web-revocation.test.mjs](<home>/Desktop/securi/poc/test/web-revocation.test.mjs:13).
+[poc/test/web-revocation.test.mjs](../poc/test/web-revocation.test.mjs).
 `verifyCrlRevocation` and `verifyOcspRevocation` are referenced only inside
 their own module (and the `.mts` source). This confirms TLS-GAP.md §3.
 
 Three facts about the module constrain any wiring (header,
-[web-revocation.mjs](<home>/Desktop/securi/poc/src/web-revocation.mjs:5)):
+[web-revocation.mjs](../poc/src/web-revocation.mjs)):
 
 1. It is pure. It does no DER parsing, no signature verification, no chain
    building, and no network I/O. Callers supply *parsed* evidence plus
@@ -72,13 +74,13 @@ offline in `poc/bin` (next section) but are not connected to this module.
 
 ### 1. testssl path (TLS mode, existing)
 
-`revocationVerdict` ([web-tls.mjs](<home>/Desktop/securi/poc/src/web-tls.mjs:481))
+`revocationVerdict` ([web-tls.mjs](../poc/src/web-tls.mjs))
 reads only `cert_ocspRevoked` / `cert_crlRevoked` entries. Because
 `runTls` never passes `--phone-out`
-([modes.mjs](<home>/Desktop/securi/poc/src/modes.mjs:211)), the only
+([modes.mjs](../poc/src/modes.mjs)), the only
 production-reachable "not-revoked" evidence is a stapled OCSP response
 verified by testssl. The `testsslArgs()` helper that could add
-`--phone-out` ([web-tls.mjs](<home>/Desktop/securi/poc/src/web-tls.mjs:637))
+`--phone-out` ([web-tls.mjs](../poc/src/web-tls.mjs))
 has no callers. This path stays unchanged by the design below; offline CRL
 is an additional evidence source merged into the same verdict.
 
@@ -86,7 +88,7 @@ is an additional evidence source merged into the same verdict.
 
 This is the only wired offline CRL today, and the model to follow:
 
-- [tls-reference.mjs](<home>/Desktop/securi/poc/src/tls-reference.mjs:15)
+- [tls-reference.mjs](../poc/src/tls-reference.mjs)
   `prepareTlsReference(bytes, expectedDigest)` verifies a SHA-256 digest
   pin, then requires host `[自社ドメイン]` (hard-coded), a leaf SHA-256,
   six protocol states, and CRL evidence
@@ -94,19 +96,19 @@ This is the only wired offline CRL today, and the model to follow:
   one intermediate (distinct from the leaf). `status` is only
   `verified-not-listed` or `verified-revoked`.
 - `currentCrlEvidence(crl, now)`
-  ([tls-reference.mjs](<home>/Desktop/securi/poc/src/tls-reference.mjs:46))
+  ([tls-reference.mjs](../poc/src/tls-reference.mjs))
   returns the evidence only when `verifiedAt <= now`, age at verification
   is at most 7 days, and `now < expiresAt`; otherwise `null`.
 - `detailedTlsRevocationChecks(observation, reference, now)`
-  ([web-tls-checks.mjs](<home>/Desktop/securi/poc/src/web-tls-checks.mjs:300))
+  ([web-tls-checks.mjs](../poc/src/web-tls-checks.mjs))
   matches a verified connection (`authorized`, same host, leaf SHA-256
   equal, intermediate fingerprint observed) and emits checks
   `tls-revocation-leaf-crl` and `tls-revocation-intermediate-crl`
   (`observed` / `review` P1 / `unverified`, all `scoreable: false`). Any
   other host, fingerprint, or stale evidence yields `unverified`.
 - Wiring point: detailed web mode only,
-  [web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:550).
-  `matchingTlsReference()` ([web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:130))
+  [web-audit.mjs](../poc/src/web-audit.mjs).
+  `matchingTlsReference()` ([web-audit.mjs](../poc/src/web-audit.mjs))
   separately gates the report reference section.
 
 Limitations to carry into the new wiring: single hard-coded host;
@@ -123,10 +125,10 @@ verifier, not re-checked at report time beyond dates and hashes.
   signing with CRL-signing key usage, complete-scope handling, and chain
   building to the operator-supplied roots. `poc/bin/verify-ocsp-offline.c`
   is the OCSP counterpart (out of scope here except as precedent).
-- [poc/bin/revocation-process.mjs](<home>/Desktop/securi/poc/bin/revocation-process.mjs:5)
+- [poc/bin/revocation-process.mjs](../poc/bin/revocation-process.mjs)
   pins the binary paths (`/usr/local/bin/verify-crl-offline`), builds the
   fixed argument list, and strictly parses the one-word result.
-- [poc/bin/verify-archived-revocation.mjs](<home>/Desktop/securi/poc/bin/verify-archived-revocation.mjs:209)
+- [poc/bin/verify-archived-revocation.mjs](../poc/bin/verify-archived-revocation.mjs)
   stages `leaf.pem`, `issuer.pem`, `roots.pem`, `response.der` (plus
   optional `chain.pem`) into a temporary directory, runs the verifier in a
   pinned Docker image (`--network=none`, read-only, dropped capabilities),
@@ -137,7 +139,7 @@ verifier, not re-checked at report time beyond dates and hashes.
   options required together). The capture producer is
   `poc/bin/capture-revocation-peer.mjs`, built on the passive probe's
   `onCertificateEvidence` callback
-  ([web-passive.mjs](<home>/Desktop/securi/poc/src/web-passive.mjs:557)).
+  ([web-passive.mjs](../poc/src/web-passive.mjs)).
 
 Crucially, this wrapper never imports `web-revocation.mjs`. The C binary
 does all cryptography and emits only a status word; the JS module's richer
@@ -171,11 +173,11 @@ adapter option is specified below because it needs no C change.
 
 ### Exact insertion points
 
-**I/O side — `runTls`, [modes.mjs](<home>/Desktop/securi/poc/src/modes.mjs:201).**
+**I/O side — `runTls`, [modes.mjs](../poc/src/modes.mjs).**
 Add one optional option, e.g. `offlineRevocation`, carrying the evidence
 manifest described under "Required inputs". Inside `runTls`, after testssl
 finishes and before `evaluateTestsslTls()` is called
-([modes.mjs](<home>/Desktop/securi/poc/src/modes.mjs:229)), load and
+([modes.mjs](../poc/src/modes.mjs)), load and
 verify the offline files (bounded reads, the same discipline as
 `poc/bin/tls-archive.mjs` `readBounded`), run the pinned CRL verifier,
 parse the CRL fields, and build one `verifyCrlRevocation` result per
@@ -187,11 +189,11 @@ not thrown (see fail-closed rules); only a structurally invalid option
 (missing required file fields) throws, matching `assessTestssl`'s
 `TypeError` style for invalid `now`/`scannedAt`.
 
-**Verdict side — [web-tls.mjs](<home>/Desktop/securi/poc/src/web-tls.mjs:582).**
+**Verdict side — [web-tls.mjs](../poc/src/web-tls.mjs).**
 Thread `offlineCrl` through `assessTestssl()` →
-`endpointVerdicts()` ([web-tls.mjs](<home>/Desktop/securi/poc/src/web-tls.mjs:558))
-→ the `tls-revocation` entry ([web-tls.mjs](<home>/Desktop/securi/poc/src/web-tls.mjs:570)),
-into `revocationVerdict()` ([web-tls.mjs](<home>/Desktop/securi/poc/src/web-tls.mjs:481))
+`endpointVerdicts()` ([web-tls.mjs](../poc/src/web-tls.mjs))
+→ the `tls-revocation` entry ([web-tls.mjs](../poc/src/web-tls.mjs)),
+into `revocationVerdict()` ([web-tls.mjs](../poc/src/web-tls.mjs))
 as one additional parameter (the per-certificate offline result, or
 `null`). `revocationVerdict` then merges offline CRL with the testssl
 outcomes it already collects (`cert_ocspRevoked`, `cert_crlRevoked`,
@@ -203,7 +205,7 @@ the CRL hash and dates. The detailed-web-mode checks
 (`tls-revocation-leaf-crl`, `…-intermediate-crl`) are untouched in this
 step; generalising them is a follow-up that can reuse the same adapter.
 
-**Text side — [web-tls-checks.mjs](<home>/Desktop/securi/poc/src/web-tls-checks.mjs:55).**
+**Text side — [web-tls-checks.mjs](../poc/src/web-tls-checks.mjs).**
 Update the `tls-revocation` criterion/recommendation text to state the new
 source: a saved CRL whose signature, scope, and window were verified
 offline can confirm not-revoked; anything else stays unverified. Keep
@@ -230,7 +232,7 @@ chain within their existing caps; at most 8 untrusted chain certs).
 For multiple server certificates (`<hostCert#N>` in testssl output) or
 intermediate CRLs, repeat the leaf/issuer/CRL triple per certificate and
 merge with the existing worst-status `combine()` logic
-([web-tls.mjs](<home>/Desktop/securi/poc/src/web-tls.mjs:537)). The
+([web-tls.mjs](../poc/src/web-tls.mjs)). The
 testssl JSON carries no serial numbers or fingerprints, so the run must
 either (a) capture the verified peer chain during `runTls` (generalising
 the `capture-revocation-peer.mjs` pattern beyond its single hard-coded
@@ -280,9 +282,9 @@ path or image digest), mirroring the archived path's return object.
 
 Precedence inside `revocationVerdict` (highest first), consistent with
 `combineRevocationResults` (revoked wins over good,
-[web-revocation.mjs](<home>/Desktop/securi/poc/src/web-revocation.mjs:563))
+[web-revocation.mjs](../poc/src/web-revocation.mjs))
 and the existing must-staple/no-info handling
-([web-tls.mjs](<home>/Desktop/securi/poc/src/web-tls.mjs:509)):
+([web-tls.mjs](../poc/src/web-tls.mjs)):
 
 | Offline CRL result | testssl result | Merged verdict |
 |---|---|---|
@@ -308,7 +310,7 @@ by the merge:
   unaffected.
 - The existing scan-level fail-closed downgrade still applies on top:
   incomplete scan, invalid entries, or results older than 7 days turn
-  `observed` into `unverified` ([web-tls.mjs](<home>/Desktop/securi/poc/src/web-tls.mjs:552)).
+  `observed` into `unverified` ([web-tls.mjs](../poc/src/web-tls.mjs)).
   Offline CRL can therefore never make a stale scan look fresh; its own
   7-day `maxAgeMs` is a second, independent freshness gate.
 - Expired leaf or all-stores-failed chain: testssl skips its own query,
@@ -460,19 +462,19 @@ no OpenSSL CA ceremony):
 5. Report rendering needs no change (same check id and shape); verify
    HTML/PDF parity tests still pass if the evidence text grows a segment.
 
-Key files: [web-revocation.mjs](<home>/Desktop/securi/poc/src/web-revocation.mjs:331),
-[web-tls.mjs](<home>/Desktop/securi/poc/src/web-tls.mjs:481),
-[modes.mjs](<home>/Desktop/securi/poc/src/modes.mjs:201),
-[tls-reference.mjs](<home>/Desktop/securi/poc/src/tls-reference.mjs:15),
-[web-tls-checks.mjs](<home>/Desktop/securi/poc/src/web-tls-checks.mjs:300),
-[verify-archived-revocation.mjs](<home>/Desktop/securi/poc/bin/verify-archived-revocation.mjs:209),
-[verify-crl-offline.c](<home>/Desktop/securi/poc/bin/verify-crl-offline.c:337),
-[web-revocation.test.mjs](<home>/Desktop/securi/poc/test/web-revocation.test.mjs:60).
+Key files: [web-revocation.mjs](../poc/src/web-revocation.mjs),
+[web-tls.mjs](../poc/src/web-tls.mjs),
+[modes.mjs](../poc/src/modes.mjs),
+[tls-reference.mjs](../poc/src/tls-reference.mjs),
+[web-tls-checks.mjs](../poc/src/web-tls-checks.mjs),
+[verify-archived-revocation.mjs](../poc/bin/verify-archived-revocation.mjs),
+[verify-crl-offline.c](../poc/bin/verify-crl-offline.c),
+[web-revocation.test.mjs](../poc/test/web-revocation.test.mjs).
 
 ## Verifier build check (W3-271): Dockerfile vs local `/tmp` build
 
 Read-only comparison of
-[poc/deploy/cloud-run/crypto-tools/Dockerfile](<home>/Desktop/securi/poc/deploy/cloud-run/crypto-tools/Dockerfile:9)
+[poc/deploy/cloud-run/crypto-tools/Dockerfile](../poc/deploy/cloud-run/crypto-tools/Dockerfile)
 against the local build at `/tmp/verify-crl-offline` (39,840 bytes,
 2026-12-13 21:27). No source or binary was rebuilt for this check.
 
@@ -489,7 +491,7 @@ against the local build at `/tmp/verify-crl-offline` (39,840 bytes,
   the build stage; the runtime installs no compiler.
 - Install path and mode: line 19 copies both binaries to
   `/usr/local/bin/` with `--chmod=0555`. That is the path pinned in
-  [poc/bin/revocation-process.mjs](<home>/Desktop/securi/poc/bin/revocation-process.mjs:7),
+  [poc/bin/revocation-process.mjs](../poc/bin/revocation-process.mjs),
   so the container binary and the JS runner agree.
 
 **Local `/tmp` build (diverges; logic evidence only).**
@@ -505,7 +507,7 @@ against the local build at `/tmp/verify-crl-offline` (39,840 bytes,
   Debian 3.0.22 (container), Homebrew 3.5.9 (local verifier), and
   4.1.0 (local fixture generation). Inferred (no build log found):
   `pkg-config` is absent on this host, so the header build line in
-  [poc/bin/verify-crl-offline.c](<home>/Desktop/securi/poc/bin/verify-crl-offline.c:1)
+  [poc/bin/verify-crl-offline.c](../poc/bin/verify-crl-offline.c)
   (`$(pkg-config --cflags --libs openssl)`) could not have run
   verbatim; explicit Homebrew include/library paths were likely used.
 - Hardening observed on macOS terms: Mach-O `MH_PIE` set (header flags
@@ -518,10 +520,10 @@ against the local build at `/tmp/verify-crl-offline` (39,840 bytes,
 **AKI fixture blocker (confirmed live).**
 
 `complete_scope()` requires a non-critical Authority Key Identifier
-and a CRL Number ([verify-crl-offline.c](<home>/Desktop/securi/poc/bin/verify-crl-offline.c:198)),
+and a CRL Number ([verify-crl-offline.c](../poc/bin/verify-crl-offline.c)),
 and `valid_authority()` requires the AKI key identifier to equal the
 issuer Subject Key Identifier with `X509_check_akid` passing
-([verify-crl-offline.c](<home>/Desktop/securi/poc/bin/verify-crl-offline.c:232)).
+([verify-crl-offline.c](../poc/bin/verify-crl-offline.c)).
 The probe CRL `/tmp/securi-crl-probe/crl-good.der` is fresh
 (2026-12-13 to 2027-01-12, CRL Number 4096, issuer SKI present) but
 carries no AKI extension, and the `/tmp` verifier returns
@@ -529,7 +531,7 @@ carries no AKI extension, and the `/tmp` verifier returns
 revoked leaf against the revoked CRL. Fixture generation must add
 `crl_extensions` with `authorityKeyIdentifier = keyid:always` — the
 `aki` variant in `/tmp/probe-crl.mjs:48` and the `[crl]` section in
-[poc/deploy/cloud-run/crypto-tools/smoke.sh](<home>/Desktop/securi/poc/deploy/cloud-run/crypto-tools/smoke.sh:76)
+[poc/deploy/cloud-run/crypto-tools/smoke.sh](../poc/deploy/cloud-run/crypto-tools/smoke.sh)
 both do this; a plain `openssl ca -gencrl` without it produces CRLs
 the verifier must reject.
 
@@ -537,7 +539,7 @@ the verifier must reject.
 
 `verify_crl()` judges against `time(NULL)` with no clock injection:
 `thisUpdate` must be at most 7 days old, not in the future, and
-`now < nextUpdate` ([verify-crl-offline.c](<home>/Desktop/securi/poc/bin/verify-crl-offline.c:294)).
+`now < nextUpdate` ([verify-crl-offline.c](../poc/bin/verify-crl-offline.c)).
 Committed fixed-window fixtures therefore expire against the real
 clock: the probe's `janWindow` (2026-01-10 to 2026-01-31) and the
 fixed fixture `now` in the test plan above both fail freshness in

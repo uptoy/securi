@@ -1,5 +1,7 @@
 # PDF check — poc generation paths (read-only)
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 Date: 2026-12-13. Scope: `poc/` PDF/HTML generation only. No code was edited.
 One safe local synthetic render was run (offline fixture, `/tmp` output only).
 No network, no production probe, no scan.

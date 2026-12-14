@@ -1,5 +1,7 @@
 # TLS passive deep audit — testssl.sh fields vs one-handshake obtainability
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 Date: 2026-12-13. Read-only audit plus loopback-only probes. No external
 target was contacted for this audit.
 
@@ -271,13 +273,13 @@ and should be preserved.
 
 ## Key files
 
-[web-passive.mjs](<home>/Desktop/securi/poc/src/web-passive.mjs:149),
-[web-tls-checks.mjs](<home>/Desktop/securi/poc/src/web-tls-checks.mjs:123),
-[web-tls.mjs](<home>/Desktop/securi/poc/src/web-tls.mjs:112),
-[tls-reference.mjs](<home>/Desktop/securi/poc/src/tls-reference.mjs:23),
-[web-revocation.mjs](<home>/Desktop/securi/poc/src/web-revocation.mjs:550),
-[web-audit.mjs](<home>/Desktop/securi/poc/src/web-audit.mjs:545),
-[TLS-GAP.md](<home>/Desktop/securi/securi-oss-audit-v2/TLS-GAP.md:1),
-[testssl.json artifact](<home>/Desktop/securi/poc/out/tls-[自社ドメイン]_-20261212-184814/tool-outputs/testssl.json)
+[web-passive.mjs](../poc/src/web-passive.mjs),
+[web-tls-checks.mjs](../poc/src/web-tls-checks.mjs),
+[web-tls.mjs](../poc/src/web-tls.mjs),
+[tls-reference.mjs](../poc/src/tls-reference.mjs),
+[web-revocation.mjs](../poc/src/web-revocation.mjs),
+[web-audit.mjs](../poc/src/web-audit.mjs),
+[TLS-GAP.md](./TLS-GAP.md),
+testssl.json artifact（未追跡の参照先: `poc/out/tls-[自社ドメイン]_-20261212-184814/tool-outputs/testssl.json`）
 
 

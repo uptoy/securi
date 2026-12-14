@@ -4,6 +4,8 @@
 
 ## 本番公開版
 
+インフラ値（イメージ名・サービス名・ポート・ダイジェスト）の正本は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) です。本節の URL は正本を写した参照で、数値の正本ではありません。
+
 現行の正規URLは https://securi.aigent-works.com/ です。入口は Caddy と Basic 認証です。トップの許可対象は登録済みホスト（[自社ドメイン] など）が基本ですが、公開設定チェック（`PORTFOLIO_AUDIT_PUBLIC_LOOKUP=1`）を有効にした環境では、登録されていない公開ドメインも対象にできます（下表および「さくらのVPS公開版の運用」を参照）。入力フォーム、結果画面、HTML・PDF に対応します。旧 Cloud Run 版は履歴であり、現行の公開先ではありません。
 
 公開設定チェックを有効にした環境では、登録されていない公開ドメインにも HTTPS の証明書・ヘッダーと公開DNSの簡易チェックを実行できます。通常診断は登録済みホスト、または DNS TXT を使って所有権を確認したホストで利用できます。入力URLは同じホストのHTTPSルートに正規化します。設定方法は [Cloud Run の配置手順](deploy/cloud-run/README.md) を参照してください。

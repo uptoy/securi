@@ -1,6 +1,6 @@
 # 診断ツール設計（securi/poc）
 
-> **【履歴文書】** 本書は tier-4 の時点記録である。等級・カバー率などの現行方針は [DIAGNOSTIC-RULES](../docs/specifications/DIAGNOSTIC-RULES.md)（公開設定評価 v3）と `poc/src/web-score.mts` の `WEB_SCORE_METHOD` を正とする。本文は当時の判断として保存する。現行と矛盾する現在形の主張は履歴として読み、訂正は上記正本で行う。承認の正本台帳は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)。
+> **【履歴文書】** 本書は tier-4 の時点記録である。等級・カバー率などの現行方針は [DIAGNOSTIC-RULES](../docs/specifications/DIAGNOSTIC-RULES.md)（公開設定評価 v3）と `poc/src/web-score.mts` の `WEB_SCORE_METHOD` を正とする。本文は当時の判断として保存する。現行と矛盾する現在形の主張は履歴として読み、訂正は上記正本で行う。承認の正本台帳は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)。インフラ値（イメージ・ポート・ダイジェスト等）の正本は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md)。
 
 ## 現行デプロイ（さくらVPS）
 

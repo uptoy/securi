@@ -1,5 +1,7 @@
 # SYNTHPAIR-DESIGN — synthetic known-bad / known-good public bench pair hosting (design only)
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 - Status: **DESIGN ONLY.** No DNS was created, no Caddy configuration was
   changed, nothing was deployed to the VPS, and no local fixture
   implementation was done. This file specifies the hosting design for a

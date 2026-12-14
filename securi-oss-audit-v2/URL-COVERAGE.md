@@ -1,5 +1,7 @@
 # URL-COVERAGE — DRAFT (URL-only check matrix)
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 - Status: DRAFT. Built only from workspace code/docs on this M1. No target was scanned to build this file.
 - Scope: a single public URL, normal browsing / passive observation only. Active scanning, supplied-repo analysis, and Lab targets are listed at the end as excluded, not as URL coverage.
 - Companion: `OSS-FEATURES.json` / `OSS-FEATURES.csv` in this directory (same audit folder chosen for all three deliverables).

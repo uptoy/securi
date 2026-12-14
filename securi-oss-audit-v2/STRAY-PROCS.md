@@ -1,5 +1,7 @@
 # STRAY-PROCS — read-only process/container inventory
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 Audit time: 2026-12-13 21:01–21:03 JST (host `date` Sun Dec 13 21:03:09 JST 2026).
 Mode: read-only only (`docker ps/inspect/logs/events/top/stats`, `lsof`, `ps`, `pgrep`, passive `curl GET /`).
 No process or container was stopped, killed, removed, or signalled by this audit.

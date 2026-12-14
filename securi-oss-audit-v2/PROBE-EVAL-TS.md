@@ -1,10 +1,12 @@
 # PROBE-EVAL-TS — owner sign-off assessment for deferred `probe` / `evaluate` TypeScript migration
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 Snapshot: 13 Dec 2026, evening JST. Read-only assessment; no source code was changed.
 **Purpose:** a decision-ready basis for lifting the deferral on exactly two files —
 [`poc/src/probe.mjs`](../poc/src/probe.mjs) (356 lines) and
 [`poc/src/evaluate.mjs`](../poc/src/evaluate.mjs) (475 lines) — under
-[`securi-oss-audit-v2/APPROVALS-PENDING.md` §10 (item j)](APPROVALS-PENDING.md)
+`securi-oss-audit-v2/APPROVALS-PENDING.md` §10 (item j)（未追跡の参照先: `securi-oss-audit-v2/APPROVALS-PENDING.md`）
 and [`securi-oss-audit-v2/TS-NEXT.md`](TS-NEXT.md) (ranks 1 and 5).
 House rules are in [`poc/TYPESCRIPT.md`](../poc/TYPESCRIPT.md): strict,
 no `any` / `@ts-ignore` / `@ts-expect-error` / `@ts-nocheck`, no `@types/node`

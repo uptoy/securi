@@ -1,5 +1,7 @@
 # REMAINING delta — against REMAINING-2026-12-13.md
 
+> **【使用禁止・履歴】** 本書は置換済みの草案で、時点記録です。現行の主張として引用しないでください。現行の正本は [docs/INDEX.md](../docs/INDEX.md) から辿ります。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md)、TypeScript の現行値は [TYPE-SAFETY](../docs/development/TYPE-SAFETY.md) と `docs/generated/` の実測JSONが正本です。本文は履歴として残しています（削除していません）。
+
 Base file (not edited): `<home>/Desktop/securi/REMAINING-2026-12-13.md`
 Method: read base file, then spot-checked the current tree (`poc/src`, `poc/test`, `poc/TYPESCRIPT.md`, `web-check/`, `.gitignore`, `tools/fetch-vendored.sh`, `poc/deploy/cloud-run/Dockerfile.basic`). Test results below are only what the tree itself records; no test suite was re-run for this delta.
 Date: 2026-12-13 (tree state at writing).

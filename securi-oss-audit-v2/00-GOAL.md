@@ -2,6 +2,8 @@
 
 # Securi：既存OSS全機能棚卸し・URL診断最大化
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 対象：M1 `<home>/Desktop/securi/`。親テーマは対象外。既存Goalを維持し、本タスク群を追加する。URLのみで取得できる公開情報診断を最優先とし、Mediowl・coremeoとの比較可能な品質を目指す。
 
 01〜25の全ファイルを読み、実際の導入版・公式仕様・ソース・設定・実行結果を照合する。主要機能の要約だけで終了しない。未導入と未統合を区別する。

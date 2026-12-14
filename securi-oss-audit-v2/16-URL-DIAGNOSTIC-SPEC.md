@@ -1,5 +1,7 @@
 # URLのみの診断機能監査
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 Web-Check：公開DNS、証明書、HTTP、Cookie、リダイレクト、サイトマップ、robots、技術識別、公開脅威情報など。
 WhatWeb・WebAppAnalyzer：製品・CMS・フレームワーク・ライブラリの識別、バージョン証拠、識別ルール、構造化出力。
 Retire.js：公開JSの静的解析、既知脆弱性照合、データ更新、SBOM対応の実態。

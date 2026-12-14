@@ -1,5 +1,7 @@
 # Juice Shop ground-truth verification — `juice-v1-draft`
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 Read-only source verification of the Juice draft ground truth against the
 local checkout. No ground-truth file was edited. This report only records
 what the source proves, what the draft gets wrong, and which items a

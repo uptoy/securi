@@ -1,5 +1,7 @@
 # Securi OSS License Audit — DRAFT
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 - Status: DRAFT. Workspace evidence only. No external pages were fetched for this audit.
 - Evidence basis: vendored LICENSE/COPYING files read directly in this workspace; `poc/src/render.mjs` `ossTable()`; `poc/research/A4-licenses.md` (confirmation date 2026-12-12, including §11 r2 dated 2026-12-12) carried as secondary evidence where it records primary texts; `poc/research/WEB-AUDIT-COMPARISON.md`; `poc/research/OSS-INTEGRATION-MATRIX.md`; `poc/tools/lab/README-*.md`; `poc/deploy/cloud-run/Dockerfile.basic`; `poc/data/kev/SOURCE.json`; `poc/data/eol/SOURCE.json` and `LICENSE-endoflife.date.txt`; audit specs `03-OSS-INVENTORY.md` and `23-SECURITY-LICENSE.md` in this directory.
 - Rule applied (23-SECURITY-LICENSE): confirm body, rules, database, API, and redistribution terms per component; separate active tools (Nuclei, ZAP, Wapiti, Nikto, WPScan) into an isolated Lab only; keep Trivy, OSV-Scanner, and Semgrep as a separate internal-asset mode; hold adoption where terms cannot be confirmed. Unconfirmed items are marked unconfirmed, never treated as cleared.

@@ -1,5 +1,7 @@
 # TypeScript移行の記録
 
+> 方式の正本は [docs/development/TYPESCRIPT.md](../docs/development/TYPESCRIPT.md)、段階と実測値の正本は [docs/development/TYPE-SAFETY.md](../docs/development/TYPE-SAFETY.md) です。本書の件数（移行済みモジュール数など）は時点記録であり、現行値の正本ではありません（現行値は実測コマンドで確認する）。
+
 ## 現行状態（正本はコマンドと生成JSON。本文の数値は持たない）
 
 - 現行の件数・移行状況の正本は次の2つである。本ファイル内の件数や「PROVISIONAL」の記述は時点の記録（履歴）であり、現行値として読まないこと。

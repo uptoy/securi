@@ -7,7 +7,9 @@
 - 出所は 2026-12-14 の承認ログ（ユーザー「推奨を承認」）であり、本書はその蒸留である。転記するのは決定名・日付・決定内容のみとし、ハッシュ・ダイジェスト・資格情報などの値は転記しない。
 - 承認区分の基本原則は `AGENTS.md` と `docs/security/SECURITY-POLICY.md` に従う。本番反映・能動診断・外部送信・営業資料公開は承認必須であり、「沈黙は承認ではない」。
 - 読み方: 承認済み≠実装済み≠検証済み≠本番反映済み。混同しない。
-- `securi-oss-audit-v2/APPROVAL-DECISION-SHEET.md` は未追跡（git管理外）のため正本として扱わない。その追跡・正本化は未完了のまま開かれている別作業である。
+- 承認の正本は本書だけである。`securi-oss-audit-v2/APPROVAL-DECISION-SHEET.md`（判断シート）・`securi-oss-audit-v2/APPROVALS-PENDING.md`・`securi-oss-audit-v2/DEPLOY-GATES.md` の3件は、ルートの `.gitignore`（「Operational records: server details, approvals, deploy state. Kept locally, not published.」の節）により追跡対象外と定められた運用記録であり、正本ではない。承認の参照先はこの3件ではなく本書である。
+- 上記3件の扱い（2026-12-14、docs-governance 作業）: **追跡しない**。理由は、サーバ構成や運用詳細を含み `.gitignore` の「非公開の運用記録」という方針に反するため。追跡化は `.gitignore` の変更にあたり、別途明示承認を要する。代わりに、追跡される文書から3件へのリンクは実在しない参照として扱い、リンクを外して本書を正本として示した（`securi-oss-audit-v2/` の履歴文書に付けた使用禁止・履歴バナーを参照）。
+- 今回の作業では3件の内容を本書へ写しておらず、本書の決定一覧と3件の突き合わせも行っていない。3件に本書にない決定や矛盾が見つかった場合は、本書へ日付付きで追記（取消や置換も追記）してから採用する。
 
 ## 決定一覧（2026-12-14）
 
