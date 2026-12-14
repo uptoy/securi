@@ -126,7 +126,7 @@ export async function readMeta(dir: string): Promise<FeodoMetaRead> {
   }
   try {
     const meta: unknown = JSON.parse(text);
-    return isRecord(meta) && meta['format'] === META_FORMAT ? { meta: meta as FeodoMetaView } : {};
+    return isRecord(meta) && meta['format'] === META_FORMAT ? { meta } : {};
   } catch {
     return {};
   }
@@ -138,16 +138,16 @@ export async function loadFeodoCache(dir: string = DEFAULT_FEODO_DIR): Promise<F
   if (missing) return undefined;
   if (!meta) return recordFeodoFailure({ reason: 'cache-invalid' });
   const lastAttemptValue: unknown = meta.lastAttempt;
-  const lastAttempt: FeodoLastAttemptView | null = isRecord(lastAttemptValue) ? (lastAttemptValue as FeodoLastAttemptView) : null;
+  const lastAttempt: FeodoLastAttemptView | null = isRecord(lastAttemptValue) ? lastAttemptValue : null;
   const lastSuccessValue: unknown = meta.lastSuccess;
-  const lastSuccess: FeodoLastSuccessView | null = isRecord(lastSuccessValue) ? (lastSuccessValue as FeodoLastSuccessView) : null;
+  const lastSuccess: FeodoLastSuccessView | null = isRecord(lastSuccessValue) ? lastSuccessValue : null;
   if (lastAttempt?.outcome === 'failed') {
     const known = Object.hasOwn(FEODO_FAILURE_REASONS, lastAttempt.reason as string) && lastAttempt.reason !== 'cache-invalid';
     return recordFeodoFailure({ attemptedAt: lastAttempt.at, reason: known ? (lastAttempt.reason as string) : 'cache-invalid', previous: lastSuccess });
   }
   if (lastAttempt?.outcome !== 'ok' || typeof lastSuccess?.sha256 !== 'string') return recordFeodoFailure({ reason: 'cache-invalid' });
-  const success: FeodoLastSuccessView = lastSuccess as FeodoLastSuccessView;
-  const attempt: FeodoLastAttemptView = lastAttempt as FeodoLastAttemptView;
+  const success: FeodoLastSuccessView = lastSuccess;
+  const attempt: FeodoLastAttemptView = lastAttempt;
   try {
     const path = join(dir, FEODO_DATA_FILE);
     if ((await stat(path)).size > MAX_BYTES) return recordFeodoFailure({ reason: 'cache-invalid' });

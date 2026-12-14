@@ -66,7 +66,7 @@ export async function readMeta(dir) {
     }
     try {
         const meta = JSON.parse(text);
-        return isRecord(meta) && meta['format'] === META_FORMAT ? { meta: meta } : {};
+        return isRecord(meta) && meta['format'] === META_FORMAT ? { meta } : {};
     }
     catch {
         return {};
