@@ -42,7 +42,7 @@ production check (12 IDs). Those are TN-by-absence, not evidence of detection.
 
 ## How this was verified
 
-Commands run from the workspace root `/Users/m1/Desktop/securi`:
+Commands run from the workspace root `<home>/Desktop/securi`:
 
 ```sh
 node poc/tools/bench-synth/run-loopback.mjs   # production path, real loopback HTTP
@@ -366,6 +366,189 @@ The probe output is quoted where it matters.
 node poc/tools/bench-synth/run-loopback.mjs   # TP8 FP0 FN10 P1.000 R0.444 F1 0.615
 node poc/tools/bench-synth/run.mjs            # built-in analyzer TP18 FP0 FN0 (control)
 ```
+
+## Postfix status after W4-25 — rerun 2026-12-13
+
+History above is retained as classified. This section records per-item status
+after W4-25 landed standalone static page-attribute checks in
+`poc/src/web-signals.mjs` (`pageSignalChecks`, all `scoreable: false`) and the
+loopback adapter mapping in `poc/tools/bench-synth/run-loopback.mjs`.
+Rerun evidence: `node poc/tools/bench-synth/run-loopback.mjs` →
+`OVERALL(n=40): TP=17 FP=0 FN=1 (positives=18 negatives=22 predictions=17)`,
+precision 1.000, recall 0.944, F1 0.971 (baseline TP=8 FP=0 FN=10, recall
+0.444, F1 0.615). `NOT_APPLICABLE` drops from 12 IDs to 2 (`TITLE_MISSING`,
+`DEPRECATED_TAG`). Full record: `BENCHMARK.md` section 19.
+
+| # | GT ID (page) | Status | Why (rerun evidence) |
+|---|---|---|---|
+| 1 | INLINE_EVENT_HANDLER (vulnerable/index.html) | fixed | New `inline-event-handlers` check: `review`, 1 handler; adapter maps review → GT ID. TP. |
+| 2 | INLINE_SCRIPT (vulnerable/index.html) | fixed | New `inline-scripts` check: `review`, 1 inline script. TP. |
+| 3 | TARGET_BLANK_NOOPENER (vulnerable/index.html) | fixed | New `target-blank-noopener` check: `review`, 1 of 1 blank links lacks noopener/noreferrer. TP. |
+| 4 | IMG_ALT_MISSING (vulnerable/index.html) | fixed | New `img-alt` check: `review`, missing-alt 1 + empty-alt 1 of 2 images (empty counted, matching GT rule). TP. |
+| 5 | IMG_SIZE_MISSING (vulnerable/index.html) | fixed | New `img-size` check: `review`, 2 of 2 images lack width/height. TP. |
+| 6 | PASSWORD_AUTOCOMPLETE_MISSING (vulnerable/index.html) | fixed | New `password-autocomplete` check: `review`, 1 of 1 password inputs lacks autocomplete. TP. |
+| 7 | META_DESCRIPTION_MISSING (vulnerable/about.html) | fixed | New `meta-description` check: `missing` on about.html. TP. |
+| 8 | VIEWPORT_MISSING (vulnerable/about.html) | fixed | New `meta-viewport` check: `missing` on about.html. TP. |
+| 9 | LANG_MISSING (vulnerable/about.html) | fixed | New `html-lang` check: `missing` on about.html. TP. |
+| 10 | CHARSET_MISSING (vulnerable/about.html) | still-missed (sole FN) | Detection code now exists (`document-charset`), but production criterion accepts a `Content-Type` header charset while GT is meta-only; `serve.mjs` sends `charset=utf-8` header on every page, so the check reads `observed` and no prediction fires. Documented deviation in the check criterion; headerless `run-production.mjs` dump reads `missing` for the same page. Residual is criterion-vs-GT, closed only by aligning one side deliberately. |
+
+Notes: healthy fixtures stay clean on all ten checks (FP=0 overall), so the
+recall gain is not bought with false positives on this set. The nine fixed
+items are detailed-projection, `scoreable: false` checks; `run-production.mjs`
+still scores only its frozen two IDs (TP=2 FP=0 FN=16 unchanged) because its
+adapter was not updated — see `BENCHMARK.md` section 19 caveat 3.
+
+## Addendum 2026-12-13 — CHARSET_MISSING GT reconciliation (item 10 closed)
+
+Item 10 is closed by amending the ground truth, not production. The
+production `document-charset` criterion (accept meta **or** Content-Type
+header charset) is correct; the synthetic GT definition was
+under-specified (meta-only). Item 10 therefore reclassifies from
+"B + criterion caveat" to a GT-definition defect. No `poc/src` change.
+`juice-ground-truth.json` and `ground-truth-assets.json` are untouched.
+
+Spec basis: the WHATWG HTML standard's encoding-determination algorithm
+("determining the character encoding") treats every declaration source as
+authoritative, in order: byte-order mark, transport layer (the
+`Content-Type` charset parameter), then the meta prescan of the first
+1024 bytes, then user override/default
+(<https://html.spec.whatwg.org/multipage/parsing.html#determining-the-character-encoding>).
+A header-declared page is decoded from that declaration before prescan
+runs, so calling it "missing" misstates the served response. Equally, a
+page with neither source has no declaration at all. The amended
+definition is exactly that: **CHARSET_MISSING = no charset declaration by
+meta or Content-Type header**.
+
+Changes made:
+
+1. `poc/tools/bench-synth/ground-truth.json` — definition sentence added;
+   `vulnerable/about.html` CHARSET_MISSING `present` → `absent` (no meta,
+   but `serve.mjs` sends `text/html; charset=utf-8`); healthy/about note
+   updated; new `vulnerable/charset.html` entry `present`.
+2. `poc/tools/bench-synth/vulnerable/charset.html` (new) — no meta
+   charset, ASCII-only, otherwise compliant, so charset is its only
+   planted defect.
+3. `poc/tools/bench-synth/serve.mjs` — previously per-site headers only,
+   with one global `.html` Content-Type for every page and no per-page
+   override. Added `PAGE_CONTENT_TYPE_OVERRIDES`
+   (`vulnerable/charset.html` → `text/html`, no charset parameter) and
+   exported `benchContentType` / `headerDeclaresCharset`;
+   `handleRequest` now uses `benchContentType`.
+4. `poc/tools/bench-synth/run.mjs` — built-in analyzer takes the
+   `headerCharset` flag from `serve.mjs` policy (a file alone cannot show
+   its header), so static and loopback score the same transport contract.
+5. `poc/tools/bench-synth/run-loopback.mjs` — adapter comment updated
+   (residual-FN text removed); hardcoded `OVERALL(n=40)` label made
+   dynamic. Bench `README.md` counts/notes updated to match.
+
+Observed before/after (this reconciliation session, workspace root):
+
+- Before: loopback `OVERALL(n=40): TP=17 FP=0 FN=1 (positives=18
+  negatives=22 predictions=17)`, sole FN = CHARSET_MISSING
+  (vulnerable/about.html, detected absent via header); static
+  `TP=18 FP=0 FN=0 TN=22 (n=40)`, exit 0.
+- After: loopback `OVERALL(n=41): TP=18 FP=0 FN=0 (positives=18
+  negatives=23 predictions=18)`, precision/recall/F1 all 1.000;
+  per-category `CHARSET_MISSING TP=1 FP=0 FN=0`. Static
+  `TP=18 FP=0 FN=0 TN=23 (n=41)`, exit 0.
+- Evidence lines (loopback): `vulnerable/charset.html`
+  `signals/document-charset missing` → scored prediction
+  `CHARSET_MISSING`; `vulnerable/about.html`
+  `signals/document-charset observed` (header declaration, meta absent);
+  `healthy/about.html` observed via meta.
+
+Denominator honesty: positives stay 18 (the about flip and the new
+charset positive cancel); n goes 40 → 41. Recall 1.000 remains a
+statement about separable synthetic fixtures, not field performance
+(bench README limitation stands). `NOT_APPLICABLE` remains 2 IDs
+(`TITLE_MISSING`, `DEPRECATED_TAG`). Unscored production predictions go
+7 → 11: the new vulnerable page adds the same four per-site header IDs
+(CSP/XCTO/REFERRER/FRAME) already labeled artifact on about.html.
+
+Residual divergences, recorded rather than hidden:
+
+- `run-production.mjs` passes no response headers (static files), so the
+  header arm is invisible there and its charset verdict on
+  header-declared pages will differ from the amended definition. The
+  definition is implemented by `run-loopback.mjs` (real headers) and
+  `run.mjs` (serve policy import).
+- BOM: the spec lists a byte-order mark as an encoding source;
+  production `document-charset` does not treat BOM as a declaration and
+  no BOM fixture exists. A BOM-only page would read `missing` in
+  production. Known residual, out of scope for this GT fix.
+- The production meta arm enforces the 1024-byte prescan window; the
+  static built-in regex does not (pre-existing). Fixtures place meta
+  early, so no fixture is affected.
+
+## Addendum 2026-12-13 — BOM bench coverage (W4-70 residual closed)
+
+The BOM residual bullet above is closed. Production now treats a
+leading BOM as a charset declaration on both transports: `web-passive.mjs`
+`captureHtml` keeps a UTF-8 BOM visible as U+FEFF (`ignoreBOM: true`,
+with explicit UTF-16 BOM arms), and `web-signals.mjs` `selectMarkup`
+credits position 0 (`charCodeAt(0) === 0xfeff`) in `document-charset`
+(W4-70; previously unit-tested only). This addendum adds bench-level
+coverage for that handling and amends the GT definition to match the
+full WHATWG order it cites: **CHARSET_MISSING = no declaration by BOM,
+meta, or Content-Type header** (any one source satisfies).
+
+Changes made:
+
+1. `poc/tools/bench-synth/vulnerable/bom.html` (new) — first bytes are
+   a UTF-8 BOM (EF BB BF); no meta charset; otherwise compliant
+   (lang/title/viewport/description), so charset is its only scored
+   item.
+2. `poc/tools/bench-synth/serve.mjs` — `PAGE_CONTENT_TYPE_OVERRIDES`
+   gains `vulnerable/bom.html` → `text/html` (same no-charset serving
+   as `charset.html`), so the BOM is the page's only declaration.
+3. `poc/tools/bench-synth/ground-truth.json` — definition sentence now
+   includes the BOM source; new `vulnerable/bom.html` entry
+   `CHARSET_MISSING` `absent` with BOM-basis note (BOM ranks first in
+   the WHATWG encoding determination, ahead of transport and prescan).
+4. `poc/tools/bench-synth/run.mjs` — built-in analyzer credits a
+   leading U+FEFF (index 0 after the utf8 file read) as a declaration,
+   mirroring production; without this the static runner would FP the
+   new entry.
+5. Denominators synced: `poc/test/precision-guard.test.mjs` PG-01
+   (42 entries / 24 absent / 18 present; vulnerable absent controls
+   now 4), bench `README.md` counts, `run-production.mjs` /
+   `run-loopback.mjs` header comments.
+
+BOM-survival evidence (checked per path, not assumed): loopback GET
+returns `bytes=1306 bodyMatchesFixture=yes` (1303-byte body + 3 BOM
+bytes) and the production row reads
+`signals/document-charset observed` with observedValue
+"本文先頭の BOM で文字コードの宣言を確認しました（meta・ヘッダーより優先される宣言です）。";
+the headerless dump path reads the file with `readFileSync(..., 'utf8')`,
+which preserves the leading U+FEFF, so `run-production.mjs` also reads
+observed — the BOM is visible in the fetched-file dump too, and bom.html
+is TN there (no dump divergence on this page; the existing
+about.html FP and charset.html TP are unchanged).
+
+Observed after (this session, workspace root):
+
+- Static `run.mjs`: `OVERALL TP=18 FP=0 FN=0 TN=24 (n=42)`, exit 0
+  (vulnerable TN 3 → 4).
+- Loopback `run-loopback.mjs`: `OVERALL(n=42): TP=18 FP=0 FN=0
+  (positives=18 negatives=24 predictions=18)`, precision/recall/F1
+  1.000; per-category `CHARSET_MISSING TP=1 FP=0 FN=0`.
+- Production `run-production.mjs`: entry-level `TP=12 FP=1 FN=6 TN=23
+  (n=42)`; overall `TP=12 FP=1 FN=6 (positives=18 negatives=24
+  predictions=13)`; mappable subset `entries=26 positives=12
+  negatives=14 TP=12 FP=1 FN=0`. FP=1 remains the headerless-dump
+  about.html charset divergence; FN=6 remains the six
+  NOT_APPLICABLE header/resource IDs on index.html.
+
+Denominator honesty: positives stay 18 (the BOM entry is absent), n
+goes 41 → 42, negatives 23 → 24. Unscored production predictions on
+the new page are the same four per-site header IDs (B1 artifact), so
+the loopback artifact list grows by one page. A provisional
+`expect=present` pass was run before settling the entry: static TP
+(built-in initially unaware of BOM), loopback `TP=18 FP=0 FN=1`,
+production FN on bom.html — i.e. `present` would pin the bench against
+the landed W4-70 production behavior and keep the flagship runner
+permanently red, so the entry records the production/WHATWG verdict
+(absent, BOM basis) instead.
 
 
 

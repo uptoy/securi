@@ -96,20 +96,22 @@ export interface FindingToDiagnosticOptions {
  * assetId が空欄、分類が空欄、確度ラベルが未知の場合は null（例外は投げない）。
  */
 export function findingToDiagnostic(
-  finding: Finding,
+  finding: unknown,
   options?: FindingToDiagnosticOptions,
 ): DiagnosticFinding | null {
   if (!isRecord(finding)) return null;
-  const confidence = confidenceKeyFromLabel(finding.confidence);
+  const record: Record<string, unknown> = {};
+  for (const [key, entryValue] of Object.entries(finding)) record[key] = entryValue;
+  const confidence = confidenceKeyFromLabel(record["confidence"]);
   if (confidence === null) return null;
   return parseDiagnosticFinding({
-    id: finding.id,
+    id: record["id"],
     assetId: options?.assetId,
-    classification: finding.category,
+    classification: record["category"],
     confidence,
     evidenceIds: options?.evidenceIds ?? [],
     references: options?.references ?? [],
-    remediation: finding.remediation,
+    remediation: record["remediation"],
   });
 }
 

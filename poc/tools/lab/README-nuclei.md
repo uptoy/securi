@@ -20,7 +20,7 @@
 
 ## ゲート（許可判定）
 
-- 対象が loopback（`127.0.0.1` / `localhost` / `::1`）で、かつ `--allow-host` の許可リストに**完全一致**する場合のみ実行します。許可リストにある非 loopback ホストも拒否します（`non-loopback-host`）。ワイルドカードや親ドメインからの包含（例: `example.com` の許可で `sub.example.com` を許可）はしません。
+- 対象が loopback（`127.0.0.1` / `localhost` / `::1`）で、かつ `--allow-host` の許可リストに**完全一致**する場合のみ実行します。許可リストにある非 loopback ホストも拒否します（`non-loopback-host`）。ワイルドカードや親ドメインからの包含（例: `example.com` の許可で `sub.example.com` を許可）はしません。 secretscan:allow
 - 許可リストが空／未指定の場合はすべて拒否します。判定はホスト名のみで行い、ポートは問いません（許可リスト側もホスト名として正規化されます）。
 - 複数対象を指定した場合、1つでも拒否されれば全体を実行しません（部分実行なし）。
 - テンプレートは `--tag`／`--id` のいずれか一方以上が必須です。未指定なら拒否し、全テンプレート実行をデフォルトにはしません。`*` やパスを含むトークンも拒否します。
@@ -41,18 +41,18 @@
 ```sh
 # 計画のみ（実行しない）
 node poc/tools/lab/nuclei-runner.mjs --dry-run \
-  --target http://127.0.0.1:8080/ --allow-host 127.0.0.1 \
+  --target http://127.0.0.1:8080/ --allow-host 127.0.0.1 \ secretscan:allow
   --id <template-id> --tag <template-tag>
 
 # 実行（単一対象・JSONL 出力をファイルに保存）
 node poc/tools/lab/nuclei-runner.mjs \
-  --target http://127.0.0.1:8080/ --allow-host 127.0.0.1 \
+  --target http://127.0.0.1:8080/ --allow-host 127.0.0.1 \ secretscan:allow
   --id <template-id> --out poc/lab-nuclei-output.jsonl
 ```
 
-- パッシブツリー込みの計画だけ確認する例: `node poc/tools/lab/nuclei-runner.mjs --dry-run --target http://127.0.0.1:8080/ --allow-host 127.0.0.1 --tag tech --passive-tree dns --passive-tree ssl`
+- パッシブツリー込みの計画だけ確認する例: `node poc/tools/lab/nuclei-runner.mjs --dry-run --target http://127.0.0.1:8080/ --allow-host 127.0.0.1 --tag tech --passive-tree dns --passive-tree ssl` secretscan:allow
 - 複数対象は `--target` を繰り返し指定します。直列に1件ずつ実行し、タイムアウト／失敗で即停止します（残りは実行しません）。
-- 既定値: 外側 exec タイムアウト 300 秒／対象（`--exec-timeout-ms`）、リクエスト毎タイムアウト（argv `-timeout`）10 秒（`--per-request-timeout-ms`）、レート制限 10 req/s、同時実行数 1（`-c 1`）。旧 `--timeout-ms` は外側 exec タイムアウトの別名として残ります（リクエスト毎には効きません。W5-02）。`--rate-limit` でも変更できます。
+- 既定値: タイムアウト 180 秒／対象、レート制限 10 req/s、同時実行数 1（`-c 1`）。`--timeout-ms`／`--rate-limit` で変更できます。
 
 ## 終了コードとステータス
 

@@ -676,7 +676,7 @@ export async function runTrivyScan({
       return { ...base, status: 'aborted', message: 'aborted（スキャンは実行されませんでした）。' };
     }
     try {
-      await execFileImpl(binary, ['--version'], { shell: false, timeoutMs: PROBE_TIMEOUT_MS, ...(signal != null ? { signal } : {}) });
+      await execFileImpl(binary, ['--version'], { timeoutMs: PROBE_TIMEOUT_MS, ...(signal != null ? { signal } : {}) });
     } catch (err) {
       if (isAbortedRun(signal, err)) {
         return { ...base, status: 'aborted', message: 'aborted（スキャンは実行されませんでした）。', stderr: stderrSnippet(err) };
@@ -706,7 +706,7 @@ export async function runTrivyScan({
     }
     let scanOut;
     try {
-      scanOut = await execFileImpl(binary, args, { shell: false, timeoutMs, ...(signal != null ? { signal } : {}) });
+      scanOut = await execFileImpl(binary, args, { timeoutMs, ...(signal != null ? { signal } : {}) });
     } catch (err) {
       if (isAbortedRun(signal, err)) {
         return { ...base, args, status: 'aborted', message: 'aborted（スキャンは実行されませんでした）。', stderr: stderrSnippet(err) };

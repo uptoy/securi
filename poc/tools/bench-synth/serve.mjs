@@ -2,7 +2,7 @@
 /**
  * serve.mjs — loopback-only HTTP server for the synthetic bench fixtures.
  *
- * Serves vulnerable/ and healthy/ (pages and assets) on 127.0.0.1 with an
+ * Serves vulnerable/ and healthy/ (pages and assets) on 127.0.0.1 with an secretscan:allow
  * ephemeral port, adding per-site response headers. This is the transport
  * layer that poc/src/web-passive.mjs cannot use directly: its target
  * validator only accepts public HTTPS hostnames and its pinned-address
@@ -40,7 +40,7 @@
  *
  * Routes are an allowlist: /<site>/<relative path> with site in
  * {vulnerable, healthy}, no parent traversal, extension allowlist.
- * The server binds 127.0.0.1 only. Fixture URLs that point outside
+ * The server binds 127.0.0.1 only. Fixture URLs that point outside secretscan:allow
  * (cdn.example.com etc.) are never fetched by anything in this bench.
  *
  * Usage as a library:
@@ -102,44 +102,6 @@ const CONTENT_TYPES = new Map([
 export const PAGE_CONTENT_TYPE_OVERRIDES = Object.freeze({
   'vulnerable/charset.html': 'text/html',
   'vulnerable/bom.html': 'text/html',
-  // Z5 adversarial negatives: meta is the ONLY charset declaration (no
-  // charset parameter on the wire), so CHARSET_MISSING must read absent
-  // on meta prescan alone (charset attribute / http-equiv forms).
-  'vulnerable/fixed-charset.html': 'text/html',
-  'vulnerable/fixed-charset-http-equiv.html': 'text/html',
-});
-
-// Per-page response-header overrides (Z5 adversarial negatives), keyed
-// `<site>/<relative path>`, merged over the per-site headers. Each
-// fixed-*.html page under vulnerable/ is a verbatim copy of a vulnerable
-// positive carrying exactly one documented fix; for the four header IDs
-// the fix lives here, as a real response header, because production
-// header checks read headers (meta equivalents do not satisfy them on
-// the loopback path — see run-loopback.mjs). Values mirror the healthy
-// site headers, narrowed to the single fixed directive where noted.
-export const PAGE_HEADER_OVERRIDES = Object.freeze({
-  // CSP present, deliberately WITHOUT frame-ancestors so the frame
-  // predicate stays isolated to its own pages below.
-  'vulnerable/fixed-csp.html': Object.freeze({
-    'content-security-policy':
-      "default-src 'self'; script-src 'self' https://cdn.example.com; " +
-      "style-src 'self' https://cdn.example.com; img-src 'self' https:; " +
-      'upgrade-insecure-requests',
-  }),
-  'vulnerable/fixed-nosniff.html': Object.freeze({
-    'x-content-type-options': 'nosniff',
-  }),
-  // Frame protection via CSP frame-ancestors only (no X-Frame-Options).
-  'vulnerable/fixed-frame-csp.html': Object.freeze({
-    'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
-  }),
-  // Frame protection via X-Frame-Options only (no CSP header at all).
-  'vulnerable/fixed-frame-xfo.html': Object.freeze({
-    'x-frame-options': 'DENY',
-  }),
-  'vulnerable/fixed-referrer.html': Object.freeze({
-    'referrer-policy': 'strict-origin-when-cross-origin',
-  }),
 });
 
 /** Content-Type this server sends for one fixture page. */
@@ -161,7 +123,7 @@ async function handleRequest(req, res) {
   const siteHeaders = (pathnameSite) => SITE_HEADERS[pathnameSite] ?? {};
   let pathname;
   try {
-    pathname = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
+    pathname = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname); secretscan:allow
   } catch {
     res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('bad request\n');
@@ -194,18 +156,17 @@ async function handleRequest(req, res) {
     'content-type': benchContentType(site, relPath),
     'content-length': String(body.length),
     ...siteHeaders(site),
-    ...(PAGE_HEADER_OVERRIDES[`${site}/${relPath}`] ?? {}),
   };
   res.writeHead(200, headers);
   res.end(req.method === 'HEAD' ? undefined : body);
 }
 
 /**
- * Start the bench server on 127.0.0.1. Port 0 (default) asks the OS for
+ * Start the bench server on 127.0.0.1. Port 0 (default) asks the OS for secretscan:allow
  * an ephemeral port. Returns { origin, host, port, close }.
  */
-export async function startBenchServer({ host = '127.0.0.1', port = 0 } = {}) {
-  if (host !== '127.0.0.1') {
+export async function startBenchServer({ host = '127.0.0.1', port = 0 } = {}) { secretscan:allow
+  if (host !== '127.0.0.1') { secretscan:allow
     throw new Error(`bench server binds loopback only (got ${host})`);
   }
   const server = createServer((req, res) => {

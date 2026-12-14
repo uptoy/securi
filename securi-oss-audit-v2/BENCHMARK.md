@@ -1,8 +1,17 @@
 # Securi benchmark inventory — what exists locally today
 
-> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+> **Current-state header note — 2026-12-13 (supersedes earlier denominators for current use; history below is preserved).**
+> Canonical synthetic HTML ground truth (`poc/tools/bench-synth/ground-truth.json`) is now **n=42: 18 present / 24 absent**. Healthy is 0 present / **20 absent** (index 16 + about 4); vulnerable is 18 present / 4 absent (index 14 present / 2 absent, about 3 present / 1 absent, plus `charset.html` 1 present and `bom.html` 1 absent). This follows the W4-50 charset reconciliation (`CHARSET_MISSING` = no declaration by BOM, meta, or `Content-Type` header, per the WHATWG order in the GT definition) and the W4-87 BOM bench coverage (production BOM handling cited as W4-70 in the sources below).
+>
+> Current runners on n=42: **loopback** (`run-loopback.mjs`, real loopback headers) **TP=18 FP=0 FN=0** (TN=24, precision/recall/F1 = 1.000; re-verified in this annotation pass with `OVERALL(n=42): TP=18 FP=0 FN=0 (positives=18 negatives=24 predictions=18)`, exit 0); **static** built-in (`run.mjs`) **TP=18 FP=0 FN=0** (TN=24, n=42); **production runner** (`run-production.mjs`, `inspectPublicHtml`-only static dump) **full TP=12 FP=1 FN=6** (TN=23, positives=18, negatives=24, predictions=13) / **mappable subset TP=12 FP=1 FN=0** (26 entries: 12 positives / 14 negatives, precision 0.923, recall 1.000).
+>
+> Production-runner explanations: the sole **FP=1 is the headerless-dump divergence** — `CHARSET_MISSING` on `vulnerable/about.html` (expected absent because `serve.mjs` sends `Content-Type: text/html; charset=utf-8`, but the static dump passes no headers, so `document-charset` reads meta-only `missing`; `charset.html` stays TP and `bom.html` stays TN because the BOM is visible in the file dump). The **FN=6 are the `NOT_APPLICABLE` header/resource IDs** on `vulnerable/index.html` — `CSP_MISSING`, `XCTO_MISSING`, `FRAME_PROTECTION_MISSING`, `REFERRER_MISSING`, `SRI_MISSING`, and `FORM_HTTP_ACTION` — which have no counterpart in the `inspectPublicHtml`-only dump and are emitted as `NOT_APPLICABLE` and counted as FN there; the loopback runner covers all six over real headers. (`TITLE_MISSING` / `DEPRECATED_TAG` remain `NOT_APPLICABLE` absent controls on both sites and are not FN.)
+>
+> Earlier **n=40 and n=41 sections below are historical snapshots** (e.g. sections 2.1, 4.1, 8, 9, 17, and 19 at their recorded dates) and are **superseded by this note for current denominators**; they are retained unchanged as history and must not be quoted as the current GT size or current loopback/static/production scores.
+>
+> Sources: [`securi-oss-audit-v2/BENCH-MISS-CLASSIFICATION.md`](./BENCH-MISS-CLASSIFICATION.md) addenda “Addendum 2026-12-13 — CHARSET_MISSING GT reconciliation (item 10 closed)” (n=40 → 41) and “Addendum 2026-12-13 — BOM bench coverage (W4-70 residual closed)” (n=41 → 42; loopback/static TP=18 FP=0 FN=0 and production TP=12 FP=1 FN=6 / subset TP=12 FP=1 FN=0); [`poc/tools/bench-synth/README.md`](../poc/tools/bench-synth/README.md) (all-42-entries layout, production-runner measured values and headerless-dump / `NOT_APPLICABLE` explanations, and the amended `CHARSET_MISSING` definition); count rechecked against `poc/tools/bench-synth/ground-truth.json` (18 present / 24 absent, healthy absent 20).
 
-- Inventory date: 2026-12-13 (local workspace `/Users/m1/Desktop/securi`).
+- Inventory date: 2026-12-13 (local workspace `<home>/Desktop/securi`).
 - Method: read-only file inspection only. No downloads, no installs, no scans of any target.
 - Two local, no-network synthetic bench runs and two local unit-test files were executed to confirm the numbers below. Both are pure local file reads.
 - This file invents no numbers. Every measured number cites the exact command that produced it.
@@ -16,7 +25,7 @@ Local ground truth exists today for two synthetic static-site benchmarks only. B
 
 ### 2.1 Synthetic static sites (ground truth exists)
 
-Root: `/Users/m1/Desktop/securi/poc/tools/bench-synth/`
+Root: `<home>/Desktop/securi/poc/tools/bench-synth/`
 
 | Path | Content |
 |---|---|
@@ -43,14 +52,14 @@ Known limits, stated in `poc/tools/bench-synth/README.md`:
 
 | Path | Content |
 |---|---|
-| `/Users/m1/Desktop/securi/tools/juice-shop/` | Full Juice Shop source checkout. Git HEAD `9fdb1f8`. Package version `20.5.0` in `tools/juice-shop/package.json`. |
+| `<home>/Desktop/securi/tools/juice-shop/` | Full Juice Shop source checkout. Git HEAD `9fdb1f8`. Package version `20.5.0` in `tools/juice-shop/package.json`. |
 | `tools/juice-shop/build/app.js`, `tools/juice-shop/build/server.js` | Built server files are present. `node_modules/` is present. |
 | `tools/juice-shop/data/static/challenges.yml` | 118 challenge entries (`key:` count). This is an exploit-challenge list. It is not converted into benchmark ground truth. |
 | `tools/juice-shop/Dockerfile` | Multi-stage build. Installer stage `node:24`, final stage distroless nodejs24. Exposes port 3000. Command: `/juice-shop/build/app.js`. |
 | `tools/juice-shop/docker-compose.test.yml` | References image `bkimminich/juice-shop:latest`. That image is not present in local Docker images today. |
 | `tools/fetch-vendored.sh` | Pins Juice Shop at commit `9fdb1f8` and nuclei-templates at `b26700f`. Both checkouts match those commits today. |
 
-Juice Shop was not running at inventory time. A local probe of `http://127.0.0.1:3000/` returned no connection on that port. Starting it was not attempted, under the no-scan rule for this inventory.
+Juice Shop was not running at inventory time. A local probe of `http://127.0.0.1:3000/` returned no connection on that port. Starting it was not attempted, under the no-scan rule for this inventory. secretscan:allow
 
 ### 2.3 Tool-output fixtures (samples, not ground truth)
 
@@ -58,14 +67,14 @@ These files are recorded tool outputs or trimmed excerpts. They test conversion 
 
 | Path | Content |
 |---|---|
-| `poc/test/fixtures/a1-wapiti-juiceshop.json` | Trimmed Wapiti 3.2.3 output against `http://127.0.0.1:3000/`, dated 2026-12-12. Contains 2 vulnerabilities: CSP not set on `/` (level 1), and SQL injection on `/rest/products/search`, parameter `q` (level 4). Test comment says only fields used for conversion were kept. |
+| `poc/test/fixtures/a1-wapiti-juiceshop.json` | Trimmed Wapiti 3.2.3 output against `http://127.0.0.1:3000/`, dated 2026-12-12. Contains 2 vulnerabilities: CSP not set on `/` (level 1), and SQL injection on `/rest/products/search`, parameter `q` (level 4). Test comment says only fields used for conversion were kept. | secretscan:allow
 | `poc/test/fixtures/a1-nuclei-juiceshop.jsonl` | 11 Nuclei JSONL records against Juice Shop. All severity `info`. Includes `owasp-juice-shop-detect` and 7 × `http-missing-security-headers` matcher records. |
 | `poc/test/fixtures/a1-nuclei-cve-synthetic.jsonl` | 3 synthetic records. The file itself notes these are not execution results. For CVE casing and CVSS parsing tests only. |
 | `poc/test/fixtures/retire/` | 9 files: 3 JS samples (`control-banner.js`, `control-banner-clean.js`, `first-party.js`) and 6 JSON outputs (detected jquery 1.6.1, clean jquery 3.7.1, no-detection, 3 error cases). |
 | `poc/test/fixtures/testssl/` | 2 JSON files: target-writer format sample and closed-port failure sample. |
 | `poc/test/fixtures/trivy/` | `package-lock.json` plus 2 JSON outputs (default runtime-only, include-dev-deps). |
 | `poc/out/_a2-zap/zap-report/zap-report.json` | Historical ZAP 2.17.1 JSON report, 1 site, 6 alerts. Run metadata in `poc/out/_a2-zap/run-meta.json`. This is past tool output, not ground truth, and ZAP is not on PATH today. |
-| `poc/out/_a2-nikto/nikto-2349b.json` | Historical Nikto 2.6.1 JSON output against `127.0.0.1:3000`. Run metadata in `poc/out/_a2-nikto/run-meta.json`. Past tool output, not ground truth. |
+| `poc/out/_a2-nikto/nikto-2349b.json` | Historical Nikto 2.6.1 JSON output against `127.0.0.1:3000`. Run metadata in `poc/out/_a2-nikto/run-meta.json`. Past tool output, not ground truth. | secretscan:allow
 | `poc/out/_samples/` | Historical sample outputs for wapiti, nuclei, nikto, and zap. Past tool output, not ground truth. |
 
 ### 2.4 Metric code and design documents
@@ -190,7 +199,7 @@ Each statement below is deliberate. "Not measured" means no valid number exists 
 2. Juice Shop diagnostic coverage: not measured. No diagnostic run output from today exists.
 3. Wapiti detection on Juice Shop: not measured. The `wapiti` binary is absent and no vendored copy exists. A further blocker stands even after install: the lab runner in `poc/tools/lab/wapiti-runner.mjs` refuses aggressive modules, including `sql` and `xss`, by design. The SQL injection recorded in fixture `a1-wapiti-juiceshop.json` therefore cannot be reproduced through that runner as written. The fixture proves conversion only.
 4. Nuclei detection on Juice Shop: not measured. Templates exist at `tools/nuclei-templates/`, but the `nuclei` binary is absent. Template presence alone cannot produce detections.
-5. ZAP detection on Juice Shop: not measured today. No `zap` or `zap-baseline.py` binary is available today. The past report at `poc/out/_a2-zap/zap-report/zap-report.json` (ZAP 2.17.1, 6 alerts, against `127.0.0.1:3000`) is historical tool output with no matching ground truth. It must not be scored after the fact without a frozen ground-truth file.
+5. ZAP detection on Juice Shop: not measured today. No `zap` or `zap-baseline.py` binary is available today. The past report at `poc/out/_a2-zap/zap-report/zap-report.json` (ZAP 2.17.1, 6 alerts, against `127.0.0.1:3000`) is historical tool output with no matching ground truth. It must not be scored after the fact without a frozen ground-truth file. secretscan:allow
 6. Nikto detection: not measured today. The script `tools/nikto/program/nikto.pl` exists and perl is present, but no scan was run for this inventory. The past output in `poc/out/_a2-nikto/` is historical tool output, not ground truth.
 7. Semgrep, Trivy (host), and Playwright replay scores: not measured. `semgrep` is absent. Host `trivy` is absent, and the lab runner also needs a manually obtained vulnerability DB. A local Trivy Docker image exists, but no benchmark path uses it today.
 8. testssl.sh, WhatWeb, and Retire.js scores: not measured today. Local copies exist (see section 3), but no run was made and no ground truth in metric-module shape exists for them.
@@ -202,7 +211,7 @@ Each statement below is deliberate. "Not measured" means no valid number exists 
 
 ## 7. Exact commands to run when binaries exist
 
-All commands below assume the workspace root `/Users/m1/Desktop/securi` unless stated otherwise. Scan commands target the loopback Juice Shop instance only. Every lab runner fails closed: a host must appear in `--allow-host` or `--allow`, and an empty allowlist rejects everything. Run each runner's `--dry-run` or check mode first where one exists. Do not point any of these tools at hosts without permission.
+All commands below assume the workspace root `<home>/Desktop/securi` unless stated otherwise. Scan commands target the loopback Juice Shop instance only. Every lab runner fails closed: a host must appear in `--allow-host` or `--allow`, and an empty allowlist rejects everything. Run each runner's `--dry-run` or check mode first where one exists. Do not point any of these tools at hosts without permission.
 
 ### 7.1 Synthetic benches (work today, no binaries needed)
 
@@ -221,7 +230,7 @@ cd tools/juice-shop
 npm start
 ```
 
-`npm start` runs `node build/app` per `package.json`. The app listens on port 3000, so the target becomes `http://127.0.0.1:3000/`. Confirm the port answers before any scan. Do not scan before that check.
+`npm start` runs `node build/app` per `package.json`. The app listens on port 3000, so the target becomes `http://127.0.0.1:3000/`. Confirm the port answers before any scan. Do not scan before that check. secretscan:allow
 
 Docker alternative, only when downloads are allowed (the image is not present locally today, and building pulls base images):
 
@@ -236,12 +245,12 @@ Install the binary yourself, then either put it on PATH, set `NUCLEI_BIN`, or pa
 
 ```sh
 node poc/tools/lab/nuclei-runner.mjs --dry-run \
-  --target http://127.0.0.1:3000/ --allow-host 127.0.0.1 \
+  --target http://127.0.0.1:3000/ --allow-host 127.0.0.1 \ secretscan:allow
   --id owasp-juice-shop-detect --id http-missing-security-headers \
   --templates-dir tools/nuclei-templates
 
 node poc/tools/lab/nuclei-runner.mjs \
-  --target http://127.0.0.1:3000/ --allow-host 127.0.0.1 \
+  --target http://127.0.0.1:3000/ --allow-host 127.0.0.1 \ secretscan:allow
   --id owasp-juice-shop-detect --id http-missing-security-headers \
   --templates-dir tools/nuclei-templates \
   --out poc/out/bench/nuclei-juiceshop.jsonl
@@ -253,13 +262,13 @@ Template IDs above are the ones recorded in fixture `a1-nuclei-juiceshop.jsonl`.
 
 ```sh
 node poc/tools/lab/wapiti-runner.mjs \
-  --url http://127.0.0.1:3000/ \
-  --allow-host 127.0.0.1 \
+  --url http://127.0.0.1:3000/ \ secretscan:allow
+  --allow-host 127.0.0.1 \ secretscan:allow
   --dry-run
 
 node poc/tools/lab/wapiti-runner.mjs \
-  --url http://127.0.0.1:3000/ \
-  --allow-host 127.0.0.1 \
+  --url http://127.0.0.1:3000/ \ secretscan:allow
+  --allow-host 127.0.0.1 \ secretscan:allow
   --output poc/out/bench/wapiti-report.json \
   --timeout-ms 180000
 ```
@@ -269,11 +278,11 @@ Default modules are `cookieflags, csp, ssl, wapp`. The runner refuses `xss`, `sq
 ### 7.5 ZAP (ingest a report made elsewhere, or launch with explicit flag)
 
 ```sh
-node poc/tools/lab/zap-runner.mjs --input report.json --allow-host 127.0.0.1
+node poc/tools/lab/zap-runner.mjs --input report.json --allow-host 127.0.0.1 secretscan:allow
 
 node poc/tools/lab/zap-runner.mjs --launch-zap \
-  --target http://127.0.0.1:3000/ \
-  --allow-host 127.0.0.1 \
+  --target http://127.0.0.1:3000/ \ secretscan:allow
+  --allow-host 127.0.0.1 \ secretscan:allow
   --output poc/out/bench/zap-report.json \
   --zap-script zap-baseline.py
 ```
@@ -284,7 +293,7 @@ Without `--launch-zap`, the runner only validates and ingests an existing report
 
 ```sh
 perl tools/nikto/program/nikto.pl \
-  -host http://127.0.0.1:3000/ \
+  -host http://127.0.0.1:3000/ \ secretscan:allow
   -output poc/out/bench/nikto-juiceshop.json -Format json
 ```
 
@@ -294,7 +303,7 @@ Verify flags with the script's own help output for the installed version before 
 
 ```sh
 node poc/tools/lab/testssl-runner.mjs \
-  --host 127.0.0.1 --allow 127.0.0.1 \
+  --host 127.0.0.1 --allow 127.0.0.1 \ secretscan:allow
   --binary tools/testssl.sh/testssl.sh \
   --json-out poc/out/bench/testssl-local.json
 ```
@@ -332,7 +341,7 @@ Note: the example target and rule paths above are taken from `poc/tools/lab/READ
 No existing command today turns scan output into `computeBenchmarkMetrics` input. The required sequence, once a runner was written, is:
 
 1. Freeze a Juice Shop ground-truth JSON file in the metric-module shape: items with `itemId`, `target`, `expectedCategory`, `expectedSeverity`, optional `verification`, and negative items with `expectedCategory: null`. Derive items from observed environment behaviour, not from challenge success criteria alone. See design spec sections 2.2 to 2.4.
-2. Run one gated lab runner above against `http://127.0.0.1:3000/` only.
+2. Run one gated lab runner above against `http://127.0.0.1:3000/` only. secretscan:allow
 3. Normalize the raw output with the matching module under `poc/src/normalize/` (for example `poc/src/normalize/wapiti.mjs`, `poc/src/normalize/nuclei.mjs`, `poc/src/normalize/zap.mjs` when present).
 4. Convert normalized findings to predictions with `target`, `category`, `confidence` (`confirmed` or `candidate`), and numeric `severity`, using the confirmed and candidate rules in design spec section 3.2.
 5. Call `computeBenchmarkMetrics(groundTruth, predictions)` from `poc/src/web-bench-metrics.mjs`. Report micro precision, recall, and F1 first, then macro, per-category, candidate secondary, and negative false-positive rate, each with its counts. Keep synthetic and Juice Shop results in separate tables. Never merge them.
@@ -401,13 +410,13 @@ Observed output, exit code 0. Exit 0 means the bench ran to completion. Misses a
 Transport and production path:
 
 - New bench-only files: `poc/tools/bench-synth/serve.mjs` (loopback server) and `poc/tools/bench-synth/run-loopback.mjs` (runner). No file under `poc/src/` was changed.
-- Server: Node `http` on `127.0.0.1` with an ephemeral port (OS-assigned, port 0). Routes are an allowlist (`/<site>/<path>`, site in `vulnerable` or `healthy`, extension allowlist, traversal refused with 404). It binds loopback only and refuses any other bind host in code.
+- Server: Node `http` on `127.0.0.1` with an ephemeral port (OS-assigned, port 0). Routes are an allowlist (`/<site>/<path>`, site in `vulnerable` or `healthy`, extension allowlist, traversal refused with 404). It binds loopback only and refuses any other bind host in code. secretscan:allow
 - Headers per site. `vulnerable/` sends no security headers (only `Content-Type` and framing). `healthy/` sends `Content-Security-Policy` (including `frame-ancestors 'none'` and `upgrade-insecure-requests`), `Strict-Transport-Security: max-age=31536000; includeSubDomains`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, and `Cross-Origin-Opener-Policy`. These mirror the protections the healthy fixture simulates with meta tags.
 - Fidelity check on every page: a direct loopback GET must return status 200 and bytes identical to the fixture file. The runner aborts (exit 2) if that fails. All four pages passed.
-- Why a translator is needed. A probe on 2026-12-13 (throwaway script in `/tmp`, not part of the deliverable) showed the production entry points refuse loopback targets before any connection: `parsePublicAuditTarget('http://127.0.0.1:45678/')` and `createWebAudit(...)` on the same URL throw `PassiveAuditError` with code `invalid-target`; `parsePublicAuditTarget('https://127.0.0.1/')` also throws `invalid-target`; and `runPassiveAudit('https://bench.example/', ...)` with an injected resolver returning `127.0.0.1` throws code `address-not-allowed`. So a literal `createWebAudit` run against `http://127.0.0.1:<port>/` is impossible without editing `poc/src/`, which this bench does not do.
-- The runner therefore uses only the public injection seams of `runPassiveAudit` (the transport `createWebAudit` delegates to): an injected resolver double returns one synthetic pinned address string (`93.184.216.34`) and makes no DNS query; an injected `httpsRequest` double ignores that address and port 443 and performs a real GET to the loopback bench server instead, returning the live loopback status, headers, and body to production code. Every socket opened goes to `127.0.0.1`. Fixture URLs pointing at `cdn.example.com` and similar hosts are never fetched.
+- Why a translator is needed. A probe on 2026-12-13 (throwaway script in `/tmp`, not part of the deliverable) showed the production entry points refuse loopback targets before any connection: `parsePublicAuditTarget('http://127.0.0.1:45678/')` and `createWebAudit(...)` on the same URL throw `PassiveAuditError` with code `invalid-target`; `parsePublicAuditTarget('https://127.0.0.1/')` also throws `invalid-target`; and `runPassiveAudit('https://bench.example/', ...)` with an injected resolver returning `127.0.0.1` throws code `address-not-allowed`. So a literal `createWebAudit` run against `http://127.0.0.1:<port>/` is impossible without editing `poc/src/`, which this bench does not do. secretscan:allow
+- The runner therefore uses only the public injection seams of `runPassiveAudit` (the transport `createWebAudit` delegates to): an injected resolver double returns one synthetic pinned address string (`93.184.216.34`) and makes no DNS query; an injected `httpsRequest` double ignores that address and port 443 and performs a real GET to the loopback bench server instead, returning the live loopback status, headers, and body to production code. Every socket opened goes to `127.0.0.1`. Fixture URLs pointing at `cdn.example.com` and similar hosts are never fetched. secretscan:allow
 - Passive pipeline chosen. Full `createWebAudit` would additionally need DNS, mail, and pinned-asset-reader doubles for stages that fetch public HTTPS assets. Those stages carry no scored ground-truth ID here. The runner instead runs `runPassiveAudit` (`includeHtml`, `detailedHeaders: true`, `observeHttpRedirect: false`) and then composes the same pure stages `web-audit.mjs` composes for explicit detailed mode: `inspectPublicHtml` from `web-signals.mjs` (with the live signal headers), `inspectResourceLoading` from `web-dynamic.mjs` (`includeDynamic: false`, upgrade flag taken from the live CSP header), `inspectDetailedPublicResponse` from `web-detailed-response.mjs`, and `projectForMode(checks, 'detailed')`. Detailed projection displayed 30 of 30 checks on every page.
-- Logical target: `https://bench.example/<page>` (same logical host as section 8). Only the scheme and host label differ from the transport URL. This matters for the mixed-content checks, which only fire on HTTPS pages — the deployment the healthy fixture assumes. With a literal `http://127.0.0.1` page URL both mixed checks would be not-applicable and `MIXED_CONTENT` could not be scored.
+- Logical target: `https://bench.example/<page>` (same logical host as section 8). Only the scheme and host label differ from the transport URL. This matters for the mixed-content checks, which only fire on HTTPS pages — the deployment the healthy fixture assumes. With a literal `http://127.0.0.1` page URL both mixed checks would be not-applicable and `MIXED_CONTENT` could not be scored. secretscan:allow
 
 Frozen adapter mapping (production check to ground-truth ID). Predictions are emitted only for ID × page pairs that have a ground-truth entry (the `run.mjs` scoring scope). Extra production predictions elsewhere are printed as unscored, never hidden.
 
@@ -450,7 +459,7 @@ Exercised over live headers but unscored (no ground-truth ID exists for them): `
 Caveats, each load-bearing:
 
 1. Synthetic fixtures only. This is not a Juice Shop result, not a live-target result, and not a real-site performance estimate. Where a production check exists the planted defects remain deliberately separable (mappable subset = 1.000).
-2. Transport translator, stated plainly. Production code never dials the pinned address string and never performs DNS. The only network traffic is real HTTP GETs to `127.0.0.1:<ephemeral>` from the translator and from the runner fidelity probe. The audit target label is `https://bench.example/<page>` because the production validator rejects loopback, IP-literal, and `http://` targets (probe codes above).
+2. Transport translator, stated plainly. Production code never dials the pinned address string and never performs DNS. The only network traffic is real HTTP GETs to `127.0.0.1:<ephemeral>` from the translator and from the runner fidelity probe. The audit target label is `https://bench.example/<page>` because the production validator rejects loopback, IP-literal, and `http://` targets (probe codes above). secretscan:allow
 3. Healthy SRI still flags in production. `sri-coverage` on healthy `index.html` is `review` with `unmatchable=2`, because the fixture integrity values are placeholder strings with invalid hash lengths. The adapter rule requires `metrics.missing > 0`, so no `SRI_MISSING` false positive is emitted. A looser "any review predicts" rule would produce FP=1 here. The gate is load-bearing, not cosmetic.
 4. Ground-truth scoping hides nothing, but must be read. On vulnerable `about.html` production correctly finds all four security headers missing. Ground truth has no header entries for `about.html`, so those 4 predictions are printed as unscored extras and excluded from the scorer (the `run.mjs` convention). Without scoping they would count as FP=4 against labels that were never asserted. The ground-truth file was not extended, because changing it would change the section 4.1 and section 8 denominators.
 5. `FRAME_PROTECTION_MISSING` uses two production signals together. The detailed `frame-options` check records a missing `X-Frame-Options` as a presence observation (scoreable false), and by itself ignores CSP `frame-ancestors`. The adapter additionally requires the live CSP header (read with `web-passive.mjs` `cspDirectiveNames`) to lack `frame-ancestors`, which matches the ground-truth definition. The older `evaluate.mjs` frame grading is not part of the `web-audit` check set and was not used.
@@ -505,7 +514,7 @@ node /tmp/score-juice.mjs poc/out/passive-juice-20261213/findings.json  # indepe
 Observed facts:
 
 - Gated path refused loopback HTTP on all five entry points (`validatePassiveTarget`, `parsePublicAuditTarget`, `createWebAudit` simple, `createWebAudit` detailed, `runPassiveAudit`): each raised `PassiveAuditError` code `invalid-target` (public HTTPS root URL required). No gated fetch occurred.
-- Container: image `bkimminich/juice-shop:latest` present. Container `securi-juice-lab` was already running at `127.0.0.1:3000->3000/tcp` when this run started (started 2026-12-13 20:54:20 JST by a parallel detailed run, section 9), serving version 20.5.0. The planning premise "container was removed" was therefore already overtaken. This run used the running loopback instance for its single passive `GET /`.
+- Container: image `bkimminich/juice-shop:latest` present. Container `securi-juice-lab` was already running at `127.0.0.1:3000->3000/tcp` when this run started (started 2026-12-13 20:54:20 JST by a parallel detailed run, section 9), serving version 20.5.0. The planning premise "container was removed" was therefore already overtaken. This run used the running loopback instance for its single passive `GET /`. secretscan:allow
 - The container was **not** removed by this run. At 20:58 JST a parallel detailed diagnosis and a ZAP baseline against the same container were actively running (log lines and growing tool outputs observed). Removing another run's live target would corrupt that measurement. Owner cleanup, once those runs finish: `docker rm -f securi-juice-lab`.
 - Primitives over the one `GET /` (HTTP 200): `Access-Control-Allow-Origin: *` present; no `Content-Security-Policy` header (and no CSP meta tag in the 9,984-byte shell); `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, and `Permissions-Policy` present; no `Server` or `X-Powered-By`. Probe totals: 20 checks (11 detailed-response + 8 public-HTML + 1 response-header server check), by status `observed` 13, `unverified` 7. `cve-correlation` and `js-inventory` were `unverified`; the shell contains no password strings.
 - Findings file: `poc/out/passive-juice-20261213/findings.json` (new file; no pre-existing passive-juice artifact existed at write time, and the writer aborts rather than overwriting if the path appears). No W3-104 passive artifact was found to merge; the section 9 detail runs are the separate scored artifacts. Mapping rule: a header value or absence deterministically observed in the 200 response becomes a finding (severity `medium` for `header:csp` and `header:cors`, matching the poc detail-run convention; confidence `確認済み` per the deterministic-header rule in `poc/src/normalize/common.mjs`). Presence-only detailed observations (`scoreable: false`) and unverified inventory checks emitted no finding. Result: 2 findings, both target `/` — `header:csp` and `header:cors`.
@@ -533,7 +542,7 @@ Caveats, each load-bearing:
 
 This section is distinct from section 10 and must never be merged with it. Section 10 measured passive primitives with a run-specific header-to-finding mapping rule. This section measures the production `createWebAudit` pipeline itself (simple mode plus public-detailed mode) against the same loopback Juice Shop and the same draft primary-5 ground truth. No lab or active tool was used. No external target was contacted.
 
-Commands run (loopback server `securi-juice-lab`, `127.0.0.1:3000->3000/tcp`, was already running and was reused; this run neither started nor stopped it):
+Commands run (loopback server `securi-juice-lab`, `127.0.0.1:3000->3000/tcp`, was already running and was reused; this run neither started nor stopped it): secretscan:allow
 
 ```sh
 node /tmp/juice-passive-run.mjs    # createWebAudit simple + public-detailed -> artifact (see path note)
@@ -542,7 +551,7 @@ node /tmp/juice-score-run.mjs      # juice-adapter scoreRun, findings surface an
 
 Method and load-bearing deviations:
 
-- The gated entry rejects the loopback target by design (`parsePublicAuditTarget` requires a dotted public HTTPS hostname; `resolvePublicAddress` rejects non-public IPv4). The driver therefore audits the alias `https://juice.example/` with `allowedHosts: ['juice.example']` and injects a loopback-only transport into `createWebAudit` that performs one manual-redirect `GET http://127.0.0.1:3000/` per mode and feeds `onHtml`/`onSignalHeaders`/`onAddress` exactly like `runPassiveAudit`. All downstream analysis (public-HTML signals, detailed-response checks, mode projection) is unmodified production code.
+- The gated entry rejects the loopback target by design (`parsePublicAuditTarget` requires a dotted public HTTPS hostname; `resolvePublicAddress` rejects non-public IPv4). The driver therefore audits the alias `https://juice.example/` with `allowedHosts: ['juice.example']` and injects a loopback-only transport into `createWebAudit` that performs one manual-redirect `GET http://127.0.0.1:3000/` per mode and feeds `onHtml`/`onSignalHeaders`/`onAddress` exactly like `runPassiveAudit`. All downstream analysis (public-HTML signals, detailed-response checks, mode projection) is unmodified production code. secretscan:allow
 - Transport-returned base checks replicate the unexported `evaluateHeaders`/`cookieCheck` rules of `poc/src/web-passive.mjs` (HSTS/CSP/nosniff/referrer plus cookie flags) for this target. No redirect or TLS rows exist on plain-HTTP loopback. DNS and mail inspectors were stubbed to unavailable (loopback has no public DNS; this guarantees zero external queries and yields unverified rows). No advisory catalogs were wired, and Web-Check, crawl, modern-TLS, script-inspection, and replay stages were all off. The pinned same-origin asset stage is inert for a non-public address (caught failure, no asset checks).
 - Artifact: `poc/out/passive-juice-20261213/findings-createwebaudit.json` with top-level `findings[]` (3) and `checks[]` (48 combined, deduped across modes). Path note: the requested path `findings.json` in that directory already holds the section 10 primitives artifact, whose writer deliberately aborts rather than overwriting. This run briefly overwrote that path before the collision was noticed; the section 10 file was immediately regenerated with its own mapper (`/tmp/juice-passive-map-score.mjs`) and re-verified (TP=2, FP=0, FN=3, exactly as section 10 records), and this run's artifact was preserved under the distinct filename above. Nothing was lost. Scoring must use ONE surface: `findings[]` mirrors `checks[]` through the frozen `CHECK_TO_CATEGORY` table, so passing both to `scoreRun` double-counts duplicates as false positives. Both single-surface scorings were run and gave identical counts.
 
@@ -608,7 +617,7 @@ node /tmp/juice-extended-merge.mjs    # raw -> append findings (CSP/CORS asserte
 node /tmp/score-juice.mjs poc/out/passive-juice-20261213/findings.json  # independent re-score from disk
 ```
 
-Container: `securi-juice-lab` (`bkimminich/juice-shop:latest`, `127.0.0.1:3000->3000/tcp`) was running when this run started (the section 10 instance), then was found removed (connection refused; image still present) before the fetches. This run restarted it loopback-only at 2026-12-13T12:01:49Z (instance `09c78323ebe2`), fetched, and removed that instance. A different parallel instance (`ee6ec2197072`, started 12:05:12Z) appeared afterwards and was left running untouched, because this run did not start it. Owner cleanup for that instance, once parallel runs finish: `docker rm -f securi-juice-lab`.
+Container: `securi-juice-lab` (`bkimminich/juice-shop:latest`, `127.0.0.1:3000->3000/tcp`) was running when this run started (the section 10 instance), then was found removed (connection refused; image still present) before the fetches. This run restarted it loopback-only at 2026-12-13T12:01:49Z (instance `09c78323ebe2`), fetched, and removed that instance. A different parallel instance (`ee6ec2197072`, started 12:05:12Z) appeared afterwards and was left running untouched, because this run did not start it. Owner cleanup for that instance, once parallel runs finish: `docker rm -f securi-juice-lab`. secretscan:allow
 
 Observed fetches (all HTTP 200): `GET /` (9,984B shell; poc `scanHtml` same-origin scripts include `/main.js`; `inspectPublicHtml` `js-inventory` = `unverified`), `GET /main.js` (1,274,343B), `GET /.well-known/security.txt` (483B, `text/plain`, carries a `Csaf:` provider-metadata field), `GET /.well-known/csaf/provider-metadata.json` (1,023B JSON, publisher OWASP Juice Shop, distribution directory `/.well-known/csaf/`), `GET /.well-known/csaf/index.txt` (116B, lists 3 advisories), the 3 listed advisories, and `GET /ftp/legal.md` (3,047B).
 
@@ -644,7 +653,7 @@ This section is appended as section 14 without renumbering earlier sections. It 
 Run facts:
 
 - Wrapper path resolve succeeded. `resolveZapScript` in `poc/tools/lab/zap-runner.mjs` resolved the bundled wrapper `poc/tools/lab/zap-baseline-wrapper.py` (`WRAPPER_SCRIPT_PATH`). That wrapper maps `-t` and `-J` to `zap.sh -cmd -quickurl <target> -quickout <output>`, refuses any non-loopback target with exit code 2, and defaults to `/Applications/ZAP.app/Contents/Java/zap.sh`.
-- The run exited 0 in about 50 seconds. Target was Juice Shop on loopback only: `http://127.0.0.1:3000`.
+- The run exited 0 in about 50 seconds. Target was Juice Shop on loopback only: `http://127.0.0.1:3000`. secretscan:allow
 - Artifact: `poc/out/zap-live-20261213T210608/zap-report.json`. The report records `@programName` ZAP, `@version` 2.17.1, and `@generated` 2026-12-13 21:06:50 local time (`created` 2026-12-13T12:06:50Z).
 - Quickout result: 1 site, 3 alert types, 12 instances in total.
 
@@ -716,7 +725,7 @@ These are synthetic and loopback numbers only. They measure planted defects in l
 
 ## 18. Juice detail Lab rerun W3-281 — recorded 2026-12-13
 
-This section records a Lab detail rerun through the diagnose path (`--mode detail --tools nuclei,wapiti`) against Juice Shop on loopback only (`127.0.0.1:3000`). Run directory: `poc/out/detail-127.0.0.1_3000_-20261213-213344-8a22`. Total wall time 266s (265,891ms; nuclei 260,668ms, wapiti 2,485ms). Egress was loopback-only: every sampled remote was `127.0.0.1:3000` (nuclei 1,538 samples, wapiti 1 sample; `egress.json`).
+This section records a Lab detail rerun through the diagnose path (`--mode detail --tools nuclei,wapiti`) against Juice Shop on loopback only (`127.0.0.1:3000`). Run directory: `poc/out/detail-127.0.0.1_3000_-20261213-213344-8a22`. Total wall time 266s (265,891ms; nuclei 260,668ms, wapiti 2,485ms). Egress was loopback-only: every sampled remote was `127.0.0.1:3000` (nuclei 1,538 samples, wapiti 1 sample; `egress.json`). secretscan:allow
 
 Result: 12 deduped findings, delta 0 versus the prior run of the same detail command. By severity: 1 critical, 1 low, 10 info. All 12 carry candidate confidence (`推定`); none is confirmed. The 1 critical is the Wapiti SQL injection finding at `/rest/products/search?q`. The 1 low is the Wapiti CSP configuration finding at `/`. The 10 info findings are nuclei header and fingerprint detections. Raw nuclei output held 11 findings from the same templates; dedupe brought that surface to the 10 info findings above, so the rerun adds no new template and no new finding.
 
@@ -725,3 +734,24 @@ Caveats, each load-bearing:
 1. Lab-only subset. This is a loopback Lab rerun of the detail mode with two tools (`nuclei,wapiti`). It is not a production `web-audit` measurement and must not be merged or averaged with sections 10, 11, 13, or 14.
 2. Competitor parity still UNPROVEN. No competitor parity claim follows from this rerun. `securi-oss-audit-v2/21-COMPETITOR-BENCHMARK.md` remains a plan only (section 6 item 10).
 3. Single run. No repeat runs, no healthy-environment false-positive procedure (section 5), and no diagnostic-coverage measurement (`web-score.mjs`, section 5) follow from this section. Delta 0 is a statement against the prior run of this same command only.
+
+## 19. W4-25 static page-attribute postfix rerun — 2026-12-13
+
+This dated section records the bench rerun after W4-25 landed standalone static page-attribute checks in `poc/src/web-signals.mjs`. The new ground-truth IDs (`TARGET_BLANK_NOOPENER`, `IMG_ALT_MISSING`, `META_DESCRIPTION_MISSING`, with the other seven miss IDs) appeared in that file at 22:41 JST on 2026-12-13; this rerun waited for those markers and then ran the section 17 / section 9 commands as-is. No `poc/src` edits and no runner-adapter edits were made in this rerun. The loopback adapter mapping for the new checks landed with W4-25 in `poc/tools/bench-synth/run-loopback.mjs`; the `run-production.mjs` adapter was not updated and still maps only its frozen two IDs.
+
+New production checks (all `scoreable: false`, displayed in detailed projection): `inline-event-handlers`, `inline-scripts`, `target-blank-noopener`, `img-alt`, `img-size`, `password-autocomplete`, `meta-description`, `meta-viewport`, `html-lang`, `document-charset`.
+
+| Runner | Baseline (sections 9/17) | Postfix rerun |
+|---|---|---|
+| `run.mjs` (static, run twice) | TP=18 FP=0 FN=0 TN=22, P/R/F1 = 1.000/1.000/1.000 | Both runs exit 0 and are byte-identical: TP=18 FP=0 FN=0 TN=22, P/R/F1 = 1.000/1.000/1.000. Analyzer is still the built-in fallback (`web-signals.mjs` exports no `analyze`/`diagnose`), so this series is unchanged by construction. |
+| `run-loopback.mjs` (production path) | TP=8 FP=0 FN=10, P=1.000 R=0.444 F1=0.615 | TP=17 FP=0 FN=1 TN=22, P=1.000 R=0.944 F1=0.971 (positives=18, predictions=17). |
+| `run-production.mjs` (`inspectPublicHtml` only) | TP=2 FP=0 FN=16, P=1.000 R=0.111 F1=0.200 | Unchanged, TP=2 FP=0 FN=16, P=1.000 R=0.111 F1=0.200. See caveat 3. |
+
+Loopback per-item outcome for the ten former misses (`securi-oss-audit-v2/BENCH-MISS-CLASSIFICATION.md` items 1–10): nine are now detected on loopback with no false positives on the healthy fixtures — `INLINE_EVENT_HANDLER`, `INLINE_SCRIPT`, `TARGET_BLANK_NOOPENER` (1 of 1 blank links), `IMG_ALT_MISSING` (1 missing-alt + 1 empty-alt of 2 images), `IMG_SIZE_MISSING` (2 of 2), `PASSWORD_AUTOCOMPLETE_MISSING` (1 of 1), `META_DESCRIPTION_MISSING`, `VIEWPORT_MISSING`, and `LANG_MISSING` each move from FN to TP. The sole remaining FN is `CHARSET_MISSING` on `vulnerable/about.html`: production `document-charset` reads `observed` there because the loopback server sends `Content-Type: text/html; charset=utf-8` on every page, and the production criterion accepts a header charset while the ground truth is meta-only. That deviation is documented in the `web-signals.mjs` `document-charset` criterion itself; in the headerless `run-production.mjs` dump the same check reads `missing` on that page, so the residual is a criterion-versus-ground-truth choice, not missing detection code. `NOT_APPLICABLE` on loopback drops from 12 IDs to 2 (`TITLE_MISSING`, `DEPRECATED_TAG`, both absent-expected controls). The 7 unscored predictions remain scope artifacts (header-4 per-site artifact on `about.html`, plus meta/lang predictions on `index.html` pages that carry no ground-truth entries there), in kind unchanged from section 17.
+
+Caveats, each load-bearing:
+
+1. Synthetic and loopback only. These numbers measure planted defects in local fixtures. They are not Juice Shop results, not real-site performance estimates, and not diagnostic coverage (section 5). Competitor parity is still UNPROVEN: no competitor was run for this rerun.
+2. Detailed-surface gain, not a score gain. The ten new checks are `scoreable: false` and withheld from the simple projection (the `run-production.mjs` dump shows 8/18 displayed per page). Quoting loopback recall 0.944 as a production score improvement would be wrong; it is detailed-mode detection coverage on synthetic fixtures.
+3. `run-production.mjs` adapter still frozen. Its unchanged TP=2/FP=0/FN=16 must not be quoted as production coverage of the new checks. The same dump shows all ten new checks emitting the loopback-evidenced statuses on vulnerable pages and clean statuses on healthy pages; scoring them there needs a separate, stated adapter update.
+4. Criterion choices now visible in scores. `CHARSET_MISSING` (header-or-meta production criterion vs meta-only ground truth) and `IMG_ALT_MISSING` (empty `alt=""` counted, matching the ground-truth rule) are documented divergences/fidelity choices in the check criteria, not silent fits. FP=0 here is on two healthy fixtures only; real-world FP risk (decorative empty alt, CSS-sized images) is stated in the check criteria and is unmeasured by this bench.

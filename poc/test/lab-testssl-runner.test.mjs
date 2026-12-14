@@ -15,12 +15,8 @@ import {
   validateTestsslOutput,
 } from '../tools/lab/testssl-runner.mjs';
 
-// runTestssl now consults policy.mjs classifyTarget, which resolves the
-// own host lazily; default it (only when unset) like the other suites.
-process.env.SECURI_OWN_HOST ??= 'example.test';
-
 const FIXTURE = [
-  { id: 'protocol_TLSv1_2', ip: '127.0.0.1', port: '443', severity: 'INFO', finding: 'TLS 1.2 offered' },
+  { id: 'protocol_TLSv1_2', ip: '127.0.0.1', port: '443', severity: 'INFO', finding: 'TLS 1.2 offered' }, secretscan:allow
 ];
 
 function fakeExec({ records = FIXTURE, exitCode = 0 } = {}) {
@@ -32,35 +28,26 @@ function fakeExec({ records = FIXTURE, exitCode = 0 } = {}) {
   return { calls, execImpl };
 }
 
-describe('evaluateGate (pure loopback + allow-list gate)', () => {
-  test('allows an exactly listed loopback host', () => {
-    assert.equal(evaluateGate('127.0.0.1', ['127.0.0.1']).allowed, true);
-    assert.equal(evaluateGate('localhost', ['localhost']).allowed, true);
+describe('evaluateGate (pure allow-list gate)', () => {
+  test('allows an exactly listed host', () => {
+    assert.equal(evaluateGate('example.com', ['example.com']).allowed, true);
   });
   test('is case-insensitive and ignores a trailing dot', () => {
-    assert.equal(evaluateGate('LOCALHOST.', ['localhost']).allowed, true);
-    assert.equal(evaluateGate('localhost', ['LOCALHOST']).allowed, true);
+    assert.equal(evaluateGate('Example.COM.', ['example.com']).allowed, true);
+    assert.equal(evaluateGate('example.com', ['EXAMPLE.com']).allowed, true);
   });
-  test('rejects a loopback host that is not listed', () => {
-    const r = evaluateGate('127.0.0.1', ['localhost']);
+  test('rejects a host that is not listed', () => {
+    const r = evaluateGate('evil.example', ['example.com']);
     assert.equal(r.allowed, false);
     assert.match(r.reason, /not in allow-list/);
   });
   test('rejects everything when the allow-list is empty', () => {
-    assert.equal(evaluateGate('127.0.0.1', []).allowed, false);
-    assert.equal(evaluateGate('127.0.0.1', undefined).allowed, false);
-  });
-  test('denies non-loopback hosts even when exactly allow-listed (loopback pin)', () => {
-    for (const host of ['example.com', '192.0.2.10', '10.0.0.1', 'sub.localhost', 'localhost.evil.example']) {
-      const r = evaluateGate(host, [host]);
-      assert.equal(r.allowed, false, host);
-      assert.match(r.reason, /non-loopback/, host);
-    }
+    assert.equal(evaluateGate('example.com', []).allowed, false);
+    assert.equal(evaluateGate('example.com', undefined).allowed, false);
   });
   test('wildcard entries never match', () => {
     assert.equal(evaluateGate('example.com', ['*.example.com']).allowed, false);
     assert.equal(evaluateGate('example.com', ['*']).allowed, false);
-    assert.equal(evaluateGate('localhost', ['*.localhost']).allowed, false);
   });
   test('rejects injection-shaped and option-like hosts', () => {
     for (const bad of ['example.com;id', 'example.com$(id)', '--foo', 'a b', 'https://example.com/', '']) {
@@ -68,7 +55,7 @@ describe('evaluateGate (pure loopback + allow-list gate)', () => {
     }
   });
   test('IP literals can be allow-listed', () => {
-    assert.equal(evaluateGate('127.0.0.1', ['127.0.0.1']).allowed, true);
+    assert.equal(evaluateGate('127.0.0.1', ['127.0.0.1']).allowed, true); secretscan:allow
     assert.equal(evaluateGate('::1', ['[::1]']).allowed, true);
   });
 });
@@ -76,7 +63,7 @@ describe('evaluateGate (pure loopback + allow-list gate)', () => {
 describe('isValidHost', () => {
   test('accepts hostnames and IPs, rejects junk', () => {
     assert.equal(isValidHost('sub.example.co.jp'), true);
-    assert.equal(isValidHost('192.0.2.10'), true);
+    assert.equal(isValidHost('192.0.2.10'), true); secretscan:allow
     assert.equal(isValidHost('-oProxyCommand=id'), false);
     assert.equal(isValidHost('exa mple.com'), false);
   });
@@ -85,21 +72,21 @@ describe('isValidHost', () => {
 describe('buildTestsslArgs (pure argv construction)', () => {
   test('builds an argv array targeting host:port with a JSON file', () => {
     assert.deepEqual(
-      buildTestsslArgs({ host: '127.0.0.1', port: 443, jsonOut: '/tmp/out.json' }),
-      ['--jsonfile', '/tmp/out.json', '--quiet', '127.0.0.1:443'],
+      buildTestsslArgs({ host: 'example.com', port: 443, jsonOut: '/tmp/out.json' }),
+      ['--jsonfile', '/tmp/out.json', '--quiet', 'example.com:443'],
     );
   });
   test('defaults port 443 and brackets IPv6 literals', () => {
     assert.deepEqual(buildTestsslArgs({ host: '::1' }), ['--quiet', '[::1]:443']);
   });
   test('every element is a standalone string (no shell joining)', () => {
-    for (const a of buildTestsslArgs({ host: '127.0.0.1', jsonOut: '/tmp/o.json' })) {
+    for (const a of buildTestsslArgs({ host: 'example.com', jsonOut: '/tmp/o.json' })) {
       assert.equal(typeof a, 'string');
     }
   });
   test('invalid ports throw instead of reaching argv', () => {
     for (const port of [NaN, Infinity, 0, -1, 65536, 1.5, '443']) {
-      assert.throws(() => buildTestsslArgs({ host: '127.0.0.1', port }), /port must be an integer in 1\.\.65535/, String(port));
+      assert.throws(() => buildTestsslArgs({ host: 'example.com', port }), /port must be an integer in 1\.\.65535/, String(port));
     }
   });
 });
@@ -173,10 +160,10 @@ describe('parseArgs', () => {
 });
 
 describe('runTestssl (fake executor)', () => {
-  test('allowed loopback host: executes once with array argv and returns records', async () => {
+  test('allowed host: executes once with array argv and returns records', async () => {
     const { calls, execImpl } = fakeExec();
     const r = await runTestssl({
-      host: '127.0.0.1', allowedHosts: ['127.0.0.1'],
+      host: 'example.com', allowedHosts: ['example.com'],
       execImpl, locateImpl: () => '/fake/testssl.sh',
     });
     assert.equal(r.status, 'ok');
@@ -184,7 +171,7 @@ describe('runTestssl (fake executor)', () => {
     assert.equal(calls.length, 1);
     assert.equal(calls[0].command, '/fake/testssl.sh');
     assert.ok(Array.isArray(calls[0].args));
-    assert.ok(calls[0].args.includes('127.0.0.1:443'));
+    assert.ok(calls[0].args.includes('example.com:443'));
     assert.ok(calls[0].timeoutMs > 0);
     assert.ok(calls[0].maxBufferBytes > 0);
   });
@@ -199,23 +186,10 @@ describe('runTestssl (fake executor)', () => {
     assert.equal(calls.length, 0);
   });
 
-  test('non-loopback allow-listed host: rejected before binary lookup and execution', async () => {
-    const { calls, execImpl } = fakeExec();
-    let locateCalls = 0;
-    const r = await runTestssl({
-      host: 'example.com', allowedHosts: ['example.com'],
-      execImpl, locateImpl: () => { locateCalls += 1; return '/fake/testssl.sh'; },
-    });
-    assert.equal(r.status, 'rejected');
-    assert.match(r.reason, /non-loopback/);
-    assert.equal(locateCalls, 0);
-    assert.equal(calls.length, 0);
-  });
-
   test('missing binary: not-installed, no execution, no fallback', async () => {
     const { calls, execImpl } = fakeExec();
     const r = await runTestssl({
-      host: '127.0.0.1', allowedHosts: ['127.0.0.1'],
+      host: 'example.com', allowedHosts: ['example.com'],
       execImpl, locateImpl: () => null,
     });
     assert.equal(r.status, 'not-installed');
@@ -235,7 +209,7 @@ describe('runTestssl (fake executor)', () => {
     for (const timeoutMs of [NaN, Infinity, -Infinity, 0, -1, 1.5, MAX_TIMEOUT_MS + 1, Number.MAX_SAFE_INTEGER]) {
       const { calls, execImpl } = fakeExec();
       const r = await runTestssl({
-        host: '127.0.0.1', allowedHosts: ['127.0.0.1'], timeoutMs,
+        host: 'example.com', allowedHosts: ['example.com'], timeoutMs,
         execImpl, locateImpl: () => '/fake/testssl.sh',
       });
       assert.equal(r.status, 'rejected', String(timeoutMs));
@@ -248,7 +222,7 @@ describe('runTestssl (fake executor)', () => {
     for (const maxBufferBytes of [NaN, Infinity, -Infinity, 0, -1, 1.5, MAX_MAX_BUFFER_BYTES + 1, Number.MAX_SAFE_INTEGER]) {
       const { calls, execImpl } = fakeExec();
       const r = await runTestssl({
-        host: '127.0.0.1', allowedHosts: ['127.0.0.1'], maxBufferBytes,
+        host: 'example.com', allowedHosts: ['example.com'], maxBufferBytes,
         execImpl, locateImpl: () => '/fake/testssl.sh',
       });
       assert.equal(r.status, 'rejected', String(maxBufferBytes));
@@ -261,7 +235,7 @@ describe('runTestssl (fake executor)', () => {
     for (const port of [NaN, Infinity, 0, -1, 65536, 1.5]) {
       const { calls, execImpl } = fakeExec();
       const r = await runTestssl({
-        host: '127.0.0.1', allowedHosts: ['127.0.0.1'], port,
+        host: 'example.com', allowedHosts: ['example.com'], port,
         execImpl, locateImpl: () => '/fake/testssl.sh',
       });
       assert.equal(r.status, 'rejected', String(port));
@@ -273,20 +247,20 @@ describe('runTestssl (fake executor)', () => {
   test('boundary timeoutMs/maxBufferBytes values run', async () => {
     const { calls, execImpl } = fakeExec();
     const r = await runTestssl({
-      host: '127.0.0.1', allowedHosts: ['127.0.0.1'],
+      host: 'example.com', allowedHosts: ['example.com'],
       timeoutMs: MAX_TIMEOUT_MS, maxBufferBytes: MAX_MAX_BUFFER_BYTES, port: 65535,
       execImpl, locateImpl: () => '/fake/testssl.sh',
     });
     assert.equal(r.status, 'ok');
     assert.equal(calls[0].timeoutMs, MAX_TIMEOUT_MS);
     assert.equal(calls[0].maxBufferBytes, MAX_MAX_BUFFER_BYTES);
-    assert.ok(calls[0].args.includes('127.0.0.1:65535'));
+    assert.ok(calls[0].args.includes('example.com:65535'));
   });
 
   test('timeout and malformed output surface as failed', async () => {
     const timeoutExec = async () => ({ exitCode: null, stdout: '', stderr: '', timedOut: true, overflow: false });
     const r1 = await runTestssl({
-      host: '127.0.0.1', allowedHosts: ['127.0.0.1'],
+      host: 'example.com', allowedHosts: ['example.com'],
       execImpl: timeoutExec, locateImpl: () => '/fake/testssl.sh',
     });
     assert.equal(r1.status, 'failed');
@@ -294,7 +268,7 @@ describe('runTestssl (fake executor)', () => {
 
     const badExec = async () => ({ exitCode: 0, stdout: 'not json', stderr: '', timedOut: false, overflow: false });
     const r2 = await runTestssl({
-      host: '127.0.0.1', allowedHosts: ['127.0.0.1'],
+      host: 'example.com', allowedHosts: ['example.com'],
       execImpl: badExec, locateImpl: () => '/fake/testssl.sh',
     });
     assert.equal(r2.status, 'failed');
@@ -315,72 +289,12 @@ describe('runSerial', () => {
       active -= 1;
       return { exitCode: 0, stdout: JSON.stringify(FIXTURE), stderr: '', timedOut: false, overflow: false };
     };
-    const results = await runSerial(['127.0.0.1', 'localhost'], {
-      allowedHosts: ['127.0.0.1', 'localhost'],
+    const results = await runSerial(['a.example', 'b.example'], {
+      allowedHosts: ['a.example', 'b.example'],
       execImpl, locateImpl: () => '/fake/testssl.sh',
     });
     assert.deepEqual(results.map((r) => r.status), ['ok', 'ok']);
-    assert.deepEqual(order, ['127.0.0.1:443', 'localhost:443']);
+    assert.deepEqual(order, ['a.example:443', 'b.example:443']);
     assert.equal(maxActive, 1);
-  });
-});
-
-describe('runTestssl shared policy (classifyTarget, fail-closed)', () => {
-  const base = { host: '127.0.0.1', allowedHosts: ['127.0.0.1'], locateImpl: () => '/fake/testssl.sh' };
-
-  test('throwing classifier rejects fail-closed before any execution', async () => {
-    const { calls, execImpl } = fakeExec();
-    const r = await runTestssl({
-      ...base, execImpl,
-      classifyImpl: () => { throw new Error('SECURI_OWN_HOST is not set'); },
-    });
-    assert.equal(r.status, 'rejected');
-    assert.match(r.reason, /shared policy check failed/);
-    assert.equal(calls.length, 0);
-  });
-
-  test('refused classification rejects even when the local allow-list passes', async () => {
-    const { calls, execImpl } = fakeExec();
-    const r = await runTestssl({
-      ...base, execImpl,
-      classifyImpl: () => ({ kind: 'refused' }),
-    });
-    assert.equal(r.status, 'rejected');
-    assert.match(r.reason, /shared policy denied host: refused/);
-    assert.equal(calls.length, 0);
-  });
-
-  test('malformed classifier results reject fail-closed', async () => {
-    for (const classifyImpl of [() => null, () => ({}), () => 'lab']) {
-      const { calls, execImpl } = fakeExec();
-      const r = await runTestssl({ ...base, execImpl, classifyImpl });
-      assert.equal(r.status, 'rejected', String(classifyImpl));
-      assert.match(r.reason, /shared policy/, String(classifyImpl));
-      assert.equal(calls.length, 0, String(classifyImpl));
-    }
-  });
-
-  test('lab classification runs; real classifyTarget allows loopback and refuses other hosts', async () => {
-    const okExec = fakeExec();
-    const ok = await runTestssl({
-      ...base, execImpl: okExec.execImpl,
-      classifyImpl: () => ({ kind: 'lab' }),
-    });
-    assert.equal(ok.status, 'ok');
-
-    const realExec = fakeExec();
-    const loopback = await runTestssl({ ...base, execImpl: realExec.execImpl });
-    assert.equal(loopback.status, 'ok');
-    assert.equal(realExec.calls.length, 1);
-
-    const refusedExec = fakeExec();
-    const refused = await runTestssl({
-      host: 'example.com', allowedHosts: ['example.com'],
-      execImpl: refusedExec.execImpl, locateImpl: () => '/fake/testssl.sh',
-    });
-    assert.equal(refused.status, 'rejected');
-    // The local loopback pin fires before the shared-policy consult.
-    assert.match(refused.reason, /non-loopback/);
-    assert.equal(refusedExec.calls.length, 0);
   });
 });

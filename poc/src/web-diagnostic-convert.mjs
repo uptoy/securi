@@ -77,17 +77,20 @@ export function confidenceLabelToKey(label) {
 export function findingToDiagnostic(finding, options) {
     if (!isRecord(finding))
         return null;
-    const confidence = confidenceKeyFromLabel(finding.confidence);
+    const record = {};
+    for (const [key, entryValue] of Object.entries(finding))
+        record[key] = entryValue;
+    const confidence = confidenceKeyFromLabel(record["confidence"]);
     if (confidence === null)
         return null;
     return parseDiagnosticFinding({
-        id: finding.id,
+        id: record["id"],
         assetId: options?.assetId,
-        classification: finding.category,
+        classification: record["category"],
         confidence,
         evidenceIds: options?.evidenceIds ?? [],
         references: options?.references ?? [],
-        remediation: finding.remediation,
+        remediation: record["remediation"],
     });
 }
 /**

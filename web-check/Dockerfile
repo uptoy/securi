@@ -55,8 +55,12 @@ RUN apt-get update && \
 # Fail the build here if the runtime tree can't load the compiled server
 RUN node --input-type=module -e "await import('/app/dist/server/entry.mjs');"
 
-# Metadata only, so it can't follow PORT
-EXPOSE 3000
+# Default listen port, aligned with the poc images (ENV PORT=8080) and the
+# compose target (host 127.0.0.1:3000 -> container 8080). Server and
+# healthcheck read PORT, so a runtime PORT override still wins; EXPOSE is
+# build-time metadata only and does not follow a runtime override.
+ENV PORT=8080
+EXPOSE 8080
 
 # Point Chromium-using libs at the system binary, skip puppeteer's bundled download
 ENV CHROME_PATH='/usr/bin/chromium' \
@@ -77,7 +81,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
     CMD ["node", "healthcheck.js"]
 
 # Run unprivileged, like poc images. Server only reads /app (world-readable
-# COPYs) and writes /tmp (Chromium profiles, screenshots); port 3000 needs
+# COPYs) and writes /tmp (Chromium profiles, screenshots); port 8080 needs
 # no privilege.
 USER node
 

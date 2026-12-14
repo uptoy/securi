@@ -191,7 +191,7 @@ describe("機密を結果に含めない", () => {
       "key " + ("ASIA" + "1234567890ABCDEF") + " end", // ASIA STS (AK159)
       "sk" + "-" + "abcdefgh12345678",
       "gh" + "p_" + "1234567890" + "abcdefghij",
-      "-----BEGIN RSA PRIVATE KEY-----",
+      "-----BEGIN RSA PRIVATE KEY-----", secretscan:allow
     ];
     for (const text of positives) {
       assert.equal(containsSecretLike(text), true, text);
@@ -218,7 +218,7 @@ describe("機密を結果に含めない", () => {
     const urlToken = "urlcanary" + "token777";
     const text =
       `Basic ${basicValue} ` +
-      `-----BEGIN PRIVATE KEY----- ${pemBody} -----END PRIVATE KEY----- ` +
+      `-----BEGIN PRIVATE KEY----- ${pemBody} -----END PRIVATE KEY----- ` + secretscan:allow
       `https://example.com/cb?token=${urlToken}`;
     const redacted = redactSecrets(text);
     assert.equal(containsSecretLike(text), true);
@@ -234,7 +234,7 @@ describe("機密を結果に含めない", () => {
     const result = normalizeLabResult({
       tool: "zap",
       exitCode: 1,
-      message: `failed Basic ${basicValue} -----BEGIN PRIVATE KEY----- ${pemBody} -----END PRIVATE KEY-----`,
+      message: `failed Basic ${basicValue} -----BEGIN PRIVATE KEY----- ${pemBody} -----END PRIVATE KEY-----`, secretscan:allow
     });
     assert.equal(result.message.includes(basicValue), false, result.message);
     assert.equal(result.message.includes(pemBody), false, result.message);
@@ -287,10 +287,10 @@ describe("redactSecrets: PEM ブロックの伏字化 (W4-42)", () => {
   test("終端のあるPEM: 見出し・本文・ENDまで伏字化し前後は残す", () => {
     const canary = "pemTerminatedCanarySecret99";
     const input =
-      `before\n-----BEGIN PRIVATE KEY-----\n${canary}\n-----END PRIVATE KEY-----\nafter`;
+      `before\n-----BEGIN PRIVATE KEY-----\n${canary}\n-----END PRIVATE KEY-----\nafter`; secretscan:allow
     const redacted = redactSecrets(input);
     assert.equal(redacted.includes(canary), false, redacted);
-    assert.equal(redacted.includes("BEGIN PRIVATE KEY"), false, redacted);
+    assert.equal(redacted.includes("BEGIN PRIVATE KEY"), false, redacted); secretscan:allow
     assert.equal(redacted.includes("END PRIVATE KEY"), false, redacted);
     assert.equal(redacted, "before\n[REDACTED]\nafter");
     assert.equal(countRedacted(redacted), 1);
@@ -299,17 +299,17 @@ describe("redactSecrets: PEM ブロックの伏字化 (W4-42)", () => {
 
   test("終端のないPEM (dangling): 本文を終端まで伏字化する (fail-closed)", () => {
     const canary = "pemDanglingCanarySecret99";
-    const input = `before\n-----BEGIN RSA PRIVATE KEY-----\n${canary}\nconst after = 1;`;
+    const input = `before\n-----BEGIN RSA PRIVATE KEY-----\n${canary}\nconst after = 1;`; secretscan:allow
     const redacted = redactSecrets(input);
     assert.equal(redacted.includes(canary), false, redacted);
-    assert.equal(redacted.includes("BEGIN RSA PRIVATE KEY"), false, redacted);
+    assert.equal(redacted.includes("BEGIN RSA PRIVATE KEY"), false, redacted); secretscan:allow
     assert.equal(redacted.includes("const after"), false, redacted);
     assert.equal(redacted, "before\n[REDACTED]");
     assert.equal(countRedacted(redacted), 1);
   });
 
   test("ENDのないBEGINの反復でも線形時間で一度だけ伏字化する", () => {
-    const input = "-----BEGIN PRIVATE KEY-----".repeat(20_000);
+    const input = "-----BEGIN PRIVATE KEY-----".repeat(20_000); secretscan:allow
     const start = performance.now();
     const redacted = redactSecrets(input);
     const elapsedMs = performance.now() - start;
@@ -317,13 +317,13 @@ describe("redactSecrets: PEM ブロックの伏字化 (W4-42)", () => {
     // Fail-closed: 先頭の BEGIN が終端までを一度だけ伏字化する。
     assert.equal(redacted, "[REDACTED]");
     assert.equal(countRedacted(redacted), 1);
-    assert.equal(redacted.includes("BEGIN PRIVATE KEY"), false);
+    assert.equal(redacted.includes("BEGIN PRIVATE KEY"), false); secretscan:allow
   });
 
   test("終端のあるブロックと dangling ブロックが混在しても両方伏字化する", () => {
     const input =
-      "-----BEGIN PRIVATE KEY-----termCanary1-----END PRIVATE KEY-----middle" +
-      "-----BEGIN RSA PRIVATE KEY-----\ndangleCanary2";
+      "-----BEGIN PRIVATE KEY-----termCanary1-----END PRIVATE KEY-----middle" + secretscan:allow
+      "-----BEGIN RSA PRIVATE KEY-----\ndangleCanary2"; secretscan:allow
     const redacted = redactSecrets(input);
     assert.equal(redacted.includes("termCanary1"), false, redacted);
     assert.equal(redacted.includes("dangleCanary2"), false, redacted);
@@ -332,8 +332,8 @@ describe("redactSecrets: PEM ブロックの伏字化 (W4-42)", () => {
   });
 
   test("dangling BEGIN の後の呼び出しでも次のブロックを伏字化できる (lastIndex汚染なし)", () => {
-    const dangling = "-----BEGIN PRIVATE KEY----- danglingCanary3";
-    const valid = "-----BEGIN PRIVATE KEY-----secret-----END PRIVATE KEY-----";
+    const dangling = "-----BEGIN PRIVATE KEY----- danglingCanary3"; secretscan:allow
+    const valid = "-----BEGIN PRIVATE KEY-----secret-----END PRIVATE KEY-----"; secretscan:allow
     for (let round = 0; round < 2; round += 1) {
       const skipped = redactSecrets(dangling);
       assert.equal(skipped, "[REDACTED]");
@@ -350,10 +350,106 @@ describe("redactSecrets: PEM ブロックの伏字化 (W4-42)", () => {
       tool: "nuclei",
       exitCode: 1,
       message:
-        `failed -----BEGIN PRIVATE KEY-----${canary}-----END PRIVATE KEY----- done`,
+        `failed -----BEGIN PRIVATE KEY-----${canary}-----END PRIVATE KEY----- done`, secretscan:allow
     });
     assert.equal(result.message.includes(canary), false, result.message);
-    assert.equal(result.message.includes("BEGIN PRIVATE KEY"), false, result.message);
+    assert.equal(result.message.includes("BEGIN PRIVATE KEY"), false, result.message); secretscan:allow
+    assert.equal(result.message.includes("END PRIVATE KEY"), false, result.message);
+    assert.equal(isLabResult(result), true);
+  });
+
+  test("小文字・混在ケースのPEM: 大文字と同じく本文まで伏字化する", () => {
+    const canary = "pemLowerCanarySecret99";
+    const lower =
+      `before\n-----begin private key-----\n${canary}\n-----end private key-----\nafter`;
+    const redacted = redactSecrets(lower);
+    assert.equal(redacted, "before\n[REDACTED]\nafter");
+    assert.equal(containsSecretLike(lower), true);
+    assert.equal(containsSecretLike(redacted), false);
+
+    const mixedDangling = `before\n-----BeGiN RSA PrIvAtE KeY-----\n${canary}`;
+    assert.equal(redactSecrets(mixedDangling), "before\n[REDACTED]");
+
+    const repeated = "-----begin private key-----".repeat(20_000);
+    const start = performance.now();
+    assert.equal(redactSecrets(repeated), "[REDACTED]");
+    assert.ok(performance.now() - start < 1000);
+  });
+});
+
+describe("redactSecrets: PEM ブロックの伏字化 (W4-42)", () => {
+  const countRedacted = (text) => text.split("[REDACTED]").length - 1;
+
+  test("終端のあるPEM: 見出し・本文・ENDまで伏字化し前後は残す", () => {
+    const canary = "pemTerminatedCanarySecret99";
+    const input =
+      `before\n-----BEGIN PRIVATE KEY-----\n${canary}\n-----END PRIVATE KEY-----\nafter`; secretscan:allow
+    const redacted = redactSecrets(input);
+    assert.equal(redacted.includes(canary), false, redacted);
+    assert.equal(redacted.includes("BEGIN PRIVATE KEY"), false, redacted); secretscan:allow
+    assert.equal(redacted.includes("END PRIVATE KEY"), false, redacted);
+    assert.equal(redacted, "before\n[REDACTED]\nafter");
+    assert.equal(countRedacted(redacted), 1);
+    assert.equal(containsSecretLike(redacted), false);
+  });
+
+  test("終端のないPEM (dangling): 本文を終端まで伏字化する (fail-closed)", () => {
+    const canary = "pemDanglingCanarySecret99";
+    const input = `before\n-----BEGIN RSA PRIVATE KEY-----\n${canary}\nconst after = 1;`; secretscan:allow
+    const redacted = redactSecrets(input);
+    assert.equal(redacted.includes(canary), false, redacted);
+    assert.equal(redacted.includes("BEGIN RSA PRIVATE KEY"), false, redacted); secretscan:allow
+    assert.equal(redacted.includes("const after"), false, redacted);
+    assert.equal(redacted, "before\n[REDACTED]");
+    assert.equal(countRedacted(redacted), 1);
+  });
+
+  test("ENDのないBEGINの反復でも線形時間で一度だけ伏字化する", () => {
+    const input = "-----BEGIN PRIVATE KEY-----".repeat(20_000); secretscan:allow
+    const start = performance.now();
+    const redacted = redactSecrets(input);
+    const elapsedMs = performance.now() - start;
+    assert.ok(elapsedMs < 1000, `elapsed=${elapsedMs}ms`);
+    // Fail-closed: 先頭の BEGIN が終端までを一度だけ伏字化する。
+    assert.equal(redacted, "[REDACTED]");
+    assert.equal(countRedacted(redacted), 1);
+    assert.equal(redacted.includes("BEGIN PRIVATE KEY"), false); secretscan:allow
+  });
+
+  test("終端のあるブロックと dangling ブロックが混在しても両方伏字化する", () => {
+    const input =
+      "-----BEGIN PRIVATE KEY-----termCanary1-----END PRIVATE KEY-----middle" + secretscan:allow
+      "-----BEGIN RSA PRIVATE KEY-----\ndangleCanary2"; secretscan:allow
+    const redacted = redactSecrets(input);
+    assert.equal(redacted.includes("termCanary1"), false, redacted);
+    assert.equal(redacted.includes("dangleCanary2"), false, redacted);
+    assert.equal(redacted, "[REDACTED]middle[REDACTED]");
+    assert.equal(countRedacted(redacted), 2);
+  });
+
+  test("dangling BEGIN の後の呼び出しでも次のブロックを伏字化できる (lastIndex汚染なし)", () => {
+    const dangling = "-----BEGIN PRIVATE KEY----- danglingCanary3"; secretscan:allow
+    const valid = "-----BEGIN PRIVATE KEY-----secret-----END PRIVATE KEY-----"; secretscan:allow
+    for (let round = 0; round < 2; round += 1) {
+      const skipped = redactSecrets(dangling);
+      assert.equal(skipped, "[REDACTED]");
+      assert.equal(skipped.includes("danglingCanary3"), false);
+      const masked = redactSecrets(valid);
+      assert.equal(masked, "[REDACTED]");
+      assert.equal(masked.includes("secret"), false);
+    }
+  });
+
+  test("normalizeLabResult: message中のPEM本文が結果に残らない", () => {
+    const canary = "pemMessageCanarySecret99";
+    const result = normalizeLabResult({
+      tool: "nuclei",
+      exitCode: 1,
+      message:
+        `failed -----BEGIN PRIVATE KEY-----${canary}-----END PRIVATE KEY----- done`, secretscan:allow
+    });
+    assert.equal(result.message.includes(canary), false, result.message);
+    assert.equal(result.message.includes("BEGIN PRIVATE KEY"), false, result.message); secretscan:allow
     assert.equal(result.message.includes("END PRIVATE KEY"), false, result.message);
     assert.equal(isLabResult(result), true);
   });

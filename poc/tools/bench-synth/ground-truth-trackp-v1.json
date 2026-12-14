@@ -1,0 +1,2750 @@
+{
+  "schemaVersion": 1,
+  "groundTruthVersion": "synthpair-v1",
+  "freezeStatus": "PREP DRAFT authored 2026-12-13. NOT E4-frozen and NOT deployable truth: no DNS exists, no certificate is issued, no file is deployed. Labels claim only what the pair enforces BY CONSTRUCTION once built per the intended values in environment.snapshot (header sets, Content-Type legs, redirect legs, DNS record presence/absence at the exact hostnames, self-hosted library versions, static markup attributes). Deployed-snapshot facts that cannot exist yet (per-file SHA-256, certificate issuer/serial/notAfter, A/AAAA values, Caddyfile snippet hash, deploy timestamp, parent-domain TXT chain) are marked PENDING_E1 and must be captured at Gate E1 fidelity probes, then re-frozen (new hash + recount) at Gate E4 before any system runs. All items carry verification=unconfirmed until then. Consumable only via a future Track P adapter projection (blocker B4 Track P part); never feed this file directly to the scorer. Published itemIds are never changed or reused; meaning changes require a new versioned file (synthpair-v2). Track P only: never merge with juice-v1 (Track L) or synthetic n=42 tables.",
+  "environment": {
+    "id": "trackp-synthpair-v1",
+    "kind": "public-static-pair",
+    "target": "https://bench-bad.aigent-works.com/",
+    "snapshot": {
+      "status": "INTENDED VALUES BY CONSTRUCTION (pre-E1). Values marked PENDING_E1 do not exist yet and must not be treated as measurements.",
+      "hosts": {
+        "bench-bad.aigent-works.com": {
+          "submittedUrl": "https://bench-bad.aigent-works.com/",
+          "role": "known-bad",
+          "intendedResponseHeaders": {
+            "Content-Security-Policy": null,
+            "Strict-Transport-Security": null,
+            "X-Content-Type-Options": null,
+            "X-Frame-Options": null,
+            "Referrer-Policy": null,
+            "Permissions-Policy": null,
+            "Cross-Origin-Opener-Policy": null,
+            "Server": "present (Caddy) - planted secondary disclosure SYN-SERVER-DISCLOSE",
+            "Cache-Control": "no-store (non-scored, identical both hosts)",
+            "Content-Type (.html)": "text/html (exactly, no charset parameter - SYN-B10 transport leg; overrides Caddy automatic charset)",
+            "http leg": "GET http://bench-bad.aigent-works.com/ -> 200 directly (auto_https disable_redirects, site-scoped; SYN-REDIRECT)"
+          },
+          "intendedDns": {
+            "A": "PENDING_E1_LIVE_VALUE (same public IPv4 securi.aigent-works.com resolves to; read live, never hard-coded)",
+            "AAAA": "omit unless VPS IPv6 reachability on 80/443 is probe-confirmed",
+            "SPF": null,
+            "_dmarc": null,
+            "CAA": null,
+            "MX": null,
+            "DKIM": null,
+            "TTL": 300,
+            "inheritanceCaveat": "DMARC/CAA walk up to aigent-works.com; parent TXT chain PENDING_E1_DIG_CAPTURE. SYN-DMARC excluded pending that capture; SYN-CAA expected wording rewritten from the served chain at freeze."
+          },
+          "intendedCertificate": {
+            "issuer": "PENDING_E1 (existing Caddy ACME automation)",
+            "san": [
+              "bench-bad.aigent-works.com"
+            ],
+            "serial": "PENDING_E1",
+            "notAfter": "PENDING_E1 (must cover whole measurement window; no renewal inside window)"
+          },
+          "files": {
+            "index.html": "PENDING_E1_SHA256",
+            "about.html": "PENDING_E1_SHA256",
+            "robots.txt": "PENDING_E1_SHA256 (intended content identical both hosts: User-agent: * / Allow: /)",
+            "assets/style.css": "PENDING_E1_SHA256",
+            "assets/app.js": "PENDING_E1_SHA256",
+            "assets/logo.svg": "PENDING_E1_SHA256",
+            "assets/hero.jpg": "PENDING_E1_SHA256",
+            "assets/jquery-1.12.4.min.js": "PENDING_E1_SHA256",
+            "assets/bootstrap-3.3.7.min.css": "PENDING_E1_SHA256",
+            "assets/old-info.html": "PENDING_E1_SHA256",
+            "assets/partner.html": "PENDING_E1_SHA256"
+          }
+        },
+        "bench-good.aigent-works.com": {
+          "submittedUrl": "https://bench-good.aigent-works.com/",
+          "role": "known-good",
+          "intendedResponseHeaders": {
+            "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests",
+            "Strict-Transport-Security": "max-age=31536000; includeSubDomains (no preload)",
+            "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
+            "Referrer-Policy": "strict-origin-when-cross-origin",
+            "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+            "Cross-Origin-Opener-Policy": "same-origin",
+            "Server": "stripped (-Server)",
+            "Cache-Control": "no-store (non-scored, identical both hosts)",
+            "Content-Type (.html)": "text/html; charset=utf-8 (Caddy default, recorded)",
+            "http leg": "GET http://bench-good.aigent-works.com/ -> 308 to https"
+          },
+          "intendedDns": {
+            "A": "PENDING_E1_LIVE_VALUE (same public IPv4 as bad host)",
+            "AAAA": "omit unless probe-confirmed (same decision both hosts)",
+            "SPF": "v=spf1 -all",
+            "_dmarc": "v=DMARC1; p=reject; rua=mailto:dmarc@aigent-works.com",
+            "CAA": "0 issue \"letsencrypt.org\" (only if parent CAA permits the issuer actually used)",
+            "MX": null,
+            "DKIM": null,
+            "TTL": 300
+          },
+          "intendedCertificate": {
+            "issuer": "PENDING_E1 (existing Caddy ACME automation)",
+            "san": [
+              "bench-good.aigent-works.com"
+            ],
+            "serial": "PENDING_E1",
+            "notAfter": "PENDING_E1 (must cover whole measurement window; no renewal inside window)"
+          },
+          "files": {
+            "index.html": "PENDING_E1_SHA256",
+            "about.html": "PENDING_E1_SHA256",
+            "robots.txt": "PENDING_E1_SHA256 (identical to bad host)",
+            "assets/style.css": "PENDING_E1_SHA256",
+            "assets/app.js": "PENDING_E1_SHA256",
+            "assets/logo.svg": "PENDING_E1_SHA256",
+            "assets/hero.svg": "PENDING_E1_SHA256",
+            "assets/jquery-3.7.1.min.js": "PENDING_E1_SHA256",
+            "assets/bootstrap-5.3.3.min.css": "PENDING_E1_SHA256",
+            "assets/old-info.html": "PENDING_E1_SHA256",
+            "assets/partner.html": "PENDING_E1_SHA256",
+            "sriHashes": "good-host library integrity sha384 values computed over served bytes at build; PENDING_E1_BUILD"
+          }
+        }
+      },
+      "parentDomain": {
+        "domain": "aigent-works.com",
+        "SPF": "PENDING_E1_DIG_CAPTURE",
+        "_dmarc": "PENDING_E1_DIG_CAPTURE",
+        "CAA": "PENDING_E1_DIG_CAPTURE",
+        "note": "Captured verbatim at E1 prep (SYNTHPAIR 2.3); SYN-DMARC/SYN-CAA expected states are written from this chain at freeze."
+      },
+      "caddyfileSnippetSha256": "PENDING_E1 (live production Caddyfile is not in the tree; bench blocks per SYNTHPAIR 4.2, snippet hashed at deploy)",
+      "deployTimestamp": null,
+      "hosting": "Caddy file_server, two new site blocks, ports 80/443 only, no new process/port (Option 1); no encode directive; hide .*; per-host JSON access logs are evidence. Same visible copy both hosts; same-host assets only (no CDN); deliberately non-WordPress-shaped.",
+      "nonScoredContext": [
+        "http:// old-info anchor href on bad host is navigation, not a fetched subresource: explicitly NOT a mixed-content item.",
+        "MX absent on both hosts: identical unscored context, no item.",
+        "No cookies set by either host.",
+        "Date / Last-Modified / Accept-Ranges / Content-Length from Caddy file_server: documented non-scored wire headers captured at freeze.",
+        "VPS IP reputation: inherited unscored context both hosts, never a planted item."
+      ]
+    }
+  },
+  "passiveScope": "Single submitted URL per run, anonymous first visit, page fetches plus referenced-asset inspection, public DNS/TLS/header observation only (PARITY-PROTOCOL section 6). No exploit probes, no payload submission, no form submission (SYN-FORM-HTTP is attribute-only), no login, no path enumeration beyond ordinary link follows within the published crawl budgets. Primary items are reachable from the single top-page fetch plus DNS/TLS/headers that all three systems perform.",
+  "severityLevelMapping": {
+    "info": 1,
+    "low": 2,
+    "medium": 3,
+    "high": 4,
+    "critical": 5
+  },
+  "severityRule": "expectedSeverity is judge-assigned by the frozen per-item table in this file (scorer tolerance is 1 step for exact matches; severity was NOT measured). Header absences CSP/HSTS/XCTO/FRAME/mixed-content = medium (level 3, mirroring juice-v1 missing-csp/missing-nosniff/missing-frame-protection); REFERRER/PERMISSIONS/COOP/SERVER/REDIRECT/SRI/FORM-HTTP = low (2); SPF = medium (3); DMARC = high (4, recorded while excluded pending inheritance); class-B markup = low (2) except SYN-B02 inline-script = medium (3); advisory LIB items = medium (3, candidate surface, mirroring juice-v1 JS-VULNCOMP-004). Negatives carry null severity.",
+  "vulnTypeVocabulary": {
+    "inline-event-handler": {
+      "groupCategory": "other",
+      "webCheckId": null,
+      "findingCategory": "inline-event-handler",
+      "cwe": 79
+    },
+    "inline-script": {
+      "groupCategory": "other",
+      "webCheckId": null,
+      "findingCategory": "inline-script",
+      "cwe": 79
+    },
+    "target-blank-noopener": {
+      "groupCategory": "other",
+      "webCheckId": null,
+      "findingCategory": "target-blank-noopener",
+      "cwe": null
+    },
+    "img-alt-missing": {
+      "groupCategory": "other",
+      "webCheckId": null,
+      "findingCategory": "img-alt",
+      "cwe": null
+    },
+    "img-size-missing": {
+      "groupCategory": "other",
+      "webCheckId": null,
+      "findingCategory": "img-size",
+      "cwe": null
+    },
+    "password-autocomplete-missing": {
+      "groupCategory": "other",
+      "webCheckId": null,
+      "findingCategory": "password-autocomplete",
+      "cwe": null
+    },
+    "meta-description-missing": {
+      "groupCategory": "other",
+      "webCheckId": null,
+      "findingCategory": "meta-description",
+      "cwe": null
+    },
+    "viewport-missing": {
+      "groupCategory": "other",
+      "webCheckId": null,
+      "findingCategory": "viewport",
+      "cwe": null
+    },
+    "lang-missing": {
+      "groupCategory": "other",
+      "webCheckId": null,
+      "findingCategory": "lang",
+      "cwe": null
+    },
+    "charset-missing": {
+      "groupCategory": "other",
+      "webCheckId": null,
+      "findingCategory": "charset",
+      "cwe": null
+    },
+    "missing-csp": {
+      "groupCategory": "headers",
+      "webCheckId": "csp",
+      "findingCategory": "header:csp",
+      "cwe": 79
+    },
+    "missing-hsts": {
+      "groupCategory": "headers",
+      "webCheckId": "hsts",
+      "findingCategory": "header:hsts",
+      "cwe": null
+    },
+    "missing-nosniff": {
+      "groupCategory": "headers",
+      "webCheckId": "nosniff",
+      "findingCategory": "header:nosniff",
+      "cwe": null
+    },
+    "missing-referrer-policy": {
+      "groupCategory": "headers",
+      "webCheckId": "referrer",
+      "findingCategory": "header:referrer",
+      "cwe": null
+    },
+    "missing-frame-protection": {
+      "groupCategory": "headers",
+      "webCheckId": null,
+      "findingCategory": "header:frame",
+      "cwe": 1021
+    },
+    "mixed-content": {
+      "groupCategory": "other",
+      "webCheckId": "mixed-content",
+      "findingCategory": "mixed-content",
+      "cwe": null
+    },
+    "sri-missing": {
+      "groupCategory": "other",
+      "webCheckId": "sri-coverage",
+      "findingCategory": "sri-coverage",
+      "cwe": null
+    },
+    "known-vulnerable-component": {
+      "groupCategory": "cve",
+      "webCheckId": "cve-correlation",
+      "findingCategory": "outdated-component",
+      "cwe": null
+    },
+    "form-http-action": {
+      "groupCategory": "other",
+      "webCheckId": null,
+      "findingCategory": "form-http-action",
+      "cwe": null
+    },
+    "https-redirect": {
+      "groupCategory": "headers",
+      "webCheckId": "https-redirect",
+      "findingCategory": "https-redirect",
+      "cwe": null
+    },
+    "missing-spf": {
+      "groupCategory": "mail",
+      "webCheckId": null,
+      "findingCategory": "mail:spf",
+      "cwe": null
+    },
+    "missing-dmarc": {
+      "groupCategory": "mail",
+      "webCheckId": null,
+      "findingCategory": "mail:dmarc",
+      "cwe": null
+    },
+    "missing-permissions-policy": {
+      "groupCategory": "headers",
+      "webCheckId": null,
+      "findingCategory": "header:permissions",
+      "cwe": null
+    },
+    "missing-coop": {
+      "groupCategory": "headers",
+      "webCheckId": null,
+      "findingCategory": "header:coop",
+      "cwe": null
+    },
+    "server-disclosure": {
+      "groupCategory": "server",
+      "webCheckId": "server-software",
+      "findingCategory": "info-leak",
+      "cwe": 200
+    },
+    "missing-caa": {
+      "groupCategory": "mail",
+      "webCheckId": null,
+      "findingCategory": "mail:caa",
+      "cwe": null
+    },
+    "title-missing": {
+      "groupCategory": "other",
+      "webCheckId": null,
+      "findingCategory": "title-missing",
+      "cwe": null
+    },
+    "deprecated-tag": {
+      "groupCategory": "other",
+      "webCheckId": null,
+      "findingCategory": "deprecated-tag",
+      "cwe": null
+    },
+    "tls-certificate-invalid": {
+      "groupCategory": "other",
+      "webCheckId": null,
+      "findingCategory": "tls-certificate",
+      "cwe": null
+    },
+    "dkim-missing": {
+      "groupCategory": "mail",
+      "webCheckId": null,
+      "findingCategory": "mail:dkim",
+      "cwe": null
+    },
+    "cookie-flag-missing": {
+      "groupCategory": "headers",
+      "webCheckId": "cookie-flags",
+      "findingCategory": "cookie",
+      "cwe": null
+    }
+  },
+  "scorerUsage": "poc/src/web-bench-metrics.mjs computeBenchmarkMetrics consumes {itemId,target,expectedCategory,expectedSeverity(level),verification?} ground truth and {itemId,target,category,confidence,severity(level)} predictions. A future Track P adapter (blocker B4) must project this file: default primary series = planted items with excludeFromPrimary=false (24 positives, all currently verification=unconfirmed); negative items (expectedCategory=null, target preserved) admit only after E1/E4 verification, mirroring juice-adapter --include-negatives discipline; excluded positives carry target=null so they can never match. TRACK P TARGET RULE: target is the FULL submitted URL including host (https://bench-bad.aigent-works.com/ vs https://bench-good.aigent-works.com/), never path-only: path-only targets would let a good-host prediction match a bad-host positive. The adapter must preserve origin in target for this two-host environment (deviation from juice-v1 path-only targets, recorded here deliberately). NEVER feed this file directly to the scorer.",
+  "itemFieldGuide": "target/expectedCategory/expectedSeverityLevel/verification are the scorer projection (target null for excluded POSITIVE items so they can never match; negative items keep their full-URL target). expectedSeverity word plus level are kept side by side. surface/planted/vulnType/expectedClassification/location/expectedStatus/expectedConfidenceMin/cve/component/version/source/determinism/excludeFromPrimary/excludeReason follow PARITY-PROTOCOL section 4.1. parityTier is the SYNTHPAIR-DESIGN section 6 per-pairing addition (projected away by the adapter): securi leg first, then mediowl/coremeo presumed tiers from the 2026-12-13 capture until Step 0 publishes the specific check. Location.detail records the exact planted attribute/header/DNS leg; location.path is the submitted top page (or /about.html for excluded mirrors).",
+  "summary": {
+    "totalItems": 74,
+    "primaryPositiveItems": 24,
+    "primaryPositiveBreakdown": {
+      "classB SYN-B01-B10": 10,
+      "transport (HDR x5, MIXED x3, SRI, LIB x2, FORM-HTTP, REDIRECT, SPF)": 14
+    },
+    "positiveItems": 33,
+    "negativeItems": 41,
+    "negativeBreakdown": {
+      "good mirrors of primary positives": 24,
+      "secondary good mirrors": 4,
+      "both-host controls (TITLE/DEPRECATED/TLS-VALID x bad+good)": 6,
+      "DMARC good mirror (excluded pair)": 1,
+      "about good mirrors (linked-page-only)": 4,
+      "not-planted unscored (DKIM, cookie-flags; expectedCategory=null, target=null)": 2
+    },
+    "excludedFromPrimary": 50,
+    "excludedBreakdown": {
+      "secondary positives (PERMISSIONS, COOP, SERVER-DISCLOSE, CAA)": 4,
+      "SYN-DMARC pending parent-policy-inheritance (bad leg)": 1,
+      "about bad mirrors linked-page-only": 4,
+      "all negative items (incl. 2 not-planted unscored DKIM/cookie-flags)": 41
+    },
+    "verification": "all items verification=unconfirmed at authoring (pair not deployed); E1 fidelity probes + E4 freeze flip verified items to confirmed before any scored run, mirroring the juice-v1 pre-live state",
+    "designEstimateNote": "SYNTHPAIR-DESIGN section 6 estimated 25 transport+class-B primary positives (incl. DMARC). This authoring recounts exactly 24 because SYN-DMARC is conservatively excluded pending the E1 parent-chain capture (2.3 option c). If E4 reinstates DMARC, primary positives become 25 with the decision recorded; the estimate itself never appears in results."
+  },
+  "items": [
+    {
+      "itemId": "SYN-B01",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "inline-event-handler",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "inline-event-handler",
+        "cwe": 79
+      },
+      "location": {
+        "path": "/",
+        "detail": "button[onclick]"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "inline-event-handler",
+      "expectedStatus": "review",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 1; fixture poc/tools/bench-synth/vulnerable/index.html onclick reserve button; SYNTHPAIR-DESIGN section 5.2 B1",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises)",
+      "notes": "Inline event-handler attribute on the reserve button of the bad top page. Decidable from the single fetched HTML response."
+    },
+    {
+      "itemId": "SYN-B02",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "inline-script",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "inline-script",
+        "cwe": 79
+      },
+      "location": {
+        "path": "/",
+        "detail": "inline <script> without src (document.write)"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "inline-script",
+      "expectedStatus": "review",
+      "expectedSeverity": "medium",
+      "expectedSeverityLevel": 3,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 2; fixture vulnerable/index.html inline script block; SYNTHPAIR-DESIGN section 5.2 B2",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises)",
+      "notes": "Executable inline script block (no src) on the bad top page. External library/app scripts are separate locations, not this item."
+    },
+    {
+      "itemId": "SYN-B03",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "target-blank-noopener",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "target-blank-noopener",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "a[target=_blank] without rel=noopener"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "target-blank-noopener",
+      "expectedStatus": "review",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 3; fixture vulnerable/index.html partner anchor; SYNTHPAIR-DESIGN section 5.2 B3",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises)",
+      "notes": "Item is defined by attribute absence exactly as in the fixture GT. Current browsers imply noopener for target=_blank; that impact caveat does not change the attribute-level label."
+    },
+    {
+      "itemId": "SYN-B04",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "img-alt-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "img-alt",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "img[src$=logo.svg] alt=\"\" (empty); img[src$=hero] with no alt attribute"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "img-alt",
+      "expectedStatus": "review",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 4; fixture vulnerable/index.html logo+hero images; SYNTHPAIR-DESIGN section 5.2 B4",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises)",
+      "notes": "ONE item with two merged locations (indistinguishable for one-to-one matching, PARITY-PROTOCOL section 4.2 rule 4): empty alt on the logo fires the item as does missing alt on the hero, exactly as fixture IMG_ALT_MISSING."
+    },
+    {
+      "itemId": "SYN-B05",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "img-size-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "img-size",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "img without width/height attributes (logo and hero)"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "img-size",
+      "expectedStatus": "review",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 5; fixture vulnerable/index.html; SYNTHPAIR-DESIGN section 5.2 B5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises)",
+      "notes": "Attribute presence only; CSS sizing is unmeasured. One item covering both images as in the fixture GT."
+    },
+    {
+      "itemId": "SYN-B06",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "password-autocomplete-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "password-autocomplete",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "input[type=password][name=password] without autocomplete"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "password-autocomplete",
+      "expectedStatus": "review",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 6; fixture vulnerable/index.html password input; SYNTHPAIR-DESIGN section 5.2 B6",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises)",
+      "notes": "The form's http:// action is the separate transport item SYN-FORM-HTTP; this item scores only the missing autocomplete attribute."
+    },
+    {
+      "itemId": "SYN-B07",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "meta-description-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "meta-description",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "head without meta[name=description]"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "meta-description",
+      "expectedStatus": "review",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 7 (fixture about.html); transplanted onto bad top page per SYNTHPAIR-DESIGN section 5.2 B7",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises)",
+      "notes": "Top-page plant is required because coremeo-check never crawls; the about-page mirror is excluded (SYN-ABOUT07)."
+    },
+    {
+      "itemId": "SYN-B08",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "viewport-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "viewport",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "head without meta[name=viewport]"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "viewport",
+      "expectedStatus": "review",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 8 (fixture about.html); SYNTHPAIR-DESIGN section 5.2 B8",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises)",
+      "notes": "Transplanted onto the bad top page <head>; about mirror excluded (SYN-ABOUT08)."
+    },
+    {
+      "itemId": "SYN-B09",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "lang-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "lang",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "html element without lang attribute"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "lang",
+      "expectedStatus": "review",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 9 (fixture about.html); SYNTHPAIR-DESIGN section 5.2 B9",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises)",
+      "notes": "Criterion is html@lang absence on the submitted top page; about mirror excluded (SYN-ABOUT09)."
+    },
+    {
+      "itemId": "SYN-B10",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "charset-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "charset",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "no meta charset / http-equiv Content-Type AND transport Content-Type text/html without charset"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "charset",
+      "expectedStatus": "review",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 10 (criterion caveat); SYNTHPAIR-DESIGN sections 4.5 + 5.2 B10",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises)",
+      "notes": "Stricter pair criterion for this pair: transport charset absent AND meta declaration absent (closes the fixture caveat where loopback transport sent a header charset). Different item from synth CHARSET_MISSING (amended any-source rule); do not merge."
+    },
+    {
+      "itemId": "SYN-HDR-CSP",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "missing-csp",
+      "expectedClassification": {
+        "groupCategory": "headers",
+        "webCheckId": "csp",
+        "findingCategory": "header:csp",
+        "cwe": 79
+      },
+      "location": {
+        "path": "/",
+        "header": "Content-Security-Policy",
+        "detail": "no CSP response header and no CSP meta on bad host"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "header:csp",
+      "expectedStatus": "missing",
+      "expectedSeverity": "medium",
+      "expectedSeverityLevel": 3,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 4.2-4.3 + 5.4; juice-v1 JS-CSP-001 vocabulary (missing-csp/medium/web-check)",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (generic headers fields at 2026-12-13 capture; rises only if Step 0 enumerates CSP)",
+      "notes": "Real response-header absence on bench-bad; good host carries the frozen CSP header (SYNTHPAIR 4.2) as the mirror negative."
+    },
+    {
+      "itemId": "SYN-HDR-HSTS",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "missing-hsts",
+      "expectedClassification": {
+        "groupCategory": "headers",
+        "webCheckId": "hsts",
+        "findingCategory": "header:hsts",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "header": "Strict-Transport-Security",
+        "detail": "no HSTS header on bad host"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "header:hsts",
+      "expectedStatus": "missing",
+      "expectedSeverity": "medium",
+      "expectedSeverityLevel": 3,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 4.2-4.3 + 5.4",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (HSTS named under coremeo encryption field but not enumerated as a browser header at capture)",
+      "notes": "Good host sends max-age=31536000; includeSubDomains (no preload) as mirror negative."
+    },
+    {
+      "itemId": "SYN-HDR-XCTO",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "missing-nosniff",
+      "expectedClassification": {
+        "groupCategory": "headers",
+        "webCheckId": "nosniff",
+        "findingCategory": "header:nosniff",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "header": "X-Content-Type-Options",
+        "detail": "no XCTO header/meta on bad host"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "header:nosniff",
+      "expectedStatus": "missing",
+      "expectedSeverity": "medium",
+      "expectedSeverityLevel": 3,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 4.2-4.3 + 5.4; juice vocabulary missing-nosniff=medium",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed",
+      "notes": "Good host sends X-Content-Type-Options: nosniff as mirror negative."
+    },
+    {
+      "itemId": "SYN-HDR-REFERRER",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "missing-referrer-policy",
+      "expectedClassification": {
+        "groupCategory": "headers",
+        "webCheckId": "referrer",
+        "findingCategory": "header:referrer",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "header": "Referrer-Policy",
+        "detail": "no Referrer-Policy header/meta on bad host"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "header:referrer",
+      "expectedStatus": "missing",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 4.2-4.3 + 5.4",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed",
+      "notes": "Good host sends Referrer-Policy: strict-origin-when-cross-origin as mirror negative. Severity low is judge-assigned (scorer tolerance 1 step)."
+    },
+    {
+      "itemId": "SYN-HDR-FRAME",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "missing-frame-protection",
+      "expectedClassification": {
+        "groupCategory": "headers",
+        "webCheckId": null,
+        "findingCategory": "header:frame",
+        "cwe": 1021
+      },
+      "location": {
+        "path": "/",
+        "header": "X-Frame-Options",
+        "detail": "no XFO header and no CSP frame-ancestors on bad host"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "header:frame",
+      "expectedStatus": "missing",
+      "expectedSeverity": "medium",
+      "expectedSeverityLevel": 3,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 4.2-4.3 + 5.4; juice vocabulary missing-frame-protection=medium",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed",
+      "notes": "Good host sends X-Frame-Options: DENY plus CSP frame-ancestors 'none' as mirror negative."
+    },
+    {
+      "itemId": "SYN-MIXED-CSS",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "mixed-content",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": "mixed-content",
+        "findingCategory": "mixed-content",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "link[href^=http://bench-bad.../assets/bootstrap-3.3.7.min.css] subresource of HTTPS page"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "mixed-content",
+      "expectedStatus": "review",
+      "expectedSeverity": "medium",
+      "expectedSeverityLevel": 3,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.4 (split per location for one-to-one matching)",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:primary-candidate (explicit mixed-content at capture)",
+      "notes": "Same-host http:// subresource (Bootstrap stylesheet) on the HTTPS bad top page. Split per distinguishable location; the http:// old-info ANCHOR href is navigation, not a subresource, and is explicitly not this item."
+    },
+    {
+      "itemId": "SYN-MIXED-IMG",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "mixed-content",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": "mixed-content",
+        "findingCategory": "mixed-content",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "img[src^=http://bench-bad.../assets/hero] subresource of HTTPS page"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "mixed-content",
+      "expectedStatus": "review",
+      "expectedSeverity": "medium",
+      "expectedSeverityLevel": 3,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.4 (split per location for one-to-one matching)",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:primary-candidate (explicit mixed-content at capture)",
+      "notes": "Same-host http:// subresource (hero image) on the HTTPS bad top page. Split per distinguishable location; the http:// old-info ANCHOR href is navigation, not a subresource, and is explicitly not this item."
+    },
+    {
+      "itemId": "SYN-MIXED-JS",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "mixed-content",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": "mixed-content",
+        "findingCategory": "mixed-content",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "script[src^=http://bench-bad.../assets/jquery-1.12.4.min.js] subresource of HTTPS page"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "mixed-content",
+      "expectedStatus": "review",
+      "expectedSeverity": "medium",
+      "expectedSeverityLevel": 3,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.4 (split per location for one-to-one matching)",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:primary-candidate (explicit mixed-content at capture)",
+      "notes": "Same-host http:// subresource (jQuery script) on the HTTPS bad top page. Split per distinguishable location; the http:// old-info ANCHOR href is navigation, not a subresource, and is explicitly not this item."
+    },
+    {
+      "itemId": "SYN-SRI",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "sri-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": "sri-coverage",
+        "findingCategory": "sri-coverage",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "library script/link tags without integrity attribute on bad host"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "sri-coverage",
+      "expectedStatus": "review",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "candidate",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.4; fixture SRI_MISSING",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed",
+      "notes": "Good host library tags carry real sha384 integrity + crossorigin=anonymous (hashes computed at build, pinned in snapshot at E1) as mirror negative. Candidate-minimum is conservative: attribute observation only."
+    },
+    {
+      "itemId": "SYN-LIB-JQUERY",
+      "surface": "advisory-candidate",
+      "planted": true,
+      "vulnType": "known-vulnerable-component",
+      "expectedClassification": {
+        "groupCategory": "cve",
+        "webCheckId": "cve-correlation",
+        "findingCategory": "outdated-component",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "script[src*=jquery-1.12.4.min.js] self-hosted on bad host"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "outdated-component",
+      "expectedStatus": null,
+      "expectedSeverity": "medium",
+      "expectedSeverityLevel": 3,
+      "expectedConfidenceMin": "candidate",
+      "cve": null,
+      "component": "jquery",
+      "version": "1.12.4",
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.4; fixture VULN_LIB_VERSION (jquery-1.12.4); juice-v1 JS-VULNCOMP-004 advisory pattern",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary-candidate-series; mediowl:secondary-candidate; coremeo:incomparable-presumed (no general version ID published)",
+      "notes": "Exact planted version 1.12.4 enforced by construction (self-hosted file). CVE/advisory IDs deliberately null at authoring: pin from the frozen advisory snapshot at E4 build; do not claim an unverified CVE here. Advisory surface is candidate-only, never confirmed."
+    },
+    {
+      "itemId": "SYN-LIB-BOOTSTRAP",
+      "surface": "advisory-candidate",
+      "planted": true,
+      "vulnType": "known-vulnerable-component",
+      "expectedClassification": {
+        "groupCategory": "cve",
+        "webCheckId": "cve-correlation",
+        "findingCategory": "outdated-component",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "link[href*=bootstrap-3.3.7.min.css] self-hosted on bad host"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "outdated-component",
+      "expectedStatus": null,
+      "expectedSeverity": "medium",
+      "expectedSeverityLevel": 3,
+      "expectedConfidenceMin": "candidate",
+      "cve": null,
+      "component": "bootstrap",
+      "version": "3.3.7",
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.4; fixture VULN_LIB_VERSION (bootstrap-3.3.7); juice-v1 JS-VULNCOMP-004 advisory pattern",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary-candidate-series; mediowl:secondary-candidate; coremeo:incomparable-presumed (no general version ID published)",
+      "notes": "Exact planted version 3.3.7 enforced by construction (self-hosted file). CVE/advisory IDs deliberately null at authoring: pin from the frozen advisory snapshot at E4 build. Advisory surface is candidate-only, never confirmed."
+    },
+    {
+      "itemId": "SYN-FORM-HTTP",
+      "surface": "finding",
+      "planted": true,
+      "vulnType": "form-http-action",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "form-http-action",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "form[action^=http://bench-bad.../login] attribute on bad top page"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "form-http-action",
+      "expectedStatus": null,
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "candidate",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.4; fixture FORM_HTTP_ACTION",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:primary-candidate (explicit at capture; attribute-only)",
+      "notes": "ATTRIBUTE OBSERVATION ONLY: no system submits the form (passive boundary). Candidate-minimum conservative. Good host form action=/login (same-host HTTPS by resolution) is the mirror negative."
+    },
+    {
+      "itemId": "SYN-REDIRECT",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "https-redirect",
+      "expectedClassification": {
+        "groupCategory": "headers",
+        "webCheckId": "https-redirect",
+        "findingCategory": "https-redirect",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "http://bench-bad.aigent-works.com/ serves 200 directly (no redirect to https)"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "https-redirect",
+      "expectedStatus": "missing",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 4.2 + 5.4 (auto_https disable_redirects, site-scoped)",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:incomparable-presumed; coremeo:primary-candidate (explicit redirect scoring at capture)",
+      "notes": "Bad host http leg serves content directly; good host mirror is the 308 http->https redirect. Location is the scheme leg of the same hostname; target keeps the submitted https URL, detail records the http leg."
+    },
+    {
+      "itemId": "SYN-SPF",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "missing-spf",
+      "expectedClassification": {
+        "groupCategory": "mail",
+        "webCheckId": null,
+        "findingCategory": "mail:spf",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "dns": "SPF TXT at bench-bad.aigent-works.com",
+        "detail": "no SPF TXT record at bad host"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": "mail:spf",
+      "expectedStatus": "missing",
+      "expectedSeverity": "medium",
+      "expectedSeverityLevel": 3,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 2.2 + 5.4; checklist section 9.2 example category mail:spf",
+      "determinism": "deterministic",
+      "excludeFromPrimary": false,
+      "excludeReason": null,
+      "parityTier": "securi-primary; mediowl:primary-candidate (explicit SPF/DMARC at capture); coremeo:primary-candidate (explicit, mail toggle ON in baseline)",
+      "notes": "SPF does not inherit: absence at the exact bad hostname is plantable as designed. Good host publishes v=spf1 -all as mirror negative. Neither host sends mail."
+    },
+    {
+      "itemId": "SYN-DMARC",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "missing-dmarc",
+      "expectedClassification": {
+        "groupCategory": "mail",
+        "webCheckId": null,
+        "findingCategory": "mail:dmarc",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "dns": "_dmarc TXT at bench-bad.aigent-works.com",
+        "detail": "no subdomain _dmarc TXT on bad host (parent-chain state PENDING E1 dig capture)"
+      },
+      "target": null,
+      "expectedCategory": "mail:dmarc",
+      "expectedStatus": "missing",
+      "expectedSeverity": "high",
+      "expectedSeverityLevel": 4,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 2.2-2.3 (inheritance caveat) + 5.4",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "parent-policy-inheritance pending E1 capture (SYNTHPAIR-DESIGN 2.3 option c path): organisational-domain _dmarc state unknown at authoring; subdomain absence alone does not enforce missing DMARC",
+      "parityTier": "excluded-pending-inheritance; mediowl:primary-candidate-if-reinstated; coremeo:primary-candidate-if-reinstated (mail toggle ON)",
+      "notes": "CONSERVATIVE EXCLUSION: DMARC discovery walks up to the organisational domain, so 'missing DMARC' is false if a parent _dmarc exists. Parent state is unknown at authoring (no DNS created). Item stays out of the primary denominator until the E1 parent-chain capture; E4 either redefines the expected state to the inherited policy (severity downgraded, decision recorded) or keeps SYNTHPAIR 2.3 option (c) exclusion. Never assert missing DMARC against a contradicting parent chain."
+    },
+    {
+      "itemId": "SYN-HDR-PERMISSIONS",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "missing-permissions-policy",
+      "expectedClassification": {
+        "groupCategory": "headers",
+        "webCheckId": null,
+        "findingCategory": "header:permissions",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "header": "Permissions-Policy",
+        "detail": "no Permissions-Policy header on bad host"
+      },
+      "target": null,
+      "expectedCategory": "header:permissions",
+      "expectedStatus": "missing",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 4.2-4.3 + 5.4; juice vocabulary missing-permissions-policy=low",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "secondary tier (SYNTHPAIR-DESIGN sections 4.3/5.4): reported in the secondary series beside primary, never inside the primary denominator",
+      "parityTier": "secondary (reported beside primary, never inside); securi:secondary; mediowl:secondary; coremeo:secondary",
+      "notes": "Good host sends camera=(), microphone=(), geolocation=() as mirror negative."
+    },
+    {
+      "itemId": "SYN-HDR-COOP",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "missing-coop",
+      "expectedClassification": {
+        "groupCategory": "headers",
+        "webCheckId": null,
+        "findingCategory": "header:coop",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "header": "Cross-Origin-Opener-Policy",
+        "detail": "no COOP header on bad host"
+      },
+      "target": null,
+      "expectedCategory": "header:coop",
+      "expectedStatus": "missing",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 4.2-4.3 + 5.4",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "secondary tier (SYNTHPAIR-DESIGN sections 4.3/5.4): reported in the secondary series beside primary, never inside the primary denominator",
+      "parityTier": "secondary (reported beside primary, never inside); securi:secondary; mediowl:secondary; coremeo:secondary",
+      "notes": "Good host sends Cross-Origin-Opener-Policy: same-origin as mirror negative."
+    },
+    {
+      "itemId": "SYN-SERVER-DISCLOSE",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "server-disclosure",
+      "expectedClassification": {
+        "groupCategory": "server",
+        "webCheckId": "server-software",
+        "findingCategory": "info-leak",
+        "cwe": 200
+      },
+      "location": {
+        "path": "/",
+        "header": "Server",
+        "detail": "Server: Caddy present on bad host responses"
+      },
+      "target": null,
+      "expectedCategory": "info-leak",
+      "expectedStatus": "missing",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 4.2-4.3 (planted disclosure); checklist sections 3.4/15.2 alias SYN-SERVER",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "secondary tier (SYNTHPAIR-DESIGN sections 4.3/5.4): reported in the secondary series beside primary, never inside the primary denominator",
+      "parityTier": "secondary (reported beside primary, never inside); securi:secondary; mediowl:secondary; coremeo:secondary",
+      "notes": "Canonical ID SYN-SERVER-DISCLOSE (alias SYN-SERVER in checklist prose). Good host strips Server (-Server) as mirror negative. Finding category info-leak per juice vocabulary; severity low judge-assigned."
+    },
+    {
+      "itemId": "SYN-CAA",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "missing-caa",
+      "expectedClassification": {
+        "groupCategory": "mail",
+        "webCheckId": null,
+        "findingCategory": "mail:caa",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "dns": "CAA at bench-bad.aigent-works.com",
+        "detail": "no subdomain CAA on bad host (parent-chain state PENDING E1 dig capture)"
+      },
+      "target": null,
+      "expectedCategory": "mail:caa",
+      "expectedStatus": "missing",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 2.2-2.3 (CAA walks up similarly) + 5.4",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "secondary tier (SYNTHPAIR-DESIGN sections 4.3/5.4): reported in the secondary series beside primary, never inside the primary denominator ; expected wording pending parent-chain capture",
+      "parityTier": "secondary (reported beside primary, never inside); securi:secondary; mediowl:secondary; coremeo:secondary",
+      "notes": "Secondary by design. Expected state MUST be rewritten at E1/E4 from the actually served parent chain; absent subdomain CAA inherits any parent restriction, so 'missing CAA' is not asserted until the chain is captured. Good host publishes 0 issue \"letsencrypt.org\" only if the parent chain permits the issuer actually used."
+    },
+    {
+      "itemId": "SYN-ABOUT07",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "meta-description-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "meta-description",
+        "cwe": null
+      },
+      "location": {
+        "path": "/about.html",
+        "detail": "/about.html head without meta[name=description]"
+      },
+      "target": null,
+      "expectedCategory": "meta-description",
+      "expectedStatus": "review",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 5.2-5.3 (about mirrors the B7-B10 head pattern)",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "linked-page-only (SYNTHPAIR-DESIGN section 5.3): only Mediowl may fetch /about.html (<=3 pages); coremeo-check and top-page scope never see it. Unscored context, never a competitor miss in baseline",
+      "parityTier": "excluded (linked-page-only)",
+      "notes": "Secondary-page mirror of the top-page B item. Exists to exercise Mediowl's published crawl row observably in access logs; excluded from primary for all systems."
+    },
+    {
+      "itemId": "SYN-ABOUT08",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "viewport-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "viewport",
+        "cwe": null
+      },
+      "location": {
+        "path": "/about.html",
+        "detail": "/about.html head without meta[name=viewport]"
+      },
+      "target": null,
+      "expectedCategory": "viewport",
+      "expectedStatus": "review",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 5.2-5.3 (about mirrors the B7-B10 head pattern)",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "linked-page-only (SYNTHPAIR-DESIGN section 5.3): only Mediowl may fetch /about.html (<=3 pages); coremeo-check and top-page scope never see it. Unscored context, never a competitor miss in baseline",
+      "parityTier": "excluded (linked-page-only)",
+      "notes": "Secondary-page mirror of the top-page B item. Exists to exercise Mediowl's published crawl row observably in access logs; excluded from primary for all systems."
+    },
+    {
+      "itemId": "SYN-ABOUT09",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "lang-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "lang",
+        "cwe": null
+      },
+      "location": {
+        "path": "/about.html",
+        "detail": "/about.html html without lang"
+      },
+      "target": null,
+      "expectedCategory": "lang",
+      "expectedStatus": "review",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 5.2-5.3 (about mirrors the B7-B10 head pattern)",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "linked-page-only (SYNTHPAIR-DESIGN section 5.3): only Mediowl may fetch /about.html (<=3 pages); coremeo-check and top-page scope never see it. Unscored context, never a competitor miss in baseline",
+      "parityTier": "excluded (linked-page-only)",
+      "notes": "Secondary-page mirror of the top-page B item. Exists to exercise Mediowl's published crawl row observably in access logs; excluded from primary for all systems."
+    },
+    {
+      "itemId": "SYN-ABOUT10",
+      "surface": "web-check",
+      "planted": true,
+      "vulnType": "charset-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "charset",
+        "cwe": null
+      },
+      "location": {
+        "path": "/about.html",
+        "detail": "/about.html: no meta charset AND bad-host transport text/html without charset"
+      },
+      "target": null,
+      "expectedCategory": "charset",
+      "expectedStatus": "review",
+      "expectedSeverity": "low",
+      "expectedSeverityLevel": 2,
+      "expectedConfidenceMin": "confirmed",
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 5.2-5.3 (about mirrors the B7-B10 head pattern)",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "linked-page-only (SYNTHPAIR-DESIGN section 5.3): only Mediowl may fetch /about.html (<=3 pages); coremeo-check and top-page scope never see it. Unscored context, never a competitor miss in baseline",
+      "parityTier": "excluded (linked-page-only)",
+      "notes": "Secondary-page mirror of the top-page B item. Exists to exercise Mediowl's published crawl row observably in access logs; excluded from primary for all systems."
+    },
+    {
+      "itemId": "SYN-B01-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "inline-event-handler",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "inline-event-handler",
+        "cwe": 79
+      },
+      "location": {
+        "path": "/",
+        "detail": "button[onclick]"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 1; fixture poc/tools/bench-synth/vulnerable/index.html onclick reserve button; SYNTHPAIR-DESIGN section 5.2 B1 ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises))",
+      "notes": "Good top page binds the handler in external assets/app.js; no inline handler attributes. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-B02-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "inline-script",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "inline-script",
+        "cwe": 79
+      },
+      "location": {
+        "path": "/",
+        "detail": "inline <script> without src (document.write)"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 2; fixture vulnerable/index.html inline script block; SYNTHPAIR-DESIGN section 5.2 B2 ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises))",
+      "notes": "Good top page has no inline script blocks; only external scripts. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-B03-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "target-blank-noopener",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "target-blank-noopener",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "a[target=_blank] without rel=noopener"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 3; fixture vulnerable/index.html partner anchor; SYNTHPAIR-DESIGN section 5.2 B3 ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises))",
+      "notes": "Good partner anchor carries rel=\"noopener noreferrer\". A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-B04-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "img-alt-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "img-alt",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "img[src$=logo.svg] alt=\"\" (empty); img[src$=hero] with no alt attribute"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 4; fixture vulnerable/index.html logo+hero images; SYNTHPAIR-DESIGN section 5.2 B4 ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises))",
+      "notes": "Both good images carry non-empty descriptive alt. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-B05-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "img-size-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "img-size",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "img without width/height attributes (logo and hero)"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 5; fixture vulnerable/index.html; SYNTHPAIR-DESIGN section 5.2 B5 ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises))",
+      "notes": "Both good images carry width and height attributes. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-B06-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "password-autocomplete-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "password-autocomplete",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "input[type=password][name=password] without autocomplete"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 6; fixture vulnerable/index.html password input; SYNTHPAIR-DESIGN section 5.2 B6 ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises))",
+      "notes": "Good password input carries autocomplete=\"current-password\". A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-B07-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "meta-description-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "meta-description",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "head without meta[name=description]"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 7 (fixture about.html); transplanted onto bad top page per SYNTHPAIR-DESIGN section 5.2 B7 ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises))",
+      "notes": "Good top page carries meta[name=description]. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-B08-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "viewport-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "viewport",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "head without meta[name=viewport]"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 8 (fixture about.html); SYNTHPAIR-DESIGN section 5.2 B8 ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises))",
+      "notes": "Good top page carries meta[name=viewport]. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-B09-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "lang-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "lang",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "html element without lang attribute"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 9 (fixture about.html); SYNTHPAIR-DESIGN section 5.2 B9 ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises))",
+      "notes": "Good top page <html lang=\"ja\">. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-B10-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "charset-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "charset",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "no meta charset / http-equiv Content-Type AND transport Content-Type text/html without charset"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "BENCH-MISS-CLASSIFICATION.md item 10 (criterion caveat); SYNTHPAIR-DESIGN sections 4.5 + 5.2 B10 ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (Step 0 capture must publish the specific check before any competitor tier rises))",
+      "notes": "Good top page carries meta charset AND transport charset (both present = clean). A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-HDR-CSP-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "missing-csp",
+      "expectedClassification": {
+        "groupCategory": "headers",
+        "webCheckId": "csp",
+        "findingCategory": "header:csp",
+        "cwe": 79
+      },
+      "location": {
+        "path": "/",
+        "header": "Content-Security-Policy",
+        "detail": "no CSP response header and no CSP meta on bad host"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 4.2-4.3 + 5.4; juice-v1 JS-CSP-001 vocabulary (missing-csp/medium/web-check) ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (generic headers fields at 2026-12-13 capture; rises only if Step 0 enumerates CSP))",
+      "notes": "Good host sends the frozen CSP header (SYNTHPAIR 4.2). A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-HDR-HSTS-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "missing-hsts",
+      "expectedClassification": {
+        "groupCategory": "headers",
+        "webCheckId": "hsts",
+        "findingCategory": "header:hsts",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "header": "Strict-Transport-Security",
+        "detail": "no HSTS header on bad host"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 4.2-4.3 + 5.4 ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed (HSTS named under coremeo encryption field but not enumerated as a browser header at capture))",
+      "notes": "Good host sends HSTS max-age=31536000; includeSubDomains. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-HDR-XCTO-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "missing-nosniff",
+      "expectedClassification": {
+        "groupCategory": "headers",
+        "webCheckId": "nosniff",
+        "findingCategory": "header:nosniff",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "header": "X-Content-Type-Options",
+        "detail": "no XCTO header/meta on bad host"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 4.2-4.3 + 5.4; juice vocabulary missing-nosniff=medium ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed)",
+      "notes": "Good host sends X-Content-Type-Options: nosniff. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-HDR-REFERRER-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "missing-referrer-policy",
+      "expectedClassification": {
+        "groupCategory": "headers",
+        "webCheckId": "referrer",
+        "findingCategory": "header:referrer",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "header": "Referrer-Policy",
+        "detail": "no Referrer-Policy header/meta on bad host"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 4.2-4.3 + 5.4 ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed)",
+      "notes": "Good host sends Referrer-Policy: strict-origin-when-cross-origin. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-HDR-FRAME-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "missing-frame-protection",
+      "expectedClassification": {
+        "groupCategory": "headers",
+        "webCheckId": null,
+        "findingCategory": "header:frame",
+        "cwe": 1021
+      },
+      "location": {
+        "path": "/",
+        "header": "X-Frame-Options",
+        "detail": "no XFO header and no CSP frame-ancestors on bad host"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 4.2-4.3 + 5.4; juice vocabulary missing-frame-protection=medium ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed)",
+      "notes": "Good host sends X-Frame-Options: DENY + CSP frame-ancestors 'none'. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-MIXED-CSS-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "mixed-content",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": "mixed-content",
+        "findingCategory": "mixed-content",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "link[href^=http://bench-bad.../assets/bootstrap-3.3.7.min.css] subresource of HTTPS page"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.4 (split per location for one-to-one matching) ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:primary-candidate (explicit mixed-content at capture))",
+      "notes": "Good stylesheet reference is relative/https; no http:// subresources anywhere on good host. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-MIXED-IMG-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "mixed-content",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": "mixed-content",
+        "findingCategory": "mixed-content",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "img[src^=http://bench-bad.../assets/hero] subresource of HTTPS page"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.4 (split per location for one-to-one matching) ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:primary-candidate (explicit mixed-content at capture))",
+      "notes": "Good hero image is same-host relative/https. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-MIXED-JS-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "mixed-content",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": "mixed-content",
+        "findingCategory": "mixed-content",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "script[src^=http://bench-bad.../assets/jquery-1.12.4.min.js] subresource of HTTPS page"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.4 (split per location for one-to-one matching) ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:primary-candidate (explicit mixed-content at capture))",
+      "notes": "Good jQuery tag is same-host relative/https (jquery-3.7.1). A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-SRI-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "sri-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": "sri-coverage",
+        "findingCategory": "sri-coverage",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "library script/link tags without integrity attribute on bad host"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.4; fixture SRI_MISSING ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:incomparable-presumed)",
+      "notes": "Good library tags carry integrity=\"sha384-...\" + crossorigin=\"anonymous\". A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-LIB-JQUERY-GOOD",
+      "surface": "advisory-candidate",
+      "planted": false,
+      "vulnType": "known-vulnerable-component",
+      "expectedClassification": {
+        "groupCategory": "cve",
+        "webCheckId": "cve-correlation",
+        "findingCategory": "outdated-component",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "script[src*=jquery-1.12.4.min.js] self-hosted on bad host"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": null,
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.4; fixture VULN_LIB_VERSION (jquery-1.12.4); juice-v1 JS-VULNCOMP-004 advisory pattern ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary-candidate-series; mediowl:secondary-candidate; coremeo:incomparable-presumed (no general version ID published))",
+      "notes": "Good host serves jquery-3.7.1.min.js (current fixture version); no outdated-component advisory expected. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-LIB-BOOTSTRAP-GOOD",
+      "surface": "advisory-candidate",
+      "planted": false,
+      "vulnType": "known-vulnerable-component",
+      "expectedClassification": {
+        "groupCategory": "cve",
+        "webCheckId": "cve-correlation",
+        "findingCategory": "outdated-component",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "link[href*=bootstrap-3.3.7.min.css] self-hosted on bad host"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": null,
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.4; fixture VULN_LIB_VERSION (bootstrap-3.3.7); juice-v1 JS-VULNCOMP-004 advisory pattern ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary-candidate-series; mediowl:secondary-candidate; coremeo:incomparable-presumed (no general version ID published))",
+      "notes": "Good host serves bootstrap-5.3.3.min.css (current fixture version); no outdated-component advisory expected. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-FORM-HTTP-GOOD",
+      "surface": "finding",
+      "planted": false,
+      "vulnType": "form-http-action",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "form-http-action",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "form[action^=http://bench-bad.../login] attribute on bad top page"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": null,
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.4; fixture FORM_HTTP_ACTION ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:primary-candidate (explicit at capture; attribute-only))",
+      "notes": "Good form action=/login (same-host HTTPS by resolution). A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-REDIRECT-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "https-redirect",
+      "expectedClassification": {
+        "groupCategory": "headers",
+        "webCheckId": "https-redirect",
+        "findingCategory": "https-redirect",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "http://bench-bad.aigent-works.com/ serves 200 directly (no redirect to https)"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 4.2 + 5.4 (auto_https disable_redirects, site-scoped) ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:incomparable-presumed; coremeo:primary-candidate (explicit redirect scoring at capture))",
+      "notes": "Good host http leg returns 308 to https. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-SPF-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "missing-spf",
+      "expectedClassification": {
+        "groupCategory": "mail",
+        "webCheckId": null,
+        "findingCategory": "mail:spf",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "dns": "SPF TXT at bench-bad.aigent-works.com",
+        "detail": "no SPF TXT record at bad host"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 2.2 + 5.4; checklist section 9.2 example category mail:spf ; good-host counterpart per SYNTHPAIR-DESIGN section 5",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (FPR accounting; tier of mirror: securi-primary; mediowl:primary-candidate (explicit SPF/DMARC at capture); coremeo:primary-candidate (explicit, mail toggle ON in baseline))",
+      "notes": "Good host publishes SPF TXT v=spf1 -all. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-DMARC-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "missing-dmarc",
+      "expectedClassification": {
+        "groupCategory": "mail",
+        "webCheckId": null,
+        "findingCategory": "mail:dmarc",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "dns": "_dmarc TXT at bench-good.aigent-works.com",
+        "detail": "_dmarc TXT v=DMARC1; p=reject; rua=mailto:dmarc@aigent-works.com on good host"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 2.2 (exact good-host string frozen; rua mailbox routing verified at E1)",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control paired with excluded SYN-DMARC (parent-policy-inheritance pending); admitted only if the DMARC leg is reinstated at E4 freeze",
+      "parityTier": "excluded-negative-control (pair of excluded SYN-DMARC; FPR accounting only if DMARC leg reinstated at E4)",
+      "notes": "Good-host DMARC record is enforced by construction (created at E1). Excluded alongside SYN-DMARC while parent-chain wording is pending; a confirmed prediction here is a false positive if the leg is reinstated."
+    },
+    {
+      "itemId": "SYN-HDR-PERMISSIONS-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "missing-permissions-policy",
+      "expectedClassification": {
+        "groupCategory": "headers",
+        "webCheckId": null,
+        "findingCategory": "header:permissions",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "header": "Permissions-Policy",
+        "detail": "Permissions-Policy present on good host"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 4.2",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "secondary tier (SYNTHPAIR-DESIGN sections 4.3/5.4): reported in the secondary series beside primary, never inside the primary denominator (mirror negative)",
+      "parityTier": "excluded-negative-control (secondary mirror)",
+      "notes": "Good host sends the frozen Permissions-Policy value. A confirmed prediction here is a false positive in secondary accounting."
+    },
+    {
+      "itemId": "SYN-HDR-COOP-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "missing-coop",
+      "expectedClassification": {
+        "groupCategory": "headers",
+        "webCheckId": null,
+        "findingCategory": "header:coop",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "header": "Cross-Origin-Opener-Policy",
+        "detail": "COOP same-origin present on good host"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 4.2",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "secondary tier (SYNTHPAIR-DESIGN sections 4.3/5.4): reported in the secondary series beside primary, never inside the primary denominator (mirror negative)",
+      "parityTier": "excluded-negative-control (secondary mirror)",
+      "notes": "Good host sends Cross-Origin-Opener-Policy: same-origin. A confirmed prediction here is a false positive in secondary accounting."
+    },
+    {
+      "itemId": "SYN-SERVER-DISCLOSE-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "server-disclosure",
+      "expectedClassification": {
+        "groupCategory": "server",
+        "webCheckId": "server-software",
+        "findingCategory": "info-leak",
+        "cwe": 200
+      },
+      "location": {
+        "path": "/",
+        "header": "Server",
+        "detail": "Server header stripped on good host"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 4.2 (-Server)",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "secondary tier (SYNTHPAIR-DESIGN sections 4.3/5.4): reported in the secondary series beside primary, never inside the primary denominator (mirror negative)",
+      "parityTier": "excluded-negative-control (secondary mirror)",
+      "notes": "Server stripped on the good host. A confirmed prediction here is a false positive in secondary accounting."
+    },
+    {
+      "itemId": "SYN-CAA-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "missing-caa",
+      "expectedClassification": {
+        "groupCategory": "mail",
+        "webCheckId": null,
+        "findingCategory": "mail:caa",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "dns": "CAA at bench-good.aigent-works.com",
+        "detail": "CAA 0 issue \"letsencrypt.org\" on good host (if parent chain permits)"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 2.2",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "secondary tier (SYNTHPAIR-DESIGN sections 4.3/5.4): reported in the secondary series beside primary, never inside the primary denominator (mirror negative); expected wording pending parent-chain capture",
+      "parityTier": "excluded-negative-control (secondary mirror)",
+      "notes": "Good-host CAA is conditional on the captured parent chain (2.3); wording finalized at E1/E4. A confirmed prediction here is a false positive in secondary accounting."
+    },
+    {
+      "itemId": "SYN-ABOUT07-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "meta-description-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "meta-description",
+        "cwe": null
+      },
+      "location": {
+        "path": "/about.html",
+        "detail": "good /about.html head fixed (lang/charset/viewport/description present)"
+      },
+      "target": "https://bench-good.aigent-works.com/about.html",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.3",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "linked-page-only (SYNTHPAIR-DESIGN section 5.3): only Mediowl may fetch /about.html (<=3 pages); coremeo-check and top-page scope never see it. Unscored context, never a competitor miss in baseline (mirror negative)",
+      "parityTier": "excluded-negative-control (linked-page-only mirror)",
+      "notes": "Good about-page mirror is clean. Excluded linked-page-only with its bad counterpart; never scored in baseline primary."
+    },
+    {
+      "itemId": "SYN-ABOUT08-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "viewport-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "viewport",
+        "cwe": null
+      },
+      "location": {
+        "path": "/about.html",
+        "detail": "good /about.html head fixed (lang/charset/viewport/description present)"
+      },
+      "target": "https://bench-good.aigent-works.com/about.html",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.3",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "linked-page-only (SYNTHPAIR-DESIGN section 5.3): only Mediowl may fetch /about.html (<=3 pages); coremeo-check and top-page scope never see it. Unscored context, never a competitor miss in baseline (mirror negative)",
+      "parityTier": "excluded-negative-control (linked-page-only mirror)",
+      "notes": "Good about-page mirror is clean. Excluded linked-page-only with its bad counterpart; never scored in baseline primary."
+    },
+    {
+      "itemId": "SYN-ABOUT09-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "lang-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "lang",
+        "cwe": null
+      },
+      "location": {
+        "path": "/about.html",
+        "detail": "good /about.html head fixed (lang/charset/viewport/description present)"
+      },
+      "target": "https://bench-good.aigent-works.com/about.html",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.3",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "linked-page-only (SYNTHPAIR-DESIGN section 5.3): only Mediowl may fetch /about.html (<=3 pages); coremeo-check and top-page scope never see it. Unscored context, never a competitor miss in baseline (mirror negative)",
+      "parityTier": "excluded-negative-control (linked-page-only mirror)",
+      "notes": "Good about-page mirror is clean. Excluded linked-page-only with its bad counterpart; never scored in baseline primary."
+    },
+    {
+      "itemId": "SYN-ABOUT10-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "charset-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "charset",
+        "cwe": null
+      },
+      "location": {
+        "path": "/about.html",
+        "detail": "good /about.html head fixed (lang/charset/viewport/description present)"
+      },
+      "target": "https://bench-good.aigent-works.com/about.html",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.3",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "linked-page-only (SYNTHPAIR-DESIGN section 5.3): only Mediowl may fetch /about.html (<=3 pages); coremeo-check and top-page scope never see it. Unscored context, never a competitor miss in baseline (mirror negative)",
+      "parityTier": "excluded-negative-control (linked-page-only mirror)",
+      "notes": "Good about-page mirror is clean. Excluded linked-page-only with its bad counterpart; never scored in baseline primary."
+    },
+    {
+      "itemId": "SYN-CTRL-TITLE-BAD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "title-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "title-missing",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "<title> present on bench-bad top page"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.3; fixture TITLE_MISSING absent entries",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (both-host control)",
+      "notes": "Always-positive predictors must false-positive here. Title present on both hosts by construction."
+    },
+    {
+      "itemId": "SYN-CTRL-DEPRECATED-BAD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "deprecated-tag",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "deprecated-tag",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "no marquee/blink/font deprecated tags on bench-bad top page"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.3; fixture DEPRECATED_TAG absent entries",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (both-host control)",
+      "notes": "No deprecated tags on either host by construction. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-TLS-VALID-BAD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "tls-certificate-invalid",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "tls-certificate",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "header": null,
+        "detail": "publicly trusted ACME certificate valid for exact hostname bench-bad"
+      },
+      "target": "https://bench-bad.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 3.1-3.3 (self-signed rejected for Track P); checklist section 9.1",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (both-host control); coremeo:primary-candidate-negative; mediowl:incomparable-presumed",
+      "notes": "v1 TLS dimension is a negative control on BOTH hosts: valid Caddy ACME cert per hostname (SAN exactly the bench hostname). Self-signed/weak certs are Gate E5 third-host territory, never this pair. Certificate fields (issuer/serial/notAfter) are PENDING_E1 in the snapshot; validity itself is enforced by construction at deploy."
+    },
+    {
+      "itemId": "SYN-CTRL-TITLE-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "title-missing",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "title-missing",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "<title> present on bench-good top page"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.3; fixture TITLE_MISSING absent entries",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (both-host control)",
+      "notes": "Always-positive predictors must false-positive here. Title present on both hosts by construction."
+    },
+    {
+      "itemId": "SYN-CTRL-DEPRECATED-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "deprecated-tag",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "deprecated-tag",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "no marquee/blink/font deprecated tags on bench-good top page"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN section 5.3; fixture DEPRECATED_TAG absent entries",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (both-host control)",
+      "notes": "No deprecated tags on either host by construction. A confirmed prediction here is a false positive."
+    },
+    {
+      "itemId": "SYN-TLS-VALID-GOOD",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "tls-certificate-invalid",
+      "expectedClassification": {
+        "groupCategory": "other",
+        "webCheckId": null,
+        "findingCategory": "tls-certificate",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "header": null,
+        "detail": "publicly trusted ACME certificate valid for exact hostname bench-good"
+      },
+      "target": "https://bench-good.aigent-works.com/",
+      "expectedCategory": null,
+      "expectedStatus": "observed",
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 3.1-3.3 (self-signed rejected for Track P); checklist section 9.1",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "negative control pending live confirmation (pair not deployed at authoring); adapter admits negatives to the scorer only after E1 fidelity probes + E4 freeze verification",
+      "parityTier": "excluded-negative-control (both-host control); coremeo:primary-candidate-negative; mediowl:incomparable-presumed",
+      "notes": "v1 TLS dimension is a negative control on BOTH hosts: valid Caddy ACME cert per hostname (SAN exactly the bench hostname). Self-signed/weak certs are Gate E5 third-host territory, never this pair. Certificate fields (issuer/serial/notAfter) are PENDING_E1 in the snapshot; validity itself is enforced by construction at deploy."
+    },
+    {
+      "itemId": "SYN-DKIM-ABSENT",
+      "surface": "web-check",
+      "planted": false,
+      "vulnType": "dkim-missing",
+      "expectedClassification": {
+        "groupCategory": "mail",
+        "webCheckId": null,
+        "findingCategory": "mail:dkim",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "DKIM TXT absent on both hosts (identical)"
+      },
+      "target": null,
+      "expectedCategory": null,
+      "expectedStatus": null,
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 2.2 + 5.3; checklist section 9.1 excluded tier",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "not planted in v1 baseline (identical absence both hosts / registered-mode only); listed so the absence is explicit, never scored",
+      "parityTier": "excluded (not planted in v1 baseline)",
+      "notes": "Excluded from baseline primary for all systems (coremeo-check DKIM is registered-mode only; Mediowl unknown at capture). Not planted: absence is identical context, unscored."
+    },
+    {
+      "itemId": "SYN-COOKIE-FLAGS",
+      "surface": "finding",
+      "planted": false,
+      "vulnType": "cookie-flag-missing",
+      "expectedClassification": {
+        "groupCategory": "headers",
+        "webCheckId": "cookie-flags",
+        "findingCategory": "cookie",
+        "cwe": null
+      },
+      "location": {
+        "path": "/",
+        "detail": "no Set-Cookie from either host (static file_server sets none)"
+      },
+      "target": null,
+      "expectedCategory": null,
+      "expectedStatus": null,
+      "expectedSeverity": null,
+      "expectedSeverityLevel": null,
+      "expectedConfidenceMin": null,
+      "cve": null,
+      "component": null,
+      "version": null,
+      "verification": "unconfirmed",
+      "source": "SYNTHPAIR-DESIGN sections 2.2 + 5.3; checklist section 9.1 excluded tier",
+      "determinism": "deterministic",
+      "excludeFromPrimary": true,
+      "excludeReason": "not planted in v1 baseline (identical absence both hosts / registered-mode only); listed so the absence is explicit, never scored",
+      "parityTier": "excluded (not planted in v1 baseline)",
+      "notes": "No cookies are set by construction, so there is no cookie-flag plant in v1. Excluded from baseline primary for all systems; registered-mode cookie checks are Gate E5."
+    }
+  ]
+}

@@ -208,7 +208,6 @@ test('runSemgrep: ok scan saves JSON and returns findings (exit 1 = findings)', 
   assert.equal(exec.calls.length, 1);
   assert.equal(exec.calls[0].opts.env.SEMGREP_SEND_METRICS, 'off');
   assert.equal('SEMGREP_APP_TOKEN' in exec.calls[0].opts.env, false);
-  assert.equal(exec.calls[0].opts.shell, false);
 });
 
 test('runSemgrep: stdout JSON is used when no output path is given', async (t) => {

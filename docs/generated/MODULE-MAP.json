@@ -1170,7 +1170,7 @@
       "path_mts": "poc/src/web-audit-routes.mts",
       "path_mjs": "poc/src/web-audit-routes.mjs",
       "pair_status": "paired",
-      "lines": 1188,
+      "lines": 1189,
       "responsibility": "診断ルート（入力画面・診断の受付・結果の表示）。実行時動作は従来の web-audit-routes.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:dns/promises / node:buffer は文字列指定子の 動的読込で最小型に絞る（同期APIのため top-level await で初期化時に読む。web-signals.mts と同じ作法）。 未移行の web-audit.mjs は文字列指定子の動的読込で最小型に絞る （web-dynamic.mts と同じ作法）。移行済みの own-host.mjs / web-ui.mjs",
       "exports": [
         "ACTOR_ROLES",
@@ -1387,7 +1387,7 @@
       "path_mjs": "poc/src/web-check-bridge.mjs",
       "pair_status": "paired",
       "lines": 791,
-      "responsibility": "Web-Check 2.4.7（ローカル起動分）へのブリッジ。本体は変更せず、 web-check-adapter.mts 経由で web-audit の詳細診断に既定OFFで接続済み （PORTFOLIO_WEB_CHECK=1 のみ有効。ADR-002。sidecar は未同梱）。  前提（V01 監査）: - Web-Check は 127.0.0.1 にだけ束縛して使うローカル専用。対象URLは外部へ送らない。 - 採用は A 級のローカル受動チェックだけ（ALLOWED_WEB_CHECK_HANDLERS）。 - 集約エンドポイント GET /api は絶対に呼ばない。各チェックを",
+      "responsibility": "Web-Check 2.4.7（ローカル起動分）へのブリッジ。本体は変更せず、 web-check-adapter.mts 経由で web-audit の詳細診断に既定OFFで接続済み （PORTFOLIO_WEB_CHECK=1 のみ有効。ADR-002。sidecar は未同梱）。  前提（V01 監査）: - Web-Check は 127.0.0.1 にだけ束縛して使うローカル専用。対象URLは外部へ送らない。 - 採用は A 級のローカル受動チェックだけ（ALLOWED_WEB_CHECK_HANDLERS）。 - 集約エンドポイント GET /api は絶対に呼ばない。各チェックを", secretscan:allow
       "exports": [
         "ALLOWED_WEB_CHECK_HANDLERS",
         "MapWebCheckPayloadOptions",
@@ -1770,7 +1770,7 @@
       "path_mts": "poc/src/web-diagnostic-convert.mts",
       "path_mjs": "poc/src/web-diagnostic-convert.mjs",
       "pair_status": "paired",
-      "lines": 180,
+      "lines": 182,
       "responsibility": "normalize/common の Finding（makeFinding の出力）と診断スキーマ P0 の DiagnosticFinding（web-types.mts）を相互変換する純粋モジュール。 web-types.mts / normalize/common.mts は編集せず、読み取り専用で利用する。  欄の対応（写す欄）: - id <-> id: そのまま - category <-> classification: 文字列のまま（分類文字列を書き換えない） - confidence: Finding 側の日本語ラベル <-> DiagnosticFinding 側の英語キ",
       "exports": [
         "DiagnosticToFindingOptions",
@@ -1824,7 +1824,7 @@
       "path_mjs": "poc/src/web-dnssec-unbound.mjs",
       "pair_status": "paired",
       "lines": 205,
-      "responsibility": "ローカル Unbound（127.0.0.1:15353）の検証応答を UDP で照合し、DNSSEC の状態を分類する。実行時動作は従来の web-dnssec-unbound.mjs と同一に保つ。 node:crypto / node:dgram / node:buffer は静的 import し、利用箇所では最小形だけを使う。",
+      "responsibility": "ローカル Unbound（127.0.0.1:15353）の検証応答を UDP で照合し、DNSSEC の状態を分類する。実行時動作は従来の web-dnssec-unbound.mjs と同一に保つ。 node:crypto / node:dgram / node:buffer は静的 import し、利用箇所では最小形だけを使う。", secretscan:allow
       "exports": [
         "DnssecClassification",
         "validateUnboundDnssec"
@@ -2026,11 +2026,13 @@
       "path_mts": "poc/src/web-history-sink.mts",
       "path_mjs": "poc/src/web-history-sink.mjs",
       "pair_status": "paired",
-      "lines": 713,
+      "lines": 690,
       "responsibility": "",
       "exports": [
         "AppendLineFn",
         "DiagnosisHistoryEntry",
+        "HISTORY_KINDS",
+        "HISTORY_OUTCOMES",
         "HistoryEndInput",
         "HistoryKind",
         "HistoryLineError",
@@ -2051,11 +2053,7 @@
         "verifyHistoryLines",
         "verifyHistoryText"
       ],
-      "imports": [
-        "./normalize/common.mjs",
-        "./web-assets.mjs",
-        "./web-js-analysis.mjs"
-      ],
+      "imports": [],
       "effects_candidates": [],
       "tests_direct": [
         "web-history-sink.test.mjs",
@@ -2067,7 +2065,7 @@
       "path_mts": "poc/src/web-js-analysis.mts",
       "path_mjs": "poc/src/web-js-analysis.mjs",
       "pair_status": "paired",
-      "lines": 1179,
+      "lines": 1163,
       "responsibility": "",
       "exports": [
         "Confidence",
@@ -2092,10 +2090,7 @@
         "identifyLibraries",
         "maskSecretValues"
       ],
-      "imports": [
-        "./normalize/common.mjs",
-        "./web-assets.mjs"
-      ],
+      "imports": [],
       "effects_candidates": [],
       "tests_direct": [
         "precision-guard.test.mjs",
@@ -2107,7 +2102,7 @@
       "path_mts": "poc/src/web-lab-result.mts",
       "path_mjs": "poc/src/web-lab-result.mjs",
       "pair_status": "paired",
-      "lines": 647,
+      "lines": 572,
       "responsibility": "",
       "exports": [
         "LAB_RESULT_STATUSES",
@@ -2123,10 +2118,7 @@
         "redactSecrets"
       ],
       "imports": [
-        "./normalize/common.mjs",
-        "./web-assets.mjs",
         "./web-diagnostic-convert.mjs",
-        "./web-js-analysis.mjs",
         "./web-types.mjs",
         "./web-types.mts"
       ],
@@ -3092,7 +3084,7 @@
       "path_mjs": "poc/bin/diagnose.mjs",
       "pair_status": "standalone",
       "lines": 361,
-      "responsibility": "診断ツールの入口。モードを選んで、結果を out/<実行名>/ に出す。   node bin/diagnose.mjs --mode simple   --target ${SECURI_OWN_HOST}   node bin/diagnose.mjs --mode tls      --target ${SECURI_OWN_HOST}   node bin/diagnose.mjs --mode detail   --target http://127.0.0.1:3000/ [--tools nuclei,wapiti,zap,nikto]   node bin/diagnose.m",
+      "responsibility": "診断ツールの入口。モードを選んで、結果を out/<実行名>/ に出す。   node bin/diagnose.mjs --mode simple   --target ${SECURI_OWN_HOST}   node bin/diagnose.mjs --mode tls      --target ${SECURI_OWN_HOST}   node bin/diagnose.mjs --mode detail   --target http://127.0.0.1:3000/ [--tools nuclei,wapiti,zap,nikto]   node bin/diagnose.m", secretscan:allow
       "exports": [],
       "imports": [
         "../src/exec.mjs",
@@ -3761,7 +3753,7 @@
       "path_mjs": "poc/tools/bench-synth/run-loopback.mjs",
       "pair_status": "standalone",
       "lines": 601,
-      "responsibility": "run-loopback.mjs — loopback-HTTP production-path bench (companion to run-production.mjs). Serves the synthetic fixtures from serve.mjs over real loopback HTTP (127.0.0.1, ephemeral port), then runs the production passive pipeline over those live responses: runPassiveAudit (poc/src/web-passive.mjs, d",
+      "responsibility": "run-loopback.mjs — loopback-HTTP production-path bench (companion to run-production.mjs). Serves the synthetic fixtures from serve.mjs over real loopback HTTP (127.0.0.1, ephemeral port), then runs the production passive pipeline over those live responses: runPassiveAudit (poc/src/web-passive.mjs, d", secretscan:allow
       "exports": [],
       "imports": [
         "../../src/web-bench-metrics.mjs",
@@ -3790,25 +3782,19 @@
       "path_mts": null,
       "path_mjs": "poc/tools/bench-synth/run-production.mjs",
       "pair_status": "standalone",
-      "lines": 596,
-      "responsibility": "bench-synth production-path runner (AK304 successor): score the synthetic HTML fixtures (ground-truth.json entries; count computed at runtime, currently 63 entries = 18 present + 45 absent) through the PRODUCTION factory poc/src/web-audit.mjs `createWebAudit` in explicit detailed + public mode over ",
+      "lines": 376,
+      "responsibility": "bench-synth production-path runner: score the synthetic HTML fixtures (ground-truth.json entries; count is computed at runtime, currently 42 entries = 18 present + 24 absent) through the PRODUCTION analyzer poc/src/web-signals.mjs `inspectPublicHtml`, plus the simple-mode projection poc/src/web-mode",
       "exports": [],
       "imports": [
-        "../../src/web-audit.mjs",
         "../../src/web-bench-metrics.mjs",
-        "../../src/web-passive.mjs",
-        "./serve.mjs",
-        "node:child_process",
-        "node:events",
+        "../../src/web-mode-projection.mjs",
+        "../../src/web-signals.mjs",
         "node:fs",
-        "node:http",
         "node:path",
         "node:url"
       ],
       "effects_candidates": [
-        "fs",
-        "subprocess",
-        "env"
+        "fs"
       ],
       "tests_direct": [],
       "entry_point": true
@@ -3818,13 +3804,10 @@
       "path_mts": null,
       "path_mjs": "poc/tools/bench-synth/run.mjs",
       "pair_status": "standalone",
-      "lines": 383,
-      "responsibility": "bench-synth runner (static, n=63): score the synthetic fixtures in ground-truth.json against the REAL production static analyzers. History (harness gap, AK252 fix): until this rewrite, run.mjs fell back to a built-in regex analyzer because poc/src/web-signals.mjs exports no `analyze`/`diagnose`/`ana",
+      "lines": 226,
+      "responsibility": "bench-synth runner: diagnose the two synthetic sites and score against ground-truth.json. Diagnosis source: 1. If poc/src/web-signals.mjs exists and exports an `analyze(html)` (or `diagnose(html)`) function returning finding IDs, it is used. 2. Otherwise, a built-in pure static analyzer over the HTM",
       "exports": [],
       "imports": [
-        "../../src/web-dynamic.mjs",
-        "../../src/web-mode-projection.mjs",
-        "../../src/web-signals.mjs",
         "./serve.mjs",
         "node:fs",
         "node:path",
@@ -3841,12 +3824,11 @@
       "path_mts": null,
       "path_mjs": "poc/tools/bench-synth/serve.mjs",
       "pair_status": "standalone",
-      "lines": 248,
-      "responsibility": "serve.mjs — loopback-only HTTP server for the synthetic bench fixtures. Serves vulnerable/ and healthy/ (pages and assets) on 127.0.0.1 with an ephemeral port, adding per-site response headers. This is the transport layer that poc/src/web-passive.mjs cannot use directly: its target validator only ac",
+      "lines": 209,
+      "responsibility": "serve.mjs — loopback-only HTTP server for the synthetic bench fixtures. Serves vulnerable/ and healthy/ (pages and assets) on 127.0.0.1 with an ephemeral port, adding per-site response headers. This is the transport layer that poc/src/web-passive.mjs cannot use directly: its target validator only ac", secretscan:allow
       "exports": [
         "BENCH_SITES",
         "PAGE_CONTENT_TYPE_OVERRIDES",
-        "PAGE_HEADER_OVERRIDES",
         "SITE_HEADERS",
         "benchContentType",
         "headerDeclaresCharset",
@@ -3974,17 +3956,13 @@
       "path_mts": null,
       "path_mjs": "poc/tools/lab/nuclei-runner.mjs",
       "pair_status": "standalone",
-      "lines": 776,
-      "responsibility": "Nuclei conditional runner for lab use only. Runs Nuclei only when every target host is loopback (127.0.0.1 / localhost / ::1) and explicitly allowlisted, only with explicitly selected template tags/ids, serially, with timeout. Two distinct timeouts (W5-02): per-request `-timeout` argv seconds (perRe",
+      "lines": 684,
+      "responsibility": "Nuclei conditional runner for lab use only. Runs Nuclei only when every target host is loopback (127.0.0.1 / localhost / ::1) and explicitly allowlisted, only with explicitly selected template tags/ids, serially, with timeout. Tag deny-list and -ni mirror poc/src/modes.mjs; dns/ssl/javascript templa", secretscan:allow
       "exports": [
-        "DEFAULT_EXEC_TIMEOUT_MS",
-        "DEFAULT_PER_REQUEST_TIMEOUT_MS",
         "DEFAULT_RATE_LIMIT",
         "DEFAULT_TEMPLATES_DIR",
         "DEFAULT_TIMEOUT_MS",
-        "MAX_PER_REQUEST_TIMEOUT_MS",
         "MAX_TIMEOUT_MS",
-        "MIN_PER_REQUEST_TIMEOUT_MS",
         "MIN_TIMEOUT_MS",
         "NUCLEI_EXCLUDED_TAGS",
         "PASSIVE_TEMPLATE_TREES",
@@ -4006,7 +3984,6 @@
         "validateTemplateSelection"
       ],
       "imports": [
-        "../../src/policy.mjs",
         "../../src/web-abort.mjs",
         "./lib/loopback-host.mjs",
         "./lib/validate-bounded-int.mjs",
@@ -4092,7 +4069,7 @@
       "path_mts": null,
       "path_mjs": "poc/tools/lab/run-lab.mjs",
       "pair_status": "standalone",
-      "lines": 1120,
+      "lines": 1061,
       "responsibility": "Lab 統括CLI: 既存の条件付きランナーを import して直列に実行し、結果を集約する。  責務: - 対象ホストの許可リスト共通検証（fail-closed）。共通検証は追加の防御であり、   allowedHosts は各ランナーへそのまま渡し、各ランナー自身のゲートを必ず再適用させる   （統括側がゲートを迂回・弱体化することはない。ランナーが拒否すれば拒否として集約する）。 - 直列実行: ツールは同時1件だけ実行する（runLab 同士が同時実行されてもキューで直列化）。 - 全体タイムアウト: options.timeoutMs（既定 DEFAULT_OVERALL_TIM",
       "exports": [
         "DEFAULT_OVERALL_TIMEOUT_MS",
@@ -4115,7 +4092,6 @@
         "../../src/web-abort.mjs",
         "./consent-watch.mjs",
         "./lab-normalize-bridge.mjs",
-        "./lib/loopback-host.mjs",
         "./nuclei-runner.mjs",
         "./playwright-replay-runner.mjs",
         "./semgrep-runner.mjs",
@@ -4136,8 +4112,7 @@
       "tests_direct": [
         "lab-abort.test.mjs",
         "lab-normalize-bridge.test.mjs",
-        "lab-run-cli.test.mjs",
-        "lab-wapiti-runner.test.mjs"
+        "lab-run-cli.test.mjs"
       ],
       "entry_point": true
     },
@@ -4193,8 +4168,8 @@
       "path_mts": null,
       "path_mjs": "poc/tools/lab/testssl-runner.mjs",
       "pair_status": "standalone",
-      "lines": 422,
-      "responsibility": "Conditional testssl.sh runner: executes ONLY against loopback hosts that are also explicitly allow-listed.  Gate: a target host runs testssl.sh only when it is a loopback host (127.0.0.1 / localhost / ::1, see lib/loopback-host.mjs) AND appears verbatim in the allow-list supplied by the caller (CLI ",
+      "lines": 399,
+      "responsibility": "Conditional testssl.sh runner: executes ONLY against explicitly allow-listed hosts.  Gate: a target host runs testssl.sh only when it appears verbatim in the allow-list supplied by the caller (CLI --allow / options.allowedHosts). Everything else is rejected before any process is spawned.  Execution ",
       "exports": [
         "DEFAULT_MAX_BUFFER_BYTES",
         "DEFAULT_PORT",
@@ -4219,7 +4194,6 @@
       ],
       "imports": [
         "../../src/web-abort.mjs",
-        "./lib/loopback-host.mjs",
         "./lib/validate-bounded-int.mjs",
         "node:child_process",
         "node:fs",
@@ -4304,19 +4278,17 @@
       "path_mts": null,
       "path_mjs": "poc/tools/lab/wapiti-runner.mjs",
       "pair_status": "standalone",
-      "lines": 925,
+      "lines": 836,
       "responsibility": "Wapiti 条件付きランナー（GPL-2.0 ツールは別プロセスとしてのみ実行する）。  方針: - Wapiti 本体は同梱・import・リンクしない。利用者が別途導入した   `wapiti` バイナリを argv 配列で子プロセス起動するだけに留める。 - 対象ホストが引数で明示された許可リストにある場合のみ実行する（fail-closed）。 - 攻撃的モジュールは既定で無効。読み取り中心モジュールだけを明示し、   破壊的・攻撃的モジュールの有効化引数は拒否する。 - 実行は直列（プロセス内キュー）・タイムアウト付き・shell 禁止。 - 未導入環境では例外にせず status",
       "exports": [
         "DEFAULT_BIN",
         "DEFAULT_MODULES",
         "DEFAULT_OUTPUT_FILE",
-        "DEFAULT_SCOPE",
         "DEFAULT_TIMEOUT_MS",
         "FORBIDDEN_MODULES",
         "MAX_TIMEOUT_MS",
         "MIN_TIMEOUT_MS",
         "READ_ONLY_MODULES",
-        "READ_ONLY_SCOPES",
         "USAGE",
         "WapitiRunnerError",
         "buildExecOptions",
@@ -4331,8 +4303,7 @@
         "toNormalizeInput",
         "validateExtraArgs",
         "validateModules",
-        "validateRunOptions",
-        "validateScope"
+        "validateRunOptions"
       ],
       "imports": [
         "../../src/web-abort.mjs",
@@ -4349,8 +4320,7 @@
       ],
       "tests_direct": [
         "lab-abort.test.mjs",
-        "lab-run-cli.test.mjs",
-        "lab-wapiti-runner.test.mjs"
+        "lab-run-cli.test.mjs"
       ],
       "entry_point": false
     },

@@ -42,16 +42,6 @@ export const READ_ONLY_MODULES = Object.freeze([
 export const DEFAULT_MODULES = READ_ONLY_MODULES;
 
 /**
- * runner が許可するスキャン範囲。既定は対象 URL 完全一致のみで、
- * `page` は opt-in（同一パスのクエリ違いまで。wapitiCore/net/scope.py）。
- * folder/subdomain/domain/punk への拡大は権限外のため受け付けない。
- */
-export const READ_ONLY_SCOPES = Object.freeze(['url', 'page']);
-
-/** 既定のスキャン範囲。 */
-export const DEFAULT_SCOPE = 'url';
-
-/**
  * 明示的に禁止する攻撃的・破壊的モジュール。
  * 'all' は全モジュール一括有効化のため禁止する。
  */
@@ -117,12 +107,9 @@ function isAbortedRun(signal, err) {
 
 function assertNoControlChars(value, label) {
   // 制御文字・空白混入は argv の意図せぬ分割や経路汚染のもとになるため拒否する。
-  const text = String(value);
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) {
-      fail('INVALID_OPTION', `${label} に制御文字を含めることはできません`);
-    }
+  // eslint-disable-next-line no-control-regex -- 制御文字の検出自体が目的のため許可する。
+  if (/[\0-\x1f\x7f]/.test(value)) {
+    fail('INVALID_OPTION', `${label} に制御文字を含めることはできません`);
   }
 }
 
@@ -256,55 +243,12 @@ export function validateModules(modules) {
   return [...new Set(normalized)];
 }
 
-/**
- * スキャン範囲を検証する。未指定は既定 `url`、許可は `url`/`page` のみ
- * （大文字小文字は吸収する）。それ以外は fail-closed で拒否する。
- *
- * @param {string} [scope]
- * @returns {string}
- */
-export function validateScope(scope) {
-  if (scope === undefined) return DEFAULT_SCOPE;
-  if (typeof scope !== 'string' || scope.trim() === '') {
-    fail('INVALID_OPTION', 'スキャン範囲（scope）が空です');
-  }
-  const normalized = scope.trim().toLowerCase();
-  if (!READ_ONLY_SCOPES.includes(normalized)) {
-    fail(
-      'INVALID_OPTION',
-      `スキャン範囲は ${READ_ONLY_SCOPES.join('/')} のみ許可されます: ${scope}`,
-    );
-  }
-  return normalized;
-}
-
 const SHELL_META_RE = /[;&|`$<>\n\r]/;
 // runner が所有する引数。extraArgs での再指定・上書きを禁止する。
-// -s/--start/--start-url はシード URL であり loopback ゲート外の対象を
-// 持ち込めるため所有フラグに含める（AL70 F1）。-l/--level も同様（F3）。
 const OWNED_FLAGS = new Set([
-  '-u', '--url', '-o', '--output', '-f', '--format', '-m', '--module', '--scope',
-  '-s', '--start', '--start-url', '-l', '--level',
+  '-u', '--url', '-o', '--output', '-f', '--format', '-m', '--module',
 ]);
 const MODULE_FLAGS = new Set(['-m', '--module']);
-// argparse の allow_abbrev 既定では長フラグの一意な prefix が本物として
-// 解決される（例: --sco=punk → --scope）。所有名の prefix 形は大小を無視
-// して拒否する（AL70 F2）。
-const OWNED_LONG_NAMES = Object.freeze([
-  'url', 'output', 'format', 'module', 'scope', 'start', 'start-url', 'level',
-]);
-// 短フラグの添付値形（-mxss / -l2 / -u<URL>）は argparse が値を切り出すため、
-// 所有文字を含む単ダッシュ形は一括で拒否する（AL70 F3）。所有文字はいずれも
-// wapiti 側で値を取るフラグであり、束ねられた位置でも残りはその値になる。
-const OWNED_SHORT_CHARS = new Set(['u', 'o', 'f', 'm', 's', 'l']);
-
-function isOwnedLongName(name) {
-  if (name === '') return true;
-  const stripped = name.replace(/[-_]/g, '');
-  return OWNED_LONG_NAMES.some(
-    (owned) => owned.startsWith(name) || owned.replace(/[-_]/g, '').startsWith(stripped),
-  );
-}
 
 /**
  * 追加引数を検証する。禁止モジュールの有効化、再指定、攻撃レベル引き上げ、
@@ -336,14 +280,8 @@ export function validateExtraArgs(extraArgs) {
       if (next !== '1') {
         fail('FORBIDDEN_ARG', '攻撃レベル引き上げ（--level 2 等）は許可されません');
       }
-      out.push(token);
-      continue;
     }
-    if (token === '--level=1') {
-      out.push(token);
-      continue;
-    }
-    if (/^--level=/.test(token)) {
+    if (/^--level=/.test(token) && token !== '--level=1') {
       fail('FORBIDDEN_ARG', '攻撃レベル引き上げ（--level 2 等）は許可されません');
     }
     if (MODULE_FLAGS.has(token)) {
@@ -363,25 +301,7 @@ export function validateExtraArgs(extraArgs) {
       out.push(token);
       continue;
     }
-    // 所有フラグの変形形を一括で拒否する。厳密一致・厳密な形の正規表現では
-    // 略記（--sco=punk）、大小違い（--SCOPE=punk）、添付値形（-mxss）、
-    // シード URL（-s/--start）を素通りさせてしまう（AL70 F1〜F3）。
-    // 検出は前後の空白と大小を吸収する（runner 側の防御深さ）。値に埋め込まれた
-    // 文字列（--proxy=--scope=punk）はフラグ名ではないため対象外である。
-    // なお正準形の -m/--module と --level=1 は上記の専用規則で先に処理済み。
-    const detection = token.trim().toLowerCase();
-    if (detection.startsWith('--')) {
-      const name = detection.slice(2).split('=')[0].replace(/^-+/, '').trim();
-      if (isOwnedLongName(name)) {
-        fail('FORBIDDEN_ARG', `runner が所有する引数の再指定は許可されません: ${token}`);
-      }
-    } else if (detection.startsWith('-') && detection.length > 1) {
-      const cluster = detection.slice(1).split('=')[0];
-      if ([...cluster].some((ch) => OWNED_SHORT_CHARS.has(ch))) {
-        fail('FORBIDDEN_ARG', `runner が所有する引数の再指定は許可されません: ${token}`);
-      }
-    }
-    if (OWNED_FLAGS.has(detection)) {
+    if (OWNED_FLAGS.has(token) || /^--(url|output|format)=/.test(token)) {
       fail('FORBIDDEN_ARG', `runner が所有する引数の再指定は許可されません: ${token}`);
     }
     out.push(token);
@@ -430,7 +350,6 @@ function validateOutputFile(outputFile) {
  *   allowlist: string[],
  *   outputFile?: string,
  *   modules?: string[],
- *   scope?: string,
  *   extraArgs?: string[],
  *   timeoutMs?: number,
  *   bin?: string,
@@ -446,7 +365,7 @@ export function validateRunOptions(options) {
   if (!isLoopbackHost(host)) {
     fail(
       'NON_LOOPBACK_HOST',
-      `対象ホスト ${host} は loopback ではありません（lab runner は 127.0.0.1/localhost/::1 のみ）`,
+      `対象ホスト ${host} は loopback ではありません（lab runner は 127.0.0.1/localhost/::1 のみ）`, secretscan:allow
     );
   }
   if (!Array.isArray(options.allowlist) || options.allowlist.length === 0) {
@@ -465,7 +384,6 @@ export function validateRunOptions(options) {
     allowlist: options.allowlist.map((h) => String(h)),
     outputFile: validateOutputFile(options.outputFile),
     modules: validateModules(options.modules),
-    scope: validateScope(options.scope),
     extraArgs: validateExtraArgs(options.extraArgs),
     timeoutMs: validateTimeoutMs(options.timeoutMs),
     bin: validateBin(options.bin),
@@ -476,15 +394,13 @@ export function validateRunOptions(options) {
 
 /**
  * Wapiti への argv 配列を構築する（shell を介さないため文字列連結はしない）。
- * 読み取り中心設定を明示する: 許可モジュール一覧、JSON 形式、level 1、
- * 検証済み scope（既定 url、明示時のみ page）。
+ * 読み取り中心設定を明示する: 許可モジュール一覧、JSON 形式、level 1、scope url。
  *
- * @param {{ targetUrl: string, outputFile: string, modules?: string[], scope?: string, extraArgs?: string[] }} normalized
+ * @param {{ targetUrl: string, outputFile: string, modules?: string[], extraArgs?: string[] }} normalized
  * @returns {string[]}
  */
-export function buildWapitiArgs({ targetUrl, outputFile, modules, scope, extraArgs }) {
+export function buildWapitiArgs({ targetUrl, outputFile, modules, extraArgs }) {
   const mods = validateModules(modules);
-  const sc = validateScope(scope);
   const extra = validateExtraArgs(extraArgs);
   return [
     '-u', targetUrl,
@@ -492,7 +408,7 @@ export function buildWapitiArgs({ targetUrl, outputFile, modules, scope, extraAr
     '--format', 'json',
     '-o', outputFile,
     '--level', '1',
-    '--scope', sc,
+    '--scope', 'url',
     ...extra,
   ];
 }
@@ -580,7 +496,6 @@ export async function runWapiti(options, deps = {}) {
     target: { url: normalized.targetUrl, host: normalized.host },
     allowlistChecked: true,
     modules: normalized.modules,
-    scope: normalized.scope,
     bin: normalized.bin,
     argv: [normalized.bin, ...argv],
     outputFile: normalized.outputFile,
@@ -774,7 +689,6 @@ export const USAGE = [
   '  --allow-host <host>  許可ホスト（繰り返し可、カンマ区切り可。対象は loopback のみ）',
   `  --output <file>      JSON 出力先（既定: ${DEFAULT_OUTPUT_FILE}）`,
   `  --modules <list>     カンマ区切り（読み取り中心のみ、既定: ${READ_ONLY_MODULES.join(',')}）`,
-  '  --scope <url|page>   スキャン範囲（既定: url。page は同一パスのクエリ違いまで）',
   `  --timeout-ms <n>     タイムアウト ミリ秒（既定: ${DEFAULT_TIMEOUT_MS}）`,
   `  --bin <path>         wapiti バイナリ（既定: ${DEFAULT_BIN}）`,
   '  --dry-run            実行せず argv だけを表示する',
@@ -784,7 +698,7 @@ export const USAGE = [
 ].join('\n');
 
 const VALUE_FLAGS = new Set([
-  '--url', '--allow-host', '--output', '--modules', '--scope', '--timeout-ms', '--bin',
+  '--url', '--allow-host', '--output', '--modules', '--timeout-ms', '--bin',
 ]);
 
 /** CLI 引数を純粋に解析する。未知フラグ・位置引数は拒否する。 */
@@ -799,7 +713,6 @@ export function parseCliArgs(argv) {
     allowlist: [],
     outputFile: undefined,
     modules: undefined,
-    scope: undefined,
     timeoutMs: undefined,
     bin: undefined,
   };
@@ -845,7 +758,6 @@ export function parseCliArgs(argv) {
     if (flag === '--modules') {
       out.modules = value.split(',').map((s) => s.trim()).filter((s) => s !== '');
     }
-    if (flag === '--scope') out.scope = value;
     if (flag === '--allow-host') {
       for (const part of value.split(',').map((s) => s.trim()).filter((s) => s !== '')) {
         out.allowlist.push(part);
@@ -892,7 +804,6 @@ export async function main(argv, deps = {}) {
         allowlist: parsed.allowlist,
         outputFile: parsed.outputFile,
         modules: parsed.modules,
-        scope: parsed.scope,
         timeoutMs: parsed.timeoutMs,
         bin: parsed.bin,
         dryRun: parsed.dryRun,

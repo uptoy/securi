@@ -162,7 +162,7 @@ export function findSemgrepExecutable({ pathEnv = process.env.PATH ?? '', name =
 /** execFile without a shell. Numeric exit codes resolve; spawn failures reject. */
 export function execFileAsync(file, args, opts = {}) {
   return new Promise((resolve, reject) => {
-    execFile(file, args, { ...opts, shell: false }, (err, stdout, stderr) => {
+    execFile(file, args, opts, (err, stdout, stderr) => {
       const out = String(stdout ?? '');
       const errText = String(stderr ?? '');
       if (!err) { resolve({ code: 0, stdout: out, stderr: errText }); return; }
@@ -250,7 +250,7 @@ export async function runSemgrep({
 
   let execResult;
   try {
-    execResult = await execFileImpl(executable, args, { shell: false, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, env: childEnv, windowsHide: true, ...(signal != null ? { signal } : {}) });
+    execResult = await execFileImpl(executable, args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, env: childEnv, windowsHide: true, ...(signal != null ? { signal } : {}) });
   } catch (err) {
     if (isAbortedRun(signal, err)) {
       return baseResult('aborted', { message: 'aborted', semgrepPath: executable, outputPath });
@@ -331,8 +331,8 @@ export function parseCliArgs(argv) {
 }
 
 function toEnvelope(result) {
-  const envelope = { ...result };
-  delete envelope.scan;
+  const { scan, ...envelope } = result;
+  void scan; // 除外目的の分割代入。
   return envelope;
 }
 

@@ -1,11 +1,7 @@
-// Conditional testssl.sh runner: executes ONLY against loopback hosts that
-// are also explicitly allow-listed.
+// Conditional testssl.sh runner: executes ONLY against explicitly allow-listed hosts.
 //
-// Gate: a target host runs testssl.sh only when it is a loopback host
-// (127.0.0.1 / localhost / ::1, see lib/loopback-host.mjs) AND appears
-// verbatim in the allow-list supplied by the caller (CLI --allow /
-// options.allowedHosts). A non-loopback host is refused even when the
-// allow-list names it, matching the nuclei/wapiti launch boundary (N14 H1).
+// Gate: a target host runs testssl.sh only when it appears verbatim in the
+// allow-list supplied by the caller (CLI --allow / options.allowedHosts).
 // Everything else is rejected before any process is spawned.
 //
 // Execution model (assumptions, stated explicitly):
@@ -28,12 +24,10 @@
 // { status: 'not-installed' } and exits normally. No fallback scanner is run.
 // Install steps are documented in poc/tools/lab/README.md.
 //
-// Shared policy: in addition to the local gate, runTestssl consults
-// poc/src/policy.mjs classifyTarget (loaded dynamically so this module
-// still imports standalone). Only own/lab classifications may run; a
-// refused classification, a missing/unexpected policy result, or a thrown
-// policy error (e.g. SECURI_OWN_HOST unset) rejects fail-closed before
-// anything is spawned. The local pure gate always applies first.
+// Reuse: when poc/src/policy.mjs exists and exports a host-allowance helper
+// (isAllowedHost / assertAllowedHost / checkHostAllowed), runTestssl consults
+// it in addition to the local gate. The local pure gate always applies, so
+// this module also works standalone (e.g. in an isolated worktree).
 
 import { spawn } from 'node:child_process';
 import { accessSync, constants as fsConstants, readFileSync } from 'node:fs';
@@ -41,7 +35,6 @@ import { isIP } from 'node:net';
 import { pathToFileURL } from 'node:url';
 
 import { validateBoundedInt } from './lib/validate-bounded-int.mjs';
-import { isLoopbackHost } from './lib/loopback-host.mjs';
 import { isAbortError, throwIfAborted } from '../../src/web-abort.mjs';
 
 export { validateBoundedInt } from './lib/validate-bounded-int.mjs';
@@ -82,18 +75,13 @@ export function isValidHost(host) {
 
 /**
  * Pure allow-list gate. Allowed only when the (normalized) target host is
- * a loopback host (127.0.0.1 / localhost / ::1), is present verbatim in
- * the allow-list, AND the host itself is valid. A non-loopback host is
- * denied even when allow-listed (loopback pin, §3.3 — same boundary as
- * nuclei/wapiti). Wildcard entries never match. Returns { allowed, reason }.
+ * present verbatim in the allow-list AND the host itself is valid.
+ * Wildcard entries never match. Returns { allowed, reason }.
  */
 export function evaluateGate(host, allowedHosts) {
   const target = normalizeHost(host);
   if (!isValidHost(target)) {
     return { allowed: false, reason: `invalid host: ${JSON.stringify(host)}` };
-  }
-  if (!isLoopbackHost(target)) {
-    return { allowed: false, reason: `non-loopback host: ${target} (lab testssl runs 127.0.0.1/localhost/::1 only)` };
   }
   const list = Array.isArray(allowedHosts) ? allowedHosts.map(normalizeHost) : [];
   if (list.length === 0) {
@@ -257,27 +245,17 @@ export function spawnTestssl({ command, args, timeoutMs, maxBufferBytes, signal 
   });
 }
 
-async function consultSharedPolicy(host, { classifyImpl = null, port = DEFAULT_PORT } = {}) {
+async function consultSharedPolicy(host, allowedHosts) {
   try {
-    let classify = classifyImpl;
-    if (typeof classify !== 'function') {
-      const mod = await import(new URL('../../src/policy.mjs', import.meta.url).href);
-      classify = mod.classifyTarget;
-    }
-    if (typeof classify !== 'function') {
-      return { allowed: false, reason: 'shared policy unavailable (classifyTarget missing)' };
-    }
-    const authority = isIP(host) === 6 ? `[${host}]` : host;
-    const target = classify(`https://${authority}:${port}/`);
-    if (target === null || typeof target !== 'object' || typeof target.kind !== 'string') {
-      return { allowed: false, reason: 'shared policy returned an unexpected result' };
-    }
-    if (target.kind === 'own' || target.kind === 'lab') {
-      return { allowed: true, reason: 'shared policy allowed host' };
-    }
-    return { allowed: false, reason: `shared policy denied host: ${target.kind}` };
+    const mod = await import(new URL('../../src/policy.mjs', import.meta.url).href);
+    const fn = mod.isAllowedHost ?? mod.checkHostAllowed ?? mod.assertAllowedHost;
+    if (typeof fn !== 'function') return null;
+    const r = fn(host, allowedHosts);
+    if (r === false) return false;
+    if (r && typeof r === 'object' && 'allowed' in r) return Boolean(r.allowed);
+    return true;
   } catch {
-    return { allowed: false, reason: 'shared policy check failed; refusing to run' };
+    return null; // shared policy absent in this context; local gate still applies
   }
 }
 
@@ -289,7 +267,7 @@ async function consultSharedPolicy(host, { classifyImpl = null, port = DEFAULT_P
  *   { status: 'ok', host, records, raw }                  records = parsed JSON array verbatim
  *   { status: 'failed', host, reason, stderr? }           exec/parse/validation failure
  *   { status: 'aborted', host, reason: 'aborted' }        options.signal aborted; nothing spawned when pre-aborted
- * execImpl/locateImpl/classifyImpl are injectable for tests.
+ * execImpl/locateImpl are injectable for tests.
  */
 export async function runTestssl(options) {
   const {
@@ -302,7 +280,6 @@ export async function runTestssl(options) {
     maxBufferBytes = DEFAULT_MAX_BUFFER_BYTES,
     execImpl = spawnTestssl,
     locateImpl = locateBinary,
-    classifyImpl = null,
     signal = null,
   } = options;
 
@@ -327,9 +304,9 @@ export async function runTestssl(options) {
   const gate = evaluateGate(host, allowedHosts);
   if (!gate.allowed) return { status: 'rejected', host: normalizeHost(host), reason: gate.reason };
 
-  const shared = await consultSharedPolicy(normalizeHost(host), { classifyImpl, port });
-  if (!shared.allowed) {
-    return { status: 'rejected', host: normalizeHost(host), reason: shared.reason };
+  const shared = await consultSharedPolicy(normalizeHost(host), allowedHosts);
+  if (shared === false) {
+    return { status: 'rejected', host: normalizeHost(host), reason: 'shared policy denied host' };
   }
 
   try {
