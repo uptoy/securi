@@ -31,10 +31,10 @@
       "FALSE-POSITIVE": 1
     },
     "P2": {
-      "OPEN": 171,
+      "OPEN": 172,
       "RESOLVED": 50,
       "OWNER-GATED": 4,
-      "UNVERIFIED": 4,
+      "UNVERIFIED": 3,
       "DUPLICATE": 4,
       "FALSE-POSITIVE": 2,
       "DEFERRED-BY-DESIGN": 2
@@ -50,19 +50,19 @@
       "OPEN": 3
     },
     "TOTAL": {
-      "OPEN": 240,
+      "OPEN": 241,
       "RESOLVED": 191,
       "OWNER-GATED": 11,
-      "UNVERIFIED": 6,
+      "UNVERIFIED": 5,
       "DUPLICATE": 19,
       "FALSE-POSITIVE": 6,
       "DEFERRED-BY-DESIGN": 14
     },
     "byStatus": {
-      "OPEN": 240,
+      "OPEN": 241,
       "RESOLVED": 191,
       "OWNER-GATED": 11,
-      "UNVERIFIED": 6,
+      "UNVERIFIED": 5,
       "DUPLICATE": 19,
       "FALSE-POSITIVE": 6,
       "DEFERRED-BY-DESIGN": 14
@@ -7676,10 +7676,10 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Census started: most body URLs go through doc.write; doc.out call sites exist for criteria text, table cells, and radar (`poc/src/web-report.mts:1070,1130-1135,1178`); link annotations are emitted from collected links (`:1646` Annots, `:1655` maskPdfAnnotationUrl). Missing: whether textLine link collection (near `:760`) registers links for doc.out paths as well as doc.write paths (write impl near `:983`). One focused read settles it. [triage-276 @9574b9cf, confidence n/a]",
+      "status_updated": "OPEN",
+      "evidence_updated": "Focused read 2026-12-14 (parent): link registration exists only in write() (poc/src/web-report.mts:986-1012 findPdfUrls+links.push per wrapped fragment). doc.out(textLine(...)) paths (criteria :1070, table values :1135, radar :1178) never call findPdfUrls, so URLs rendered via out() receive no PDF link annotations. Defect confirmed; fix = route out-path URL text through write() or register links for out() text.",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14 parent focused-read 2026-12-14"
     },
     {
       "id": "D15-11",
