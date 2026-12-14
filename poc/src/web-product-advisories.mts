@@ -281,11 +281,11 @@ export function prepareProductAdvisories(content: unknown, expectedSha256: unkno
       entries.set(key, list);
     }
     list.push({
-      kind, vendor: vendor as string, product, cve, sourceUrl: sourceUrl as string,
-      sourceSha256: sourceSha256 as string, ranges: (ranges as unknown[]).map(prepareRange),
+      kind, vendor: vendor, product, cve, sourceUrl: sourceUrl as string,
+      sourceSha256: sourceSha256, ranges: (ranges as unknown[]).map(prepareRange),
     });
   }
-  const snapshot: ProductAdvisorySnapshot = Object.freeze({ format: format as string, reviewedAt: reviewedAt as string, sha256: expectedSha256, records: records.length });
+  const snapshot: ProductAdvisorySnapshot = Object.freeze({ format: format, reviewedAt: reviewedAt as string, sha256: expectedSha256, records: records.length });
   verified.set(snapshot, entries);
   return snapshot;
 }
@@ -362,7 +362,7 @@ export function inspectProductAdvisories(
   { now = new Date() }: { readonly now?: Date } = {},
 ): ProductAdvisoryResult {
   const entries = snapshot !== null && typeof snapshot === 'object'
-    ? verified.get(snapshot as object) : undefined;
+    ? verified.get(snapshot) : undefined;
   if (!entries) return buildUnverifiedProductAdvisoryCheck();
   const verifiedSnapshot = snapshot as ProductAdvisorySnapshot;
   const source = `提供元の案内に基づくローカル照合データ ／ 確認日時 ${verifiedSnapshot.reviewedAt} ／ SHA-256 ${verifiedSnapshot.sha256}`;
