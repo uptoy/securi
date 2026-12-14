@@ -12,7 +12,18 @@ const evaluateCertValue = isRecord(evaluateModule) ? evaluateModule['evaluateCer
 if (typeof evaluateCertValue !== 'function') {
     throw new TypeError('./evaluate.mjs の evaluateCert を取得できませんでした');
 }
-const evaluateCert = evaluateCertValue;
+const evaluateCert = (cert, now) => {
+    const result = Reflect.apply(evaluateCertValue, undefined, [cert, now]);
+    if (!isRecord(result)) {
+        throw new TypeError('./evaluate.mjs の evaluateCert の戻り値を取得できませんでした');
+    }
+    const grade = result['grade'];
+    const status = result['status'];
+    if (typeof grade !== 'string' || typeof status !== 'string') {
+        throw new TypeError('./evaluate.mjs の evaluateCert の戻り値を取得できませんでした');
+    }
+    return { grade, status };
+};
 export const TLS_DETAIL_IDS = Object.freeze([
     'tls-protocols', 'tls-cipher-suites', 'tls-cert-chain', 'tls-cert-expiry', 'tls-cert-hostname', 'tls-revocation',
 ]);
@@ -99,7 +110,7 @@ export function toTlsCheck(id, item, source) {
         // 鮮度・完全性の条件未達で見出しを書き換えた要確認の失効なしも同様（W3-348 R1）。条件を満たす must-staple の要確認は除く。
         ...(item.result && {
             result: item.result,
-            resultLabel: item.result === 'not-revoked' && (item.status === 'unverified' || item.revocationDowngraded)
+            resultLabel: item.result === 'not-revoked' && (item.status === 'unverified' || item.revocationDowngraded === true)
                 ? '失効なし（未確認）' : REVOCATION_RESULTS[item.result],
         }),
     });
@@ -122,7 +133,8 @@ const MAX_DNS_SANS = 50;
 function sanitizeDnsSans(values) {
     if (!Array.isArray(values))
         return [];
-    return [...new Set(values.filter((name) => typeof name === 'string' && name.length <= 253
+    const list = values;
+    return [...new Set(list.filter((name) => typeof name === 'string' && name.length <= 253
             && DNS_SAN_NAME.test(name) && !IPV4_LITERAL.test(name)))];
 }
 const MODERN_CIPHER_NAMES = new Map([
@@ -170,7 +182,7 @@ export function passiveTlsChecks({ host, authorized, validFrom, validTo, observe
                 source: '証明書を検証した同一 IPv4 の2つの TLS 接続',
                 field: 'TLS 1.2 と TLS 1.3 のハンドシェイク',
                 status: 'observed',
-                ...(secondDate && { observedAt: secondDate }),
+                ...(secondDate !== null ? { observedAt: secondDate } : {}),
                 observedValue: 'TLS 1.2・TLS 1.3 で接続成立',
                 evidence: '既存の HTTPS 接続と、証明書を検証したもう一方の TLS 接続で確認しました。古いプロトコル、別の IP の提供状況は未確認です。',
                 criterion: '同じ検証済みアドレスで、それぞれの TLS バージョンの接続とホスト名検証に成功した場合に確認済みとします。',
@@ -213,10 +225,10 @@ export function passiveTlsChecks({ host, authorized, validFrom, validTo, observe
                 title: 'サーバー証明書と観測できた中間証明書の有効期限',
                 field: 'HTTPS 接続で提示されたサーバー証明書の有効期間（開始・期限）',
                 source: PASSIVE_SOURCE,
-                status: expiry ? (priority ? 'review' : 'observed') : 'unverified',
-                ...(priority && { priority }),
+                status: expiry ? (priority !== undefined ? 'review' : 'observed') : 'unverified',
+                ...(priority !== undefined ? { priority } : {}),
                 observedValue: expiry ? [leafPeriod, issuerExpiry && earliestIssuer !== undefined
-                        ? `観測した中間証明書 ${issuerDates.length} 件の最短期限 ${earliestIssuer.toISOString()}（${issuerExpiry.status}）`
+                        ? `観測した中間証明書 ${String(issuerDates.length)} 件の最短期限 ${earliestIssuer.toISOString()}（${issuerExpiry.status}）`
                         : '中間証明書の個別期限は未確認'].join(' ／ ') : leafPeriod,
                 evidence: '同じ HTTPS 接続で取得できた証明書だけを対象にしました。',
                 criterion: '観測時点で有効期限まで60日未満の場合は要確認とします。',
@@ -227,19 +239,20 @@ export function passiveTlsChecks({ host, authorized, validFrom, validTo, observe
         if (check.id === 'tls-cert-hostname') {
             const sans = sanitizeDnsSans(dnsSans);
             const sanList = sans.length
-                ? ` ／ DNS SAN: ${sans.slice(0, MAX_DNS_SANS).join('、')}${sans.length > MAX_DNS_SANS ? ` ほか ${sans.length - MAX_DNS_SANS} 件` : ''}`
+                ? ` ／ DNS SAN: ${sans.slice(0, MAX_DNS_SANS).join('、')}${sans.length > MAX_DNS_SANS ? ` ほか ${String(sans.length - MAX_DNS_SANS)} 件` : ''}`
                 : '';
+            const matchedDnsSanText = typeof matchedDnsSan === 'string' && matchedDnsSan !== '' ? matchedDnsSan : '';
             return Object.freeze({
                 ...check,
                 field: 'HTTPS 接続のホスト名検証と証明書の DNS SAN',
                 source: PASSIVE_SOURCE,
                 status: dnsSanVerified === true ? 'observed' : 'unverified',
                 observedValue: (dnsSanVerified === true
-                    ? `${host}（DNS SAN ${matchedDnsSan ? `「${String(matchedDnsSan)}」` : ''}と一致）`
+                    ? `${host}（DNS SAN ${matchedDnsSanText !== '' ? `「${matchedDnsSanText}」` : ''}と一致）`
                     : `${host}（HTTPS 接続のホスト名検証に成功）`) + sanList,
                 evidence: (dnsSanVerified === true ? '接続で提示された証明書の DNS SAN が診断対象のホスト名と一致しました。'
                     : 'HTTPS 接続のホスト名検証に成功しました。DNS SAN による一致は未確認です。')
-                    + (sans.length ? ` 提示された証明書の DNS SAN ${sans.length} 件を一覧にしました。` : ''),
+                    + (sans.length ? ` 提示された証明書の DNS SAN ${String(sans.length)} 件を一覧にしました。` : ''),
                 recommendation: CHECK_TEXT[check.id].recommendation,
                 verify: PASSIVE_VERIFY,
             });
@@ -257,20 +270,20 @@ export function passiveTlsChecks({ host, authorized, validFrom, validTo, observe
                 observations.push(ocspResponderAdvertised ? 'リーフ証明書に OCSP 照会先の記載あり' : 'リーフ証明書に OCSP 照会先の記載なし');
             }
             const stapleShaText = typeof ocspStapleSha256 === 'string' && SHA256.test(ocspStapleSha256) ? ocspStapleSha256 : null;
-            if (ocspStapleReceived && stapleShaText !== null) {
+            if (ocspStapleReceived === true && stapleShaText !== null) {
                 evidence.push(`受信した OCSP 応答 SHA-256 ${stapleShaText}。`);
             }
             const intermediates = intermediateOcsp.filter((entry) => typeof entry.fingerprint === 'string' && SHA256.test(entry.fingerprint));
             if (intermediates.length) {
-                observations.push(`観測した中間証明書 ${intermediates.length} 件：OCSPによる失効状態は未確認`);
+                observations.push(`観測した中間証明書 ${String(intermediates.length)} 件：OCSPによる失効状態は未確認`);
                 const advertised = intermediates.filter(({ responderAdvertised }) => responderAdvertised === true).length;
-                evidence.push(`中間証明書の OCSP 照会先の記載 ${advertised}/${intermediates.length} 件。`);
-                intermediates.forEach(({ fingerprint }, index) => evidence.push(`中間証明書 #${index + 1} SHA-256 ${fingerprint}。`));
+                evidence.push(`中間証明書の OCSP 照会先の記載 ${String(advertised)}/${String(intermediates.length)} 件。`);
+                intermediates.forEach(({ fingerprint }, index) => evidence.push(`中間証明書 #${String(index + 1)} SHA-256 ${fingerprint}。`));
             }
             else {
                 observations.push('中間証明書：OCSPによる個別の失効状態は未確認');
             }
-            evidence.push(ocspStapleReceived
+            evidence.push(ocspStapleReceived === true
                 ? '受信した応答の署名・対象証明書との対応・有効期限は未検証です。'
                 : 'この診断中は外部へ OCSP を照会せず、CRL も取得していません。');
             return Object.freeze({
@@ -298,7 +311,7 @@ export function passiveCertificateSignatureCheck(observation) {
         category: 'tls',
         title: 'サーバー証明書の署名アルゴリズム',
         scoreable: false,
-        status: weak ? 'review' : algorithm ? 'observed' : 'unverified',
+        status: weak ? 'review' : algorithm !== null ? 'observed' : 'unverified',
         source: PASSIVE_SOURCE,
         sourceUrl: 'https://www.rfc-editor.org/rfc/rfc5280.html#section-4.1.1.2', // secretscan:allow RFC section ref, not an IP
         field: 'サーバー証明書の signatureAlgorithm',
@@ -311,6 +324,7 @@ export function passiveCertificateSignatureCheck(observation) {
 }
 function crlCheck(id, title, crl, fingerprint, unmatched = 0) {
     const revoked = crl?.status === 'verified-revoked';
+    const fingerprintText = fingerprint ?? '';
     return Object.freeze({
         id,
         category: 'tls',
@@ -326,9 +340,9 @@ function crlCheck(id, title, crl, fingerprint, unmatched = 0) {
             ? (revoked ? '有効期間内の署名済みCRLに掲載あり' : '有効期間内の署名済みCRLに掲載なし')
             : '一致する有効なCRL証跡がないため未確認',
         evidence: [
-            crl ? `証明書 SHA-256 ${fingerprint}。CRL SHA-256 ${crl.sha256}。署名検証 ${crl.verifiedAt}、CRL 有効期限 ${crl.expiresAt}。`
+            crl ? `証明書 SHA-256 ${fingerprintText}。CRL SHA-256 ${crl.sha256}。署名検証 ${crl.verifiedAt}、CRL 有効期限 ${crl.expiresAt}。`
                 : '接続で得た証明書の指紋と、署名・適用範囲・有効期限を検証済みの保存CRLが一致した場合だけ判定を表示します。',
-            ...(unmatched ? [`同じ接続で観測した別の中間証明書 ${unmatched} 件の失効状態は未確認です。`] : []),
+            ...(unmatched ? [`同じ接続で観測した別の中間証明書 ${String(unmatched)} 件の失効状態は未確認です。`] : []),
         ].join(' '),
         criterion: '接続で提示された証明書と証跡のSHA-256が一致し、CRLのnextUpdateより前の場合に掲載有無を示します。発行から7日以内で検証し、その結果を確認から7日以内だけ使う条件はSecuriの独自基準です。',
         recommendation: revoked ? RECOMMENDATIONS.revoked : CHECK_TEXT['tls-revocation'].recommendation,
@@ -384,10 +398,10 @@ export function detailedOcspStapleCheck(observation, evidence, now = Date.now())
         return Object.freeze({
             ...base,
             status: 'observed',
-            ...(verification.producedAt && { observedAt: verification.producedAt }),
+            ...(verification.producedAt !== null ? { observedAt: verification.producedAt } : {}),
             observedValue: `失効なし（確認済み） / ${period(verification)}`,
             evidence: [verification.evidence.join(' '), stapleSha,
-                ...(assessment?.mustStaple ? ['リーフ証明書のmust-staple拡張を、この応答が満たしました。'] : [])]
+                ...(assessment?.mustStaple === true ? ['リーフ証明書のmust-staple拡張を、この応答が満たしました。'] : [])]
                 .filter(Boolean).join(' '),
             recommendation: CHECK_TEXT['tls-revocation'].recommendation,
         });
@@ -397,22 +411,22 @@ export function detailedOcspStapleCheck(observation, evidence, now = Date.now())
             ...base,
             status: 'review',
             priority: 'P1',
-            ...(verification.producedAt && { observedAt: verification.producedAt }),
+            ...(verification.producedAt !== null ? { observedAt: verification.producedAt } : {}),
             observedValue: `失効あり（確認済み） / ${period(verification)}`,
             evidence: [verification.evidence.join(' '), stapleSha].filter(Boolean).join(' '),
             recommendation: RECOMMENDATIONS.revoked,
         });
     }
-    if (assessment?.stapleReceived) {
+    if (assessment?.stapleReceived === true) {
         return Object.freeze({
             ...base,
             status: 'unverified',
             observedValue: 'OCSPステープルを受信しましたが、検証を完了できませんでした。',
             evidence: [
-                assessment.parseError ? '受信したOCSP応答を判読できませんでした。' : '',
+                assessment.parseError !== null ? '受信したOCSP応答を判読できませんでした。' : '',
                 ...(verification ? [verification.evidence.join(' ')] : []),
                 stapleSha,
-                ...(assessment.mustStaple ? ['リーフ証明書にmust-staple拡張があります。'] : []),
+                ...(assessment.mustStaple === true ? ['リーフ証明書にmust-staple拡張があります。'] : []),
             ].filter(Boolean).join(' '),
             recommendation: CHECK_TEXT['tls-revocation'].recommendation,
         });
