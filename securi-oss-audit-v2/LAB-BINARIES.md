@@ -1,5 +1,7 @@
 # Lab binaries — availability on this M1 (read-only check, 2026-12-13)
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 Nothing was installed and no scan was run. Checks used: `command -v`, `brew info` / `brew list` (read-only), `docker images`, `ls`/`du` on vendored dirs, and one version probe (`docker run --rm <pinned trivy image> --version`, no scan). All install commands below are proposals that **would** restore each tool; none were executed in the original check. Post-check corrections (§1, §3): ZAP 2.17.1 (cask) with keg-only OpenJDK 17 was installed 2026-12-13 (§1), and the Wapiti venv now exists and is verified working at 3.2.3 (§3); their restore commands are kept for recreation if lost.
 
 Host: Apple M1 (`arm64`), macOS 27.0.1, 16 GiB RAM, 8 cores, 211 GiB disk free. Runtimes present: Homebrew 7.0.21, Docker CLI 29.10.1 (daemon up; Colima installed but not running — Docker Desktop serves the daemon), Perl 5.34.1 (`/usr/bin/perl`), Ruby 4.0.7, Python 3.14.7 (+ Homebrew `python@3.12`), Go 1.27.1, `pipx`, `uv`, OpenJDK 27 (unversioned `openjdk`) plus keg-only OpenJDK 17 (`openjdk@17`; installed 2026-12-13, selected by the poc via per-launch `JAVA_HOME`, §1).

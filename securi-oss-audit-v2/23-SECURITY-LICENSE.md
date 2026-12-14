@@ -1,5 +1,7 @@
 # 権限・ライセンス・診断範囲
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 Nuclei、ZAP、Wapiti、Nikto、WPScanの能動機能は一般URL診断から分離し、隔離された許可済みLabでのみ検証する。任意の第三者サイトへの能動検査や本番への能動検査は行わない。Trivy、OSV-Scanner、Semgrepは正当に提供された内部資産向けの別機能とする。
 
 各OSS本体、ルール、データベース、API、再配布の商用利用条件を個別に確認する。無料利用範囲と有料機能を区別する。確認不能な機能は採用保留とする。

@@ -1,5 +1,7 @@
 # Deploy Consistency Audit — Securi (poc + web-check)
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 Read-only audit. No files edited, no builds run. All line references are to the
 working tree at audit time.
 

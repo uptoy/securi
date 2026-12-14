@@ -1,5 +1,7 @@
 # Cloud Run cleanup prerequisites — read-only check (2026-12-13)
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 Scope: legacy GCP resources only. Current production is the Sakura VPS
 (`https://securi.aigent-works.com/`). Nothing in this file authorises or
 executes a deletion. All commands below are read-only (`list` / `describe`
@@ -45,26 +47,26 @@ install, and no mutation was performed for this check.
 
 All sources agree; live inventory (§3) reproduces the counts exactly:
 
-- [`RESUME.md`](../RESUME.md) "旧Cloud Runの停止": `portfolio` holds
+- `RESUME.md`（未追跡の参照先: `RESUME.md`） "旧Cloud Runの停止": `portfolio` holds
   ~664 MB; post-deletion inventory confirms **8 packages / 74 image
   versions**; scheduler jobs PAUSED; billing config was valid before
   deletion; **actual billed amount unconfirmed** (the one readable
   same-project BigQuery dataset, 192 tables, has no standard billing
   export; other-project export unknown).
-- [`REMAINING-2026-12-13.md`](../REMAINING-2026-12-13.md) §G: "Artifact
+- `REMAINING-2026-12-13.md`（未追跡の参照先: `REMAINING-2026-12-13.md`） §G: "Artifact
   Registry約664MB（8パッケージ・74版）の削除要否を判断します" +
   "停止中ジョブ定義、予算と支出上限設定の要否を判断します" +
   "最終実請求額を確認します（未確認）".
-- [`APPROVALS-PENDING.md`](APPROVALS-PENDING.md) §8(h): cleanup is mostly
+- `APPROVALS-PENDING.md`（未追跡の参照先: `securi-oss-audit-v2/APPROVALS-PENDING.md`） §8(h): cleanup is mostly
   done — 2026-12-13 the `portfolio` service + 8 auxiliary `portfolio-*`
   services were deleted after approval and disappearance + VPS 401 were
   confirmed. Remaining: repo `portfolio` (8 packages / 74 versions /
   ~664 MB), 2 PAUSED scheduler jobs, budget/spend-cap settings.
-- [`DEPLOY-GATES.md`](DEPLOY-GATES.md) §(h): same status; registry
+- `DEPLOY-GATES.md`（未追跡の参照先: `securi-oss-audit-v2/DEPLOY-GATES.md`） §(h): same status; registry
   deletion is **irreversible** (only same-digest rebuild recovers it,
   and some images currently cannot be rebuilt from the repo); keeping
   risks continued storage billing (amount UNKNOWN).
-- [`WAVE1-DELTA.md`](WAVE1-DELTA.md): old GCP closure (registry disposal,
+- `WAVE1-DELTA.md`（未追跡の参照先: `securi-oss-audit-v2/WAVE1-DELTA.md`）: old GCP closure (registry disposal,
   stopped Scheduler/budget disposition, final billing confirmation)
   still undecided.
 
@@ -177,8 +179,8 @@ Live snapshot from this check (2026-12-13, read-only):
 
 ## 4. Deletion approval procedure (nothing deleted yet)
 
-Gate (h) in [`APPROVALS-PENDING.md`](APPROVALS-PENDING.md) §8 and
-[`DEPLOY-GATES.md`](DEPLOY-GATES.md) §(h). A general "clean up
+Gate (h) in `APPROVALS-PENDING.md`（未追跡の参照先: `securi-oss-audit-v2/APPROVALS-PENDING.md`） §8 and
+`DEPLOY-GATES.md`（未追跡の参照先: `securi-oss-audit-v2/DEPLOY-GATES.md`） §(h). A general "clean up
 leftovers" reply is **not** sufficient — the registry deletion must be
 named explicitly. Required reply shape:
 

@@ -1,5 +1,7 @@
 # TypeScript移行の記録
 
+> 方式の正本は [docs/development/TYPESCRIPT.md](../docs/development/TYPESCRIPT.md)、段階と実測値の正本は [docs/development/TYPE-SAFETY.md](../docs/development/TYPE-SAFETY.md) です。本書の件数（移行済みモジュール数など）は時点記録であり、現行値の正本ではありません（現行値は実測コマンドで確認する）。
+
 ## 方式
 
 - 新規モジュールは `.mts` で実装し、`npm run build:ts` が生成する `.mjs` をランタイムに使う（生成物も配置する。VPSイメージは生成物だけをコピーする薄層方式のため）。生成は `tsconfig.build.json`（`extends` 元の `tsconfig.json` に対して `noEmit: false`、`outDir` / `rootDir` とも `src`）で行い、`.mts` と同階層に `.mjs` を生成する。

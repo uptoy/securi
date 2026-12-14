@@ -1,5 +1,7 @@
 # CISA KEV license — sourcing check (read-only)
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 Date accessed: 2026-12-13 (fetch observed 2026-12-13T11:52Z / 20:52 JST)
 Status: Fetch succeeded (HTTP 200 on all URLs below). No blocker.
 Scope of this check: sourcing evidence only. **No license file was created in the repo.**
@@ -13,9 +15,9 @@ Vendoring `LICENSE-CISA-KEV.txt` awaits explicit user approval (see §5).
   (verbatim link lines as fetched):
 
 > The KEV catalog is also available in these formats:
-> [CSV](/sites/default/files/csv/known_exploited_vulnerabilities.csv)[JSON](/sites/default/files/feeds/known_exploited_vulnerabilities.json) [Print View](/known-exploited-vulnerabilities-catalog-print)
-> [JSON Schema](/sites/default/files/feeds/known_exploited_vulnerabilities_schema.json) (updated 09-02-2026)
-> [License](/sites/default/files/licenses/kev/license.txt "License")
+> [CSV](https://www.cisa.gov/sites/default/files/csv/known_exploited_vulnerabilities.csv)[JSON](https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json) [Print View](https://www.cisa.gov/known-exploited-vulnerabilities-catalog-print)
+> [JSON Schema](https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities_schema.json) (updated 09-02-2026)
+> [License](https://www.cisa.gov/sites/default/files/licenses/kev/license.txt "License")
 
 So the canonical KEV license file linked from the official catalog page is:
 

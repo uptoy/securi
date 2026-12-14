@@ -1,5 +1,7 @@
 # Nested git inventory — securi workspace (read-only)
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 - Date: 2026-12-13
 - Scope: `<home>/Desktop/securi` (the whole workspace tree).
 - Method: read-only only — `find -name .git`, `git -C <dir> remote -v`,
@@ -7,7 +9,7 @@
   `ls-files`, `config --get remote.origin.url`, `du -sh`, file reads.
   No `git init`, no fetch/pull/checkout, no edits to any nested repo.
 - Purpose: decision input for owner approval (a) in
-  [APPROVALS-PENDING.md](<home>/Desktop/securi/securi-oss-audit-v2/APPROVALS-PENDING.md)
+  APPROVALS-PENDING.md（未追跡の参照先: `securi-oss-audit-v2/APPROVALS-PENDING.md`）
   §1 (vendor vs submodule vs exclude+fetch). This file decides nothing;
   the disposition still needs the owner's explicit approval line.
 
@@ -86,7 +88,7 @@ All of these were checked read-only on 2026-12-13:
 - `.git/info/exclude` exists but is only the stock commented template
   (no active patterns). `git check-ignore` therefore has nothing to
   apply; the checkout is clean simply because it has no generated junk.
-- The root [.gitignore](<home>/Desktop/securi/.gitignore) comment
+- The root [.gitignore](../.gitignore) comment
   already records this ("except tools/nuclei-templates, which has no
   .gitignore"). That comment is accurate; one adjacent claim is not —
   see `tools/httpobs/` below.
@@ -258,7 +260,7 @@ git -C <home>/Desktop/securi rev-parse --is-inside-work-tree  # fatal: not a git
 ## Fetch-extension plan: `tools/fetch-vendored.sh` 4→8 (plan only)
 
 Status: **plan only — not implemented.** This section changes no
-script. [tools/fetch-vendored.sh](<home>/Desktop/securi/tools/fetch-vendored.sh)
+script. [tools/fetch-vendored.sh](../tools/fetch-vendored.sh)
 is untouched (4 pins). Implementing any of this requires the owner's
 explicit `(a)` approval line (exclude+fetch for the four below, plus
 the per-repo hooks) before the script is edited.

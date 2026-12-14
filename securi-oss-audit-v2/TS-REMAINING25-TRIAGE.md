@@ -1,5 +1,7 @@
 # TS-REMAINING25-TRIAGE — triage of the 25 unmigrated `src/*.mjs` modules
 
+> **【使用禁止・履歴】** 本書は置換済みの草案で、時点記録です。現行の主張として引用しないでください。現行の正本は [docs/INDEX.md](../docs/INDEX.md) から辿ります。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md)、TypeScript の現行値は [TYPE-SAFETY](../docs/development/TYPE-SAFETY.md) と `docs/generated/` の実測JSONが正本です。本文は履歴として残しています（削除していません）。
+
 Snapshot: 13 Dec 2026. Read-only triage ( `wc -l` + `grep` only; no source changed).
 Input list: W3-305 / `poc/TYPESCRIPT.md` unmigrated set (48 `.mts` migrated of 73 logical
 `src/` modules; 25 remain at 12,829 lines total). Companion decision doc:

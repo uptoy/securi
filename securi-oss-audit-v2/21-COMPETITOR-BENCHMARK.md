@@ -1,5 +1,7 @@
 # 精度検証・競合比較
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 Mediowl（https://[競合A]/）、coremeo-check（https://[競合B]/security-check/）の公式仕様を再確認する。非公開仕様は不明とする。コエドテックは専門家診断を含む別カテゴリとして扱う。
 
 同一の許可済み対象・診断範囲・時点・正解データで比較する。外部サービスへの対象送信は承認を得る。競合の実測ができなければ機能比較に限定する。

@@ -1,4 +1,7 @@
 # 並列実行計画
+
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 最大21体を実際に同時稼働させる目標。実行枠が不足する場合は全枠を維持し、待機と稼働を区別する。
 - S01: 現状監査
 - S02: 機能台帳

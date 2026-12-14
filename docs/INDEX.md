@@ -2,9 +2,25 @@
 
 正本の階層は [AGENTS.md](../AGENTS.md) の優先順位を参照。履歴文書 (RESUME.md等) はここでは扱わない。各項目は実在ファイルへの Markdown リンクであり、単純な見出しを持つファイルは見出しアンカー付きで辿れる。
 
-履歴コーパス (`securi-oss-audit-v2/`、`RESUME.md`、`REMAINING-*.md`) は tier-6 であり、本索引の対象外である。置換済みの草案 (`REMAINING-ROUND4-DRAFT.md`、`REMAINING-ROUND5-DRAFT.md` 等) は現行主張として引用しない (使用禁止)。同コーパス内の `<home>` プレースホルダのリンクは解決しない前提で扱い、上記の実在リンクの主張は正本文書にだけ適用する。本番URL・イメージ名・ポート・ダイジェストなどの数値の正本は [INFRASTRUCTURE](operations/INFRASTRUCTURE.md) と [API](specifications/API.md) であり、履歴側の重複転記は時点記録として扱う (D20-04/D20-05/D20-06)。
+履歴コーパス (`securi-oss-audit-v2/`、`RESUME.md`、`REMAINING-*.md`) は tier-6 であり、本索引の対象外である。置換済みの草案 (`REMAINING-ROUND4-DRAFT.md`、`REMAINING-ROUND5-DRAFT.md` 等) は現行主張として引用しない (使用禁止)。同コーパスのプレースホルダ付きリンク（`<home>/Desktop/securi/...`）は、正本への相対リンクに直すか、未追跡の参照先として平文化した（D20-04）。コード片や表の中の `<home>` はホームディレクトリの記法であり、リンクではない。上記の実在リンクの主張は正本文書にだけ適用する。本番URL・イメージ名・ポート・ダイジェストなどの数値の正本は [INFRASTRUCTURE](operations/INFRASTRUCTURE.md) と [API](specifications/API.md) であり、履歴側の重複転記は時点記録として扱う (D20-04/D20-05/D20-06)。
 
 目次: [ai](#ai) / [architecture](#architecture) / [specifications](#specifications) / [security](#security) / [development](#development) / [operations](#operations) / [adr](#adr) / [generated](#generated)
+
+## 正本・履歴の区分
+
+各事実の正本は次の1か所に限る。他の文書に同じ事実がある場合は、その文書の先頭か該当箇所が正本へのポインタになっている（数値は転記しない。D20-06）。
+
+| 事実 | 正本 |
+|---|---|
+| 承認の有無・区分・決定日 | [APPROVAL-REGISTRY](operations/APPROVAL-REGISTRY.md)。`securi-oss-audit-v2/` の承認シート・承認待ち・ゲート一覧は未追跡の運用記録で、正本ではない |
+| 本番・インフラ（URL、イメージ名、サービス名、ポート、ダイジェスト） | [INFRASTRUCTURE](operations/INFRASTRUCTURE.md) |
+| HTTP API の経路・形 | [API](specifications/API.md)（権威は [API-SCHEMA.json](generated/API-SCHEMA.json)） |
+| 等級・判定規則・採点方式 | [DIAGNOSTIC-RULES](specifications/DIAGNOSTIC-RULES.md)、`poc/src/web-score.mts` の `WEB_SCORE_METHOD` |
+| TypeScript の方針 | [TYPESCRIPT](development/TYPESCRIPT.md)。段階と実測値は [TYPE-SAFETY](development/TYPE-SAFETY.md) |
+| 件数（テスト数、移行数、行数） | 実測コマンド、または `generated/*.json`（[COMMANDS](development/COMMANDS.md) の再生成手順） |
+| 実装の振る舞い | `poc/src/*.mts`（生成物 `.mjs` は手で直さない） |
+
+履歴（時点記録）は現行の主張として引用しない。`securi-oss-audit-v2/` の各文書の先頭には、履歴であることを示すバナーがある。このうち置換済みの草案（`REMAINING-DELTA.md`、`REMAINING-ROUND4-DRAFT.md`、`REMAINING-ROUND5-DRAFT.md`、`TS-NEXT.md`、`TS-REMAINING25-TRIAGE.md`）には「使用禁止・履歴」のバナーを付けた。`RESUME.md`、`REMAINING-*.md`、`poc/research/`、`poc/DESIGN.md`、`poc/TYPESCRIPT.md` も履歴であり、それぞれ先頭か本文に正本へのポインタがある。
 
 ## ai
 
@@ -59,7 +75,7 @@
 
 ## operations
 
-- [INFRASTRUCTURE](operations/INFRASTRUCTURE.md#infrastructure)
+- [INFRASTRUCTURE](operations/INFRASTRUCTURE.md)
 - [DEPLOYMENT](operations/DEPLOYMENT.md#deployment)
 - [RESOURCE-LIMITS](operations/RESOURCE-LIMITS.md#resource-limits)
 - [DATA-UPDATE](operations/DATA-UPDATE.md)

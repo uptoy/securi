@@ -1,5 +1,7 @@
 # TLS coverage gap audit — Securi production vs testssl.sh
 
+> **【履歴】** 本書は `securi-oss-audit-v2/` の時点記録（履歴コーパス）です。現行の主張は [docs/INDEX.md](../docs/INDEX.md) の正本で確認してください。承認状態は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)、インフラの数値は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) が正本です。本文の数値や主張は、記録された時点のものとして読んでください。
+
 Scope: read-only inventory of production TLS/certificate checks in
 `poc/src/web-tls*.mjs`, the passive probe (`poc/src/web-passive.mjs`),
 revocation modules (`poc/src/web-revocation.mjs`, `poc/src/tls-reference.mjs`),
@@ -151,14 +153,14 @@ hard-coded host. Everywhere else revocation correctly degrades to unverified.
   but its normalize bridge reaches only the generic findings; lab runs never
   produce the six production verdicts, so lab coverage ≠ production coverage.
 
-Key files: [web-tls.mjs](<home>/Desktop/securi/poc/src/web-tls.mjs:112),
-[web-tls-checks.mjs](<home>/Desktop/securi/poc/src/web-tls-checks.mjs:5),
-[modes.mjs](<home>/Desktop/securi/poc/src/modes.mjs:201),
-[normalize/testssl.mjs](<home>/Desktop/securi/poc/src/normalize/testssl.mjs:99),
-[web-passive.mjs](<home>/Desktop/securi/poc/src/web-passive.mjs:149),
-[web-revocation.mjs](<home>/Desktop/securi/poc/src/web-revocation.mjs:331),
-[tls-reference.mjs](<home>/Desktop/securi/poc/src/tls-reference.mjs:15),
-[testssl-runner.mjs](<home>/Desktop/securi/poc/tools/lab/testssl-runner.mjs:95).
+Key files: [web-tls.mjs](../poc/src/web-tls.mjs),
+[web-tls-checks.mjs](../poc/src/web-tls-checks.mjs),
+[modes.mjs](../poc/src/modes.mjs),
+[normalize/testssl.mjs](../poc/src/normalize/testssl.mjs),
+[web-passive.mjs](../poc/src/web-passive.mjs),
+[web-revocation.mjs](../poc/src/web-revocation.mjs),
+[tls-reference.mjs](../poc/src/tls-reference.mjs),
+[testssl-runner.mjs](../poc/tools/lab/testssl-runner.mjs).
 
 ## Wording audit — "not revoked" / safe claims vs verified evidence
 
