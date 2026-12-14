@@ -35,18 +35,20 @@ function parseBlocklist(manifest, bytes) {
     if (manifest.published !== true || manifest.license !== LICENSE || manifest.attribution !== LICENSOR) {
         throw new Error('Carpathian manifest publication, license, or attribution changed.');
     }
-    const records = (Array.isArray(manifest.artifacts) ? manifest.artifacts : [])
-        .filter((artifact) => artifact?.name === 'blocklist.txt');
-    if (records.length !== 1 || records[0]?.dataset !== 'ips' || records[0]?.url !== FEED_PATH || records[0]?.bytes !== bytes.length) {
+    const artifacts = Array.isArray(manifest.artifacts) ? manifest.artifacts : [];
+    const records = artifacts.filter((artifact) => isRecord(artifact) && artifact['name'] === 'blocklist.txt');
+    const record = records[0];
+    if (records.length !== 1 || record === undefined || record['dataset'] !== 'ips' || record['url'] !== FEED_PATH || record['bytes'] !== bytes.length) {
         throw new Error('Carpathian manifest does not match the plain IP artifact.');
     }
     const lines = new TextDecoder('utf-8', { fatal: true }).decode(bytes).trimEnd().split(/\r?\n/);
-    const firstAddress = lines.findIndex((line) => line && !line.startsWith('#'));
+    const firstAddress = lines.findIndex((line) => line !== '' && !line.startsWith('#'));
     const header = lines.slice(0, firstAddress);
     const count = manifest.datasets?.ips?.count;
+    const generatedAtRaw = manifest.generated_at;
     if (firstAddress < 1 || !uint(count) || !header.includes(`# Source: ${SOURCE}`)
         || !header.includes(`# License: ${LICENSE}. Attribution: ${LICENSOR}`)
-        || !header.includes(`# Generated: ${manifest.generated_at}`) || !header.includes(`# Entries: ${count}`)) {
+        || typeof generatedAtRaw !== 'string' || !header.includes(`# Generated: ${generatedAtRaw}`) || !header.includes(`# Entries: ${String(count)}`)) {
         throw new Error('Carpathian IP artifact header does not match the manifest.');
     }
     const addresses = lines.slice(firstAddress);

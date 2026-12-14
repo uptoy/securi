@@ -24,14 +24,6 @@ export interface CarpathianProjection {
   readonly ipv4: string[];
 }
 
-/** JSON から読んだマニフェストの生の形。検証前に型は付けず、値域は実行時に絞る。 */
-interface ManifestArtifactView {
-  readonly name?: unknown;
-  readonly dataset?: unknown;
-  readonly url?: unknown;
-  readonly bytes?: unknown;
-}
-
 interface ManifestIpsView {
   readonly count?: unknown;
 }
@@ -73,7 +65,7 @@ function generationTime(value: unknown, now: number): number {
   return time;
 }
 
-function uint(value: unknown): boolean {
+function uint(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
@@ -81,19 +73,22 @@ function parseBlocklist(manifest: ManifestView, bytes: Uint8Array): { ipv4: stri
   if (manifest.published !== true || manifest.license !== LICENSE || manifest.attribution !== LICENSOR) {
     throw new Error('Carpathian manifest publication, license, or attribution changed.');
   }
-  const records: ManifestArtifactView[] = (Array.isArray(manifest.artifacts) ? manifest.artifacts : [])
-    .filter((artifact: ManifestArtifactView | null) => artifact?.name === 'blocklist.txt');
-  if (records.length !== 1 || records[0]?.dataset !== 'ips' || records[0]?.url !== FEED_PATH || records[0]?.bytes !== bytes.length) {
+  const artifacts: readonly unknown[] = Array.isArray(manifest.artifacts) ? manifest.artifacts : [];
+  const records = artifacts.filter((artifact: unknown): artifact is Record<string, unknown> =>
+    isRecord(artifact) && artifact['name'] === 'blocklist.txt');
+  const record = records[0];
+  if (records.length !== 1 || record === undefined || record['dataset'] !== 'ips' || record['url'] !== FEED_PATH || record['bytes'] !== bytes.length) {
     throw new Error('Carpathian manifest does not match the plain IP artifact.');
   }
 
   const lines = new TextDecoder('utf-8', { fatal: true }).decode(bytes).trimEnd().split(/\r?\n/);
-  const firstAddress = lines.findIndex((line) => line && !line.startsWith('#'));
+  const firstAddress = lines.findIndex((line) => line !== '' && !line.startsWith('#'));
   const header = lines.slice(0, firstAddress);
   const count: unknown = manifest.datasets?.ips?.count;
+  const generatedAtRaw: unknown = manifest.generated_at;
   if (firstAddress < 1 || !uint(count) || !header.includes(`# Source: ${SOURCE}`)
       || !header.includes(`# License: ${LICENSE}. Attribution: ${LICENSOR}`)
-      || !header.includes(`# Generated: ${manifest.generated_at}`) || !header.includes(`# Entries: ${count}`)) {
+      || typeof generatedAtRaw !== 'string' || !header.includes(`# Generated: ${generatedAtRaw}`) || !header.includes(`# Entries: ${String(count)}`)) {
     throw new Error('Carpathian IP artifact header does not match the manifest.');
   }
   const addresses = lines.slice(firstAddress);
