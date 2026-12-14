@@ -1047,7 +1047,7 @@ function pdfModeComparison(doc, publicLookup) {
     const columns = [175, 110, 110, 110];
     const size = 9;
     const comparison = publicLookup ? PUBLIC_MODE_COMPARISON_ROWS : MODE_COMPARISON_ROWS;
-    const rows = [['診断項目', '簡易診断', '詳細診断', '本格診断'], ...comparison.map((row) => [...row, '詳細診断と同じ項目'])];
+    const rows = [['診断項目', '簡易診断', '詳細診断', '本格診断'], ...comparison.map((row) => [...row, row[0].includes('Playwright') ? '対象外' : '詳細診断と同じ'])];
     const prepared = rows.map((row) => {
         const lines = row.map((cell, i) => wrap(cell, Math.floor(2 * ((columns[i] ?? 0) - 16) / size)));
         return { lines, height: 6 + Math.max(...lines.map((cell) => cell.length)) * 12 };

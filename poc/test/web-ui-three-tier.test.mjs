@@ -202,7 +202,7 @@ test('price copy: only the BASIC card shows a free price', () => {
     allowedHosts: [getOwnHost()], csrfToken: 'test-csrf', audience: 'internal',
   });
   const simple = detailsRegion(html, 'mode-simple-summary', 'mode-detailed');
-  assert.match(simple, /無料 · 数秒〜1分程度/);
+  assert.match(simple, /数秒〜1分程度<br>無料/);
   const detailed = detailsRegion(html, 'mode-detailed-details', 'mode-honkaku-details');
   assert.ok(!detailed.includes('費用：無料'), 'DETAIL card has no free row');
   assert.ok(!detailed.includes('費用：'), 'DETAIL card has no price row at all');
@@ -245,7 +245,7 @@ test('UI/UX batch A: mobile mode cards, hero chips, form heading, consent order,
   assert.ok(inputTag.includes('placeholder="例：example.com"'), 'target input placeholder shows example.com');
   assert.ok(html.includes(`登録済み\u3000${getOwnHost()}`), 'registered hosts line shows the registered host');
   assert.ok(html.includes('aria-label="診断方法の違い'), 'plain-language mode summary table present');
-  assert.ok(html.includes('ログイン後の画面確認や攻撃を用いた動作確認'), 'summary table explains honkaku');
+  assert.ok(html.includes('下層ページの巡回はしません'), 'summary table explains honkaku scope');
   assert.ok(html.includes('数十秒かかる場合があります'), 'summary table states detailed duration');
   assert.ok(form.includes('の形式で入力してください'), 'format example line present next to input');
   // Result sample is shown on the internal landing (integrated gating).
