@@ -61,7 +61,13 @@ function references(tag, attrs) {
 }
 export function scanHtml(html, baseUrl) {
     const pageBase = new URL(baseUrl);
-    const clean = String(html ?? '').replace(COMMENT, '');
+    // 文字列と原始値（数値・真理値・bigint）だけを走査する。それ以外（null・undefined・オブジェクトなど）は空として扱う。
+    const text = typeof html === 'string'
+        ? html
+        : typeof html === 'number' || typeof html === 'boolean' || typeof html === 'bigint'
+            ? String(html)
+            : '';
+    const clean = text.replace(COMMENT, '');
     // <base href> があれば、相対 URL の解決にはそれを使う（ブラウザと同じ）。
     const baseHref = BASE_TAG.exec(clean);
     const baseHrefValue = baseHref ? attribute(baseHref[1] ?? '', 'href') : null;
