@@ -347,7 +347,7 @@ function cookieNames(headers: HeaderMap): string[] {
 
 /** RFC 9110 の product トークン。括弧内のコメントは捨てる。 */
 function productTokens(value: string | undefined): { name: string; version?: string | undefined; raw: string }[] {
-  if (!value) return [];
+  if (value === undefined || value === '') return [];
   return value.replace(/\([^()]*\)/g, ' ').split(/\s+/).filter(Boolean).slice(0, 16).map(token => {
     const slash = token.indexOf('/');
     return slash === -1
@@ -416,7 +416,8 @@ function applyMarkers(accs: AccMap, stripped: string): void {
       code: marker.code, label: marker.label, source: 'html', strength: marker.strength, detail: match[0],
     });
     if (marker.versionGroup !== undefined) {
-      const raw = match.slice(marker.versionGroup).find((group): group is string => group !== undefined);
+      const groups: readonly (string | undefined)[] = match.slice(marker.versionGroup);
+      const raw = groups.find((group): group is string => group !== undefined);
       addDeclaredVersion(acc, raw);
     }
   }
@@ -430,7 +431,7 @@ function applyHeaderEvidence(accs: AccMap, headers: HeaderMap, page: URL | undef
     addEvidence(acc, {
       code: 'server-token', label: 'Server ヘッダーの製品表記', source: 'header', strength: 'declared', detail: token.raw,
     });
-    if (!rule.versionless) addDeclaredVersion(acc, token.version);
+    if (rule.versionless !== true) addDeclaredVersion(acc, token.version);
   }
   for (const rule of ALL_PRODUCTS) {
     for (const name of rule.headerPresent ?? []) {
@@ -553,6 +554,11 @@ function finalize(acc: Accum): Finalized {
   };
 }
 
+/** 実行時境界の防御: JS呼び出し側から null やプリミティブが渡っても空入力に倒す。個別フィールドの検証は利用箇所の防御チェックが行う。 */
+function isCmsDetectInput(value: unknown): value is CmsDetectInput {
+  return typeof value === 'object' && value !== null;
+}
+
 /**
  * 公開HTML・応答ヘッダー・資産URL参照から製品候補を識別する純粋関数。
  * 確度は最強の証拠で決まり、独立した入手元が複数あると1段上がる（上限: 高）。
@@ -560,7 +566,8 @@ function finalize(acc: Accum): Finalized {
  * 異なるCMSが中以上の確度で競合する場合は両方の確度と版を確定しない。
  */
 export function detectCmsComponents(input: CmsDetectInput): CmsDetectResult {
-  const source: CmsDetectInput = input && typeof input === 'object' ? input : {};
+  const rawInput: unknown = input;
+  const source: CmsDetectInput = isCmsDetectInput(rawInput) ? rawInput : {};
   const page = parsePageUrl(source.pageUrl);
   const headers = normalizeHeaders(source.headers);
   const accs: AccMap = new Map();

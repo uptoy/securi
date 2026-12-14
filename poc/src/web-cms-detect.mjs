@@ -254,7 +254,7 @@ function cookieNames(headers) {
 }
 /** RFC 9110 の product トークン。括弧内のコメントは捨てる。 */
 function productTokens(value) {
-    if (!value)
+    if (value === undefined || value === '')
         return [];
     return value.replace(/\([^()]*\)/g, ' ').split(/\s+/).filter(Boolean).slice(0, 16).map(token => {
         const slash = token.indexOf('/');
@@ -322,7 +322,8 @@ function applyMarkers(accs, stripped) {
             code: marker.code, label: marker.label, source: 'html', strength: marker.strength, detail: match[0],
         });
         if (marker.versionGroup !== undefined) {
-            const raw = match.slice(marker.versionGroup).find((group) => group !== undefined);
+            const groups = match.slice(marker.versionGroup);
+            const raw = groups.find((group) => group !== undefined);
             addDeclaredVersion(acc, raw);
         }
     }
@@ -336,7 +337,7 @@ function applyHeaderEvidence(accs, headers, page) {
         addEvidence(acc, {
             code: 'server-token', label: 'Server ヘッダーの製品表記', source: 'header', strength: 'declared', detail: token.raw,
         });
-        if (!rule.versionless)
+        if (rule.versionless !== true)
             addDeclaredVersion(acc, token.version);
     }
     for (const rule of ALL_PRODUCTS) {
@@ -455,6 +456,10 @@ function finalize(acc) {
         versionStatus, withinConflict, hasUnparsed, levelBeforeCross: level,
     };
 }
+/** 実行時境界の防御: JS呼び出し側から null やプリミティブが渡っても空入力に倒す。個別フィールドの検証は利用箇所の防御チェックが行う。 */
+function isCmsDetectInput(value) {
+    return typeof value === 'object' && value !== null;
+}
 /**
  * 公開HTML・応答ヘッダー・資産URL参照から製品候補を識別する純粋関数。
  * 確度は最強の証拠で決まり、独立した入手元が複数あると1段上がる（上限: 高）。
@@ -462,7 +467,8 @@ function finalize(acc) {
  * 異なるCMSが中以上の確度で競合する場合は両方の確度と版を確定しない。
  */
 export function detectCmsComponents(input) {
-    const source = input && typeof input === 'object' ? input : {};
+    const rawInput = input;
+    const source = isCmsDetectInput(rawInput) ? rawInput : {};
     const page = parsePageUrl(source.pageUrl);
     const headers = normalizeHeaders(source.headers);
     const accs = new Map();
