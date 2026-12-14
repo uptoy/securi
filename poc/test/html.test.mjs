@@ -1,8 +1,9 @@
+import { getOwnTarget } from '../src/own-host.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { scanHtml } from '../src/html.mjs';
 
-const BASE = 'https://aigent-ace.com/';
+const BASE = getOwnTarget();
 
 test('同一オリジンの script と、外部の script（SRI の有無つき）を分ける', () => {
   const html = `
@@ -11,7 +12,7 @@ test('同一オリジンの script と、外部の script（SRI の有無つき�
     <script src="https://cdn.jsdelivr.net/npm/x@1.0.0/x.js"></script>
     <script>console.log('inline')</script>`;
   const r = scanHtml(html, BASE);
-  assert.deepEqual(r.sameOriginScripts, ['https://aigent-ace.com/assets/app.js']);
+  assert.deepEqual(r.sameOriginScripts, ['https://example.test/assets/app.js']);
   assert.equal(r.externalScripts.length, 2);
   assert.equal(r.externalScripts[0].integrity, true);
   assert.equal(r.externalScripts[1].integrity, false);
@@ -38,7 +39,7 @@ test('検出漏れの改善：modulepreload と preload as=script はスクリ�
     '<link rel="preload" as="font" href="/font.woff2">',
     '<link rel="alternate stylesheet" href="http://legacy.example/old.css">',
   ].join(''), BASE);
-  assert.deepEqual(r.sameOriginScripts, ['https://aigent-ace.com/assets/app.mjs']);
+  assert.deepEqual(r.sameOriginScripts, ['https://example.test/assets/app.mjs']);
   assert.deepEqual(r.externalScripts.map((s) => [s.url, s.integrity, s.crossorigin]), [['https://cdn.example/lib.js', true, true]]);
   assert.deepEqual(r.mixedContent, ['http://legacy.example/old.css']);
 });
@@ -62,6 +63,6 @@ test('誤検出の改善：実行されない type の script は、スクリプ
     '<script type="module" src="/m.js"></script>',
     '<script type="text/javascript; charset=utf-8" src="/legacy.js"></script>',
   ].join(''), BASE);
-  assert.deepEqual(r.sameOriginScripts, ['https://aigent-ace.com/m.js', 'https://aigent-ace.com/legacy.js']);
+  assert.deepEqual(r.sameOriginScripts, ['https://example.test/m.js', 'https://example.test/legacy.js']);
   assert.equal(r.inlineScripts, 0);
 });

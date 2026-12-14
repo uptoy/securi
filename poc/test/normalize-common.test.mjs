@@ -1,3 +1,4 @@
+import { getOwnTarget } from '../src/own-host.mjs';
 // 所有：A5（診断精度）。分類の誤り、統合の反例（別の問題を統合しない）、ツールをまたぐ統合、深刻度、再現性、KEV（fixture のみ）。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -165,6 +166,114 @@ test('Set-Cookie も伏せる', () => {
   const out = redact('Set-Cookie: sid=secret; Path=/');
   assert.equal(out.includes('secret'), false);
   assert.match(out, /\[redacted\]/);
+});
+
+test('正規形の PEM（RSA PRIVATE KEY）は本文まで伏せる', () => {
+  const body1 = 'MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQ';
+  const body2 = 'Dyn2Z0vW8xYz0123456789abcdefABCDEF+/0123456789abcd';
+  const pem = `-----BEGIN RSA PRIVATE KEY-----\n${body1}\n${body2}\n-----END RSA PRIVATE KEY-----`;
+  const out = redact(`head\n${pem}\ntail`);
+  assert.equal(out, 'head\n[redacted]\ntail');
+  assert.equal(out.includes(body1), false);
+  assert.equal(out.includes(body2), false);
+  assert.equal(out.includes('PRIVATE KEY'), false);
+});
+
+test('短い本文行だけの PEM も伏せる（1 行に潰れた形も）', () => {
+  const shortLine = 'aB3dEf7hIjKl';
+  const lastLine = 'xY9==';
+  const pem = `-----BEGIN PRIVATE KEY-----\n${shortLine}\n${lastLine}\n-----END PRIVATE KEY-----`;
+  const out = redact(pem);
+  assert.equal(out, '[redacted]');
+  assert.equal(out.includes(shortLine), false);
+  assert.equal(out.includes(lastLine), false);
+  assert.equal(redact(`-----BEGIN PRIVATE KEY----- ${shortLine} -----END PRIVATE KEY-----`), '[redacted]');
+});
+
+test('数字だけの本文行も伏せる（ブロック外の数字は残す）', () => {
+  const digitsLine = '0123456789012345678901234567890123456789';
+  const pem = `-----BEGIN PRIVATE KEY-----\n${digitsLine}\n-----END PRIVATE KEY-----`;
+  const out = redact(pem);
+  assert.equal(out, '[redacted]');
+  assert.equal(out.includes(digitsLine), false);
+  assert.equal(redact(`rows ${digitsLine}`), `rows ${digitsLine}`);
+});
+
+test('良性の CERTIFICATE ブロックは変えない', () => {
+  const cert = '-----BEGIN CERTIFICATE-----\nQUJDREVGR0hJSg==\n-----END CERTIFICATE-----';
+  assert.equal(redact(cert), cert);
+  assert.equal(redact(`head\n${cert}\ntail`), `head\n${cert}\ntail`);
+});
+
+test('END の無い BEGIN は終端まで伏せる。BEGIN の密集でも出力は決定的（線形スキャン）', () => {
+  assert.equal(redact('prefix -----BEGIN PRIVATE KEY----- sqr3t-body tail'), 'prefix [redacted]');
+  const denseNoLabel = 'BEGIN '.repeat(20000);
+  assert.equal(redact(denseNoLabel), denseNoLabel);
+  assert.equal(redact(`${'BEGIN '.repeat(20000)}PRIVATE KEY leaked-body`), '[redacted]');
+});
+
+// AL80（AL59条件）: normalize 経路も web-assets の AL39/AL66 拡張へ同等化する。
+// NBSP 等の Unicode 空白（BEGIN 直後・接頭辞直後・PRIVATE/KEY 区切り）と
+// 英数字に挟まれた単一 '-'・'_' の接頭辞単語（FOO-BAR / FOO_BAR）の変種を伏せる。
+test('NBSP・Unicode空白とハイフン/アンダースコア接頭辞単語のPEM変種は本文まで伏せる', () => {
+  const canary = 'pemVariantCanaryAL80';
+  const variants = [
+    `before-----BEGIN\u00A0PRIVATE KEY-----\n${canary}\n-----END\u00A0PRIVATE KEY-----after`,
+    `before-----BEGIN PRIVATE\u00A0KEY-----\n${canary}\n-----END PRIVATE\u00A0KEY-----after`,
+    `before-----BEGIN FOO\u00A0PRIVATE KEY-----\n${canary}\n-----END FOO\u00A0PRIVATE KEY-----after`,
+    `before-----BEGIN\u2003PRIVATE KEY-----\n${canary}\n-----END\u2003PRIVATE KEY-----after`,
+    `before-----BEGIN PRIVATE\u3000KEY-----\n${canary}\n-----END PRIVATE\u3000KEY-----after`,
+    `before-----BEGIN\u000BPRIVATE KEY-----\n${canary}\n-----END\u000BPRIVATE KEY-----after`,
+    `before-----BEGIN FOO-BAR PRIVATE KEY-----\n${canary}\n-----END FOO-BAR PRIVATE KEY-----after`,
+    `before-----BEGIN FOO_BAR PRIVATE KEY-----\n${canary}\n-----END FOO_BAR PRIVATE KEY-----after`,
+    `before-----BEGIN\u00A0FOO-BAR\u00A0PRIVATE\u00A0KEY-----\n${canary}\n-----END\u00A0FOO-BAR\u00A0PRIVATE\u00A0KEY-----after`,
+    `before-----begin foo-bar private key-----\n${canary}\n-----end foo-bar private key-----after`,
+  ];
+  for (const input of variants) {
+    const out = redact(input);
+    assert.equal(out, 'before[redacted]after', out);
+    assert.equal(out.includes(canary), false, out);
+  }
+  // dangling（END なし）変種も終端まで伏せる（fail-closed）。
+  assert.equal(redact(`before-----BEGIN\u00A0PRIVATE KEY-----\n${canary}\ntail`), 'before[redacted]');
+  assert.equal(redact(`before-----BEGIN FOO-BAR PRIVATE KEY-----\n${canary}`), 'before[redacted]');
+  assert.equal(redact(`before-----BEGIN FOO_BAR PRIVATE KEY-----\n${canary}tail`), 'before[redacted]');
+  assert.equal(redact(`before-----BEGIN\u00A0FOO-BAR\u00A0PRIVATE\u00A0KEY-----\n${canary}`), 'before[redacted]');
+});
+
+test('NBSP・接頭辞単語の良性PEM様テキストとダッシュ連なりは変えない', () => {
+  const canary = 'pemVariantCanaryAL80';
+  const benign = [
+    '-----BEGIN\u00A0CERTIFICATE-----\nMIIBfakecertdata\n-----END\u00A0CERTIFICATE-----',
+    '-----BEGIN FOO-BAR CERTIFICATE-----\nMIIBfakecertdata\n-----END FOO-BAR CERTIFICATE-----\nthe PRIVATE KEY label is documented',
+    `before-----BEGIN\u00A0PRIVATE KEYS-----\n${canary}\n-----END\u00A0PRIVATE KEYS-----after`,
+    `before-----BEGIN FOO-BAR PRIVATE KEYS-----\n${canary}\n-----END FOO-BAR PRIVATE KEYS-----after`,
+    'the PRIVATE\u00A0KEY label is documented here',
+    // ダッシュの連なりはブレイカーのまま（CERTIFICATE 保護と同じ規則）。
+    `before-----BEGIN FOO--BAR PRIVATE KEY-----\n${canary}\n-----END FOO--BAR PRIVATE KEY-----after`,
+  ];
+  for (const input of benign) {
+    assert.equal(redact(input), input, input);
+  }
+});
+
+test('NBSP・FOO-BAR 変種の密集BEGINでも線形時間で決定的（AL80）', () => {
+  const canary = 'pemVariantCanaryAL80';
+  const denseCases = [
+    ['-----BEGIN\u00A0PRIVATE KEY-----'.repeat(20000), '[redacted]'],
+    ['-----BEGIN FOO-BAR PRIVATE KEY-----'.repeat(20000), '[redacted]'],
+    ['BEGIN\u00A0'.repeat(20000), 'BEGIN\u00A0'.repeat(20000)],
+    ['BEGIN FOO-BAR '.repeat(10000), 'BEGIN FOO-BAR '.repeat(10000)],
+    [`BEGIN ${'FOO-BAR\u00A0'.repeat(5000)}PRIVATE KEY\n${canary}`, '[redacted]'],
+  ];
+  for (const [input, expected] of denseCases) {
+    const start = performance.now();
+    const out = redact(input);
+    const elapsedMs = performance.now() - start;
+    assert.ok(elapsedMs < 1000, `elapsed=${elapsedMs}ms`);
+    assert.equal(out, expected);
+    assert.equal(out.includes(canary), false);
+  }
 });
 
 // ---- 統合の反例：別の問題を統合しない ----
@@ -395,7 +504,7 @@ test('Nuclei の検出テンプレート（タグに xss）は info-leak にな�
 
 test('確度の件数は、入力の順に依らず CONFIDENCE の定義順で並ぶ', () => {
   const a = f({ tool: 'zap', severity: 'low' });
-  const b = makeFinding({ tool: 'testssl', category: 'tls', title: 't', severity: 'low', confidence: CONFIDENCE.confirmed, target: 'https://aigent-ace.com/' });
+  const b = makeFinding({ tool: 'testssl', category: 'tls', title: 't', severity: 'low', confidence: CONFIDENCE.confirmed, target: getOwnTarget() });
   assert.deepEqual(Object.keys(summarize([a, b]).byConfidence), Object.keys(summarize([b, a]).byConfidence));
   assert.deepEqual(Object.keys(summarize([a, b]).byConfidence), Object.values(CONFIDENCE));
 });

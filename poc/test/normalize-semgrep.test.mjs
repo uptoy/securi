@@ -99,6 +99,39 @@ test('メッセージの認証情報らしい値と長いリテラルは証拠�
   assert.match(f.evidence, /\[redacted\]/);
 });
 
+test('PEM の短い本文行と数字だけの行も証拠に残さない（長いリテラルの偶然一致に依存しない）', () => {
+  const shortLine = 'aB3dEf7hIjKl';
+  const digitsLine = '0123456789012345678901234567890123456789';
+  const pem = `-----BEGIN PRIVATE KEY-----\n${shortLine}\n${digitsLine}\n-----END PRIVATE KEY-----`;
+  const [f] = normalizeSemgrep(
+    reportWith([
+      semgrepResult({
+        extra: { message: `hardcoded key material:\n${pem}`, severity: 'ERROR' },
+      }),
+    ]),
+    META,
+  );
+  assert.doesNotMatch(f.evidence, new RegExp(shortLine));
+  assert.doesNotMatch(f.evidence, new RegExp(digitsLine));
+  assert.doesNotMatch(f.evidence, /PRIVATE KEY/);
+  assert.match(f.evidence, /\[redacted\]/);
+});
+
+test('良性の CERTIFICATE は証拠に残す', () => {
+  const body = 'QUJDREVGR0hJSg==';
+  const cert = `-----BEGIN CERTIFICATE-----\n${body}\n-----END CERTIFICATE-----`;
+  const [f] = normalizeSemgrep(
+    reportWith([
+      semgrepResult({
+        extra: { message: `server cert:\n${cert}`, severity: 'INFO' },
+      }),
+    ]),
+    META,
+  );
+  assert.match(f.evidence, /BEGIN CERTIFICATE/);
+  assert.ok(f.evidence.includes(body), `CERTIFICATE 本文が証拠から消えた: ${f.evidence}`);
+});
+
 test('長いメッセージは短くする（証拠は 240 字以内）', () => {
   const [f] = normalizeSemgrep(
     reportWith([semgrepResult({ extra: { message: 'x'.repeat(500), severity: 'INFO' } })]),

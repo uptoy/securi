@@ -1,3 +1,4 @@
+import { getOwnTarget } from '../src/own-host.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -169,7 +170,7 @@ test('testssl は OK を除外し、設定値の指摘を確認済みとして�
     { id: 'cipher_order', severity: 'WARN', finding: 'no server order', cve: '' },
     { id: 'BEAST', severity: 'MEDIUM', finding: 'VULNERABLE', cve: 'CVE-2011-3389' },
   ];
-  const out = normalizeTestssl(entries, { ...META, target: 'https://aigent-ace.com/' });
+  const out = normalizeTestssl(entries, { ...META, target: getOwnTarget() });
   assert.equal(out.length, 2);
   assert.equal(out[0].severity, 'low');
   assert.equal(out[1].severity, 'medium');

@@ -1,0 +1,1248 @@
+// AL10: TypeScript migration equivalence harness (independent verification).
+//
+// For each skiplist module (AL01 probe, AL02 evaluate, AL03 modes, AL04
+// target-lock) this suite imports BOTH the built sibling (.mjs) and the
+// TypeScript source (.mts, via Node type stripping) and asserts that
+// representative inputs produce identical outputs -- including thrown
+// errors (name/message/code) and, for probe, the captured transport calls
+// and communication logs (with wall-clock fields stripped).
+//
+// Migration is detected at runtime, never assumed:
+// - probe / evaluate / modes: .mts present -> pair equivalence below.
+// - target-lock: .mts absent -> reported as 未移行 (UNMIGRATED). Only
+//   baseline behaviour of the .mjs is checked; that is NOT equivalence
+//   evidence. If target-lock.mts appears, the status test fails on
+//   purpose so this harness gets extended with a pair section instead
+//   of silently claiming coverage.
+//
+// Hermetic by construction: no external network (injected fake
+// resolvers/transports/TLS sockets, plus 127.0.0.1 port-0 servers only),
+// no tool execution (modes runners are exercised on denial paths that
+// reject before spawn/egress). Run:
+//   SECURI_OWN_HOST=example.test node --test test/ts-skiplist-equivalence.test.mjs
+// Byte-level drift (.mjs == fresh tsc build of .mts) is the separate
+// gate bin/check-ts-drift.mjs; this file proves runtime equivalence.
+
+process.env.SECURI_OWN_HOST ??= 'example.test';
+
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { after, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const SRC_URL = new URL('../src/', import.meta.url);
+const OWN_HOST = 'example.test';
+const OWN_TARGET = `https://${OWN_HOST}/`;
+const LAB = ['lab'];
+const PUBLIC_IP = '93.184.216.34';
+const NOW_ISO = '2026-12-12T00:00:00Z';
+const fixedNow = () => new Date(NOW_ISO);
+
+let comparisons = 0;
+after(() => {
+  console.log(`# AL10 equivalence comparisons executed: ${comparisons}`);
+});
+
+// ---- pair loading -------------------------------------------------------
+
+const pairCache = new Map();
+async function loadPair(name) {
+  if (!pairCache.has(name)) {
+    const mtsUrl = new URL(`${name}.mts`, SRC_URL);
+    const mjsUrl = new URL(`${name}.mjs`, SRC_URL);
+    const [mts, mjs] = await Promise.all([import(mtsUrl.href), import(mjsUrl.href)]);
+    pairCache.set(name, { mts, mjs });
+  }
+  return pairCache.get(name);
+}
+
+// ---- normalization + equivalence assertion -------------------------------
+// Volatile wall-clock fields (log timestamps, durations, verifier
+// verifiedAt) are stripped; everything else must match exactly,
+// including error name/message/code and object key sets.
+
+const VOLATILE_KEYS = new Set(['at', 'durationMs', 'verifiedAt', 'elapsedMs']);
+
+function normError(error) {
+  return { name: error?.name, message: error?.message, code: error?.code };
+}
+
+function norm(value, replaces = []) {
+  if (typeof value === 'string') {
+    let out = value;
+    for (const [from, to] of replaces) {
+      if (from) out = out.split(from).join(to);
+    }
+    return out;
+  }
+  if (value instanceof Date) {
+    return `#date:${Number.isNaN(value.getTime()) ? 'invalid' : value.toISOString()}`;
+  }
+  if (value instanceof Error) return normError(value);
+  if (typeof value === 'function') return '[function]';
+  if (value instanceof Uint8Array) return { bytes: [...value] };
+  if (Array.isArray(value)) return value.map((item) => norm(item, replaces));
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const key of Object.keys(value).sort()) {
+      if (VOLATILE_KEYS.has(key)) continue;
+      out[key] = norm(value[key], replaces);
+    }
+    return out;
+  }
+  if (value === undefined) return { __undefined: true };
+  return value;
+}
+
+async function capture(fn) {
+  try {
+    return { ok: true, value: await fn() };
+  } catch (error) {
+    return { ok: false, error: normError(error) };
+  }
+}
+
+// invoke(mod) must build fresh inputs/fakes on every call and return
+// { result, evidence? } capturing everything observable worth comparing.
+async function assertEquivalent(label, pair, invoke, replaces = []) {
+  comparisons += 1;
+  const left = norm(await capture(() => invoke(pair.mjs)), replaces);
+  const right = norm(await capture(() => invoke(pair.mts)), replaces);
+  assert.deepEqual(right, left, `${label}: .mts output differs from .mjs`);
+}
+
+// ---- fakes (fresh per invocation; same patterns as probe.test.mjs) ------
+
+function fakeResolver(addresses) {
+  const calls = [];
+  return {
+    calls,
+    cancel() {},
+    resolve4: async (name) => {
+      calls.push(name);
+      return addresses;
+    },
+  };
+}
+
+function publicRequestOptions(options) {
+  const copy = {};
+  for (const [key, value] of Object.entries(options)) {
+    if (key === 'checkServerIdentity' && typeof value === 'function') copy[key] = '[function]';
+    else if (key === 'signal' && value) copy[key] = '[AbortSignal]';
+    else copy[key] = value;
+  }
+  return copy;
+}
+
+function fakeTransport(responses) {
+  const calls = [];
+  const request = (options, callback) => {
+    calls.push(publicRequestOptions(options));
+    const spec = responses[calls.length - 1] ?? responses.at(-1);
+    const response = Readable.from(spec.body ? [spec.body] : []);
+    response.statusCode = spec.status ?? 200;
+    response.headers = spec.headers ?? { 'content-type': 'text/html; charset=utf-8' };
+    const req = new EventEmitter();
+    req.end = () => queueMicrotask(() => callback(response));
+    return req;
+  };
+  return { calls, request };
+}
+
+function fakeErrorThenTransport(error, okSpec) {
+  const calls = [];
+  let count = 0;
+  const request = (options, callback) => {
+    calls.push(publicRequestOptions(options));
+    count += 1;
+    const req = new EventEmitter();
+    if (count === 1) {
+      req.end = () => queueMicrotask(() => req.emit('error', error));
+    } else {
+      const response = Readable.from(okSpec.body ? [okSpec.body] : []);
+      response.statusCode = okSpec.status ?? 200;
+      response.headers = okSpec.headers ?? { 'content-type': 'text/javascript' };
+      req.end = () => queueMicrotask(() => callback(response));
+    }
+    return req;
+  };
+  return { calls, request };
+}
+
+function fakeTlsConnect(behavior = {}) {
+  const captured = [];
+  const tlsConnect = (options, callback) => {
+    captured.push(publicRequestOptions(options));
+    const socket = new EventEmitter();
+    socket.authorized = behavior.authorized ?? true;
+    socket.authorizationError = behavior.authorizationError ?? null;
+    socket.getPeerCertificate = () => ({ valid_to: behavior.validTo ?? '2030-01-01T00:00:00Z' });
+    socket.end = () => {};
+    socket.destroy = () => {};
+    if (behavior.emitError) queueMicrotask(() => socket.emit('error', behavior.emitError));
+    else if (behavior.emitClose) queueMicrotask(() => socket.emit('close'));
+    else queueMicrotask(() => callback());
+    return socket;
+  };
+  return { captured, tlsConnect };
+}
+
+async function startServer(handler) {
+  const hits = [];
+  const server = http.createServer((req, res) => {
+    hits.push(req.url);
+    handler(req, res);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  return {
+    base: `http://127.0.0.1:${port}`,
+    port,
+    hits,
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      }),
+  };
+}
+
+async function tmpOut(t, prefix) {
+  const dir = await mkdtemp(join(tmpdir(), prefix));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+// ---- migration status + export surface -----------------------------------
+
+test('AL10 status: probe/evaluate/modes have .mts pairs; target-lock is 未移行', async (t) => {
+  for (const name of ['probe', 'evaluate', 'modes']) {
+    assert.equal(
+      existsSync(fileURLToPath(new URL(`${name}.mts`, SRC_URL))),
+      true,
+      `${name}.mts must exist for pair equivalence`,
+    );
+    t.diagnostic(`${name}: MIGRATED (.mjs + .mts pair)`);
+  }
+  const targetLockMts = existsSync(fileURLToPath(new URL('target-lock.mts', SRC_URL)));
+  t.diagnostic(`target-lock: ${targetLockMts ? 'MIGRATED (.mts appeared)' : '未移行 UNMIGRATED (.mts absent; baseline checks only)'}`);
+  assert.equal(
+    targetLockMts,
+    false,
+    'target-lock.mts appeared: extend this harness with AL04 pair equivalence',
+  );
+  comparisons += 1;
+});
+
+for (const name of ['probe', 'evaluate', 'modes']) {
+  test(`AL10 ${name}: runtime export surface identical (.mjs vs .mts)`, async () => {
+    const pair = await loadPair(name);
+    assert.deepEqual(Object.keys(pair.mts).sort(), Object.keys(pair.mjs).sort(), `${name} export keys`);
+    for (const key of Object.keys(pair.mjs)) {
+      assert.equal(typeof pair.mts[key], typeof pair.mjs[key], `${name}.${key} typeof`);
+    }
+    comparisons += 1;
+  });
+}
+
+// ---- AL02 evaluate: pure functions, table-driven -------------------------
+
+async function tableEquivalence(pair, fnName, cases) {
+  for (const [label, makeArgs] of cases) {
+    await assertEquivalent(`evaluate.${fnName} ${label}`, pair, (mod) => mod[fnName](...makeArgs()));
+  }
+}
+
+test('AL02 evaluate: constants identical and frozen on both sides', async () => {
+  const pair = await loadPair('evaluate');
+  await assertEquivalent('evaluate constants', pair, (mod) => ({
+    GRADE_RANK: mod.GRADE_RANK,
+    gradeRankFrozen: Object.isFrozen(mod.GRADE_RANK),
+    UNCONFIRMED: mod.UNCONFIRMED,
+    NOT_APPLICABLE: mod.NOT_APPLICABLE,
+    WITHHELD: mod.WITHHELD,
+    EVALUATION_METHOD: mod.EVALUATION_METHOD,
+    methodFrozen: Object.isFrozen(mod.EVALUATION_METHOD),
+  }));
+});
+
+test('AL02 evaluate: header graders (HSTS/CSP/frame/nosniff/referrer)', async () => {
+  const pair = await loadPair('evaluate');
+  await tableEquivalence(pair, 'evaluateHsts', [
+    ['undefined', () => [undefined]],
+    ['null', () => [null]],
+    ['empty', () => ['']],
+    ['one-year+subdomains', () => ['max-age=31536000; includeSubDomains; preload']],
+    ['six-months', () => ['max-age=15768000']],
+    ['short', () => ['max-age=3600']],
+    ['unparseable-age', () => ['max-age=abc']],
+    ['duplicate-directive', () => ['max-age=31536000; max-age=31536000']],
+    ['valued-subdomains', () => ['max-age=31536000; includeSubDomains=1']],
+    ['quoted-age', () => ['max-age="31536000"; includeSubDomains']],
+    ['number-input', () => [123]],
+    ['garbage', () => [';;; ===']],
+  ]);
+  await tableEquivalence(pair, 'parseCsp', [
+    ['undefined', () => [undefined]],
+    ['null', () => [null]],
+    ['empty', () => ['']],
+    ['basic', () => ["default-src 'self'; script-src 'self' 'nonce-x'"]],
+    ['duplicate-directive', () => ["script-src 'self'; script-src *"]],
+    ['comma-joined', () => ["default-src 'self', script-src 'self'"]],
+    ['nbsp-not-separator', () => ["script-src 'self'"]],
+    ['array-input', () => [["default-src 'self'", "script-src 'self'"]]],
+  ]);
+  await tableEquivalence(pair, 'evaluateCsp', [
+    ['undefined', () => [undefined]],
+    ['empty', () => ['']],
+    ['strict', () => ["default-src 'self'; script-src 'self'"]],
+    ['style-unsafe-inline', () => ["default-src 'self'; style-src 'self' 'unsafe-inline'"]],
+    ['script-unsafe-inline', () => ["script-src 'self' 'unsafe-inline'"]],
+    ['nonce-suppresses', () => ["script-src 'unsafe-inline' 'nonce-abc123'"]],
+    ['wildcard', () => ['script-src *']],
+    ['frame-star', () => ["default-src 'self'; frame-ancestors *"]],
+    ['frame-none-then-star', () => ["frame-ancestors 'none'; frame-ancestors *"]],
+    ['frame-scheme', () => ['frame-ancestors https:']],
+    ['array-input', () => [["default-src 'self'", "script-src 'unsafe-inline'"]]],
+    ['number-input', () => [42]],
+  ]);
+  await tableEquivalence(pair, 'evaluateFrame', [
+    ['csp-frame-ancestors', () => [{ xfo: undefined, csp: { hasFrameAncestors: true } }]],
+    ['xfo-deny', () => [{ xfo: 'DENY', csp: { hasFrameAncestors: false, frameAncestorsAllows: false } }]],
+    ['csp-allows-overrides-xfo', () => [{ xfo: 'DENY', csp: { hasFrameAncestors: false, frameAncestorsAllows: true } }]],
+    ['no-headers', () => [{ xfo: undefined, csp: { hasFrameAncestors: false } }]],
+    ['null-csp', () => [{ xfo: 'sameorigin', csp: null }]],
+    ['empty-object', () => [{}]],
+    ['no-arg-throws', () => []],
+  ]);
+  await tableEquivalence(pair, 'evaluateNosniff', [
+    ['undefined', () => [undefined]],
+    ['nosniff', () => ['nosniff']],
+    ['upper', () => ['NOSNIFF']],
+    ['other', () => ['other']],
+    ['array', () => [['nosniff']]],
+  ]);
+  await tableEquivalence(pair, 'evaluateReferrer', [
+    ['undefined', () => [undefined]],
+    ['strict', () => ['no-referrer']],
+    ['unsafe-url', () => ['unsafe-url']],
+    ['unknown-only', () => ['banana']],
+    ['last-known-wins', () => ['strict-origin, unsafe-url']],
+    ['quoted', () => ['"no-referrer"']],
+    ['array', () => [['no-referrer']]],
+  ]);
+});
+
+test('AL02 evaluate: cookie/DNS/cert/redirect graders incl. invalid types', async () => {
+  const pair = await loadPair('evaluate');
+  await tableEquivalence(pair, 'evaluateCookies', [
+    ['null-records', () => [null, { isHttps: true }]],
+    ['undefined-records', () => [undefined, { isHttps: false }]],
+    ['empty-array', () => [[], { isHttps: true }]],
+    ['full-flags', () => [['a=b; Secure; HttpOnly; SameSite=Lax'], { isHttps: true }]],
+    ['no-secure-https', () => [['a=b; SameSite=Lax'], { isHttps: true }]],
+    ['no-samesite', () => [['a=b; Secure'], { isHttps: false }]],
+    ['samesite-none', () => [['a=b; Secure; SameSite=None'], { isHttps: true }]],
+    ['invalid-token', () => [['=bad; Secure; SameSite=Lax'], { isHttps: true }]],
+    ['mixed-valid-invalid', () => [['a=b; Secure; SameSite=Lax', '!!bad!!'], { isHttps: true }]],
+    ['non-array-string', () => ['a=b; Secure', { isHttps: true }]],
+    ['non-string-element', () => [[42], { isHttps: true }]],
+  ]);
+  await tableEquivalence(pair, 'evaluateDmarc', [
+    ['null', () => [null]],
+    ['undefined', () => [undefined]],
+    ['empty', () => [[]]],
+    ['reject', () => [['v=DMARC1; p=reject']]],
+    ['quarantine', () => [['v=DMARC1; p=quarantine; rua=mailto:x@example.test']]],
+    ['none', () => [['v=DMARC1; p=none']]],
+    ['missing-p', () => [['v=DMARC1']]],
+    ['bad-p', () => [['v=DMARC1; p=bogus']]],
+    ['duplicate-p', () => [['v=DMARC1; p=reject; p=none']]],
+    ['two-records', () => [['v=DMARC1; p=reject', 'v=DMARC1; p=none']]],
+    ['pct-partial', () => [['v=DMARC1; p=reject; pct=50']]],
+    ['trial-mode', () => [['v=DMARC1; p=reject; t=y']]],
+    ['string-not-array-throws', () => ['v=DMARC1; p=reject']],
+  ]);
+  await tableEquivalence(pair, 'evaluateSpf', [
+    ['null', () => [null, { dmarcPolicy: 'reject' }]],
+    ['undefined', () => [undefined, { dmarcPolicy: null }]],
+    ['empty', () => [[], { dmarcPolicy: null }]],
+    ['hard-fail', () => [['v=spf1 -all'], { dmarcPolicy: 'none' }]],
+    ['softfall-dmarc-reject', () => [['v=spf1 ~all'], { dmarcPolicy: 'reject' }]],
+    ['softfall-dmarc-none', () => [['v=spf1 ~all'], { dmarcPolicy: 'none' }]],
+    ['softfall-unconfirmed', () => [['v=spf1 ~all'], { dmarcPolicy: null, dmarcUnconfirmed: true }]],
+    ['plus-all', () => [['v=spf1 +all'], { dmarcPolicy: 'reject' }]],
+    ['redirect-only', () => [['v=spf1 redirect=example.net'], { dmarcPolicy: 'reject' }]],
+    ['unknown-mechanism', () => [['v=spf1 bogusmech -all'], { dmarcPolicy: 'reject' }]],
+    ['two-records', () => [['v=spf1 -all', 'v=spf1 ~all'], { dmarcPolicy: 'reject' }]],
+    ['leading-space', () => [[' v=spf1 -all'], { dmarcPolicy: 'reject' }]],
+  ]);
+  await tableEquivalence(pair, 'evaluateDkim', [
+    ['no-selector', () => [{ selector: undefined, records: [] }]],
+    ['null-records', () => [{ selector: 's1', records: null }]],
+    ['empty-records', () => [{ selector: 's1', records: [] }]],
+    ['key-record', () => [{ selector: 's1', records: ['v=DKIM1; k=ed25519; p=MCowBQYDK2VwAyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=='] }]],
+    ['garbage-record', () => [{ selector: 's1', records: ['not a dkim record'] }]],
+    ['duplicate-p', () => [{ selector: 's1', records: ['v=DKIM1; p=AAA; p=BBB'] }]],
+    ['undefined-records', () => [{ selector: 's1', records: undefined }]],
+  ]);
+  await tableEquivalence(pair, 'evaluateHttpsRedirect', [
+    ['null-redirect', () => [null, OWN_HOST]],
+    ['301-same-host', () => [{ status: 301, location: `https://${OWN_HOST}/` }, OWN_HOST]],
+    ['308-same-host', () => [{ status: 308, location: `https://${OWN_HOST}/x` }, OWN_HOST]],
+    ['302-same-host', () => [{ status: 302, location: `https://${OWN_HOST}/` }, OWN_HOST]],
+    ['301-other-host', () => [{ status: 301, location: 'https://other.example/' }, OWN_HOST]],
+    ['301-other-port', () => [{ status: 301, location: `https://${OWN_HOST}:8443/` }, OWN_HOST]],
+    ['200-no-location', () => [{ status: 200, location: null }, OWN_HOST]],
+    ['both-undefined', () => [undefined, undefined]],
+  ]);
+  const days = (n) => new Date(fixedNow().getTime() + n * 86_400_000);
+  await tableEquivalence(pair, 'evaluateCert', [
+    ['null-cert', () => [null, fixedNow()]],
+    ['connection-failure', () => [{ error: 'timeout', validTo: null }, fixedNow()]],
+    ['unauthorized', () => [{ authorized: false, validTo: days(90) }, fixedNow()]],
+    ['90-days', () => [{ authorized: true, validTo: days(90) }, fixedNow()]],
+    ['45-days', () => [{ authorized: true, validTo: days(45) }, fixedNow()]],
+    ['5-days', () => [{ authorized: true, validTo: days(5) }, fixedNow()]],
+    ['expired', () => [{ authorized: true, validTo: days(-1) }, fixedNow()]],
+    ['string-validto', () => [{ authorized: true, validTo: '2030-01-01' }, fixedNow()]],
+    ['invalid-date', () => [{ authorized: true, validTo: new Date(NaN) }, fixedNow()]],
+    ['error-field', () => [{ error: 'self-signed certificate', validTo: days(90) }, fixedNow()]],
+  ]);
+  await tableEquivalence(pair, 'evaluateMixed', [
+    ['undefined', () => [undefined]],
+    ['null', () => [null]],
+    ['empty', () => [[]]],
+    ['one-url', () => [['http://example.test/x.js']]],
+    ['string-throws-path', () => ['http://example.test/x.js']],
+  ]);
+  await tableEquivalence(pair, 'scrubPaths', [
+    ['path-in-text', () => ['see /home/user/secret/file.txt end']],
+    ['empty', () => ['']],
+    ['null', () => [null]],
+    ['undefined', () => [undefined]],
+    ['number', () => [123]],
+    ['quoted-path', () => ["open '/var/tmp/a/b.js' now"]],
+    ['whitespace-collapse', () => ['  a   b  ']],
+  ]);
+});
+
+test('AL02 evaluate: JsLibraries/aggregate/evaluateSite composition', async () => {
+  const pair = await loadPair('evaluate');
+  const vulnerableRetire = () => ({
+    data: [{
+      results: [{
+        component: 'jquery',
+        version: '1.0.0',
+        detection: 'filename',
+        vulnerabilities: [{ severity: 'high' }],
+      }],
+    }],
+    errors: [],
+  });
+  const cleanRetire = () => ({
+    data: [{
+      results: [{
+        component: 'jquery',
+        version: '3.7.1',
+        detection: 'filename',
+        vulnerabilities: [],
+      }],
+    }],
+    errors: [],
+  });
+  await tableEquivalence(pair, 'evaluateJsLibraries', [
+    ['zero-same-origin', () => [null, { sameOriginCount: 0, fetchedCount: 0 }]],
+    ['none-fetched', () => [null, { sameOriginCount: 2, fetchedCount: 0 }]],
+    ['no-retire-result', () => [null, { sameOriginCount: 1, fetchedCount: 1 }]],
+    ['retire-error', () => [null, { sameOriginCount: 1, fetchedCount: 1, error: 'spawn failed at /usr/local/bin/retire' }]],
+    ['empty-retire-data', () => [{ data: [], errors: [] }, { sameOriginCount: 1, fetchedCount: 1 }]],
+    ['vulnerable', () => [vulnerableRetire(), { sameOriginCount: 1, fetchedCount: 1 }]],
+    ['clean-versioned', () => [cleanRetire(), { sameOriginCount: 1, fetchedCount: 1 }]],
+    ['partial-fetch', () => [cleanRetire(), { sameOriginCount: 2, fetchedCount: 1 }]],
+    ['default-scan', () => [null]],
+  ]);
+  await tableEquivalence(pair, 'aggregate', [
+    ['empty', () => [[]]],
+    ['single-S', () => [[{ area: 'A', grade: 'S' }]]],
+    ['lowest-wins', () => [[{ area: 'A', grade: 'S' }, { area: 'A', grade: 'B' }]]],
+    ['unconfirmed-caps-A', () => [[{ area: 'A', grade: 'S' }, { area: 'A', grade: '未確認' }]]],
+    ['all-not-applicable', () => [[{ area: 'A', grade: '対象外' }, { area: 'A', grade: '対象外' }]]],
+    ['reference-skipped', () => [[{ area: 'A', grade: '参考' }, { area: 'B', grade: 'S' }]]],
+    ['two-areas', () => [[{ area: 'A', grade: 'S' }, { area: 'B', grade: 'D' }]]],
+    ['unknown-grade', () => [[{ area: 'A', grade: 'X' }]]],
+  ]);
+  const fullSite = () => ({
+    host: OWN_HOST,
+    isHttps: true,
+    now: fixedNow(),
+    headers: {
+      'strict-transport-security': 'max-age=31536000; includeSubDomains',
+      'content-security-policy': "default-src 'self'; script-src 'self'",
+      'x-frame-options': 'DENY',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+      'permissions-policy': 'camera=()',
+    },
+    setCookies: ['sess=abc; Secure; HttpOnly; SameSite=Lax'],
+    dns: {
+      spf: ['v=spf1 -all'],
+      dmarc: ['v=DMARC1; p=reject'],
+      dkim: ['v=DKIM1; k=ed25519; p=MCowBQYDK2VwAyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=='],
+      caa: ['0 issue "letsencrypt.org"'],
+    },
+    dkimSelector: 's1',
+    httpRedirect: { status: 301, location: `https://${OWN_HOST}/` },
+    cert: { authorized: true, validTo: new Date(fixedNow().getTime() + 90 * 86_400_000) },
+    html: {
+      mixedContent: [],
+      sameOriginScripts: ['https://example.test/app.js'],
+      externalScripts: [{ external: true, host: 'cdn.example.net', integrity: 'sha256-abc' }],
+    },
+    jsFetched: 1,
+    retire: cleanRetire(),
+  });
+  const noHeadersSite = () => ({ ...fullSite(), headers: null });
+  const emptySite = () => ({
+    host: OWN_HOST,
+    isHttps: false,
+    now: fixedNow(),
+    headers: {},
+    setCookies: null,
+    dns: { spf: null, dmarc: null, dkim: null, caa: null },
+    cert: { error: 'timeout', validTo: null },
+    html: { mixedContent: undefined, sameOriginScripts: [], externalScripts: [] },
+  });
+  await tableEquivalence(pair, 'evaluateSite', [
+    ['full', () => [fullSite()]],
+    ['headers-null', () => [noHeadersSite()]],
+    ['sparse-unconfirmed', () => [emptySite()]],
+  ]);
+});
+
+// ---- AL01 probe: injected transports (no real egress) --------------------
+
+test('AL01 probe: USER_AGENT and logEntry redaction', async () => {
+  const pair = await loadPair('probe');
+  await assertEquivalent('probe USER_AGENT', pair, (mod) => mod.USER_AGENT);
+  const started = performance.now();
+  await tableEquivalence(pair, 'logEntry', [
+    ['http-query-fragment-stripped', () => ['http', 'GET', 'https://example.test/check?fixture=value#fragment', 200, 9, started]],
+    ['http-auth-stripped', () => ['http', 'GET', 'https://user:secret@example.test/a?x=1', 'error', 0, started]],
+    ['dns-target-passthrough', () => ['dns', 'resolveTxt', '_dmarc.example.test', 'ok', 0, started]],
+    ['tls-target-passthrough', () => ['tls', 'CONNECT', 'example.test:443', 'timeout', 0, started]],
+  ]);
+});
+
+test('AL01 probe.fetchPage: happy paths and redirect policy (fake transport)', { timeout: 15000 }, async () => {
+  const pair = await loadPair('probe');
+  // Each invoke builds fresh fakes so captured calls/logs describe that run only.
+  const run200 = async (mod) => {
+    const transport = fakeTransport([{
+      status: 200,
+      headers: { 'content-type': 'text/html; charset=utf-8', 'set-cookie': ['a=b; Secure'] },
+      body: '<p>hi</p>',
+    }]);
+    const resolver = fakeResolver([PUBLIC_IP]);
+    const log = [];
+    const result = await capture(() => mod.fetchPage(`https://${OWN_HOST}/`, { log, resolver, httpsRequest: transport.request }));
+    return { result, calls: transport.calls, resolverCalls: resolver.calls, log };
+  };
+  await assertEquivalent('fetchPage pinned 200 (calls+log)', pair, run200);
+  await assertEquivalent('fetchPage redirect chain', pair, async (mod) => {
+    const transport = fakeTransport([
+      { status: 302, headers: { location: '/next' } },
+      { status: 200, body: '<p>pinned</p>' },
+    ]);
+    const resolver = fakeResolver([PUBLIC_IP]);
+    const log = [];
+    const result = await capture(() => mod.fetchPage(`https://${OWN_HOST}/a`, { log, resolver, httpsRequest: transport.request }));
+    return { result, calls: transport.calls, resolverCalls: resolver.calls, log };
+  });
+  await assertEquivalent('fetchPage redirect limit', pair, async (mod) => {
+    const transport = fakeTransport([{ status: 302, headers: { location: '/loop' } }]);
+    const resolver = fakeResolver([PUBLIC_IP]);
+    const log = [];
+    const result = await capture(() => mod.fetchPage(`https://${OWN_HOST}/a`, { log, resolver, httpsRequest: transport.request }));
+    return { result, calls: transport.calls, log };
+  });
+  await assertEquivalent('fetchPage cross-host redirect', pair, async (mod) => {
+    const transport = fakeTransport([{ status: 302, headers: { location: 'https://example.invalid/x' } }]);
+    const resolver = fakeResolver([PUBLIC_IP]);
+    const log = [];
+    const result = await capture(() => mod.fetchPage(`https://${OWN_HOST}/a`, { log, resolver, httpsRequest: transport.request }));
+    return { result, calls: transport.calls, log };
+  });
+  await assertEquivalent('fetchPage maxBytes truncation', pair, async (mod) => {
+    const transport = fakeTransport([{ status: 200, body: '0123456789abcdef' }]);
+    const resolver = fakeResolver([PUBLIC_IP]);
+    const log = [];
+    const result = await capture(() => mod.fetchPage(`https://${OWN_HOST}/big`, {
+      log, resolver, httpsRequest: transport.request, maxBytes: 5,
+    }));
+    return { result, calls: transport.calls, log };
+  });
+});
+
+test('AL01 probe: abnormal inputs (SSRF guard, DNS/HTTP timeouts, abort)', { timeout: 20000 }, async () => {
+  const pair = await loadPair('probe');
+
+  // Invalid URL and disallowed host reject before any DNS or request.
+  for (const [label, url] of [
+    ['invalid-url', 'not a url'],
+    ['disallowed-host', 'https://example.invalid/'],
+    ['third-party-host', 'https://example.com/'],
+  ]) {
+    await assertEquivalent(`fetchPage ${label}`, pair, async (mod) => {
+      const transport = fakeTransport([{ status: 200, body: 'x' }]);
+      const resolver = fakeResolver([PUBLIC_IP]);
+      const log = [];
+      const result = await capture(() => mod.fetchPage(url, { log, resolver, httpsRequest: transport.request, httpRequest: transport.request }));
+      return { result, calls: transport.calls, resolverCalls: resolver.calls, log };
+    });
+  }
+
+  // Private / mixed DNS answers reject without connecting (SSRF pinning).
+  for (const [label, addresses] of [
+    ['private-only', ['10.0.0.1']],
+    ['loopback-for-own', ['127.0.0.1']],
+    ['link-local-metadata', ['169.254.169.254']],
+    ['mixed-public-private', [PUBLIC_IP, '192.168.0.1']],
+  ]) {
+    await assertEquivalent(`fetchPage ${label}`, pair, async (mod) => {
+      const transport = fakeTransport([{ status: 200, body: 'x' }]);
+      const resolver = fakeResolver(addresses);
+      const log = [];
+      const result = await capture(() => mod.fetchPage(OWN_TARGET, { log, resolver, httpsRequest: transport.request }));
+      return { result, calls: transport.calls, resolverCalls: resolver.calls, log };
+    });
+  }
+
+  // DNS deadline: hanging resolver + short dnsTimeoutMs rejects, no request.
+  await assertEquivalent('fetchPage dns-timeout', pair, async (mod) => {
+    const transport = fakeTransport([{ status: 200, body: 'x' }]);
+    const resolver = { cancel() {}, resolve4: () => new Promise(() => {}) };
+    const log = [];
+    const result = await capture(() => mod.fetchPage(OWN_TARGET, {
+      log, resolver, dnsTimeoutMs: 20, httpsRequest: transport.request,
+    }));
+    return { result, calls: transport.calls, log };
+  });
+
+  // Pre-aborted signal rejects before DNS/request.
+  await assertEquivalent('fetchPage pre-aborted', pair, async (mod) => {
+    const transport = fakeTransport([{ status: 200, body: 'x' }]);
+    const resolver = fakeResolver([PUBLIC_IP]);
+    const controller = new AbortController();
+    controller.abort();
+    const log = [];
+    const result = await capture(() => mod.fetchPage(OWN_TARGET, {
+      log, resolver, httpsRequest: transport.request, signal: controller.signal,
+    }));
+    return { result, calls: transport.calls, resolverCalls: resolver.calls, log };
+  });
+
+  // Empty DNS answer rejects without connecting.
+  await assertEquivalent('fetchPage empty-dns-answer', pair, async (mod) => {
+    const transport = fakeTransport([{ status: 200, body: 'x' }]);
+    const resolver = fakeResolver([]);
+    const log = [];
+    const result = await capture(() => mod.fetchPage(OWN_TARGET, { log, resolver, httpsRequest: transport.request }));
+    return { result, calls: transport.calls, resolverCalls: resolver.calls, log };
+  });
+});
+
+test('AL01 probe: real loopback server happy path + slow-body timeout', { timeout: 20000 }, async (t) => {
+  const pair = await loadPair('probe');
+  const srv = await startServer((req, res) => {
+    if (req.url === '/slow') {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.write('partial');
+      setTimeout(() => res.end('done'), 400);
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('lab-ok');
+  });
+  t.after(() => srv.close());
+  const labFetch = (path, extra = {}) => async (mod) => {
+    const log = [];
+    const result = await capture(() => mod.fetchPage(`${srv.base}${path}`, {
+      log, allowKinds: LAB, resolver: fakeResolver(['127.0.0.1']), ...extra,
+    }));
+    return { result, log };
+  };
+  await assertEquivalent('fetchPage real-loopback-200', pair, labFetch('/'));
+  await assertEquivalent('fetchPage real-loopback-slow-timeout', pair, labFetch('/slow', { timeoutMs: 60 }));
+});
+
+test('AL01 probe.probeHttpRedirect: absolute-ize without following + guards', { timeout: 15000 }, async () => {
+  const pair = await loadPair('probe');
+  const run = (specs, url, extra = {}) => async (mod) => {
+    const transport = fakeTransport(specs);
+    const resolver = fakeResolver([PUBLIC_IP]);
+    const log = [];
+    const result = await capture(() => mod.probeHttpRedirect(url, {
+      log, resolver, httpRequest: transport.request, httpsRequest: transport.request, ...extra,
+    }));
+    return { result, calls: transport.calls, resolverCalls: resolver.calls, log };
+  };
+  await assertEquivalent('probeHttpRedirect 301-relative', pair, run(
+    [{ status: 301, headers: { location: '/next' } }],
+    `http://${OWN_HOST}/`,
+  ));
+  await assertEquivalent('probeHttpRedirect 200-no-location', pair, run(
+    [{ status: 200, body: 'ok' }],
+    `http://${OWN_HOST}/`,
+  ));
+  await assertEquivalent('probeHttpRedirect private-ip', pair, async (mod) => {
+    const transport = fakeTransport([{ status: 301, headers: { location: '/next' } }]);
+    const log = [];
+    const result = await capture(() => mod.probeHttpRedirect(`http://${OWN_HOST}/`, {
+      log, resolver: fakeResolver(['169.254.169.254']), httpRequest: transport.request,
+    }));
+    return { result, calls: transport.calls, log };
+  });
+  await assertEquivalent('probeHttpRedirect disallowed-host', pair, run(
+    [{ status: 301, headers: { location: '/next' } }],
+    'http://example.invalid/',
+  ));
+});
+
+test('AL01 probe.probeCert: pinned TLS outcomes (fake tlsConnect)', { timeout: 15000 }, async () => {
+  const pair = await loadPair('probe');
+  const run = (behavior, host = OWN_HOST, extra = {}) => async (mod) => {
+    const tls = fakeTlsConnect(behavior);
+    const resolver = fakeResolver([PUBLIC_IP]);
+    const log = [];
+    const result = await capture(() => mod.probeCert(host, {
+      log, resolver, tlsConnect: tls.tlsConnect, port: 8443, ...extra,
+    }));
+    return { result, captured: tls.captured, resolverCalls: resolver.calls, log };
+  };
+  await assertEquivalent('probeCert authorized', pair, run({}));
+  await assertEquivalent('probeCert unauthorized', pair, run({
+    authorized: false,
+    authorizationError: 'self-signed certificate',
+  }));
+  await assertEquivalent('probeCert socket-error', pair, run({
+    emitError: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }),
+  }));
+  await assertEquivalent('probeCert silent-close', pair, run({ emitClose: true }));
+  await assertEquivalent('probeCert private-ip-rejected', pair, async (mod) => {
+    const tls = fakeTlsConnect({});
+    const log = [];
+    const result = await capture(() => mod.probeCert(OWN_HOST, {
+      log, resolver: fakeResolver(['127.0.0.1']), tlsConnect: tls.tlsConnect,
+    }));
+    return { result, captured: tls.captured, log };
+  });
+  await assertEquivalent('probeCert disallowed-host', pair, run({}, 'example.invalid'));
+  await assertEquivalent('probeCert pre-aborted', pair, async (mod) => {
+    const tls = fakeTlsConnect({});
+    const resolver = fakeResolver([PUBLIC_IP]);
+    const controller = new AbortController();
+    controller.abort();
+    const log = [];
+    const result = await capture(() => mod.probeCert(OWN_HOST, {
+      log, resolver, tlsConnect: tls.tlsConnect, signal: controller.signal,
+    }));
+    return { result, captured: tls.captured, resolverCalls: resolver.calls, log };
+  });
+});
+
+function fakeDnsResolver(handlers) {
+  const calls = [];
+  const wrap = (kind) => async (name) => {
+    calls.push(`${kind}:${name}`);
+    return handlers[kind](name);
+  };
+  return {
+    calls,
+    cancel() {},
+    resolveTxt: wrap('resolveTxt'),
+    resolveMx: wrap('resolveMx'),
+    resolveCaa: wrap('resolveCaa'),
+  };
+}
+
+test('AL01 probe.probeDns: fake resolver records, failures, timeout, abort', { timeout: 15000 }, async () => {
+  const pair = await loadPair('probe');
+  const fullHandlers = () => ({
+    resolveTxt: (name) => {
+      if (name === OWN_HOST) return [['v=spf1 -all']];
+      if (name === `_dmarc.${OWN_HOST}`) return [['v=DMARC1; p=reject']];
+      if (name === `s1._domainkey.${OWN_HOST}`) return [['v=DKIM1; k=ed25519; p=AAA']];
+      return [];
+    },
+    resolveMx: () => [{ priority: 10, exchange: `mail.${OWN_HOST}.` }],
+    resolveCaa: () => [{ issue: 'letsencrypt.org' }],
+  });
+  const run = (handlers, extra = {}) => async (mod) => {
+    const resolver = fakeDnsResolver(handlers);
+    const log = [];
+    const result = await capture(() => mod.probeDns(OWN_HOST, { log, resolver, ...extra }));
+    return { result, calls: resolver.calls, log };
+  };
+  await assertEquivalent('probeDns full-records+dkim', pair, run(fullHandlers(), { dkimSelector: 's1' }));
+  await assertEquivalent('probeDns no-selector', pair, run(fullHandlers()));
+  const codedError = (code) => Object.assign(new Error('dns failed'), { code });
+  await assertEquivalent('probeDns ENOTFOUND-empty', pair, run({
+    resolveTxt: () => { throw codedError('ENOTFOUND'); },
+    resolveMx: () => { throw codedError('ENOTFOUND'); },
+    resolveCaa: () => { throw codedError('ENOTFOUND'); },
+  }));
+  await assertEquivalent('probeDns SERVFAIL-null', pair, run({
+    resolveTxt: () => { throw codedError('ESERVFAIL'); },
+    resolveMx: () => { throw codedError('ESERVFAIL'); },
+    resolveCaa: () => { throw codedError('ESERVFAIL'); },
+  }));
+  await assertEquivalent('probeDns hanging-timeout', pair, async (mod) => {
+    const pending = () => new Promise(() => {});
+    const resolver = { resolveTxt: pending, resolveMx: pending, resolveCaa: pending, cancel() {} };
+    const log = [];
+    const result = await capture(() => mod.probeDns(OWN_HOST, { log, timeoutMs: 10, resolver }));
+    return { result, log };
+  });
+  await assertEquivalent('probeDns invalid-selector', pair, run(fullHandlers(), { dkimSelector: 'bad selector!' }));
+  await assertEquivalent('probeDns selector-too-long', pair, run(fullHandlers(), { dkimSelector: 'a'.repeat(64) }));
+  await assertEquivalent('probeDns pre-aborted', pair, async (mod) => {
+    const resolver = fakeDnsResolver(fullHandlers());
+    const controller = new AbortController();
+    controller.abort();
+    const log = [];
+    const result = await capture(() => mod.probeDns(OWN_HOST, { log, resolver, signal: controller.signal }));
+    return { result, calls: resolver.calls, log };
+  });
+  await assertEquivalent('probeDns disallowed-domain', pair, async (mod) => {
+    const resolver = fakeDnsResolver(fullHandlers());
+    const log = [];
+    const result = await capture(() => mod.probeDns('example.invalid', { log, resolver }));
+    return { result, calls: resolver.calls, log };
+  });
+});
+
+test('AL01 probe.fetchScripts: saved files, skip/continue, consent boundary', { timeout: 20000 }, async (t) => {
+  const pair = await loadPair('probe');
+  const root = await tmpOut(t, 'securi-al10-scripts-');
+  let seq = 0;
+  const readSaved = async (outDir) => {
+    const names = (await readdir(outDir)).sort();
+    const contents = {};
+    for (const name of names) contents[name] = await readFile(join(outDir, name), 'utf8');
+    return { names, contents };
+  };
+  // Fresh outDir per impl run; saved file paths are compared by basename
+  // (the absolute prefix differs between runs by construction).
+  const basenameSaved = (result) => {
+    if (!result.ok || !Array.isArray(result.value)) return result;
+    return {
+      ok: true,
+      value: result.value.map((entry) => ({
+        ...entry,
+        file: String(entry.file).split('/').pop(),
+      })),
+    };
+  };
+  const run = (transportFactory, urls, extraFor = () => ({})) => async (mod) => {
+    seq += 1;
+    const outDir = join(root, `run-${seq}`);
+    const transport = transportFactory();
+    const resolver = fakeResolver([PUBLIC_IP]);
+    const log = [];
+    const raw = await capture(() => mod.fetchScripts(urls, {
+      outDir, log, resolver,
+      httpRequest: transport.request, httpsRequest: transport.request,
+      ...extraFor(),
+    }));
+    const saved = await readSaved(outDir).catch(() => ({ names: ['<outDir-missing>'], contents: {} }));
+    return { outcome: { result: basenameSaved(raw), saved }, calls: transport.calls, resolverCalls: resolver.calls, log };
+  };
+  const url = (path) => `https://${OWN_HOST}${path}`;
+  await assertEquivalent('fetchScripts save-200-skip-404', pair, run(
+    () => fakeTransport([
+      { status: 200, body: 'console.log(1);' },
+      { status: 404, body: 'not found' },
+    ]),
+    [url('/a.js'), url('/missing.js')],
+  ));
+  await assertEquivalent('fetchScripts transport-error-continues', pair, run(
+    () => fakeErrorThenTransport(
+      Object.assign(new Error('socket boom'), { code: 'ECONNRESET' }),
+      { status: 200, body: 'second();' },
+    ),
+    [url('/a.js'), url('/b.js')],
+  ));
+  await assertEquivalent('fetchScripts disallowed-url-rejects', pair, run(
+    () => fakeTransport([{ status: 200, body: 'x();' }]),
+    ['https://example.invalid/evil.js'],
+  ));
+  await assertEquivalent('fetchScripts assertConsent-throws-stops', pair, run(
+    () => fakeTransport([{ status: 200, body: 'one();' }, { status: 200, body: 'two();' }]),
+    [url('/a.js'), url('/b.js')],
+    () => {
+      let calls = 0;
+      return {
+        assertConsent: () => {
+          calls += 1;
+          if (calls > 1) throw new Error('consent lost');
+        },
+      };
+    },
+  ));
+  await assertEquivalent('fetchScripts assertConsent-nonfunction', pair, run(
+    () => fakeTransport([{ status: 200, body: 'one();' }]),
+    [url('/a.js')],
+    () => ({ assertConsent: 'yes' }),
+  ));
+  await assertEquivalent('fetchScripts pre-aborted', pair, async (mod) => {
+    seq += 1;
+    const outDir = join(root, `run-${seq}`);
+    const transport = fakeTransport([{ status: 200, body: 'one();' }]);
+    const controller = new AbortController();
+    controller.abort();
+    const log = [];
+    const result = await capture(() => mod.fetchScripts([url('/a.js')], {
+      outDir, log, resolver: fakeResolver([PUBLIC_IP]),
+      httpsRequest: transport.request, signal: controller.signal,
+    }));
+    const saved = await readSaved(outDir).catch(() => ({ names: ['<outDir-missing>'], contents: {} }));
+    return { outcome: { result, saved }, calls: transport.calls, log };
+  });
+});
+
+// ---- AL03 modes: pure helpers + denial paths (no spawn, no egress) -------
+
+const LAB_TARGET = 'http://127.0.0.1:3000/';
+const LAB_PATHS = Object.freeze({
+  file: '/fixture/out',
+  sessionDir: '/fixture/session',
+  homeDir: '/fixture/home',
+  planFile: '/fixture/plan.yaml',
+});
+const hash64 = (ch) => ch.repeat(64);
+function validManifest() {
+  return {
+    host: OWN_HOST,
+    rootsPath: '/fixture/roots.pem',
+    rootsSha256: hash64('a'),
+    certificates: [{
+      leafPath: '/fixture/leaf.pem',
+      issuerPath: '/fixture/issuer.pem',
+      crlPath: '/fixture/crl.pem',
+      leafSha256: hash64('b'),
+      issuerSha256: hash64('c'),
+      crlSha256: hash64('d'),
+    }],
+  };
+}
+function legacyManifest() {
+  return {
+    host: OWN_HOST,
+    rootsPath: '/fixture/roots.pem',
+    rootsSha256: hash64('a'),
+    leafPath: '/fixture/leaf.pem',
+    issuerPath: '/fixture/issuer.pem',
+    crlPath: '/fixture/crl.pem',
+    leafSha256: hash64('b'),
+    issuerSha256: hash64('c'),
+    crlSha256: hash64('d'),
+  };
+}
+
+test('AL03 modes: constants identical (incl. TOOLS paths, frozen)', async () => {
+  const pair = await loadPair('modes');
+  await assertEquivalent('modes constants', pair, (mod) => ({
+    POC_ROOT: mod.POC_ROOT,
+    SECURI_ROOT: mod.SECURI_ROOT,
+    TOOLS: { ...mod.TOOLS },
+    toolsFrozen: Object.isFrozen(mod.TOOLS),
+    LAB_TOOLS: mod.LAB_TOOLS,
+    DEFAULT_LAB_TOOLS: mod.DEFAULT_LAB_TOOLS,
+    NUCLEI_TAGS: mod.NUCLEI_TAGS,
+    NUCLEI_EXCLUDED_TAGS: mod.NUCLEI_EXCLUDED_TAGS,
+    NUCLEI_N1_EID: mod.NUCLEI_N1_EID,
+    WAPITI_MODULES: mod.WAPITI_MODULES,
+    NIKTO_TUNING: mod.NIKTO_TUNING,
+    arraysFrozen: [mod.LAB_TOOLS, mod.DEFAULT_LAB_TOOLS, mod.NUCLEI_TAGS, mod.WAPITI_MODULES]
+      .map((value) => Object.isFrozen(value)),
+  }));
+});
+
+test('AL03 modes: zapIncludePattern / labToolArgs / resolveTrivyCacheDir', async () => {
+  const pair = await loadPair('modes');
+  await tableEquivalence(pair, 'zapIncludePattern', [
+    ['lab-with-slash', () => [LAB_TARGET]],
+    ['lab-no-slash', () => ['http://127.0.0.1:3000']],
+    ['lab-with-path', () => ['http://127.0.0.1:3000/rest']],
+    ['third-party', () => ['https://example.com/']],
+    ['own-host', () => [OWN_TARGET]],
+    ['other-port', () => ['http://127.0.0.1:8080/']],
+    ['localhost-name', () => ['http://localhost:3000/']],
+    ['query-string', () => ['http://127.0.0.1:3000/?q=1']],
+    ['userinfo-trick', () => ['http://127.0.0.1:3000@evil.example/']],
+    ['undefined', () => [undefined]],
+    ['null', () => [null]],
+    ['number', () => [3000]],
+  ]);
+  for (const tool of ['nuclei', 'wapiti', 'zap', 'nikto']) {
+    await assertEquivalent(`labToolArgs ${tool}`, pair, (mod) =>
+      mod.labToolArgs(tool, { target: LAB_TARGET, ...LAB_PATHS }));
+  }
+  await assertEquivalent('labToolArgs bogus-tool-throws', pair, (mod) =>
+    mod.labToolArgs('bogus', { target: LAB_TARGET, ...LAB_PATHS }));
+  await assertEquivalent('labToolArgs third-party-target', pair, (mod) =>
+    mod.labToolArgs('nuclei', { target: 'https://example.com/', ...LAB_PATHS }));
+  const fakeHome = '/fake-home';
+  const expectedDefault = join(fakeHome, '.cache', 'trivy');
+  await tableEquivalence(pair, 'resolveTrivyCacheDir', [
+    ['empty-env', () => [{ env: {}, homedir: fakeHome }]],
+    ['blank-override', () => [{ env: { TRIVY_CACHE_DIR: '' }, homedir: fakeHome }]],
+    ['spaces-override', () => [{ env: { TRIVY_CACHE_DIR: '   ' }, homedir: fakeHome }]],
+    ['relative-override', () => [{ env: { TRIVY_CACHE_DIR: 'relative/cache' }, homedir: fakeHome }]],
+    ['dot-relative-override', () => [{ env: { TRIVY_CACHE_DIR: './cache' }, homedir: fakeHome }]],
+    ['absolute-override', () => [{ env: { TRIVY_CACHE_DIR: '/custom/trivy-cache' }, homedir: fakeHome }]],
+    ['absolute-override-spaces', () => [{ env: { TRIVY_CACHE_DIR: '  /custom/trivy-cache  ' }, homedir: fakeHome }]],
+    ['nonstring-override', () => [{ env: { TRIVY_CACHE_DIR: 42 }, homedir: fakeHome }]],
+  ]);
+  assert.equal(typeof expectedDefault, 'string');
+});
+
+test('AL03 modes: zapPreflight / offline manifest / verifier runner', async () => {
+  const pair = await loadPair('modes');
+  const FAKE_SCRIPT = '/fake/zap.sh';
+  const FAKE_TEMPLATE = '/fake/plan-lab.template.yaml';
+  await assertEquivalent('zapPreflight both-missing', pair, (mod) =>
+    mod.zapPreflight({ zapScript: FAKE_SCRIPT, zapPlanTemplate: FAKE_TEMPLATE, existsFn: () => false }));
+  await assertEquivalent('zapPreflight template-missing', pair, (mod) =>
+    mod.zapPreflight({
+      zapScript: FAKE_SCRIPT, zapPlanTemplate: FAKE_TEMPLATE,
+      existsFn: (path) => path === FAKE_SCRIPT,
+    }));
+  await assertEquivalent('zapPreflight both-present', pair, (mod) =>
+    mod.zapPreflight({ zapScript: FAKE_SCRIPT, zapPlanTemplate: FAKE_TEMPLATE, existsFn: () => true }));
+  await assertEquivalent('zapPreflight existsFn-throws-on-script', pair, (mod) =>
+    mod.zapPreflight({
+      zapScript: FAKE_SCRIPT, zapPlanTemplate: FAKE_TEMPLATE,
+      existsFn: () => { throw new Error('exists boom'); },
+    }));
+  await assertEquivalent('zapPreflight existsFn-throws-on-template', pair, (mod) =>
+    mod.zapPreflight({
+      zapScript: FAKE_SCRIPT, zapPlanTemplate: FAKE_TEMPLATE,
+      existsFn: (path) => {
+        if (path === FAKE_TEMPLATE) throw new Error('exists boom');
+        return true;
+      },
+    }));
+
+  await assertEquivalent('normalizeManifest valid', pair, (mod) => {
+    const out = mod.normalizeOfflineRevocationManifest(validManifest());
+    return { out, frozen: Object.isFrozen(out), certFrozen: Object.isFrozen(out.certificates[0]) };
+  });
+  await assertEquivalent('normalizeManifest legacy-single-cert', pair, (mod) =>
+    mod.normalizeOfflineRevocationManifest(legacyManifest()));
+  await tableEquivalence(pair, 'normalizeOfflineRevocationManifest', [
+    ['null', () => [null]],
+    ['array', () => [[]]],
+    ['empty-object', () => [{}]],
+    ['host-only', () => [{ host: 'example.com' }]],
+    ['uppercase-hash', () => [{ ...validManifest(), rootsSha256: hash64('A') }]],
+    ['short-hash', () => [{ ...validManifest(), rootsSha256: 'abc' }]],
+    ['runVerifier-nonfunction', () => [{ ...validManifest(), runVerifier: 'x' }]],
+    ['blank-verifierLabel', () => [{ ...validManifest(), verifierLabel: '  ' }]],
+    ['empty-certificates', () => [{ ...validManifest(), certificates: [] }]],
+    ['cert-missing-field', () => [{
+      ...validManifest(),
+      certificates: [{ leafPath: '/fixture/leaf.pem' }],
+    }]],
+    ['string-input', () => ['manifest']],
+  ]);
+
+  // loadOfflineCrlRevocation: host-mismatch short-circuits before any
+  // file/verifier access and yields a deterministic unknown result
+  // (verifiedAt is stripped as volatile; checkedAt uses the fixed now).
+  await assertEquivalent('loadOffline host-mismatch', pair, (mod) =>
+    mod.loadOfflineCrlRevocation(validManifest(), { now: fixedNow(), host: 'other.example.test' }));
+  await assertEquivalent('loadOffline invalid-now-string', pair, (mod) =>
+    mod.loadOfflineCrlRevocation(validManifest(), { now: '2026-12-12', host: OWN_HOST }));
+  await assertEquivalent('loadOffline invalid-now-date', pair, (mod) =>
+    mod.loadOfflineCrlRevocation(validManifest(), { now: new Date(NaN), host: OWN_HOST }));
+  await assertEquivalent('loadOffline invalid-host', pair, (mod) =>
+    mod.loadOfflineCrlRevocation(validManifest(), { now: fixedNow(), host: 123 }));
+  await assertEquivalent('loadOffline invalid-manifest', pair, (mod) =>
+    mod.loadOfflineCrlRevocation(null, { now: fixedNow() }));
+
+  for (const [label, bad] of [['empty-string', ''], ['blank', '   '], ['null', null], ['number', 42]]) {
+    await assertEquivalent(`offlineVerifierRunner invalid-${label}`, pair, (mod) =>
+      mod.offlineVerifierRunner(bad));
+  }
+  const pickSpawn = (run) => ({
+    status: run.status,
+    signal: run.signal,
+    stdout: run.stdout,
+    stderr: run.stderr,
+    errorCode: run.error?.code,
+  });
+  await assertEquivalent('offlineVerifierRunner bogus-kind', pair, (mod) => {
+    const runner = mod.offlineVerifierRunner('/bin/true');
+    return runner({ kind: 'bogus', directory: '/tmp/securi-al10-evidence', untrustedChain: false });
+  });
+  await assertEquivalent('offlineVerifierRunner relative-dir', pair, (mod) => {
+    const runner = mod.offlineVerifierRunner('/bin/true');
+    return runner({ kind: 'crl', directory: 'relative/dir', untrustedChain: false });
+  });
+  await assertEquivalent('offlineVerifierRunner /bin/true crl', pair, (mod) => {
+    const runner = mod.offlineVerifierRunner('/bin/true');
+    return pickSpawn(runner({ kind: 'crl', directory: '/tmp/securi-al10-evidence', untrustedChain: false }));
+  });
+  await assertEquivalent('offlineVerifierRunner missing-binary', pair, (mod) => {
+    const runner = mod.offlineVerifierRunner('/nonexistent/securi-verifier');
+    return pickSpawn(runner({ kind: 'ocsp', directory: '/tmp/securi-al10-evidence', untrustedChain: true }));
+  });
+});
+
+test('AL03 modes: consent gate pass-through and runner denial paths', { timeout: 15000 }, async (t) => {
+  const pair = await loadPair('modes');
+  await assertEquivalent('openModesConsentGate no-record', pair, async (mod) => {
+    const gate = await mod.openModesConsentGate({});
+    gate.assertConsent();
+    gate.stop();
+    return { keys: Object.keys(gate).sort(), signalIsUndefined: gate.signal === undefined };
+  });
+  await assertEquivalent('openModesConsentGate signal-passthrough', pair, async (mod) => {
+    const controller = new AbortController();
+    const gate = await mod.openModesConsentGate({ signal: controller.signal });
+    return { sameSignal: gate.signal === controller.signal };
+  });
+
+  const root = await tmpOut(t, 'securi-al10-modes-');
+  let seq = 0;
+  const freshRunDir = () => {
+    seq += 1;
+    return join(root, `run-${seq}`);
+  };
+  const denial = (makeArgs) => async (mod) => {
+    const runDir = freshRunDir();
+    await mkdir(runDir, { recursive: true });
+    const result = await capture(() => mod[makeArgs.fn]({ runDir, ...makeArgs.args }));
+    return {
+      result,
+      toolOutputs: existsSync(join(runDir, 'tool-outputs')),
+      toolLogs: existsSync(join(runDir, 'tool-logs')),
+    };
+  };
+  const cases = [
+    ['runSimple third-party', denial({ fn: 'runSimple', args: { target: 'https://example.com/' } })],
+    ['runSimple invalid-url', denial({ fn: 'runSimple', args: { target: 'not a url' } })],
+    ['runSimple missing-target', denial({ fn: 'runSimple', args: {} })],
+    ['runTls third-party', denial({ fn: 'runTls', args: { target: 'https://example.com/' } })],
+    ['runTls invalid-offline-manifest', denial({ fn: 'runTls', args: { target: OWN_TARGET, offlineRevocation: {} } })],
+    ['runDetailLab non-lab-port', denial({ fn: 'runDetailLab', args: { target: 'http://127.0.0.1:8080/', tools: ['nuclei'] } })],
+    ['runDetailLab localhost-name', denial({ fn: 'runDetailLab', args: { target: 'http://localhost:3000/', tools: ['nuclei'] } })],
+    ['runDetailLab unknown-tool', denial({ fn: 'runDetailLab', args: { target: LAB_TARGET, tools: ['bogus'] } })],
+  ];
+  for (const [label, invoke] of cases) {
+    await assertEquivalent(label, pair, invoke);
+  }
+  await assertEquivalent('runSimple no-arg-throws', pair, (mod) => mod.runSimple());
+  await assertEquivalent('runTls no-arg-throws', pair, (mod) => mod.runTls());
+  await assertEquivalent('runDetailLab no-arg-throws', pair, (mod) => mod.runDetailLab());
+  await assertEquivalent('runInternal empty-args-throws', pair, (mod) => mod.runInternal({}));
+  await assertEquivalent('runInternal no-arg-throws', pair, (mod) => mod.runInternal());
+});
+
+// ---- AL04 target-lock: 未移行 baseline (NOT equivalence evidence) ----------
+
+test('AL04 target-lock baseline: acquire/release/contention (mjs only, 未移行)', { timeout: 15000 }, async (t) => {
+  const { claimTargetLock } = await import(new URL('target-lock.mjs', SRC_URL).href);
+  assert.equal(typeof claimTargetLock, 'function');
+  const out = await tmpOut(t, 'securi-al10-lock-');
+  const lockDir = join(out, '.target-lock');
+
+  const release1 = await claimTargetLock(out);
+  assert.equal((await readdir(lockDir)).length, 1, 'one owner marker after claim');
+  await assert.rejects(claimTargetLock(out, { waitMs: 0 }), /待ち時間/, 'contended claim times out');
+  release1();
+  assert.equal(existsSync(lockDir), false, 'lock dir removed on release');
+  release1(); // double release is a no-op (ENOENT swallowed)
+
+  const release2 = await claimTargetLock(out);
+  release1(); // stale release callback must not remove the new lock
+  assert.equal((await readdir(lockDir)).length, 1, 'new lock survives old release callback');
+  await assert.rejects(
+    claimTargetLock(out, { waitMs: 30, pollMs: 5, isAlive: () => true }),
+    /待ち時間/,
+    'live-owner claim times out after waitMs',
+  );
+  release2();
+  assert.equal(existsSync(lockDir), false);
+  comparisons += 1;
+});
+
+test('AL04 target-lock baseline: stale/legacy owners (mjs only, 未移行)', { timeout: 15000 }, async (t) => {
+  const { claimTargetLock } = await import(new URL('target-lock.mjs', SRC_URL).href);
+
+  // Stale unique marker (owner dead) is reclaimed atomically.
+  const outA = await tmpOut(t, 'securi-al10-lock-stale-');
+  const dirA = join(outA, '.target-lock');
+  await mkdir(dirA, { recursive: true });
+  const staleName = `owner-123-${'a'.repeat(32)}`;
+  await writeFile(join(dirA, staleName), '');
+  const releaseA = await claimTargetLock(outA, { isAlive: (pid) => pid !== 123 });
+  const namesA = await readdir(dirA);
+  assert.equal(namesA.length, 1);
+  assert.notEqual(namesA[0], staleName, 'stale marker replaced by fresh owner');
+  releaseA();
+
+  // Live unique marker is never reclaimed; claim times out, marker intact.
+  const outB = await tmpOut(t, 'securi-al10-lock-live-');
+  const dirB = join(outB, '.target-lock');
+  await mkdir(dirB, { recursive: true });
+  const liveName = `owner-456-${'b'.repeat(32)}`;
+  await writeFile(join(dirB, liveName), '');
+  await assert.rejects(
+    claimTargetLock(outB, { waitMs: 0, isAlive: () => true }),
+    /待ち時間/,
+  );
+  assert.deepEqual((await readdir(dirB)).sort(), [liveName], 'live marker untouched');
+
+  // Legacy 'pid' file with a dead pid: refuse with manual-cleanup error.
+  const outC = await tmpOut(t, 'securi-al10-lock-legacy-dead-');
+  const dirC = join(outC, '.target-lock');
+  await mkdir(dirC, { recursive: true });
+  await writeFile(join(dirC, 'pid'), '999999\n');
+  await assert.rejects(
+    claimTargetLock(outC, { waitMs: 0, isAlive: () => false }),
+    /旧形式/,
+  );
+  assert.deepEqual((await readdir(dirC)).sort(), ['pid'], 'legacy marker untouched');
+
+  // Legacy 'pid' file with a live pid, and garbage content: treated as
+  // held (never removed), so the claim simply times out.
+  const outD = await tmpOut(t, 'securi-al10-lock-legacy-live-');
+  const dirD = join(outD, '.target-lock');
+  await mkdir(dirD, { recursive: true });
+  await writeFile(join(dirD, 'pid'), '4242\n');
+  await assert.rejects(
+    claimTargetLock(outD, { waitMs: 0, isAlive: () => true }),
+    /待ち時間/,
+  );
+  const outE = await tmpOut(t, 'securi-al10-lock-legacy-garbage-');
+  const dirE = join(outE, '.target-lock');
+  await mkdir(dirE, { recursive: true });
+  await writeFile(join(dirE, 'pid'), 'not-a-pid\n');
+  await assert.rejects(
+    claimTargetLock(outE, { waitMs: 0, isAlive: () => false }),
+    /待ち時間/,
+  );
+  comparisons += 1;
+});
+
+

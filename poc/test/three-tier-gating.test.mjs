@@ -1,0 +1,560 @@
+// Three-tier gating proof at the HTTP/routes layer.
+//
+// Scope: poc/src/web-audit-routes.mjs (POST /diagnosis + POST /results/:id/run)
+// and the poc/bin/portfolio.mjs env wiring (loadPortfolioAuditSettings).
+// A fake audit factory captures every argument the routes layer forwards, so
+// each test proves what tier value (if any) reaches the audit core — and that
+// attacker-supplied trace values (full/active/lab) never do. The lab runners
+// in poc/src/modes.mjs (labToolArgs) are not imported by the routes layer at
+// all; the capture-key allowlist below is the routes-level evidence.
+//
+// Run: SECURI_OWN_HOST=example.test node --test test/three-tier-gating.test.mjs
+import { getOwnHost, getOwnTarget } from '../src/own-host.mjs';
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createAuditRoutes } from '../src/web-audit-routes.mjs';
+import { assetBudgetForMode, createWebAudit, webCheckBudgetForMode } from '../src/web-audit.mjs';
+import { createConsentStore } from '../src/web-consent-store.mjs';
+import { createConsentRecord } from '../src/web-consent.mjs';
+import { loadPortfolioAuditSettings } from '../bin/portfolio.mjs';
+
+const ORIGIN = 'https://portfolio.example';
+const FOREIGN = 'https://new.example/';
+const FOREIGN_HOST = 'new.example';
+const okReport = (target) => ({
+  target, observedAt: '2026-12-12T00:00:00Z', httpStatus: 200,
+  checks: [{ id: 'hsts', title: 'HSTS', status: 'missing', evidence: 'なし', recommendation: '設定する' }],
+});
+
+function snapshot(target, options) {
+  return {
+    target,
+    targetHosts: options.targetHosts,
+    publicOnly: options.publicOnly,
+    hasAuditModeKey: Object.hasOwn(options, 'auditMode'),
+    auditMode: options.auditMode,
+    keys: Object.keys(options).sort(),
+  };
+}
+
+// Routes rig with a capturing fake audit (injected audit bypasses the real
+// factory entirely, incl. Web-Check forwarding — see web-audit-routes.mjs:157).
+function rig(settings = {}, auditImpl) {
+  const calls = [];
+  const audit = auditImpl ?? (async (target, options) => {
+    calls.push(snapshot(target, options));
+    return okReport(target);
+  });
+  const handler = createAuditRoutes({
+    origin: ORIGIN, allowedHosts: [getOwnHost()], ...settings, audit,
+  });
+  return { handler, calls };
+}
+
+function mockResponse() {
+  return {
+    status: null, headers: null, body: null, sentHeaders: {},
+    writeHead(status, headers) { this.status = status; this.headers = headers; },
+    setHeader(name, value) { this.sentHeaders[name] = value; },
+    end(body) { this.body = body ?? ''; },
+  };
+}
+
+async function postDiagnosis(handler, fields, owner = 'owner') {
+  const form = new URLSearchParams(fields);
+  const request = {
+    url: '/diagnosis',
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', origin: ORIGIN },
+    headersDistinct: {
+      'content-type': ['application/x-www-form-urlencoded'],
+      origin: [ORIGIN],
+    },
+    async *[Symbol.asyncIterator]() { yield Buffer.from(form.toString()); },
+  };
+  const response = mockResponse();
+  await handler(request, response, owner);
+  return response;
+}
+
+async function postRun(handler, id, owner = 'owner') {
+  const request = {
+    url: '/results/' + id + '/run',
+    method: 'POST',
+    headers: { origin: ORIGIN },
+    headersDistinct: { origin: [ORIGIN] },
+    async *[Symbol.asyncIterator]() {},
+  };
+  const response = mockResponse();
+  await handler(request, response, owner);
+  return response;
+}
+
+async function getStatus(handler, id, owner = 'owner') {
+  const response = mockResponse();
+  await handler(
+    { url: '/results/' + id + '/status', method: 'GET', headers: {}, headersDistinct: {} },
+    response, owner);
+  return JSON.parse(response.body);
+}
+
+async function getJobPage(handler, id, owner = 'owner') {
+  const response = mockResponse();
+  await handler(
+    { url: '/results/' + id, method: 'GET', headers: {}, headersDistinct: {} },
+    response, owner);
+  return response;
+}
+
+const jobIdOf = (response) => response.headers.Location.split('/').pop();
+
+// The only option keys the /run path may ever forward to the audit core.
+const FORWARD_ALLOWLIST = new Set([
+  'allowedHosts', 'auditMode', 'consentRecord', 'leaseId', 'onProgress', 'publicOnly', 'targetHosts',
+]);
+function assertSanitizedCapture(call) {
+  assert.ok(call.auditMode === undefined || call.auditMode === 'simple' || call.auditMode === 'detailed',
+    `unexpected auditMode forwarded: ${String(call.auditMode)}`);
+  for (const key of call.keys) assert.ok(FORWARD_ALLOWLIST.has(key), `unexpected forwarded key: ${key}`);
+  assert.doesNotMatch(JSON.stringify(call), /full|active|lab/i);
+  assert.doesNotMatch(JSON.stringify(call.keys), /webcheck|lab/i);
+}
+
+// ---- Gate 1: mode values at POST /diagnosis + /run forwarding ----
+
+test('gate1: attacker tier values are rejected at POST and never reach the audit', async () => {
+  const { handler, calls } = rig();
+  // Internal record modes (public-simple/-detailed) are not form values either.
+  const rejected = ['full', 'active', 'lab', 'FULL', 'Detailed', 'SIMPLE', 'simple ',
+    'detailed ', '', 'public-simple', 'public-detailed', 'simple,detailed', '0', 'true'];
+  for (const mode of rejected) {
+    const response = await postDiagnosis(handler, { url: getOwnTarget(), mode });
+    assert.equal(response.status, 400, `mode=${JSON.stringify(mode)}`);
+    assert.equal(response.headers?.Location, undefined, `mode=${JSON.stringify(mode)}`);
+  }
+  // Duplicated mode parameters are rejected before any job exists.
+  const duplicated = await postDiagnosis(handler, [
+    ['url', getOwnTarget()], ['mode', 'simple'], ['mode', 'detailed'],
+  ]);
+  assert.equal(duplicated.status, 400);
+  assert.equal(calls.length, 0);
+});
+
+test('gate1: own-host simple and detailed forward exactly that auditMode', async () => {
+  for (const mode of ['simple', 'detailed']) {
+    const { handler, calls } = rig();
+    const created = await postDiagnosis(handler, { url: getOwnTarget(), mode });
+    assert.equal(created.status, 303, mode);
+    assert.equal((await postRun(handler, jobIdOf(created))).status, 303, mode);
+    assert.equal(calls.length, 1, mode);
+    assertSanitizedCapture(calls[0]);
+    assert.equal(calls[0].auditMode, mode);
+    assert.equal(calls[0].publicOnly, false);
+    assert.deepEqual(calls[0].targetHosts, [getOwnHost()]);
+    assert.equal((await getStatus(handler, jobIdOf(created))).state, 'completed');
+  }
+});
+
+test('gate1: missing mode is sanitized to a legacy no-auditMode job, never elevated', async () => {
+  const { handler, calls } = rig();
+  const created = await postDiagnosis(handler, { url: getOwnTarget() });
+  assert.equal(created.status, 303);
+  assert.equal((await postRun(handler, jobIdOf(created))).status, 303);
+  assert.equal(calls.length, 1);
+  assertSanitizedCapture(calls[0]);
+  // No tier key is forwarded at all — the routes layer does not invent one.
+  assert.equal(calls[0].hasAuditModeKey, false);
+  assert.equal(calls[0].publicOnly, false);
+  // And the audit core keeps every elevated stage off for an absent mode:
+  // no Web-Check handlers and zero asset budget (web-audit.mjs:71,87).
+  assert.deepEqual(webCheckBudgetForMode(undefined, false).handlers, []);
+  assert.equal(assetBudgetForMode(undefined, false).timeoutMs, 0);
+  assert.equal(assetBudgetForMode(undefined, false).maxTotalBytes, 0);
+});
+
+test('gate1: legacy public/challenge values sanitize down, never elevate (no public flags)', async () => {
+  for (const mode of ['public', 'challenge']) {
+    const { handler, calls } = rig();
+    const created = await postDiagnosis(handler, { url: getOwnTarget(), mode });
+    assert.equal(created.status, 303, mode);
+    assert.equal((await postRun(handler, jobIdOf(created))).status, 303, mode);
+    assert.equal(calls.length, 1, mode);
+    assertSanitizedCapture(calls[0]);
+    assert.equal(calls[0].hasAuditModeKey, false, mode);
+    assert.equal(calls[0].publicOnly, false, mode);
+  }
+});
+
+test('gate1: public lookup maps simple/detailed to public tiers only', async () => {
+  for (const [mode, auditMode] of [['simple', 'simple'], ['detailed', 'detailed']]) {
+    const { handler, calls } = rig({ allowPublicLookup: true });
+    const created = await postDiagnosis(handler, { url: FOREIGN_HOST, mode });
+    assert.equal(created.status, 303, mode);
+    assert.equal((await postRun(handler, jobIdOf(created))).status, 303, mode);
+    assert.equal(calls.length, 1, mode);
+    assertSanitizedCapture(calls[0]);
+    assert.equal(calls[0].target, FOREIGN);
+    assert.deepEqual(calls[0].targetHosts, [FOREIGN_HOST]);
+    assert.equal(calls[0].publicOnly, true);
+    assert.equal(calls[0].auditMode, auditMode);
+  }
+  // Own-host detailed under lookup stays the registered detailed job.
+  const own = rig({ allowPublicLookup: true });
+  const created = await postDiagnosis(own.handler, { url: getOwnTarget(), mode: 'detailed' });
+  assert.equal(created.status, 303);
+  assert.equal((await postRun(own.handler, jobIdOf(created))).status, 303);
+  assert.equal(own.calls[0].auditMode, 'detailed');
+  assert.equal(own.calls[0].publicOnly, false);
+});
+
+test('gate1: detailed for a foreign host without lookup is rejected outright', async () => {
+  // allowPublicChecks only: no public-detailed tier exists, and the routes
+  // detailed guard (web-audit-routes.mjs:347) refuses the foreign detailed
+  // request instead of downgrading or elevating it.
+  const { handler, calls } = rig({ allowPublicChecks: true });
+  const response = await postDiagnosis(handler, { url: FOREIGN, mode: 'detailed' });
+  assert.equal(response.status, 400);
+  assert.equal(response.headers?.Location, undefined);
+  assert.equal(calls.length, 0);
+});
+
+test('gate1: detailed for a foreign host with no public flags is rejected', async () => {
+  const { handler, calls } = rig();
+  const response = await postDiagnosis(handler, { url: FOREIGN, mode: 'detailed' });
+  assert.equal(response.status, 400);
+  assert.equal(response.headers?.Location, undefined);
+  assert.equal(calls.length, 0);
+});
+
+test('gate1: verified flow needs allowPublicChecks + DNS proof; checkbox-free audit stays gated', async () => {
+  // Lookup-only deployments refuse verified outright (routes:327).
+  const lookupOnly = rig({ allowPublicLookup: true });
+  const refused = await postDiagnosis(lookupOnly.handler, { url: FOREIGN_HOST, mode: 'verified' });
+  assert.equal(refused.status, 400);
+  assert.equal(lookupOnly.calls.length, 0);
+
+  let proof = null;
+  const settings = {
+    allowPublicChecks: true,
+    proofSecret: 'three-tier-gating-proof-secret',
+    makeProofResolver: () => ({
+      async resolveTxt() { return proof ? [[proof.slice(0, 12), proof.slice(12)]] : [['securi=wrong']]; },
+      cancel() {},
+    }),
+  };
+  // Challenge issues proof material and creates no job / audit call.
+  const challengeRig = rig(settings);
+  const challenge = await postDiagnosis(challengeRig.handler, { url: FOREIGN, mode: 'challenge' });
+  assert.equal(challenge.status, 200);
+  assert.match(challenge.body, /_securi-verify\.new\.example/);
+  proof = challenge.body.match(/securi=[a-f0-9]{64}/)[0];
+  assert.equal(challengeRig.calls.length, 0);
+
+  // Wrong/absent proof: /run fails the job, audit is never invoked.
+  proof = null;
+  const wrong = rig(settings);
+  const wrongCreated = await postDiagnosis(wrong.handler, { url: FOREIGN, mode: 'verified' });
+  assert.equal(wrongCreated.status, 303);
+  assert.equal((await postRun(wrong.handler, jobIdOf(wrongCreated))).status, 303);
+  assert.equal((await getStatus(wrong.handler, jobIdOf(wrongCreated))).state, 'failed');
+  assert.equal(wrong.calls.length, 0);
+
+  // Correct proof: audit runs as verified (publicOnly false, no auditMode tier).
+  const right = rig({ ...settings, makeProofResolver: settings.makeProofResolver });
+  // Re-issue a challenge on this instance to recover the same proof value.
+  const reChallenge = await postDiagnosis(right.handler, { url: FOREIGN, mode: 'challenge' });
+  proof = reChallenge.body.match(/securi=[a-f0-9]{64}/)[0];
+  const created = await postDiagnosis(right.handler, { url: FOREIGN, mode: 'verified' });
+  assert.equal(created.status, 303);
+  assert.equal((await postRun(right.handler, jobIdOf(created))).status, 303);
+  assert.equal(right.calls.length, 1);
+  assertSanitizedCapture(right.calls[0]);
+  assert.equal(right.calls[0].publicOnly, false);
+  assert.equal(right.calls[0].hasAuditModeKey, false);
+  assert.deepEqual(right.calls[0].targetHosts, [FOREIGN_HOST]);
+});
+
+// ---- Gate 2: Web-Check bridge default-off + loopback-only ----
+
+const webCheckEnv = {
+  PORTFOLIO_AUDIT_HOSTS: getOwnHost(),
+  PORTFOLIO_AUDIT_ORIGIN: ORIGIN,
+};
+
+test('gate2: PORTFOLIO_WEB_CHECK unset/0/other values keep the bridge fully off', async () => {
+  for (const value of [undefined, '0', 'true', '', 'yes', '2']) {
+    for (const base of [undefined, 'http://127.0.0.1:3000', 'https://example.com']) {
+      const settings = await loadPortfolioAuditSettings({
+        ...webCheckEnv,
+        ...(value === undefined ? {} : { PORTFOLIO_WEB_CHECK: value }),
+        ...(base === undefined ? {} : { PORTFOLIO_WEB_CHECK_BASE_URL: base }),
+      });
+      assert.equal(settings.inspectWebCheck, false, `WEB_CHECK=${String(value)} base=${String(base)}`);
+      assert.equal(settings.webCheckFetchJson, undefined);
+      assert.equal(settings.webCheckBaseUrl, undefined);
+    }
+  }
+  const on = await loadPortfolioAuditSettings({ ...webCheckEnv, PORTFOLIO_WEB_CHECK: '1' });
+  assert.equal(on.inspectWebCheck, true);
+  assert.equal(on.webCheckBaseUrl, undefined); // bridge default 127.0.0.1:3000 applies
+});
+
+test('gate2: PORTFOLIO_WEB_CHECK=1 with a public base URL fails startup (loopback-only)', async () => {
+  for (const base of ['https://example.com', 'http://127.0.0.1.evil.example',
+    'http://127.0.0.1@evil.example/', 'ftp://127.0.0.1:3000']) {
+    const settings = await loadPortfolioAuditSettings({
+      ...webCheckEnv, PORTFOLIO_WEB_CHECK: '1', PORTFOLIO_WEB_CHECK_BASE_URL: base,
+    });
+    assert.equal(settings.inspectWebCheck, true);
+    // Routes construction forwards into createWebAudit bridge validation,
+    // which throws TypeError for any non-loopback destination.
+    assert.throws(() => createAuditRoutes({
+      origin: ORIGIN, allowedHosts: [getOwnHost()], ...settings,
+    }), TypeError, base);
+    assert.throws(() => createWebAudit({ ...settings }), TypeError, base);
+  }
+  const loopback = await loadPortfolioAuditSettings({
+    ...webCheckEnv, PORTFOLIO_WEB_CHECK: '1', PORTFOLIO_WEB_CHECK_BASE_URL: 'http://127.0.0.1:3101',
+  });
+  assert.doesNotThrow(() => createAuditRoutes({
+    origin: ORIGIN, allowedHosts: [getOwnHost()], ...loopback,
+  }));
+  const onDefault = await loadPortfolioAuditSettings({ ...webCheckEnv, PORTFOLIO_WEB_CHECK: '1' });
+  assert.doesNotThrow(() => createAuditRoutes({
+    origin: ORIGIN, allowedHosts: [getOwnHost()], ...onDefault,
+  }));
+});
+
+function auditFromSettings(settings, fetchJson) {
+  return createWebAudit({
+    ...settings,
+    webCheckFetchJson: fetchJson,
+    async dns() { return []; },
+    async mail() { return []; },
+    async transport(url, options) {
+      options.onProgress?.('requesting');
+      options.onHtml?.('<html></html>');
+      options.onAddress?.('93.184.216.34');
+      return { target: url, httpStatus: 200, checks: [] };
+    },
+  });
+}
+
+test('gate2: no bridge launch while off (even detailed); loopback launches only when on+detailed', async () => {
+  const spy = () => {
+    const calls = [];
+    return { calls, fetchJson: async (url) => { calls.push(url); return {}; } };
+  };
+  for (const env of [{}, { PORTFOLIO_WEB_CHECK: '0' },
+    { PORTFOLIO_WEB_CHECK: '0', PORTFOLIO_WEB_CHECK_BASE_URL: 'https://example.com' }]) {
+    const settings = await loadPortfolioAuditSettings({ ...webCheckEnv, ...env });
+    const { calls, fetchJson } = spy();
+    const report = await auditFromSettings(settings, fetchJson)(getOwnTarget(), { auditMode: 'detailed' });
+    assert.equal(calls.length, 0, JSON.stringify(env));
+    assert.equal(report.checks.some((check) => check.id.startsWith('web-check-')), false);
+  }
+  const on = await loadPortfolioAuditSettings({ ...webCheckEnv, PORTFOLIO_WEB_CHECK: '1' });
+  const detailed = spy();
+  await auditFromSettings(on, detailed.fetchJson)(getOwnTarget(), { auditMode: 'detailed' });
+  assert.ok(detailed.calls.length > 0);
+  assert.ok(detailed.calls.every((url) => url.startsWith('http://127.0.0.1:3000/api/')));
+  const simple = spy();
+  await auditFromSettings(on, simple.fetchJson)(getOwnTarget(), { auditMode: 'simple' });
+  assert.equal(simple.calls.length, 0);
+});
+
+test('gate2: form fields cannot enable the bridge or set its address', async () => {
+  const { handler, calls } = rig();
+  const created = await postDiagnosis(handler, {
+    url: getOwnTarget(), mode: 'detailed',
+    inspectWebCheck: '1', webCheckBaseUrl: 'https://evil.example', webCheckFetchJson: 'x',
+  });
+  assert.equal(created.status, 303);
+  assert.equal((await postRun(handler, jobIdOf(created))).status, 303);
+  assert.equal(calls.length, 1);
+  assertSanitizedCapture(calls[0]);
+  assert.equal(calls[0].auditMode, 'detailed'); // posted mode only; no bridge keys forwarded
+});
+
+// ---- Gate 3: consent checkbox alone cannot admit detailed (W4-71) ----
+
+function consentRig(settings = {}, auditImpl) {
+  let text = null;
+  const store = createConsentStore({
+    ledger: {
+      async read() { return text; },
+      async write(value) { text = value; },
+    },
+    denialLog: { async appendLine() {} },
+  });
+  const base = rig({ consentStore: store, ...settings }, auditImpl);
+  return { ...base, store };
+}
+
+function seedCoverage(store, overrides = {}, host = getOwnHost()) {
+  return store.add(createConsentRecord({
+    id: 'gate3-seed-1',
+    targetHosts: [{ host, includeSubdomains: false }],
+    consentedAt: '2020-01-01T00:00:00.000Z',
+    expiresAt: '2030-01-01T00:00:00.000Z',
+    consenterKind: 'site-owner',
+    consenterId: 'owner',
+    ownershipVerificationMethod: 'dns-txt',
+    allowedDiagnosisKinds: ['passive-check'],
+    ...overrides,
+  }));
+}
+
+test('gate3: checkbox alone admits simple but never detailed (own host)', async () => {
+  const { handler, calls, store } = consentRig();
+  const detailed = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'detailed', consent: '1' });
+  assert.equal(detailed.status, 400);
+  assert.match(detailed.body, /ドメイン所有権の確認（ドメイン認証）/);
+  assert.deepEqual(await store.listAll(), []);
+  assert.equal(calls.length, 0);
+
+  const simple = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple', consent: '1' });
+  assert.equal(simple.status, 303);
+  const [record] = await store.listAll();
+  assert.equal(record.ownershipVerificationMethod, 'manual-review');
+  assert.deepEqual(record.allowedDiagnosisKinds, ['passive-check']);
+
+  // The passive-only record it just created does not widen to detailed.
+  const widened = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'detailed' });
+  assert.equal(widened.status, 400);
+  assert.match(widened.body, /ドメイン認証/);
+  assert.equal((await store.listAll()).length, 1);
+
+  // No checkbox + no coverage is rejected even for simple.
+  const other = consentRig();
+  assert.equal((await postDiagnosis(other.handler, { url: getOwnTarget(), mode: 'simple' })).status, 400);
+});
+
+test('gate3: checkbox alone cannot admit public-detailed for a foreign host', async () => {
+  const { handler, calls, store } = consentRig({ allowPublicLookup: true });
+  const detailed = await postDiagnosis(handler, { url: FOREIGN_HOST, mode: 'detailed', consent: '1' });
+  assert.equal(detailed.status, 400);
+  assert.match(detailed.body, /ドメイン認証/);
+  assert.deepEqual(await store.listAll(), []);
+  const simple = await postDiagnosis(handler, { url: FOREIGN_HOST, mode: 'simple', consent: '1' });
+  assert.equal(simple.status, 303);
+  const [record] = await store.listAll();
+  assert.deepEqual(record.targetHosts, [{ host: FOREIGN_HOST, includeSubdomains: false }]);
+  assert.deepEqual(record.allowedDiagnosisKinds, ['passive-check']);
+  assert.equal(calls.length, 0); // jobs queued only; nothing ran yet
+});
+
+test('gate3: proof-verified coverage admits detailed; passive-only coverage does not', async () => {
+  const verified = consentRig();
+  await seedCoverage(verified.store);
+  assert.equal((await postDiagnosis(verified.handler, { url: getOwnTarget(), mode: 'detailed' })).status, 303);
+
+  const passiveOnly = consentRig();
+  await seedCoverage(passiveOnly.store, {
+    id: 'gate3-seed-2', ownershipVerificationMethod: 'manual-review',
+  });
+  const rejected = await postDiagnosis(passiveOnly.handler, { url: getOwnTarget(), mode: 'detailed', consent: '1' });
+  assert.equal(rejected.status, 400);
+  assert.equal(passiveOnly.calls.length, 0);
+});
+
+test('gate3: checkbox does not substitute for DNS proof in the verified flow', async () => {
+  const { handler, calls } = consentRig({
+    allowPublicChecks: true,
+    proofSecret: 'gate3-proof-secret',
+    makeProofResolver: () => ({ async resolveTxt() { return []; }, cancel() {} }),
+  });
+  // Checkbox admits the (passive-kind) job queue entry...
+  const created = await postDiagnosis(handler, { url: FOREIGN, mode: 'verified', consent: '1' });
+  assert.equal(created.status, 303);
+  // ...but /run still demands the DNS TXT proof and never invokes the audit.
+  assert.equal((await postRun(handler, jobIdOf(created))).status, 303);
+  assert.equal((await getStatus(handler, jobIdOf(created))).state, 'failed');
+  assert.equal(calls.length, 0);
+});
+
+// ---- Gate 4: single-flight + timeouts on the submission path ----
+
+test('gate4: single-flight blocks concurrent submissions and runs (429 + busy failure)', async () => {
+  let release;
+  let entered;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const enteredPromise = new Promise((resolve) => { entered = resolve; });
+  const calls = [];
+  const { handler } = rig({}, async (target, options) => {
+    calls.push(snapshot(target, options));
+    entered();
+    await gate;
+    return okReport(target);
+  });
+  const first = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple' });
+  const second = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple' });
+  assert.equal(first.status, 303);
+  assert.equal(second.status, 303);
+  const runFirst = postRun(handler, jobIdOf(first));
+  await enteredPromise; // first audit is now in flight; `running` is held
+
+  // A second /run while one audit is in flight fails busy, audit not re-entered.
+  assert.equal((await postRun(handler, jobIdOf(second))).status, 303);
+  assert.equal((await getStatus(handler, jobIdOf(second))).state, 'failed');
+  assert.match((await getJobPage(handler, jobIdOf(second))).body, /別の診断を処理しています/);
+  assert.equal(calls.length, 1);
+
+  // A fresh submission while running is refused before any job is created.
+  const refused = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple' });
+  assert.equal(refused.status, 429);
+  assert.equal(refused.sentHeaders['Retry-After'], '10');
+  assert.match(refused.body, /診断を受け付けられるまで少し待ってから/);
+
+  release();
+  assert.equal((await runFirst).status, 303);
+  assert.equal((await getStatus(handler, jobIdOf(first))).state, 'completed');
+
+  // Immediately after completion the start interval still refuses submissions.
+  const tooSoon = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple' });
+  assert.equal(tooSoon.status, 429);
+  assert.equal(calls.length, 1);
+});
+
+test('gate4: oversized form bodies are cut off at the submission cap', async () => {
+  const { handler, calls } = rig();
+  const response = await postDiagnosis(handler, {
+    url: getOwnTarget() + 'a'.repeat(4096), mode: 'simple',
+  });
+  assert.equal(response.status, 400);
+  assert.equal(response.headers?.Location, undefined);
+  assert.equal(calls.length, 0);
+});
+
+test('gate4: DNS proof lookup is deadline-bounded and fails closed', { timeout: 15000 }, async () => {
+  const { handler, calls } = rig({
+    allowPublicChecks: true,
+    proofSecret: 'gate4-proof-secret',
+    // Resolver that never answers; the 2500ms routes deadline must cut it off.
+    makeProofResolver: () => ({ resolveTxt: () => new Promise(() => {}), cancel() {} }),
+  });
+  const created = await postDiagnosis(handler, { url: FOREIGN, mode: 'verified' });
+  assert.equal(created.status, 303);
+  const started = Date.now();
+  assert.equal((await postRun(handler, jobIdOf(created))).status, 303);
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed >= 2000 && elapsed < 10000, `proof deadline elapsed=${elapsed}ms`);
+  assert.equal((await getStatus(handler, jobIdOf(created))).state, 'failed');
+  assert.equal(calls.length, 0);
+});
+
+test('gate4: Web-Check and asset budgets carry per-tier timeouts (zero when off)', () => {
+  assert.deepEqual(webCheckBudgetForMode('simple', false), { handlers: [], timeoutMs: 0, deadlineMs: 0 });
+  assert.deepEqual(webCheckBudgetForMode(undefined, false), { handlers: [], timeoutMs: 0, deadlineMs: 0 });
+  const pub = webCheckBudgetForMode('detailed', true);
+  assert.equal(pub.timeoutMs, 3000);
+  assert.equal(pub.deadlineMs, 15000);
+  assert.ok(pub.handlers.length > 0 && pub.handlers.length < 13); // public subset only
+  const own = webCheckBudgetForMode('detailed', false);
+  assert.equal(own.timeoutMs, 8000);
+  assert.equal(own.deadlineMs, 30000);
+  assert.equal(own.handlers.length, 13);
+});
+
+
+

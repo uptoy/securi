@@ -1,3 +1,4 @@
+import { getOwnTarget } from '../src/own-host.mjs';
 // A7 のレビュー（2026-12-12）で見つかった問題の修正を確かめる。
 // D-08：DNS の一時的な失敗は「未確認」（記録なしと混同しない）。
 // L-02：未知のツール名は、どのツールも実行する前に拒否する。
@@ -31,7 +32,7 @@ test('サイト全体の評価で、DNS が確認できなければ CAA は「�
     isHttps: true,
     headers: { 'strict-transport-security': 'max-age=31536000', 'content-security-policy': "default-src 'self'" },
     setCookies: [],
-    httpRedirect: { status: 301, location: 'https://aigent-ace.com/' },
+    httpRedirect: { status: 301, location: getOwnTarget() },
     cert: { validTo: new Date('2027-06-01T00:00:00Z'), authorized: true, error: null },
     html: { externalScripts: [], sameOriginScripts: [], mixedContent: [] },
     dns: { spf: null, dmarc: null, mx: [], caa: null, dkim: [] },

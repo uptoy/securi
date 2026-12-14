@@ -335,11 +335,13 @@ test("transport errors and incomplete responses fail explicitly", async () => {
   });
 });
 
-test("empty body and multi-byte text split across chunks resolve correctly", async () => {
+test("empty 200 body fails explicitly; multi-byte text split across chunks resolves", async () => {
   const empty = makeReader({ chunks: [] });
-  assert.deepEqual(await empty.reader(assetRequest()), {
-    status: 200,
-    bodyText: "",
+  await assert.rejects(empty.reader(assetRequest()), (error) => {
+    assert.ok(error instanceof WebAssetReaderError);
+    assert.equal(error.code, "asset-empty-body");
+    assert.equal(error.status, 200);
+    return true;
   });
 
   const text = "/* あいうえお */";
@@ -351,12 +353,121 @@ test("empty body and multi-byte text split across chunks resolve correctly", asy
   assert.equal(result.bodyText, text);
 });
 
-test("content-type may be absent; 204 with empty body resolves", async () => {
-  const noType = makeReader({ headers: {}, statusCode: 204, chunks: [] });
-  assert.deepEqual(await noType.reader(assetRequest()), {
-    status: 204,
-    bodyText: "",
+test("missing or blank content-type and 204 empty body fail explicitly (R2)", async () => {
+  for (const headers of [{}, { "content-type": "" }, { "content-type": "  " }]) {
+    const { reader } = makeReader({ headers });
+    await assert.rejects(reader(assetRequest()), {
+      name: "WebAssetReaderError",
+      code: "asset-type-mismatch",
+    });
+  }
+  // HTML interstitial served for a script asset is a type mismatch.
+  const html = makeReader({
+    headers: { "content-type": "text/html; charset=utf-8" },
+    chunks: [Buffer.from("<html>interstitial</html>", "utf8")],
   });
+  await assert.rejects(html.reader(assetRequest()), {
+    name: "WebAssetReaderError",
+    code: "asset-type-mismatch",
+  });
+  const noContent = makeReader({
+    headers: { "content-type": "text/css" },
+    statusCode: 204,
+    chunks: [],
+  });
+  await assert.rejects(
+    noContent.reader(assetRequest({ kind: "stylesheet" })),
+    (error) => {
+      assert.ok(error instanceof WebAssetReaderError);
+      assert.equal(error.code, "asset-empty-body");
+      assert.equal(error.status, 204);
+      return true;
+    },
+  );
+});
+
+test("integration: empty or typeless 200 via pinned reader is a failed fetch row, never clean", async () => {
+  const emptyReader = makeReader({ chunks: [] }).reader;
+  const emptyResult = await fetchSameOriginAssets({
+    pageUrl: `${ORIGIN}/page/index.html`,
+    assets: [{ url: "/assets/app.js", kind: "script" }],
+    reader: emptyReader,
+  });
+  assert.equal(emptyResult.fetched[0].ok, false);
+  assert.equal(emptyResult.fetched[0].maskedText, null);
+  assert.match(emptyResult.fetched[0].error, /asset-empty-body/);
+  assert.equal(emptyResult.fetched[0].status, 200);
+
+  const typelessReader = makeReader({ headers: {} }).reader;
+  const typelessResult = await fetchSameOriginAssets({
+    pageUrl: `${ORIGIN}/page/index.html`,
+    assets: [{ url: "/assets/app.js", kind: "script" }],
+    reader: typelessReader,
+  });
+  assert.equal(typelessResult.fetched[0].ok, false);
+  assert.equal(typelessResult.fetched[0].maskedText, null);
+  assert.match(typelessResult.fetched[0].error, /asset-type-mismatch/);
+  assert.equal(typelessResult.fetched[0].status, 200);
+});
+
+test("factory external signal cancels the in-flight asset request", async () => {
+  const controller = new AbortController();
+  let capturedSignal;
+  const httpsRequest = (options, _callback) => {
+    capturedSignal = options.signal;
+    const req = new EventEmitter();
+    req.end = () => {
+      options.signal.addEventListener("abort", () => req.emit("error", new Error("aborted")), { once: true });
+    };
+    return req;
+  };
+  const reader = createPinnedAssetReader(HOST, ADDRESS, { httpsRequest, signal: controller.signal });
+  const pending = reader(assetRequest());
+  for (let i = 0; i < 50 && !capturedSignal; i += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.ok(capturedSignal, "asset request must be issued");
+  assert.equal(capturedSignal.aborted, false);
+  controller.abort();
+  assert.equal(capturedSignal.aborted, true);
+  await assert.rejects(pending, { code: "asset-request-failed" });
+});
+
+test("factory with pre-aborted external signal sends nothing", async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const { reader, calls } = makeReader(undefined, { signal: controller.signal });
+  await assert.rejects(reader(assetRequest()), { code: "asset-request-failed" });
+  assert.equal(calls.length, 0);
+});
+
+test("factory rejects a malformed signal option", () => {
+  assert.throws(() => createPinnedAssetReader(HOST, ADDRESS, { signal: {} }), {
+    code: "asset-request-invalid",
+  });
+});
+
+test("integration: abort during first asset stops further reader calls", async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const reader = async () => {
+    calls += 1;
+    controller.abort();
+    return { status: 200, contentType: "application/javascript", bodyText: "console.log(1);" };
+  };
+  const result = await fetchSameOriginAssets({
+    pageUrl: `${ORIGIN}/page/index.html`,
+    assets: [
+      { url: "/assets/a.js", kind: "script" },
+      { url: "/assets/b.js", kind: "script" },
+      { url: "/assets/c.js", kind: "script" },
+    ],
+    reader,
+    signal: controller.signal,
+  });
+  assert.equal(calls, 1);
+  assert.equal(result.fetched.length, 1);
+  assert.ok(result.fetched[0].ok);
 });
 
 test("integration: fetchSameOriginAssets drives the pinned reader", async () => {

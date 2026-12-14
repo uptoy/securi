@@ -1,3 +1,4 @@
+import { getOwnHost, getOwnTarget } from '../src/own-host.mjs';
 // 2026-12-12 のコードレビュー（R1〜R7）で確定した修正を確かめる。各テストは、修正前には失敗する入力を使う。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -49,8 +50,8 @@ test('R5-16/R3-18：無効な日付は D、接続そのものの失敗は未確�
 });
 
 test('R3-15：HTTPS への転送でも、別のホストへの転送は C（同じサイトの HTTPS とは数えない）', () => {
-  assert.equal(evaluateHttpsRedirect({ status: 301, location: 'https://aigent-ace.com/' }, 'aigent-ace.com').grade, 'S');
-  assert.equal(evaluateHttpsRedirect({ status: 301, location: 'https://evil.example/' }, 'aigent-ace.com').grade, 'C');
+  assert.equal(evaluateHttpsRedirect({ status: 301, location: getOwnTarget() }, getOwnHost()).grade, 'S');
+  assert.equal(evaluateHttpsRedirect({ status: 301, location: 'https://evil.example/' }, getOwnHost()).grade, 'C');
 });
 
 test('R7-37：data-src を src と読まない。引用符の中の > でタグを切らない。コメントは除く', () => {
@@ -59,7 +60,7 @@ test('R7-37：data-src を src と読まない。引用符の中の > でタグ�
     '<script data-src="/placeholder.js" src="http://cdn.example/real.js"></script>',
     '<script data-note="x > y" src="https://cdn.example/a.js" integrity="sha384-abc" crossorigin></script>',
   ].join('\n');
-  const r = scanHtml(html, 'https://aigent-ace.com/');
+  const r = scanHtml(html, getOwnTarget());
   const hosts = r.externalScripts.map((s) => s.url);
   assert.ok(!hosts.some((u) => u.includes('hidden.example')), 'コメントの中の script は数えない');
   assert.ok(hosts.includes('https://cdn.example/a.js'), '引用符内の > があってもタグを読む');
@@ -68,19 +69,19 @@ test('R7-37：data-src を src と読まない。引用符の中の > でタグ�
 });
 
 test('R7-38：integrity="" や属性名だけは SRI ありと数えない', () => {
-  const r = scanHtml('<script integrity="" src="https://cdn.example/b.js"></script>', 'https://aigent-ace.com/');
+  const r = scanHtml('<script integrity="" src="https://cdn.example/b.js"></script>', getOwnTarget());
   assert.equal(r.externalScripts[0].integrity, false);
 });
 
 test('R7-39：<base href> があれば、相対 URL はそれを基準に解決する', () => {
-  const r = scanHtml('<base href="https://other.example/"><script src="app.js"></script>', 'https://aigent-ace.com/');
+  const r = scanHtml('<base href="https://other.example/"><script src="app.js"></script>', getOwnTarget());
   assert.equal(r.externalScripts.length, 1);
   assert.equal(r.externalScripts[0].url, 'https://other.example/app.js');
 });
 
 test('R7-39：HTML の実体参照（&amp;）を URL の解決前に戻す', () => {
-  const r = scanHtml('<script src="/app.js?a=1&amp;b=2"></script>', 'https://aigent-ace.com/');
-  assert.deepEqual(r.sameOriginScripts, ['https://aigent-ace.com/app.js?a=1&b=2']);
+  const r = scanHtml('<script src="/app.js?a=1&amp;b=2"></script>', getOwnTarget());
+  assert.deepEqual(r.sameOriginScripts, ['https://example.test/app.js?a=1&b=2']);
 });
 
 test('R3-19/20/21：B2B は等級にしない。大小を区別せず CVSS と KEV を検出する。書式制御文字を除く', () => {

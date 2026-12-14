@@ -84,6 +84,51 @@ test('Retire.js：不正な meta や鍵の引数でも例外にせず、欠け�
   assert.equal(retireDedupeKey({}), 'dep|undefined|undefined|#undefined');
 });
 
+test('Retire.js：非文字列の対象は指摘の対象に入れず、文字列で得られなければ未確認にする (L7)', () => {
+  const reportWith = (file) => ({
+    version: '6.1.2',
+    data: [{
+      ...(file === undefined ? {} : { file }),
+      results: [{ component: 'jquery', version: '1.6.1', vulnerabilities: [{ severity: 'high', identifiers: { CVE: ['CVE-2011-4969'], summary: 'XSS' } }] }],
+    }],
+  });
+  // urlByFile の値が数値・オブジェクト・配列・null の項目は落とし、ファイル名へ寄せる（文字列の対象のまま）。
+  for (const bad of [456, { href: 'https://example.test/x.js' }, ['https://example.test/x.js'], null]) {
+    const findings = normalizeRetire(reportWith('/tmp/assets/lib.js'), { urlByFile: { '/tmp/assets/lib.js': bad } });
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].target, 'lib.js');
+    assert.equal(findings[0].confidence, CONFIDENCE.estimated);
+  }
+  // 空文字列の URL も項目として使わず、ファイル名へ寄せる。
+  const emptyUrl = normalizeRetire(reportWith('/tmp/assets/lib.js'), { urlByFile: { '/tmp/assets/lib.js': '' } });
+  assert.equal(emptyUrl[0].target, 'lib.js');
+  // ファイルが無く meta.target が非文字列・空のときは、捨てずに空の対象で未確認にする。
+  for (const bad of [123, { url: 'x' }, ['https://example.test/x.js'], null, undefined, '']) {
+    const findings = normalizeRetire(reportWith(undefined), { target: bad });
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].target, '');
+    assert.equal(typeof findings[0].target, 'string');
+    assert.equal(findings[0].confidence, CONFIDENCE.unverified);
+    assert.ok(!JSON.stringify(findings[0]).includes('[object Object]'));
+  }
+  // file 自体が非文字列で meta.target も非文字列なら、同じく空の対象で未確認にする。
+  const badFile = normalizeRetire(reportWith(789), { target: { url: 'x' } });
+  assert.equal(badFile[0].target, '');
+  assert.equal(badFile[0].confidence, CONFIDENCE.unverified);
+  // 通常の文字列はそのまま使われ、優先順位（URL > ファイル名 > meta.target）も変わらない。
+  const byMeta = normalizeRetire(reportWith(undefined), { target: 'https://example.test/lib.js' });
+  assert.equal(byMeta[0].target, 'https://example.test/lib.js');
+  assert.equal(byMeta[0].confidence, CONFIDENCE.estimated);
+  const byUrl = normalizeRetire(reportWith('/tmp/assets/lib.js'), {
+    urlByFile: { '/tmp/assets/lib.js': 'https://example.test/lib.js' },
+    target: 'https://example.test/other.js',
+  });
+  assert.equal(byUrl[0].target, 'https://example.test/lib.js');
+  const byFile = normalizeRetire(reportWith('/tmp/assets/lib.js'), { target: 'https://example.test/other.js' });
+  assert.equal(byFile[0].target, 'lib.js');
+  assert.equal(byFile[0].confidence, CONFIDENCE.estimated);
+});
+
 // ---- Trivy ----
 
 test('Trivy：依存の脆弱性を指摘にし、CVE・CVSS（NVD 優先）・修正版を取る', () => {

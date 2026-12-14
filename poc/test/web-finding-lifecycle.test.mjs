@@ -301,6 +301,100 @@ test('absent suppressed defaults to no mark (null), not a truthy empty object', 
   assert.equal(summarizeLifecycle([withoutSuppressed]).open, 1);
 });
 
+test('validateRecords enforces false-positive state/mark invariant', () => {
+  const base = applyScan([], snap('S1', [obs(FP_A)]))[0];
+  const validMark = {
+    reasonCode: 'other',
+    noteRef: 'note-1',
+    markedBy: 'operator-1',
+    markedAt: '2026-12-13T00:00:00Z',
+  };
+
+  // False-positive without a mark is rejected (null and absent both count as no mark).
+  const fpNull = { ...base, state: 'false-positive' };
+  assert.equal(fpNull.suppressed, null);
+  assert.throws(() => summarizeLifecycle([fpNull]), TypeError);
+  assert.throws(() => applyScan([fpNull], snap('S2', [obs(FP_A)])), TypeError);
+  const { suppressed: _omitFp, ...fpAbsent } = fpNull;
+  assert.equal('suppressed' in fpAbsent, false);
+  assert.throws(() => summarizeLifecycle([fpAbsent]), TypeError);
+  assert.throws(() => applyScan([fpAbsent], snap('S2', [obs(FP_A)])), TypeError);
+
+  // A mark without the false-positive state is rejected for every other state.
+  for (const state of ['new', 'continuing', 'fixed', 'recurred', 'unverified']) {
+    const bad = { ...base, state, suppressed: validMark };
+    assert.throws(() => summarizeLifecycle([bad]), TypeError, state);
+    assert.throws(() => applyScan([bad], snap('S2', [obs(FP_A)])), TypeError, state);
+  }
+
+  // Concordant pairs stay valid (normal flows unchanged).
+  assert.doesNotThrow(() => summarizeLifecycle([base]));
+  assert.doesNotThrow(() => summarizeLifecycle([{ ...base, state: 'false-positive', suppressed: validMark }]));
+});
+
+test('padded identifiers and mark fields are rejected; extra mark keys are dropped on output', () => {
+  const base = applyScan([], snap('S1', [obs(FP_A)]))[0];
+  const validMark = {
+    reasonCode: 'other',
+    noteRef: 'note-1',
+    markedBy: 'operator-1',
+    markedAt: '2026-12-13T00:00:00Z',
+  };
+  const marked = markFalsePositive([base], ASSET, FP_A, validMark)[0];
+  assert.equal(marked.state, 'false-positive');
+
+  // Padded record identifiers.
+  for (const bad of [
+    { ...base, assetId: ' asset-1 ' },
+    { ...base, assetId: 'asset-1 ' },
+    { ...base, fingerprint: ' fp-a' },
+    { ...base, fingerprint: 'fp-a ' },
+    { ...base, itemId: ' check:fp-a ' },
+  ]) {
+    assert.throws(() => summarizeLifecycle([bad]), TypeError);
+    assert.throws(() => applyScan([bad], snap('S2', [obs(FP_A)])), TypeError);
+  }
+
+  // Padded scan identifiers in the snapshot.
+  assert.throws(() => applyScan([base], snap(' S2 ', [obs(FP_A)])), TypeError);
+  assert.throws(() => applyScan([base], { assetId: ' asset-1', scanId: 'S2', findings: [obs(FP_A)] }), TypeError);
+  assert.throws(() => applyScan([base], snap('S2', [obs(' fp-a')])), TypeError);
+
+  // Padded mark fields (pre-existing record and fresh markFalsePositive call).
+  for (const field of ['reasonCode', 'noteRef', 'markedBy', 'markedAt']) {
+    const paddedMark = { ...validMark, [field]: ` ${validMark[field]} ` };
+    assert.throws(() => summarizeLifecycle([{ ...marked, suppressed: paddedMark }]), TypeError, field);
+    assert.throws(() => applyScan([{ ...marked, suppressed: paddedMark }], snap('S2', [obs(FP_A)])), TypeError, field);
+    assert.throws(() => markFalsePositive([base], ASSET, FP_A, paddedMark), TypeError, field);
+  }
+
+  // Padded lookup identifiers.
+  assert.throws(() => markFalsePositive([base], ' asset-1 ', FP_A, validMark), TypeError);
+  assert.throws(() => markFalsePositive([base], ASSET, 'fp-a ', validMark), TypeError);
+  assert.throws(() => clearFalsePositiveMark([marked], ' asset-1', FP_A), TypeError);
+  assert.throws(() => clearFalsePositiveMark([marked], ASSET, ' fp-a'), TypeError);
+
+  // Extra keys on a pre-existing mark are dropped by normalize-on-output (freezeRecord).
+  const withExtra = { ...marked, suppressed: { ...validMark, extra: 'x' } };
+  const after = applyScan([withExtra], snap('S2', [obs(FP_A)]));
+  const record = byFp(after).get(FP_A);
+  assert.equal(record.state, 'false-positive');
+  assert.deepEqual(record.suppressed, validMark);
+  assert.equal('extra' in record.suppressed, false);
+  assert.equal(Object.isFrozen(record.suppressed), true);
+});
+
+test('isEvaluatedInSnapshot rejects padded/empty/non-string direct fingerprint args', () => {
+  const snapshot = snap('S1', [obs(FP_A)], { evaluatedFingerprints: [FP_A] });
+  // Normal gate semantics unchanged.
+  assert.equal(isEvaluatedInSnapshot(FP_A, snapshot), true);
+  assert.equal(isEvaluatedInSnapshot(FP_B, snapshot), false);
+  // Direct fingerprint arg gets requireId validation (was silent false).
+  for (const bad of [' fp-a ', 'fp-a ', ' fp-a', '', '   ', 42, null, undefined, {}, []]) {
+    assert.throws(() => isEvaluatedInSnapshot(bad, snapshot), TypeError, String(bad));
+  }
+});
+
 test('unknown jobState vocabulary is rejected (typo partail throws)', () => {
   const records = applyScan([], snap('S1', [obs(FP_A)]));
   assert.throws(() => applyScan(records, snap('S2', [], { jobState: 'partail' })), TypeError);

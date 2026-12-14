@@ -1,0 +1,68 @@
+{
+  "responses": {
+    "resp-good.der": {
+      "producedAt": "2026-12-13T14:19:23.000Z",
+      "thisUpdate": "2026-12-13T14:19:23.000Z",
+      "nextUpdate": "2036-12-10T14:19:23.000Z",
+      "testNow": "2026-12-13T14:20:23.000Z",
+      "expiredNow": "2036-12-10T14:19:23.000Z",
+      "staleNow": "2026-12-21T14:19:23.000Z"
+    },
+    "resp-direct.der": {
+      "producedAt": "2026-12-13T14:19:23.000Z",
+      "thisUpdate": "2026-12-13T14:19:23.000Z",
+      "nextUpdate": "2036-12-10T14:19:23.000Z",
+      "testNow": "2026-12-13T14:20:23.000Z",
+      "expiredNow": "2036-12-10T14:19:23.000Z",
+      "staleNow": "2026-12-21T14:19:23.000Z"
+    },
+    "resp-revoked.der": {
+      "producedAt": "2026-12-13T14:19:23.000Z",
+      "thisUpdate": "2026-12-13T14:19:23.000Z",
+      "nextUpdate": "2036-12-10T14:19:23.000Z",
+      "testNow": "2026-12-13T14:20:23.000Z",
+      "expiredNow": "2036-12-10T14:19:23.000Z",
+      "staleNow": "2026-12-21T14:19:23.000Z"
+    },
+    "resp-unrelated.der": {
+      "producedAt": "2026-12-13T14:19:23.000Z",
+      "thisUpdate": "2026-12-13T14:19:23.000Z",
+      "nextUpdate": "2036-12-10T14:19:23.000Z",
+      "testNow": "2026-12-13T14:20:23.000Z",
+      "expiredNow": "2036-12-10T14:19:23.000Z",
+      "staleNow": "2026-12-21T14:19:23.000Z"
+    },
+    "resp-must-good.der": {
+      "producedAt": "2026-12-13T14:19:23.000Z",
+      "thisUpdate": "2026-12-13T14:19:23.000Z",
+      "nextUpdate": "2036-12-10T14:19:23.000Z",
+      "testNow": "2026-12-13T14:20:23.000Z",
+      "expiredNow": "2036-12-10T14:19:23.000Z",
+      "staleNow": "2026-12-21T14:19:23.000Z"
+    },
+    "resp-ec-direct.der": {
+      "producedAt": "2026-12-13T14:19:23.000Z",
+      "thisUpdate": "2026-12-13T14:19:23.000Z",
+      "nextUpdate": "2036-12-10T14:19:23.000Z",
+      "testNow": "2026-12-13T14:20:23.000Z",
+      "expiredNow": "2036-12-10T14:19:23.000Z",
+      "staleNow": "2026-12-21T14:19:23.000Z"
+    },
+    "resp-pss.der": {
+      "producedAt": "2026-12-13T14:19:23.000Z",
+      "thisUpdate": "2026-12-13T14:19:23.000Z",
+      "nextUpdate": "2036-12-10T14:19:23.000Z",
+      "testNow": "2026-12-13T14:20:23.000Z",
+      "expiredNow": "2036-12-10T14:19:23.000Z",
+      "staleNow": "2026-12-21T14:19:23.000Z"
+    },
+    "resp-pss-mgf384.der": {
+      "producedAt": "2026-12-13T14:19:23.000Z",
+      "thisUpdate": "2026-12-13T14:19:23.000Z",
+      "nextUpdate": "2036-12-10T14:19:23.000Z",
+      "testNow": "2026-12-13T14:20:23.000Z",
+      "expiredNow": "2036-12-10T14:19:23.000Z",
+      "staleNow": "2026-12-21T14:19:23.000Z"
+    }
+  }
+}

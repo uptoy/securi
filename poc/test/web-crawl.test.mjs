@@ -4,6 +4,7 @@ import {
   crawlBudgetForMode, crawlChecksOf, crawlSite, extractSameOriginLinks, parseRobotsPathRules,
 } from '../src/web-crawl.mjs';
 import { createWebAudit } from '../src/web-audit.mjs';
+import { createConsentRecord } from '../src/web-consent.mjs';
 import { buildAuditReportModel, summarizeWebAudit } from '../src/web-score.mjs';
 
 const origin = 'https://example.com';
@@ -147,6 +148,46 @@ test('crawl failure keeps three unconfirmed checks instead of dropping them', as
   }
 });
 
+test('crawl without transport address or markup keeps three unconfirmed checks and fetches nothing', async () => {
+  const calls = [];
+  const make = (transport) => createWebAudit({
+    allowedHosts: ['owner.example'], inspectCrawl: true,
+    transport,
+    async dns() { return []; },
+    async mail() { return []; },
+    pinnedPageReader: () => ({
+      fetchPage: async (url) => { calls.push(url); return { status: 200, headers: {}, html: '' }; },
+      fetchText: async (url) => { calls.push(url); return { status: 404, text: null }; },
+    }),
+  });
+  // a9-6a: inspectCrawl is on and the detailed budget is positive, but the
+  // transport never supplied the pinned address (or the page markup), so the
+  // crawl cannot run. The three checks must stay as explicit unconfirmed
+  // rows (denominator preserved) instead of vanishing, and nothing fetches.
+  const noAddress = await make(async (url) => ({ target: url, httpStatus: 200, checks: [] }))
+    ('https://owner.example/', { auditMode: 'detailed', publicOnly: true });
+  for (const id of ['robots-txt', 'sitemap-xml', 'subpage-headers']) {
+    const check = noAddress.checks.find((c) => c.id === id);
+    assert.equal(check?.status, 'unconfirmed', id);
+    assert.equal(check?.scoreable, false, id);
+  }
+  const noMarkup = await make(async (url, options) => {
+    options.onAddress('93.184.216.34');
+    return { target: url, httpStatus: 200, checks: [] };
+  })('https://owner.example/', { auditMode: 'detailed', publicOnly: true });
+  for (const id of ['robots-txt', 'sitemap-xml', 'subpage-headers']) {
+    assert.equal(noMarkup.checks.find((c) => c.id === id)?.status, 'unconfirmed', id);
+  }
+  assert.deepEqual(calls, []);
+  // Simple mode has a zero crawl budget: still no crawl rows at all.
+  const simple = await make(async (url) => ({ target: url, httpStatus: 200, checks: [] }))
+    ('https://owner.example/', { auditMode: 'simple', publicOnly: true });
+  for (const id of ['robots-txt', 'sitemap-xml', 'subpage-headers']) {
+    assert.equal(simple.checks.some((c) => c.id === id), false, id);
+  }
+  assert.deepEqual(calls, []);
+});
+
 test('crawl reference checks never receive an improvement priority', () => {
   const crawlChecks = crawlChecksOf({
     robotsStatus: 404, robotsRuleCount: 0, robotsTextRead: true,
@@ -166,6 +207,153 @@ test('crawl reference checks never receive an improvement priority', () => {
   // 任意ファイルの不在（robots/sitemap の404）は設定なし・判定済みに混ぜない。
   assert.equal(summary.counts.missing, 2);
   assert.equal(summary.counts.notApplicable, 2);
+});
+
+// a9-6b defence-in-depth: real simple reports never carry crawl rows (zero
+// crawl budget + mode projection withholds them), but a hand-fed simple
+// report must still not leak them into the summary, the coverage counts, or
+// the report model. Detailed and mode-less (legacy) reports keep them.
+test('a9-6b: simple mode drops crawl reference rows before summarizing', () => {
+  const crawlChecks = crawlChecksOf({
+    robotsStatus: 200, robotsRuleCount: 1, robotsTextRead: true,
+    sitemapStatus: 200, sitemapCount: 1, sitemapTextRead: true,
+    pages: [{ path: '/a', status: 200, hasHsts: true, hasCsp: true, hasNosniff: true }], failedCount: 0,
+  });
+  const crawlIds = ['robots-txt', 'sitemap-xml', 'subpage-headers'];
+  const core = [{ id: 'hsts', category: 'headers', title: 'HSTS', status: 'observed' }];
+  const simple = summarizeWebAudit({ auditMode: 'simple', checks: [...core, ...crawlChecks] });
+  for (const id of crawlIds) assert.equal(simple.checks.some((c) => c.id === id), false, id);
+  assert.equal(simple.coverage.total, 1);
+  assert.equal(simple.coverage.denominator, 1, 'dropped crawl rows stay out of coverage');
+  for (const auditMode of ['detailed', undefined]) {
+    const kept = summarizeWebAudit({
+      ...(auditMode ? { auditMode } : {}), checks: [...core, ...crawlChecks],
+    });
+    assert.equal(kept.checks.filter((c) => crawlIds.includes(c.id)).length, 3, String(auditMode));
+  }
+  const model = buildAuditReportModel({ auditMode: 'simple', checks: [...core, ...crawlChecks] });
+  assert.equal(model.findings.some((f) => crawlIds.includes(f.id)), false);
+  assert.equal(model.coverage.total, 1);
+});
+
+// a9-7 wording: the sitemap unconfirmed row must say why (mirroring the
+// robots.txt split) and must not claim a fetch that never returned a body;
+// the Disallow count is scoped to the User-agent: * group it was counted
+// from; the subpage observed row keeps the value-validity disclaimer.
+// AK156: the sitemap 200 evidence mirrors the observedValue split —
+// body-unreadable says the body could not be read, empty-after-200 says
+// no URL could be read — instead of one generic URL sentence for both.
+test('a9-7: crawl wording splits sitemap causes, scopes Disallow, disclaims header values', () => {
+  const base = { robotsRuleCount: 0, robotsTextRead: true, sitemapCount: 0, sitemapTextRead: true, pages: [], failedCount: 0 };
+  const robots = crawlChecksOf({ ...base, robotsStatus: 200, robotsRuleCount: 2, sitemapStatus: 404 })
+    .find((c) => c.id === 'robots-txt');
+  assert.match(robots.observedValue, /User-agent: \* の Disallow 2件/);
+  for (const sitemapStatus of [null, 500]) {
+    const sitemap = crawlChecksOf({ ...base, robotsStatus: 404, sitemapStatus })
+      .find((c) => c.id === 'sitemap-xml');
+    assert.equal(sitemap.status, 'unconfirmed', String(sitemapStatus));
+    assert.match(sitemap.observedValue, /取得できませんでした/, String(sitemapStatus));
+    assert.doesNotMatch(sitemap.evidence, /取得しました/, String(sitemapStatus));
+  }
+  const unreadable = crawlChecksOf({ ...base, robotsStatus: 404, sitemapStatus: 200, sitemapTextRead: false })
+    .find((c) => c.id === 'sitemap-xml');
+  assert.match(unreadable.observedValue, /取得しましたが本文を読めませんでした/);
+  assert.match(unreadable.evidence, /本文を読めませんでした/, 'AK156 body-unreadable evidence');
+  assert.doesNotMatch(unreadable.evidence, /URL を読み取れませんでした/, 'AK156 body-unreadable evidence must not use the URL sentence');
+  const empty = crawlChecksOf({ ...base, robotsStatus: 404, sitemapStatus: 200 })
+    .find((c) => c.id === 'sitemap-xml');
+  assert.match(empty.observedValue, /取得しましたがURLを読み取れませんでした/);
+  assert.match(empty.evidence, /URL を読み取れませんでした/, 'AK156 empty-after-200 evidence');
+  assert.doesNotMatch(empty.evidence, /本文を読めませんでした/, 'AK156 empty-after-200 evidence must not use the body sentence');
+  const subpage = crawlChecksOf({
+    ...base, robotsStatus: 404, sitemapStatus: 404,
+    pages: [{ path: '/a', status: 200, hasHsts: true, hasCsp: true, hasNosniff: true }],
+  }).find((c) => c.id === 'subpage-headers');
+  assert.equal(subpage.status, 'observed');
+  assert.match(subpage.evidence, /値の妥当性は未確認/);
+});
+
+// Crawl consent gate (C2): with a consent source configured, subpage
+// fetches need a link-check record. The watch clock is fixed inside the
+// record window and timers never fire (checks stay fresh), so no real
+// timers or I/O are involved.
+const CRAWL_CONSENT_NOW_MS = Date.parse('2026-06-01T00:00:00.000Z');
+
+function consentRecordForCrawl(kinds) {
+  return createConsentRecord({
+    id: 'crawl-consent-001',
+    targetHosts: [{ host: 'owner.example', includeSubdomains: false }],
+    consentedAt: '2026-01-01T00:00:00.000Z',
+    expiresAt: '2027-01-01T00:00:00.000Z',
+    consenterKind: 'site-owner',
+    consenterId: 'owner-1',
+    ownershipVerificationMethod: 'dns-txt',
+    allowedDiagnosisKinds: kinds,
+  });
+}
+
+function makeCrawlConsentAudit(consentRecord) {
+  const calls = { fetchPage: [], fetchText: [] };
+  const audit = createWebAudit({
+    allowedHosts: ['owner.example'], inspectCrawl: true,
+    consentRecord,
+    consentIntervalMs: 1000,
+    consentNowFn: () => CRAWL_CONSENT_NOW_MS,
+    consentSetTimeoutFn: () => 0,
+    consentClearTimeoutFn: () => {},
+    async transport(url, options) {
+      options.onAddress('93.184.216.34');
+      options.onHtml('<a href="/about">a</a>');
+      return { target: url, httpStatus: 200, checks: [] };
+    },
+    async dns() { return []; },
+    async mail() { return []; },
+    pinnedPageReader: () => ({
+      fetchPage: async (url) => {
+        calls.fetchPage.push(url);
+        return {
+          status: 200,
+          headers: { 'strict-transport-security': 'max-age=1', 'content-security-policy': 'x', 'x-content-type-options': 'nosniff' },
+          html: '',
+        };
+      },
+      fetchText: async (url) => {
+        calls.fetchText.push(url);
+        return url.endsWith('/robots.txt')
+          ? { status: 200, text: 'User-agent: *\n' } : { status: 404, text: null };
+      },
+    }),
+  });
+  return { audit, calls };
+}
+
+test('crawl with consent but no link-check consent is top-only and records the reason', async () => {
+  const { audit, calls } = makeCrawlConsentAudit(consentRecordForCrawl(['passive-check']));
+  const report = await audit('https://owner.example/', { auditMode: 'detailed', publicOnly: true });
+  assert.equal(report.httpStatus, 200);
+  assert.equal(report.aborted, undefined);
+  assert.deepEqual(calls.fetchPage, []);
+  assert.deepEqual(calls.fetchText, []);
+  for (const id of ['robots-txt', 'sitemap-xml', 'subpage-headers']) {
+    const check = report.checks.find((c) => c.id === id);
+    assert.equal(check?.status, 'unconfirmed', id);
+    assert.equal(check?.scoreable, false, id);
+    assert.match(check?.evidence ?? '', /link-check/, id);
+  }
+  const subpage = report.checks.find((c) => c.id === 'subpage-headers');
+  assert.match(subpage.evidence, /スキップ/);
+  assert.match(subpage.recommendation ?? '', /link-check/);
+});
+
+test('crawl with link-check consent proceeds to subpage fetches', async () => {
+  // Getter form (routes-style per-call source) must resolve the same way.
+  const { audit, calls } = makeCrawlConsentAudit(
+    () => consentRecordForCrawl(['passive-check', 'link-check']));
+  const report = await audit('https://owner.example/', { auditMode: 'detailed', publicOnly: true });
+  assert.equal(report.httpStatus, 200);
+  assert.deepEqual(calls.fetchPage, ['https://owner.example/about']);
+  assert.equal(report.checks.find((c) => c.id === 'robots-txt')?.status, 'observed');
+  assert.equal(report.checks.find((c) => c.id === 'subpage-headers')?.status, 'observed');
 });
 
 test('external vulnerability line keeps the incomplete-correlation segment when KEV is unconfirmed', () => {

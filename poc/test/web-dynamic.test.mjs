@@ -1,3 +1,4 @@
+import { getOwnTarget } from '../src/own-host.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
@@ -238,7 +239,7 @@ test('adding these checks never changes the score, the grade or any scoring deno
 });
 
 test('the request policy approves only the lab origin and denies everything else by default', () => {
-  for (const unapproved of ['https://aigent-ace.com/', target, 'http://localhost:3000/', 'http://127.0.0.1:3001/',
+  for (const unapproved of [getOwnTarget(), target, 'http://localhost:3000/', 'http://127.0.0.1:3001/',
     'https://127.0.0.1:3000/', 'http://user:pw@127.0.0.1:3000/', 'not a url', undefined]) {
     assert.throws(() => createRequestPolicy({ target: unapproved }), { code: 'not-approved' });
     assert.throws(() => browserIsolationArgs(unapproved), { code: 'not-approved' });
@@ -268,7 +269,7 @@ test('dynamic analysis degrades to explicit reasons and never surfaces raw error
   assert.equal((await runDynamicAnalysis(target)).state, 'not-run');
   let calls = 0;
   const counting = { async observe() { calls += 1; return { requests: [] }; } };
-  assert.equal((await runDynamicAnalysis('https://aigent-ace.com/', { observer: counting })).state, 'not-approved');
+  assert.equal((await runDynamicAnalysis(getOwnTarget(), { observer: counting })).state, 'not-approved');
   assert.equal(calls, 0);
   assert.equal((await runDynamicAnalysis(lab, { observer: counting, maxRequests: 5000 })).state, 'invalid');
   assert.equal((await runDynamicAnalysis(lab, { observer: {} })).state, 'invalid');
