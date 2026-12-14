@@ -10,10 +10,10 @@
   },
   "refresh": {
     "refreshedAt": "2026-12-14",
-    "head": "3747230d37ef5807cf4813fe92ffd4c999db35fa",
+    "head": "823d545004976e72ca36e0b01bf023a137764727",
     "baseReverify": "0d9e9259 (P0P1-REVERIFY-20261214.md, 177 rows)",
     "deltaCommits": "c6435275..b2000206 (34 commits incl. 8 integ merges into integrate/20261214) + this refresh",
-    "note": "Original fields preserved verbatim incl. audit-era status/review. Updated classification in status_updated/evidence_updated. status_updated in this file is the current classification source; LEDGER-487-REFRESH-20261214.md was regenerated from this file at the same HEAD. Revision 2026-12-14 (HEAD 106ed5357): R09-01/R09-02 OWNER-GATED -> RESOLVED (production consent ledger enabled and live-verified). Goal Phase1確定（3747230でGit単一正本化、deployスクリプト統合）で再検証。R21-02修正、R12-03/D09-02/D09-04/D10-06/R11-01をDEFERRED-BY-DESIGN、R21-01/R21-06/R21-08をOWNER-GATEDへ確定。"
+    "note": "Original fields preserved verbatim incl. audit-era status/review. Updated classification in status_updated/evidence_updated. status_updated in this file is the current classification source; LEDGER-487-REFRESH-20261214.md was regenerated from this file at the same HEAD. Revision 2026-12-14 (HEAD 106ed5357): R09-01/R09-02 OWNER-GATED -> RESOLVED (production consent ledger enabled and live-verified). Goal Phase1確定（3747230でGit単一正本化、deployスクリプト統合）で再検証。R21-02修正、R12-03/D09-02/D09-04/D10-06/R11-01をDEFERRED-BY-DESIGN、R21-01/R21-06/R21-08をOWNER-GATEDへ確定。 Goal完了時点（823d5450）で再検証: P0 OPEN=0、P1 OPEN=0。"
   },
   "summary": {
     "P2": {
