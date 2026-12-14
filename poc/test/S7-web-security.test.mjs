@@ -444,10 +444,21 @@ test('公開チェックを無効にした構成では、登録外のホスト�
   for (const mode of [undefined, 'public', 'verified', 'challenge']) {
     assert.equal((await postForm(base, '/diagnosis', { url: 'https://other.example/', ...(mode && { mode }) })).status, 400, String(mode));
   }
-  for (const url of ['https://site.example:8443/', 'http://site.example/', 'https://site.example/path?x=1', 'https://sub.site.example/']) {
+  for (const url of ['https://site.example:8443/', 'https://sub.site.example/']) {
     assert.equal((await postForm(base, '/diagnosis', { url })).status, 400, url);
   }
-  const job = await runJob(base, { url: 'https://site.example/', mode: 'public' });
+  // Entry normalization (UX-F1, owner PoC policy 2026-12-14): scheme-less,
+  // http:// and path/query forms normalize to the canonical https origin
+  // BEFORE the registered-host check, so the allowlist still matches the
+  // exact hostname and fetches never leave TLS. Port/subdomain widening
+  // above stays rejected.
+  // http/path forms are admitted (queued) by normalization; execution is
+  // proven once via the scheme-less form below because the global start
+  // interval rejects a second immediate execution with 429.
+  for (const url of ['http://site.example/', 'https://site.example/path?x=1']) {
+    assert.equal((await postForm(base, '/diagnosis', { url })).status, 303, url);
+  }
+  const job = await runJob(base, { url: 'site.example', mode: 'public' });
   assert.equal(job.state, 'completed');
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].targetHosts, ['site.example']);
