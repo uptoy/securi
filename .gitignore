@@ -61,6 +61,8 @@ docker-compose.override.yml
 results/
 poc/out/
 poc/demo/
+poc/reports/
+poc/.stryker-tmp/
 
 # Vendored upstream checkouts and logs under tools/ (re-fetch via tools/fetch-vendored.sh)
 tools/httpobs/

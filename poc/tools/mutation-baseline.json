@@ -1,0 +1,36 @@
+{
+  "score": 97.08,
+  "killed": 1403,
+  "survived": 43,
+  "timeout": 25,
+  "counted": 1471,
+  "recordedAt": "2026-12-14",
+  "scope": [
+    "src/normalize/common.mjs",
+    "src/policy.mjs",
+    "src/nonpublic.mjs",
+    "src/web-bench-metrics.mjs"
+  ],
+  "sourceFiles": [
+    "src/normalize/common.mts",
+    "src/policy.mts",
+    "src/nonpublic.mts",
+    "src/web-bench-metrics.mts"
+  ],
+  "perFile": {
+    "src/normalize/common.mjs": { "score": 99.55, "killed": 855, "survived": 4, "timeout": 25, "counted": 884 },
+    "src/policy.mjs": { "score": 97.14, "killed": 170, "survived": 5, "timeout": 0, "counted": 175 },
+    "src/nonpublic.mjs": { "score": 92.31, "killed": 72, "survived": 6, "timeout": 0, "counted": 78 },
+    "src/web-bench-metrics.mjs": { "score": 91.62, "killed": 306, "survived": 28, "timeout": 0, "counted": 334 }
+  },
+  "testCommand": "SECURI_OWN_HOST=example.test SECURI_CONSENT_INTEGRITY_KEY=securi-test-only-consent-integrity-key-not-for-production node --test test/normalize-common.test.mjs test/policy.test.mjs test/nonpublic.test.mjs test/web-bench-metrics.test.mjs test/fuzz-normalize.test.mjs",
+  "config": "stryker.conf.json (@stryker-mutator/core 10.1.1, command runner, coverageAnalysis off, concurrency 2)",
+  "wallTimeSeconds": 1790,
+  "host": "local 8-core (Node v26.11.1); CI 4-vCPU estimate 35-50 min at concurrency 2 (nightly only)",
+  "notes": [
+    "Score = (Killed + Timeout) / (Killed + Survived + Timeout) * 100, rounded to 2 decimals.",
+    "Mutants target the generated .mjs siblings (tsc type-strip emit). Drift gate (check-ts-drift, 0 diffs at record time) ties .mjs to .mts; mutating .mts would need a rebuild per mutant (full build 2.65s x 1471 mutants is infeasible).",
+    "Concurrency is capped at 2 because tests contain wall-clock assertions (fuzz-normalize <250ms/call; normalize-common redact <1000ms). An earlier concurrency-6 run reported a false 100% (all 1471 detected, 0 survived), contradicted by reproducible solo runs; sustained load from hang mutants false-killed survivors. Do not raise concurrency without re-validating survivors.",
+    "25 timeouts are genuine hang mutants in src/normalize/common.mjs (whitespace-code predicate and loop-guard mutants around lines 78-202); Stryker counts Timeout as detected."
+  ]
+}

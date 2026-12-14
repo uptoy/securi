@@ -19,10 +19,13 @@
     "check:no-new-violations": "node tools/check-no-new-violations.mjs",
     "metrics:quality": "node tools/quality-metrics.mjs",
     "check:ratchet": "node tools/check-quality-ratchet.mjs",
-    "check:unused": "knip --include-entry-exports"
+    "check:unused": "knip --include-entry-exports",
+    "mutation": "stryker run stryker.conf.json",
+    "check:mutation-baseline": "node tools/check-mutation-baseline.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@stryker-mutator/core": "10.1.1",
     "@types/node": "22.20.8",
     "dependency-cruiser": "18.9.1",
     "eslint": "10.17.0",

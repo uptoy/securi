@@ -1,0 +1,28 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "mutate": [
+    "src/normalize/common.mjs",
+    "src/policy.mjs",
+    "src/nonpublic.mjs",
+    "src/web-bench-metrics.mjs"
+  ],
+  "testRunner": "command",
+  "commandRunner": {
+    "command": "SECURI_OWN_HOST=example.test SECURI_CONSENT_INTEGRITY_KEY=securi-test-only-consent-integrity-key-not-for-production node --test test/normalize-common.test.mjs test/policy.test.mjs test/nonpublic.test.mjs test/web-bench-metrics.test.mjs test/fuzz-normalize.test.mjs"
+  },
+  "coverageAnalysis": "off",
+  "concurrency": 2,
+  "timeoutMS": 20000,
+  "timeoutFactor": 2,
+  "ignorePatterns": ["tools/**"],
+  "reporters": ["progress", "json"],
+  "jsonReporter": {
+    "fileName": "reports/mutation/mutation.json"
+  },
+  "thresholds": {
+    "high": 80,
+    "low": 60,
+    "break": null
+  },
+  "cleanTempDir": true
+}
