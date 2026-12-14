@@ -64,7 +64,7 @@ Basic 認証版のビルドコンテキストは「拡張診断のビルド」�
 
 `Dockerfile.tls-fixture` は、コミット `f14f6610b86fa76735ec935a9b9d165e1eec51ee` の未改変の `testssl.sh`、`etc/`、GPL v2 の `LICENSE` を名前付きコンテキスト `testssl` から同梱する。専用イメージ内で使い捨て証明書の TLS サーバーをループバックに起動し、同じコンテナ内からプロトコルの設定だけを検査する。入力 URL・DNS 照会・外部送信・脆弱性検査の経路は設けない。公開診断の TLS 結果とは区別する。
 
-リビジョン `portfolio-tls-protocol-fixture-00001-fkh` は匿名403、認証後200。固定ループバックで TLS 1.2・1.3 を観測し、処理時間は4.641秒。比較用のローカル Docker ではネットワーク無効・512 MiB で29.251秒。課金時間および実請求額は未確認。[クラウド実行証跡](../../out/cloud-tls-protocol-uomm03n8/check.json) · [HTML](../../out/cloud-tls-protocol-uomm03n8/report/execution.html) · [PDF](../../out/cloud-tls-protocol-uomm03n8/report/execution.pdf)
+リビジョン `portfolio-tls-protocol-fixture-00001-fkh` は匿名403、認証後200。固定ループバックで TLS 1.2・1.3 を観測し、処理時間は4.641秒。比較用のローカル Docker ではネットワーク無効・512 MiB で29.251秒。課金時間および実請求額は未確認。クラウド実行証跡（`out/cloud-tls-protocol-uomm03n8/check.json`、リポジトリ外） · HTML（`out/cloud-tls-protocol-uomm03n8/report/execution.html`、リポジトリ外） · PDF（`out/cloud-tls-protocol-uomm03n8/report/execution.pdf`、リポジトリ外）
 
 ### 管理者向け Trivy 構成検査
 
@@ -72,17 +72,17 @@ Basic 認証版のビルドコンテキストは「拡張診断のビルド」�
 
 `portfolio-trivy-advisories-00003-cps`（1 vCPU・4 GiB）は、初回とキャッシュ期限後に公式 GHCR の `:2` マニフェストを取得し、本文・ダイジェストヘッダー・成果物の形式を照合する。DB 本体の取得と照合には解決済みの固定参照と空の作業ディレクトリを使う。エラー時は未確認を返し、60秒の待機後に再試行できる。過去の固定ダイジェストを指定するモードも利用できる。
 
-最新候補は匿名403、認証後200。所見564件・重複を除いた公開CVE 304件を13.823秒で集計した。直後の再要求は76 msで同じ証跡を返した。期限切れを実時刻でまたぐ再照合と実請求額は未確認。[実測](../../out/cloud-trivy-advisories-g61yyzhu/check.json) · [HTML](../../out/cloud-trivy-advisories-g61yyzhu/report/execution.html) · [PDF](../../out/cloud-trivy-advisories-g61yyzhu/report/execution.pdf)
+最新候補は匿名403、認証後200。所見564件・重複を除いた公開CVE 304件を13.823秒で集計した。直後の再要求は76 msで同じ証跡を返した。期限切れを実時刻でまたぐ再照合と実請求額は未確認。実測（`out/cloud-trivy-advisories-g61yyzhu/check.json`、リポジトリ外） · HTML（`out/cloud-trivy-advisories-g61yyzhu/report/execution.html`、リポジトリ外） · PDF（`out/cloud-trivy-advisories-g61yyzhu/report/execution.pdf`、リポジトリ外）
 
 同リビジョンの Monitoring で12:23 JST終了時点に観測した集計は、課金対象インスタンス時間12.046秒、CPU割当41.674 vCPU秒、メモリ割当46.930 GiB秒。成功2リクエストを含め東京の公開単価・1 USD＝150円で換算した参考額は約0.168円。無料枠・保管・転送・税および確定請求額は含まない。[Cloud Run 料金](https://cloud.google.com/run/pricing)
 
 承認済みコンテナイメージの構成一覧を取得するときは、`Dockerfile.trivy-config` の `trivy-sbom` ターゲットを使う。名前付きコンテキスト `approved` に、対象の `linux/amd64` イメージを書き出した `image.tar` と、対応する Trivy の `LICENSE` を用意する。ビルド引数 `ARCHIVE_SHA256` にアーカイブのダイジェストを指定する。ワーカーは起動時にも検証する。IAM 限定の `POST /approved-sbom` は固定アーカイブの集計を返し、`POST /approved-sbom/document` は生成した CycloneDX を返す。文書の SHA-256 は集計と照合できる。CVE またはシークレットの検査には使わない。
 
-`portfolio-trivy-sbom-00001-ss9`（1 vCPU・1 GiB）で、承認済みの共通エンジンイメージから310コンポーネントの CycloneDX 1.7 を7.764秒で生成した。匿名403、認証済み200、SBOM 文書は集計に記録した SHA-256 と一致した。課金対象時間・実請求額は未確認。[実行証跡](../../out/cloud-trivy-sbom-5lxp41c_/check.json) · [HTML](../../out/cloud-trivy-sbom-5lxp41c_/report/execution.html) · [PDF](../../out/cloud-trivy-sbom-5lxp41c_/report/execution.pdf)
+`portfolio-trivy-sbom-00001-ss9`（1 vCPU・1 GiB）で、承認済みの共通エンジンイメージから310コンポーネントの CycloneDX 1.7 を7.764秒で生成した。匿名403、認証済み200、SBOM 文書は集計に記録した SHA-256 と一致した。課金対象時間・実請求額は未確認。実行証跡（`out/cloud-trivy-sbom-5lxp41c_/check.json`、リポジトリ外） · HTML（`out/cloud-trivy-sbom-5lxp41c_/report/execution.html`、リポジトリ外） · PDF（`out/cloud-trivy-sbom-5lxp41c_/report/execution.pdf`、リポジトリ外）
 
 `Dockerfile.trivy-config` は固定 Trivy バイナリと、承認済み Dockerfile 1件を同梱する。名前付きコンテキスト `approved` に `Dockerfile` と Trivy 版に対応する `LICENSE` だけを置き、ビルド引数 `INPUT_SHA256` に入力の SHA-256 を指定する。構成検査ではチェックの更新・バージョン確認・テレメトリーを無効にする。公開フォームと分離し、IAM 付き `POST /approved-config` で固定入力だけを実行する。
 
-Cloud Run リビジョン `portfolio-trivy-config-00001-bl6` で、共通エンジンの Dockerfile に対する検査を実行した。匿名403、認証済み GET は404、認証済み POST は200。通過25・指摘2・例外0、検査時間3.095秒。課金対象時間・実請求額は未確認。対象の脆弱性評価や公開診断の採点には含めない。[実行証跡](../../out/cloud-trivy-config-utwiqr8u/check.json) · [HTML帳票](../../out/cloud-trivy-config-utwiqr8u/report/execution.html) · [PDF帳票](../../out/cloud-trivy-config-utwiqr8u/report/execution.pdf)
+Cloud Run リビジョン `portfolio-trivy-config-00001-bl6` で、共通エンジンの Dockerfile に対する検査を実行した。匿名403、認証済み GET は404、認証済み POST は200。通過25・指摘2・例外0、検査時間3.095秒。課金対象時間・実請求額は未確認。対象の脆弱性評価や公開診断の採点には含めない。実行証跡（`out/cloud-trivy-config-utwiqr8u/check.json`、リポジトリ外） · HTML帳票（`out/cloud-trivy-config-utwiqr8u/report/execution.html`、リポジトリ外） · PDF帳票（`out/cloud-trivy-config-utwiqr8u/report/execution.pdf`、リポジトリ外）
 
 ### Web とローカル CLI の共通イメージ
 
