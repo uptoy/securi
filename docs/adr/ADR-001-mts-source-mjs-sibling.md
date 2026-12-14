@@ -10,10 +10,10 @@ Securi 本体は `poc/` で、実行は Node の `.mjs` が担う。当初は `.
 
 現行コードで確認できる制約は次のとおりである。
 
-- `poc/package.json` は `typescript` のみを devDependency とし、`build:ts`、`typecheck`、`check:drift`、`test` を script として持つ。`test` は drift チェックを先に実行する。
+- `poc/package.json` は TypeScript を devDependency（版を固定）に持ち、`build:ts`、`typecheck`、`check:drift`、`test` を script として持つ。`test` は drift チェックを先に実行する。ほかの開発依存（ESLint、型定義、解析ツール）と実行時依存（valibot）は同ファイルを参照する。
 - `poc/tsconfig.build.json` は `outDir` と `rootDir` をどちらも `src` とし、`.mts` と同階層に `.mjs` を生成する。`poc/tsconfig.json` は `strict`、`noImplicitAny`、`strictNullChecks` を有効にする。
 - 配置先イメージは生成物だけをコピーする薄層方式であることは `poc/TYPESCRIPT.md`「方式」節に明記されている。`poc/deploy/cloud-run/Dockerfile.basic` はステージングした `.mjs` 群を `/app/src/` へコピーし、`.mts` はコピー対象に含まれない。
-- 移行は完了していない。`.mts` の無い `.mjs` だけのモジュールが残り、`poc/src/target-lock.mjs` は AGENTS.md で凍結中モジュールとされている。未移行モジュールとその理由は `poc/TYPESCRIPT.md`「未移行モジュールと理由」節が時点記録として残す。
+- `poc/src/target-lock.mts` は移行済みの正本であり、`poc/src/target-lock.mjs` はその生成物である（凍結中ではない）。`.mts` の無い `.mjs`（未移行）の現行件数は `docs/generated/FILE-INVENTORY.json` の `unmigrated_mjs_only` で確認する（時点の記録は `poc/TYPESCRIPT.md` の履歴節に残る）。
 
 ## 問題
 
@@ -50,7 +50,7 @@ Securi 本体は `poc/` で、実行は Node の `.mjs` が担う。当初は `.
 
 - 正本は `poc/src/**/*.mts`。生成物 `.mjs` は直接編集せず、`npm run build:ts` + `npm run check:drift` を変更の完了条件とする（AGENTS.md「変更禁止・凍結」）。
 - drift ゲートは `poc/bin/check-ts-drift.mjs` とし、テストの先頭で常に実行する。
-- 未移行の `.mjs` だけのモジュールは当面併存させ、新規モジュールは `.mts` で実装する。`poc/src/target-lock.mjs` は凍結中のため、変更時は同ファイルのテストを通す。
+- 新規モジュールは `.mts` で実装する。`.mts` の無い `.mjs` は drift ゲートが孤児として失敗させるため、併存は許容されない（現行は 0 件を FILE-INVENTORY で確認）。`poc/src/target-lock.mts` は移行済みのため、変更は `.mts` で行い、`build:ts` と `check:drift` を通したうえで `test/target-lock.test.mjs` を通す。
 
 ## 採用理由
 
@@ -67,8 +67,8 @@ Securi 本体は `poc/` で、実行は Node の `.mjs` が担う。当初は `.
 ## トレードオフ
 
 - 生成物をリポジトリに配置するため、1 モジュールの変更で `.mts` と `.mjs` の 2 ファイルが変わる。差分が二重に見える。
-- drift ゲートは `.mts` のあるペアしか検査できない。`.mts` の無い `.mjs` モジュール（凍結中の `target-lock.mjs` を含む）は型チェックと drift の対象外であり、移行完了までこの空白は残る。
-- `@types/node` が無いため、`.mts` から `node:` モジュールを読む作法はモジュールごとに最小型と実行時検証で補う（`poc/TYPESCRIPT.md`「方式」節）。型の厳密さと記述コストの釣り合いはモジュール側に残る。
+- drift ゲートは両方向の孤児を失敗させる（`.mts` のみは ORPHAN、`.mjs` のみも失敗扱い。`poc/bin/check-ts-drift.mjs`）。そのため `.mts` の無い `.mjs` を残すとゲートが落ちる。移行の空白は現行では存在しない（0 件）。
+- `@types/node` は導入済みであり（`poc/package.json`）、`node:` モジュールは静的型付き import を基本とする。動的読込の残存分は最小型と実行時検証で補う（`docs/development/TYPESCRIPT.md` を参照）。型の厳密さと記述コストの釣り合いはモジュール側に残る。
 - 配置方式が薄層イメージに依存するため、イメージ側が `.mts` のビルドを始めた場合に前提が崩れる。
 
 ## 影響範囲
@@ -85,7 +85,7 @@ Securi 本体は `poc/` で、実行は Node の `.mjs` が担う。当初は `.
 
 - VPS／Cloud Run の薄層方式を変更し、イメージ内で `.mts` をビルドする形になったとき（INDEX.md の再検討条件）。
 - 生成物を配置しない実行形式（実行時トランスパイルや別出力ディレクトリ）へ移行することが決まったとき。
-- drift ゲートの検査対象外である未移行モジュールが解消され、方式の前提が変わったとき。
+- `.mts` の無い `.mjs`（未移行）を再び持つ必要が生じ、drift の孤児判定（現行は失敗扱い）を変えるとき。
 
 ## 根拠（コードとの照合先）
 

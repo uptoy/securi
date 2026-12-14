@@ -11,12 +11,12 @@
 ## プロジェクト
 - Securi: 自社ドメイン向けセキュリティ診断PoC。既存OSSを現地実行し結果を統合 (poc/README.md)。
 - 対象ディレクトリ: poc/ が自社コード本体。http-observatory/ retire.js/ web-check/ WhatWeb/ はvendored OSS (本体変更禁止)。tools/ 配下でvendoredなのは tools/fetch-vendored.sh の取得先サブディレクトリ (nuclei-templates、juice-shop、testssl.sh、nikto。取得先の除外範囲は .gitignore を参照) のみであり、tools/fetch-vendored.sh と tools/lab/loopback-only.cjs は自作 (vendoredではない)。
-- 技術: Node >=22 (poc/.nvmrc=22)、TypeScript 7 strict (.mts→build:ts→.mjs)、依存はtypescriptのみ (poc/package.json)。
+- 技術: Node >=22 (poc/.nvmrc=22)、TypeScript strict (.mts→build:ts→.mjs。TypeScript の版は poc/package.json で固定)。依存は poc/package.json を正本とする (実行時依存は valibot、ほかは開発依存: TypeScript、ESLint、型定義、解析ツール)。
 
 ## 変更禁止・凍結
 - 生成物 .mjs を直接編集しない。必ず .mts を編集し `npm run build:ts` + `npm run check:drift`。
 - vendored OSS本体 (web-check/src等) を変更しない。改変は poc/src のbridge/adapter/normalizeに隔離する。
-- poc/src/target-lock.mjs は未移行の凍結中モジュール。変更時は同ファイルのテストを必ず通す。
+- poc/src/target-lock.mts は移行済みの正本、poc/src/target-lock.mjs はその生成物。target-lock を変更するときは .mts を編集し、build:ts と check:drift を通したうえで同モジュールのテスト (test/target-lock.test.mjs) を必ず通す。
 - 本番反映・能動診断・外部送信・営業資料公開は承認必須。「沈黙は承認ではない」。承認の正本台帳は docs/operations/APPROVAL-REGISTRY.md。
 
 ## 不変条件 (安全境界、要約。詳細は docs/security/)
@@ -31,6 +31,7 @@
 cd poc && npm run build:ts && npm run typecheck && npm run check:drift && npm test
 ```
 - npm test は drift + 全テスト (SECURI_OWN_HOST 既定example.test)。単体: `SECURI_OWN_HOST=example.test node --test test/<file>.test.mjs`
+- CI (.github/workflows/poc-checks.yml) は上記に加えて test:types、check:deps、check:unused、check:knip-baseline、check:imports、check:no-new-violations、check:ratchet、`node tools/check-diagnostic-catalog.mjs`、lint を実行する。push 前にこれらも確認する。
 
 ## 並列開発
 - 同一ファイルの同時編集禁止。編集前に所有者を確認し、完了したら共有版を更新する (docs/ai/PARALLEL-DEVELOPMENT.md)
