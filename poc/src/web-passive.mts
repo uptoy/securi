@@ -150,7 +150,7 @@ type EvaluateHttpsRedirectFn = (
   redirect: { readonly status: number | null | undefined; readonly location?: string | undefined },
   host: string,
 ) => { readonly grade: string; readonly status: string };
-type OfflineReplayViewFn = (replay: unknown) => unknown;
+type OfflineReplayViewFn = (replay: unknown) => Record<string, unknown> | null;
 
 /** evaluateCookies / evaluateFrame 等（evaluate.mjs）の等級結果の最小形（状態文は報告に載せない）。 */
 interface GradeEvaluationLike {
@@ -176,63 +176,97 @@ const connectTls: ConnectTlsFn = tlsConnect;
 
 const isIPv4 = (value: unknown): boolean => typeof value === 'string' && isIPv4Address(value);
 
+type UnknownFn = (...args: unknown[]) => unknown;
+
+function isUnknownFn(value: unknown): value is UnknownFn {
+  return typeof value === 'function';
+}
+
+function requireUnknownFn(value: unknown, label: string): UnknownFn {
+  if (!isUnknownFn(value)) {
+    throw new TypeError(`${label} を取得できませんでした`);
+  }
+  return value;
+}
+
+function gradeFieldsFrom(value: unknown, label: string): GradeEvaluationLike {
+  if (!isRecord(value)) {
+    throw new TypeError(`${label} の戻り値が不正です`);
+  }
+  const grade: unknown = value['grade'];
+  const status: unknown = value['status'];
+  if (typeof grade !== 'string' || typeof status !== 'string') {
+    throw new TypeError(`${label} の戻り値が不正です`);
+  }
+  return { grade, status };
+}
+
+function cspFieldsFrom(value: unknown, label: string): CspEvaluationLike {
+  const gradeFields: GradeEvaluationLike = gradeFieldsFrom(value, label);
+  if (!isRecord(value)) {
+    throw new TypeError(`${label} の戻り値が不正です`);
+  }
+  const hasFrameAncestors: unknown = value['hasFrameAncestors'];
+  const frameAncestorsAllows: unknown = value['frameAncestorsAllows'];
+  if (typeof hasFrameAncestors !== 'boolean' || typeof frameAncestorsAllows !== 'boolean') {
+    throw new TypeError(`${label} の戻り値が不正です`);
+  }
+  return { ...gradeFields, hasFrameAncestors, frameAncestorsAllows };
+}
+
 const evaluateSpecifier: string = './evaluate.mjs';
 const evaluateModule: unknown = await import(evaluateSpecifier);
 const evaluateCertValue: unknown = isRecord(evaluateModule) ? evaluateModule['evaluateCert'] : undefined;
-if (typeof evaluateCertValue !== 'function') {
-  throw new TypeError('./evaluate.mjs の evaluateCert を取得できませんでした');
-}
-const evaluateCert: EvaluateCertFn = evaluateCertValue as EvaluateCertFn;
+const evaluateCertRaw: UnknownFn = requireUnknownFn(evaluateCertValue, './evaluate.mjs の evaluateCert');
+const evaluateCert: EvaluateCertFn = (cert, now): CertEvaluationLike => gradeFieldsFrom(evaluateCertRaw(cert, now), './evaluate.mjs の evaluateCert');
 const evaluateHttpsRedirectValue: unknown = isRecord(evaluateModule) ? evaluateModule['evaluateHttpsRedirect'] : undefined;
-if (typeof evaluateHttpsRedirectValue !== 'function') {
-  throw new TypeError('./evaluate.mjs の evaluateHttpsRedirect を取得できませんでした');
-}
-const evaluateHttpsRedirect: EvaluateHttpsRedirectFn = evaluateHttpsRedirectValue as EvaluateHttpsRedirectFn;
+const evaluateHttpsRedirectRaw: UnknownFn = requireUnknownFn(evaluateHttpsRedirectValue, './evaluate.mjs の evaluateHttpsRedirect');
+const evaluateHttpsRedirect: EvaluateHttpsRedirectFn = (redirect, host): { readonly grade: string; readonly status: string } => gradeFieldsFrom(evaluateHttpsRedirectRaw(redirect, host), './evaluate.mjs の evaluateHttpsRedirect');
 // R12-02/R12-03 判定統一：ヘッダー・Cookie・frame の等級も CLI 簡易診断（evaluate.mjs）から付ける。
 // 等級だけを載せ、evaluate の状態文（ヘッダー値・Cookie 名を含みうる）は報告に出さない。
 const evaluateCookiesValue: unknown = isRecord(evaluateModule) ? evaluateModule['evaluateCookies'] : undefined;
-if (typeof evaluateCookiesValue !== 'function') {
-  throw new TypeError('./evaluate.mjs の evaluateCookies を取得できませんでした');
-}
-const evaluateCookies: EvaluateCookiesFn = evaluateCookiesValue as EvaluateCookiesFn;
+const evaluateCookiesRaw: UnknownFn = requireUnknownFn(evaluateCookiesValue, './evaluate.mjs の evaluateCookies');
+const evaluateCookies: EvaluateCookiesFn = (setCookies, options): GradeEvaluationLike => gradeFieldsFrom(evaluateCookiesRaw(setCookies, options), './evaluate.mjs の evaluateCookies');
 const evaluateCspValue: unknown = isRecord(evaluateModule) ? evaluateModule['evaluateCsp'] : undefined;
-if (typeof evaluateCspValue !== 'function') {
-  throw new TypeError('./evaluate.mjs の evaluateCsp を取得できませんでした');
-}
-const evaluateCsp: EvaluateCspFn = evaluateCspValue as EvaluateCspFn;
+const evaluateCspRaw: UnknownFn = requireUnknownFn(evaluateCspValue, './evaluate.mjs の evaluateCsp');
+const evaluateCsp: EvaluateCspFn = (value): CspEvaluationLike => cspFieldsFrom(evaluateCspRaw(value), './evaluate.mjs の evaluateCsp');
 const evaluateFrameValue: unknown = isRecord(evaluateModule) ? evaluateModule['evaluateFrame'] : undefined;
-if (typeof evaluateFrameValue !== 'function') {
-  throw new TypeError('./evaluate.mjs の evaluateFrame を取得できませんでした');
-}
-const evaluateFrame: EvaluateFrameFn = evaluateFrameValue as EvaluateFrameFn;
+const evaluateFrameRaw: UnknownFn = requireUnknownFn(evaluateFrameValue, './evaluate.mjs の evaluateFrame');
+const evaluateFrame: EvaluateFrameFn = (input): GradeEvaluationLike => gradeFieldsFrom(evaluateFrameRaw(input), './evaluate.mjs の evaluateFrame');
 const evaluateHstsValue: unknown = isRecord(evaluateModule) ? evaluateModule['evaluateHsts'] : undefined;
-if (typeof evaluateHstsValue !== 'function') {
-  throw new TypeError('./evaluate.mjs の evaluateHsts を取得できませんでした');
-}
-const evaluateHsts: EvaluateGradeFn = evaluateHstsValue as EvaluateGradeFn;
+const evaluateHstsRaw: UnknownFn = requireUnknownFn(evaluateHstsValue, './evaluate.mjs の evaluateHsts');
+const evaluateHsts: EvaluateGradeFn = (value): GradeEvaluationLike => gradeFieldsFrom(evaluateHstsRaw(value), './evaluate.mjs の evaluateHsts');
 const evaluateNosniffValue: unknown = isRecord(evaluateModule) ? evaluateModule['evaluateNosniff'] : undefined;
-if (typeof evaluateNosniffValue !== 'function') {
-  throw new TypeError('./evaluate.mjs の evaluateNosniff を取得できませんでした');
-}
-const evaluateNosniff: EvaluateGradeFn = evaluateNosniffValue as EvaluateGradeFn;
+const evaluateNosniffRaw: UnknownFn = requireUnknownFn(evaluateNosniffValue, './evaluate.mjs の evaluateNosniff');
+const evaluateNosniff: EvaluateGradeFn = (value): GradeEvaluationLike => gradeFieldsFrom(evaluateNosniffRaw(value), './evaluate.mjs の evaluateNosniff');
 const evaluateReferrerValue: unknown = isRecord(evaluateModule) ? evaluateModule['evaluateReferrer'] : undefined;
-if (typeof evaluateReferrerValue !== 'function') {
-  throw new TypeError('./evaluate.mjs の evaluateReferrer を取得できませんでした');
-}
-const evaluateReferrer: EvaluateGradeFn = evaluateReferrerValue as EvaluateGradeFn;
+const evaluateReferrerRaw: UnknownFn = requireUnknownFn(evaluateReferrerValue, './evaluate.mjs の evaluateReferrer');
+const evaluateReferrer: EvaluateGradeFn = (value): GradeEvaluationLike => gradeFieldsFrom(evaluateReferrerRaw(value), './evaluate.mjs の evaluateReferrer');
 const gradeRankValue: unknown = isRecord(evaluateModule) ? evaluateModule['GRADE_RANK'] : undefined;
 if (!isRecord(gradeRankValue)) {
   throw new TypeError('./evaluate.mjs の GRADE_RANK を取得できませんでした');
 }
-const GRADE_RANK: Readonly<Record<string, number>> = gradeRankValue as Readonly<Record<string, number>>;
+const gradeRankRecord: Record<string, number> = {};
+for (const [rankName, rankValue] of Object.entries(gradeRankValue)) {
+  if (typeof rankValue !== 'number') {
+    throw new TypeError('./evaluate.mjs の GRADE_RANK を取得できませんでした');
+  }
+  gradeRankRecord[rankName] = rankValue;
+}
+const GRADE_RANK: Readonly<Record<string, number>> = Object.freeze(gradeRankRecord);
 
 const webScoreSpecifier: string = './web-score.mjs';
 const webScoreModule: unknown = await import(webScoreSpecifier);
 const offlineReplayViewValue: unknown = isRecord(webScoreModule) ? webScoreModule['offlineReplayView'] : undefined;
-if (typeof offlineReplayViewValue !== 'function') {
-  throw new TypeError('./web-score.mjs の offlineReplayView を取得できませんでした');
-}
-const offlineReplayView: OfflineReplayViewFn = offlineReplayViewValue as OfflineReplayViewFn;
+const offlineReplayRaw: UnknownFn = requireUnknownFn(offlineReplayViewValue, './web-score.mjs の offlineReplayView');
+const offlineReplayView: OfflineReplayViewFn = (replay): Record<string, unknown> | null => {
+  const result: unknown = offlineReplayRaw(replay);
+  if (result === null) return null;
+  if (!isRecord(result)) {
+    throw new TypeError('./web-score.mjs の offlineReplayView の戻り値が不正です');
+  }
+  return result;
+};
 
 // Per-request timeout combined with an optional external (consent/abort)
 // signal, so revocation cancels the socket instead of only discarding the
@@ -265,6 +299,7 @@ const CERTIFICATE_FAILURES = new Map([
   ['UNABLE_TO_GET_ISSUER_CERT_LOCALLY', '発行元を信頼できません'],
 ]);
 const VALID_PROTOCOLS = new Set(['SSLv3', 'TLSv1', 'TLSv1.1', 'TLSv1.2', 'TLSv1.3']);
+const MODERN_TLS_VERSIONS: readonly string[] = ['TLSv1.2', 'TLSv1.3'];
 const CIPHER_NAME = /^[A-Z0-9][A-Z0-9_-]{0,95}$/;
 const NONPUBLIC = new BlockList();
 // Exclude whole special-use blocks (canonical ranges: nonpublic.mjs), including globally reachable protocol exceptions.
@@ -282,8 +317,8 @@ export class PassiveAuditError extends Error {
 }
 
 export function parsePublicAuditTarget(raw: unknown): string {
-  const match = typeof raw === 'string' && raw.length <= 270 && TARGET_SYNTAX.exec(raw);
-  if (!match || match[0] !== raw) {
+  const match: RegExpExecArray | null = typeof raw === 'string' && raw.length <= 270 ? TARGET_SYNTAX.exec(raw) : null;
+  if (match === null || match[0] !== raw) {
     throw new PassiveAuditError('invalid-target', '公開 HTTPS のルート URL を入力してください。');
   }
   const hostRaw = match[1];
@@ -291,7 +326,7 @@ export function parsePublicAuditTarget(raw: unknown): string {
     throw new PassiveAuditError('invalid-target', '公開 HTTPS のルート URL を入力してください。');
   }
   const host = hostRaw.toLowerCase();
-  const lastLabel = host.split('.').at(-1) as string;
+  const lastLabel: string = host.split('.').at(-1) ?? '';
   // WHATWG rewrites numeric hosts (including octal/hex spellings) into IP literals.
   if (host.length > 253 || !/[a-z]/i.test(lastLabel) || isIPv4(host)) {
     throw new PassiveAuditError('invalid-target', 'ホスト名を指定してください。');
@@ -320,18 +355,19 @@ async function resolvePublicAddress(
   dnsTimeoutMs: number,
   externalSignal: AbortSignal | undefined,
 ): Promise<string> {
+  const isExternallyAborted = (): boolean => externalSignal?.aborted === true;
   // Pre-aborted external signal: emit no DNS query at all. This check must
   // precede resolve4 because cancel() before start is a no-op, so racing an
   // already-rejected abort promise would still send the query.
-  if (externalSignal?.aborted) {
+  if (isExternallyAborted()) {
     throw new PassiveAuditError('dns-aborted', '公開 IPv4 アドレスの確認が中断されました。');
   }
   const resolver = makeResolver();
-  if (externalSignal?.aborted) {
+  if (isExternallyAborted()) {
     throw new PassiveAuditError('dns-aborted', '公開 IPv4 アドレスの確認が中断されました。');
   }
   let timer: ReturnType<typeof setTimeout> | undefined = undefined;
-  let onAbort: (() => void) | undefined = undefined;
+  const abortHandler: { current: (() => void) | undefined } = { current: undefined };
   const deadline = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       reject(new Error('DNS deadline reached.'));
@@ -339,10 +375,11 @@ async function resolvePublicAddress(
     }, dnsTimeoutMs);
   });
   const aborted = externalSignal ? new Promise<never>((_resolve, reject) => {
-    onAbort = () => {
+    const onAbort: () => void = () => {
       reject(externalSignal.reason instanceof Error ? externalSignal.reason : new Error('aborted'));
       try { resolver.cancel?.(); } catch { /* The hard deadline still applies. */ }
     };
+    abortHandler.current = onAbort;
     if (externalSignal.aborted) onAbort();
     else externalSignal.addEventListener('abort', onAbort, { once: true });
   }) : null;
@@ -352,19 +389,25 @@ async function resolvePublicAddress(
       ? [resolver.resolve4(host), deadline, aborted]
       : [resolver.resolve4(host), deadline]);
   } catch {
-    if (externalSignal?.aborted) {
+    if (isExternallyAborted()) {
       throw new PassiveAuditError('dns-aborted', '公開 IPv4 アドレスの確認が中断されました。');
     }
     throw new PassiveAuditError('dns-unavailable', '公開 IPv4 アドレスを確認できませんでした。');
   } finally {
     clearTimeout(timer);
-    if (onAbort) externalSignal?.removeEventListener('abort', onAbort);
+    if (externalSignal !== undefined && abortHandler.current !== undefined) {
+      externalSignal.removeEventListener('abort', abortHandler.current);
+    }
   }
   if (!Array.isArray(addresses) || !addresses.length
       || addresses.some((address: unknown) => typeof address !== 'string' || !isIPv4(address) || NONPUBLIC.check(address, 'ipv4'))) {
     throw new PassiveAuditError('address-not-allowed', '対象の接続先は公開 IPv4 の条件を満たしません。');
   }
-  return addresses[0] as string;
+  const firstAddress: unknown = addresses[0];
+  if (typeof firstAddress !== 'string') {
+    throw new PassiveAuditError('address-not-allowed', '対象の接続先は公開 IPv4 の条件を満たしません。');
+  }
+  return firstAddress;
 }
 
 const CERT_SIGNATURE_NAMES = new Map([
@@ -388,14 +431,21 @@ interface DerPart {
 }
 
 function derPart(bytes: Buffer, offset: number, limit: number, tag: number): DerPart | null {
-  if (offset + 2 > limit || bytes[offset] !== tag) return null;
+  const tagByte: number | undefined = bytes[offset];
+  const lengthByte: number | undefined = bytes[offset + 1];
+  if (offset + 2 > limit || tagByte !== tag || lengthByte === undefined) return null;
   let start = offset + 2;
-  let length = bytes[offset + 1] as number;
+  let length = lengthByte;
   if (length > 127) {
     const octets = length & 127;
     if (octets < 1 || octets > 3 || start + octets > limit || bytes[start] === 0) return null;
     length = 0;
-    for (let i = 0; i < octets; i++) length = length * 256 + (bytes[start++] as number);
+    for (let i = 0; i < octets; i++) {
+      const octet: number | undefined = bytes[start];
+      if (octet === undefined) return null;
+      length = length * 256 + octet;
+      start += 1;
+    }
   }
   return start + length <= limit ? { start, end: start + length } : null;
 }
@@ -470,14 +520,18 @@ export interface TlsObservationView {
 function tlsObservation(socket: TlsSocketLike | undefined, host: string): TlsObservation {
   const authorized = socket?.authorized === true;
   const version: unknown = socket?.getProtocol?.();
-  const cipher: CipherLike | null | undefined = authorized ? socket?.getCipher?.() : null;
+  const cipher: CipherLike | null | undefined = authorized ? socket.getCipher?.() : null;
   const cipherSuite: string | undefined = [cipher?.standardName, cipher?.name].find((name): name is string =>
     typeof name === 'string' && name !== 'UNKNOWN' && CIPHER_NAME.test(name));
   const peer: PeerCertLike | undefined = socket?.getPeerCertificate?.();
   const issuerView: Record<string, unknown> | undefined = isRecord(peer?.issuer) ? peer.issuer : undefined;
   const rawIssuer: unknown = issuerView?.['CN'] ?? issuerView?.['O'];
-  const issuer: string | false = typeof rawIssuer === 'string' && rawIssuer.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').trim().slice(0, 100);
-  const certificate: X509Like | undefined = authorized ? socket?.getPeerX509Certificate?.() : undefined;
+  let issuer: string | null = null;
+  if (typeof rawIssuer === 'string') {
+    const cleanedIssuer: string = rawIssuer.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').trim().slice(0, 100);
+    if (cleanedIssuer !== '') issuer = cleanedIssuer;
+  }
+  const certificate: X509Like | undefined = authorized ? socket.getPeerX509Certificate?.() : undefined;
   const leafSha256: string | undefined = certificate?.fingerprint256?.replaceAll(':', '').toLowerCase();
   const sanMatch: unknown = certificate?.checkHost(host, { subject: 'never' });
   const dnsSanVerified: boolean | null = certificate ? Boolean(sanMatch) : null;
@@ -495,8 +549,9 @@ function tlsObservation(socket: TlsSocketLike | undefined, host: string): TlsObs
     .filter((name) => /^(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(name)
       && name.length <= 253 && !IPV4_LITERAL.test(name)))].slice(0, MAX_DNS_SANS);
   const peerInfoAccess: Record<string, unknown> | undefined = isRecord(peer?.infoAccess) ? peer.infoAccess : undefined;
+  const ocspUris: unknown = peerInfoAccess?.['OCSP - URI'];
   const ocspResponderAdvertised: boolean | undefined = authorized && Buffer.isBuffer(peer?.raw)
-    ? Array.isArray(peerInfoAccess?.['OCSP - URI']) && (peerInfoAccess['OCSP - URI'] as unknown[]).length > 0
+    ? Array.isArray(ocspUris) && ocspUris.length > 0
     : undefined;
   const issuerExpiries: Date[] = [];
   const intermediateOcsp: IntermediateOcsp[] = [];
@@ -504,16 +559,17 @@ function tlsObservation(socket: TlsSocketLike | undefined, host: string): TlsObs
   for (let issuerCert = certificate?.issuerCertificate; issuerCert && seen.size < 8; issuerCert = issuerCert.issuerCertificate) {
     if (seen.has(issuerCert.fingerprint256)) break;
     seen.add(issuerCert.fingerprint256);
-    if (issuerCert.checkIssued(issuerCert)) break;
+    const issued: unknown = issuerCert.checkIssued(issuerCert);
+    if (issued === true) break;
     const expiry = new Date(issuerCert.validTo ?? '');
     if (Number.isFinite(expiry.getTime())) issuerExpiries.push(expiry);
     const fingerprint: string | undefined = issuerCert.fingerprint256?.replaceAll(':', '').toLowerCase();
-    if (/^[a-f0-9]{64}$/.test(fingerprint ?? '')) {
+    if (fingerprint !== undefined && /^[a-f0-9]{64}$/.test(fingerprint)) {
       const legacy: unknown = issuerCert.toLegacyObject?.();
       const legacyInfo: Record<string, unknown> | undefined = isRecord(legacy) && isRecord(legacy['infoAccess']) ? legacy['infoAccess'] : undefined;
       const responderUris: unknown = legacyInfo?.['OCSP - URI'];
       intermediateOcsp.push({
-        fingerprint: fingerprint as string,
+        fingerprint,
         responderAdvertised: Array.isArray(responderUris) && responderUris.length > 0,
       });
     }
@@ -527,7 +583,7 @@ function tlsObservation(socket: TlsSocketLike | undefined, host: string): TlsObs
     validFrom,
     validTo,
     authorized,
-    issuer: issuer || null,
+    issuer,
     dnsSanVerified,
     matchedDnsSan,
     dnsSans,
@@ -566,8 +622,8 @@ export async function observeSecondModernTls(
   } catch {
     // Not a canonical audit hostname; fail soft like every other refusal below.
   }
-  if (!targetHost || typeof address !== 'string' || !isIPv4(address) || NONPUBLIC.check(address, 'ipv4')
-      || !(['TLSv1.2', 'TLSv1.3'] as readonly string[]).includes(firstVersion as string) || signal?.aborted) return null;
+  if (targetHost === null || typeof address !== 'string' || !isIPv4(address) || NONPUBLIC.check(address, 'ipv4')
+      || typeof firstVersion !== 'string' || !MODERN_TLS_VERSIONS.includes(firstVersion) || signal?.aborted === true) return null;
   const version: 'TLSv1.2' | 'TLSv1.3' = firstVersion === 'TLSv1.3' ? 'TLSv1.2' : 'TLSv1.3';
   return new Promise<SecondModernTlsResult | null>((resolve) => {
     let socket: DialSocketLike | undefined = undefined;
@@ -659,15 +715,17 @@ export function cspScriptWeaknesses(value: unknown): CspWeaknessResult {
   for (const policy of headerFieldText(value).split(/[;,]/)) {
     const match = /^[ \t\n\f\r]*([a-z][a-z0-9-]*)(?:[ \t\n\f\r]+([\s\S]*))?$/i.exec(policy);
     if (!match) continue;
-    const name = (match[1] as string).toLowerCase();
+    const nameRaw: string | undefined = match[1];
+    if (nameRaw === undefined) continue;
+    const name: string = nameRaw.toLowerCase();
     if (directives.has(name)) continue;
     directives.set(name, new Set(
       (match[2] ?? '').split(/[ \t\n\f\r]+/).filter(Boolean).map((token) => token.toLowerCase())));
   }
   const resolve = (...chain: string[]): CspResolution => {
     for (const name of chain) {
-      if (!directives.has(name)) continue;
-      const tokens: Set<string> = directives.get(name) as Set<string>;
+      const tokens: Set<string> | undefined = directives.get(name);
+      if (tokens === undefined) continue;
       const hasNonceOrHash = [...tokens].some((token) => CSP_VALID_NONCE.test(token) || CSP_VALID_HASH.test(token));
       return {
         directive: name,
@@ -685,7 +743,7 @@ export function cspScriptWeaknesses(value: unknown): CspWeaknessResult {
   const resolutions: CspResolution[] = [elem, attr, script];
   const weak: CspResolution | undefined = resolutions.find((resolution) => resolution.unsafeInline || resolution.unsafeEval || resolution.wildcard);
   return {
-    directive: (weak ?? resolutions.find((resolution) => resolution.directive) ?? blank()).directive,
+    directive: (weak ?? resolutions.find((resolution): boolean => resolution.directive !== null) ?? blank()).directive,
     unsafeInline: resolutions.some((resolution) => resolution.unsafeInline),
     unsafeEval: resolutions.some((resolution) => resolution.unsafeEval),
     wildcard: resolutions.some((resolution) => resolution.wildcard),
@@ -697,7 +755,7 @@ export function cspScriptWeaknesses(value: unknown): CspWeaknessResult {
 
 function upgradeInsecureRequests(headers: Record<string, unknown>, httpStatus: number | null | undefined): boolean | null {
   if (!isSuccessfulResponse(httpStatus)) return null;
-  return cspDirectiveNames(headers?.['content-security-policy']).has('upgrade-insecure-requests');
+  return cspDirectiveNames(headers['content-security-policy']).has('upgrade-insecure-requests');
 }
 
 /** Cookie 属性の要約入力1件。動的観測（ブラウザー）は接頭辞欄を持たない。 */
@@ -732,30 +790,30 @@ export function summarizeCookieAttributes(
       counts.unreadable += 1;
       continue;
     }
-    if (!flags.secure) counts.withoutSecure += 1;
-    if (!flags.httpOnly) counts.withoutHttpOnly += 1;
-    if (!flags.sameSite) counts.withoutSameSite += 1;
-    if (flags.sameSite === 'none' && !flags.secure) counts.insecureNone += 1;
+    if (flags.secure !== true) counts.withoutSecure += 1;
+    if (flags.httpOnly !== true) counts.withoutHttpOnly += 1;
+    if (flags.sameSite === undefined || flags.sameSite === null || flags.sameSite === '') counts.withoutSameSite += 1;
+    if (flags.sameSite === 'none' && flags.secure !== true) counts.insecureNone += 1;
     // Prefix booleans are optional: dynamic observations do not carry them and stay uncounted.
-    if (flags.hostPrefix) counts.hostPrefixed += 1;
-    if (flags.securePrefix) counts.securePrefixed += 1;
-    if (flags.hostPrefix && !(flags.secure && flags.pathIsSlash && !flags.domainDeclared)) counts.malformedHostPrefix += 1;
-    if (flags.securePrefix && !flags.secure) counts.malformedSecurePrefix += 1;
+    if (flags.hostPrefix === true) counts.hostPrefixed += 1;
+    if (flags.securePrefix === true) counts.securePrefixed += 1;
+    if (flags.hostPrefix === true && !(flags.secure === true && flags.pathIsSlash === true && flags.domainDeclared !== true)) counts.malformedHostPrefix += 1;
+    if (flags.securePrefix === true && flags.secure !== true) counts.malformedSecurePrefix += 1;
   }
   const parsed: number = list.length - counts.unreadable;
-  const observations: string[] = [`${label} ${list.length} 件`];
-  if (counts.unreadable) observations.push(`判読不能 ${counts.unreadable} 件`);
+  const observations: string[] = [`${label} ${String(list.length)} 件`];
+  if (counts.unreadable) observations.push(`判読不能 ${String(counts.unreadable)} 件`);
   if (parsed) {
     observations.push(
-      `Secure なし ${counts.withoutSecure}/${parsed} 件`,
-      `HttpOnly なし ${counts.withoutHttpOnly}/${parsed} 件`,
-      `SameSite の有効値なし ${counts.withoutSameSite}/${parsed} 件`,
-      `SameSite=None かつ Secure なし ${counts.insecureNone}/${parsed} 件`,
+      `Secure なし ${String(counts.withoutSecure)}/${String(parsed)} 件`,
+      `HttpOnly なし ${String(counts.withoutHttpOnly)}/${String(parsed)} 件`,
+      `SameSite の有効値なし ${String(counts.withoutSameSite)}/${String(parsed)} 件`,
+      `SameSite=None かつ Secure なし ${String(counts.insecureNone)}/${String(parsed)} 件`,
     );
-    if (counts.hostPrefixed) observations.push(`__Host- プレフィックス ${counts.hostPrefixed}/${parsed} 件`);
-    if (counts.securePrefixed) observations.push(`__Secure- プレフィックス ${counts.securePrefixed}/${parsed} 件`);
-    if (counts.malformedHostPrefix) observations.push(`__Host- の必須条件（Secure・Path=/・Domain なし）を満たさない ${counts.malformedHostPrefix} 件`);
-    if (counts.malformedSecurePrefix) observations.push(`__Secure- の必須条件（Secure）を満たさない ${counts.malformedSecurePrefix} 件`);
+    if (counts.hostPrefixed) observations.push(`__Host- プレフィックス ${String(counts.hostPrefixed)}/${String(parsed)} 件`);
+    if (counts.securePrefixed) observations.push(`__Secure- プレフィックス ${String(counts.securePrefixed)}/${String(parsed)} 件`);
+    if (counts.malformedHostPrefix) observations.push(`__Host- の必須条件（Secure・Path=/・Domain なし）を満たさない ${String(counts.malformedHostPrefix)} 件`);
+    if (counts.malformedSecurePrefix) observations.push(`__Secure- の必須条件（Secure）を満たさない ${String(counts.malformedSecurePrefix)} 件`);
   }
   const needsReview: boolean = counts.withoutSecure > 0 || counts.withoutSameSite > 0
     || counts.malformedHostPrefix > 0 || counts.malformedSecurePrefix > 0;
@@ -784,8 +842,10 @@ function parseCookieFlags(header: unknown): CookieFlags | null {
     ? /^[ \t]*([!#$%&'*+.\w`|~-]+)[ \t]*=/.exec(header) : null;
   if (!nameMatch || typeof header !== 'string') return null;
   // Only prefix booleans leave this function; the cookie name itself is discarded.
-  const hostPrefix: boolean = /^__host-/i.test(nameMatch[1] as string);
-  const securePrefix: boolean = /^__secure-/i.test(nameMatch[1] as string);
+  const cookieName: string | undefined = nameMatch[1];
+  if (cookieName === undefined) return null;
+  const hostPrefix: boolean = /^__host-/i.test(cookieName);
+  const securePrefix: boolean = /^__secure-/i.test(cookieName);
   const [, ...attributes] = header.split(';');
   let secure = false;
   let httpOnly = false;
@@ -836,7 +896,7 @@ function cookieCheck(setCookie: unknown, httpStatus: number | null | undefined, 
   if (!headers.length) {
     if (!isSuccessfulResponse(httpStatus)) {
       return {
-        ...details, status: 'unverified', observedValue: Number.isInteger(httpStatus) ? `HTTP ${httpStatus}` : 'HTTPS 応答なし',
+        ...details, status: 'unverified', observedValue: Number.isInteger(httpStatus) ? `HTTP ${String(httpStatus)}` : 'HTTPS 応答なし',
         evidence: `公開ルートで HTTPS の 2xx 応答も Set-Cookie も確認できず、Cookie 属性は未確認です。${SCRIPT_COOKIES_UNVERIFIED}`,
       };
     }
@@ -852,11 +912,11 @@ function cookieCheck(setCookie: unknown, httpStatus: number | null | undefined, 
     for (const [key, label] of [
       ['domainDeclared', 'Domain'], ['pathDeclared', 'Path'],
       ['expiresDeclared', 'Expires'], ['maxAgeDeclared', 'Max-Age'],
-    ] as const) observations.push(`${label} の値を記載 ${flags.filter((entry) => entry?.[key]).length}/${parsed} 件`);
-    const partitioned: number = flags.filter((entry) => entry?.partitioned).length;
-    if (partitioned) observations.push(`Partitioned を記載 ${partitioned}/${parsed} 件`);
+    ] as const) observations.push(`${label} の値を記載 ${String(flags.filter((entry): boolean => entry?.[key] === true).length)}/${String(parsed)} 件`);
+    const partitioned: number = flags.filter((entry): boolean => entry?.partitioned === true).length;
+    if (partitioned) observations.push(`Partitioned を記載 ${String(partitioned)}/${String(parsed)} 件`);
   }
-  if (Number.isInteger(httpStatus) && !isSuccessfulResponse(httpStatus)) observations.unshift(`HTTP ${httpStatus}`);
+  if (Number.isInteger(httpStatus) && !isSuccessfulResponse(httpStatus)) observations.unshift(`HTTP ${String(httpStatus)}`);
   // 等級は CLI 簡易診断の Cookie 規則（evaluateCookies）から付ける。状態文（Cookie 名を含む）は出さず、等級だけを載せる。
   const evaluated: GradeEvaluationLike = evaluateCookies(headers, { isHttps: true });
   const gradeField: { readonly grade?: string } = evaluated.grade in GRADE_RANK || evaluated.grade === '未確認' ? { grade: evaluated.grade } : {};
@@ -886,7 +946,7 @@ async function captureHtml(response: PassiveResponseLike, signal: AbortSignal): 
       if (length > MAX_HTML_BYTES) return null;
       chunks.push(chunk);
     }
-    if (signal.aborted || !response.complete) return null;
+    if (signal.aborted || response.complete !== true) return null;
     const bytes: Buffer = Buffer.concat(chunks, length);
     // WHATWG encoding determination: a leading BOM is authoritative over the
     // transport charset. Keep it visible downstream as U+FEFF so that
@@ -901,7 +961,7 @@ async function captureHtml(response: PassiveResponseLike, signal: AbortSignal): 
     if (bytes[0] === 0xfe && bytes[1] === 0xff) {
       return '\ufeff' + new TextDecoder('utf-16be', { fatal: true }).decode(bytes);
     }
-    if (charset && !/^utf-?8$/i.test(charset)) return null;
+    if (charset !== undefined && charset !== null && charset !== '' && !/^utf-?8$/i.test(charset)) return null;
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
     return null;
@@ -929,7 +989,7 @@ async function captureErrorSnippet(response: PassiveResponseLike, signal: AbortS
     if (!isErrorResponse(response.statusCode)
         || typeof type !== 'string' || !ERROR_SNIPPET_TYPES.test(type)
         || (encoding !== undefined && (typeof encoding !== 'string' || encoding.toLowerCase() !== 'identity'))
-        || (charset && !/^utf-?8$/i.test(charset))) return none;
+        || (charset !== undefined && charset !== null && charset !== '' && !/^utf-?8$/i.test(charset))) return none;
     const chunks: Buffer[] = [];
     let length = 0;
     let truncated = false;
@@ -944,7 +1004,7 @@ async function captureErrorSnippet(response: PassiveResponseLike, signal: AbortS
       chunks.push(chunk);
       length += chunk.length;
     }
-    if (signal.aborted || (!response.complete && !truncated)) return none;
+    if (signal.aborted || (response.complete !== true && !truncated)) return none;
     return {
       body: new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, length)),
       truncated,
@@ -966,7 +1026,7 @@ async function readScriptResponse(response: PassiveResponseLike, signal: AbortSi
   const status: number | null | undefined = response.statusCode;
   const contentType: string = (headerFieldText(response.headers['content-type']).split(';', 1)[0] ?? '').trim();
   const encoding: unknown = response.headers['content-encoding'];
-  if (status !== 200 || ((encoding as string | undefined) !== undefined && (encoding as string).toLowerCase() !== 'identity')) return { status };
+  if (status !== 200 || (encoding !== undefined && (typeof encoding !== 'string' || encoding.toLowerCase() !== 'identity'))) return { status };
   if (!SCRIPT_TYPE.test(contentType)) return { status, contentType: contentType || 'unknown', body: Buffer.alloc(0) };
   if (Number(response.headers['content-length']) > SCRIPT_BYTES) {
     return { status, contentType, body: Buffer.alloc(0), truncated: true };
@@ -978,7 +1038,7 @@ async function readScriptResponse(response: PassiveResponseLike, signal: AbortSi
     if (length > SCRIPT_BYTES) return { status, contentType, body: Buffer.alloc(0), truncated: true };
     chunks.push(chunk);
   }
-  if (signal.aborted || !response.complete) return { status };
+  if (signal.aborted || response.complete !== true) return { status };
   return { status, contentType, body: Buffer.concat(chunks, length) };
 }
 
@@ -1053,7 +1113,7 @@ async function captureText(response: PassiveResponseLike, signal: AbortSignal): 
       if (length > TEXT_BYTES) return null;
       chunks.push(chunk);
     }
-    if (signal.aborted || !response.complete) return null;
+    if (signal.aborted || response.complete !== true) return null;
     return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, length));
   } catch {
     return null;
@@ -1196,7 +1256,7 @@ function requestRoot(
     }, (response: PassiveResponseLike) => {
       hasResponse = true;
       if (secure && onCertificateEvidence && response.socket?.authorized === true) {
-        const peer: PeerCertLike | undefined = response.socket?.getPeerCertificate?.(true);
+        const peer: PeerCertLike | undefined = response.socket.getPeerCertificate?.(true);
         const leafRaw: unknown = peer?.raw;
         const issuerRaw: unknown = peer?.issuerCertificate?.raw;
         if (Buffer.isBuffer(leafRaw) && Buffer.isBuffer(issuerRaw)) {
@@ -1246,8 +1306,9 @@ function requestRoot(
     });
     req.on('error', (error: RequestErrorLike) => {
       if (hasResponse) return;
-      const certificateFailure: string | undefined = secure ? CERTIFICATE_FAILURES.get(error?.code as string) : undefined;
-      if (certificateFailure) {
+      const errorCode: unknown = error.code;
+      const certificateFailure: string | undefined = secure && typeof errorCode === 'string' ? CERTIFICATE_FAILURES.get(errorCode) : undefined;
+      if (certificateFailure !== undefined) {
         // The connection never accepts failed TLS verification. Record only the known failure class.
         resolve({ headers: {}, httpStatus: null, tls: { verificationFailure: certificateFailure }, html: null, errorSnippet: null, errorTruncated: false });
         return;
@@ -1297,7 +1358,7 @@ function redirectCheck(response: RootResult | null, host: string, target: string
     status: confirmed ? 'observed' : 'review',
     ...(grade in GRADE_RANK && { grade }),
     ...(plaintext && { priority: 'P1' }),
-    observedValue: `HTTP ${response.httpStatus} / ${sameSecureDestination ? '同一ホストの HTTPS を指定' : '同一ホストの HTTPS を確認できず'}`,
+    observedValue: `HTTP ${String(response.httpStatus)} / ${sameSecureDestination ? '同一ホストの HTTPS を指定' : '同一ホストの HTTPS を確認できず'}`,
     evidence: plaintext ? '公開ルートは平文 HTTP で成功応答を返しました。'
       : (confirmed ? 'Location が同じ登録ホストの HTTPS を指しています。転送先には接続していません。'
         : '確認した応答では推奨する転送条件がそろいませんでした。転送先には接続していません。'),
@@ -1309,27 +1370,32 @@ function tlsChecks(tls: TlsObservationView | null, now: Date): WebCheck[] {
   const checked: boolean = validDate && tls?.authorized === true;
   const certificate: CertEvaluationLike | null = checked ? evaluateCert(tls, now) : null;
   const failed: string | undefined = tls?.verificationFailure;
+  const hasFailure: boolean = failed !== undefined && failed !== '';
+  const negotiatedVersion: string | null | undefined = tls?.version;
+  const negotiatedCipher: string | null | undefined = tls?.cipherSuite;
+  const hasNegotiatedVersion: boolean = negotiatedVersion !== undefined && negotiatedVersion !== null && negotiatedVersion !== '';
+  const hasNegotiatedCipher: boolean = negotiatedCipher !== undefined && negotiatedCipher !== null && negotiatedCipher !== '';
   return [{
     id: 'tls-certificate', category: 'tls', title: 'TLS 証明書の検証・発行元・有効期限', analysis: STATIC,
-    source: failed ? '登録ホストへの接続時に実施した TLS 証明書検証' : '許可済み HTTPS 接続のリーフ証明書',
-    sourceUrl: failed ? 'https://nodejs.org/docs/latest-v22.x/api/tls.html#tlsconnectoptions-callback'
+    source: hasFailure ? '登録ホストへの接続時に実施した TLS 証明書検証' : '許可済み HTTPS 接続のリーフ証明書',
+    sourceUrl: hasFailure ? 'https://nodejs.org/docs/latest-v22.x/api/tls.html#tlsconnectoptions-callback'
       : 'https://nodejs.org/docs/latest-v22.x/api/tls.html#tlssocketgetpeercertificatedetailed',
-    status: failed ? 'review' : (certificate ? (certificate.grade === 'S' ? 'observed' : 'review') : 'unverified'),
-    ...(failed ? { grade: 'D' } : certificate ? { grade: certificate.grade } : {}),
-    ...(failed && { priority: 'P1' }),
-    observedValue: checked ? `発行元: ${tls?.issuer ?? '表示名なし'} / 有効期限: ${tls?.validTo?.toISOString()} / ${certificate?.status}` : (failed ?? '証明書の有効期限を確認できませんでした。'),
-    evidence: checked ? '登録ホスト名と信頼チェーンを検証した接続の証明書です。失効状態は確認していません。' : (failed ? '通常の TLS 検証で接続を拒否しました。応答ヘッダーは取得していません。' : '検証済みの証明書メタデータが得られませんでした。'),
+    status: hasFailure ? 'review' : (certificate ? (certificate.grade === 'S' ? 'observed' : 'review') : 'unverified'),
+    ...(hasFailure ? { grade: 'D' } : certificate ? { grade: certificate.grade } : {}),
+    ...(hasFailure && { priority: 'P1' }),
+    observedValue: checked ? `発行元: ${tls?.issuer ?? '表示名なし'} / 有効期限: ${String(tls?.validTo?.toISOString())} / ${String(certificate?.status)}` : (failed ?? '証明書の有効期限を確認できませんでした。'),
+    evidence: checked ? '登録ホスト名と信頼チェーンを検証した接続の証明書です。失効状態は確認していません。' : (hasFailure ? '通常の TLS 検証で接続を拒否しました。応答ヘッダーは取得していません。' : '検証済みの証明書メタデータが得られませんでした。'),
     criterion: '証明書検証の拒否、または有効期間が残り60日未満の場合を要確認とします。',
-    recommendation: failed ? 'サーバーまたは CDN で証明書の有効期間・対象ホスト名・中間証明書チェーンを確認し、拒否の原因を修正します。'
+    recommendation: hasFailure ? 'サーバーまたは CDN で証明書の有効期間・対象ホスト名・中間証明書チェーンを確認し、拒否の原因を修正します。'
       : '更新の予定と自動更新ジョブを確認し、期限が近い場合は証明書を更新します。',
     verify: '同じ登録ホストを再診断して、有効期限と発行元を確認してください。',
   }, {
     id: 'tls-negotiated', category: 'tls', title: '接続で選択された TLS バージョンと暗号スイート', analysis: STATIC,
     source: '許可済み HTTPS 接続の TLS ハンドシェイク',
     sourceUrl: 'https://nodejs.org/docs/latest-v22.x/api/tls.html#tlssocketgetcipher',
-    status: tls?.version ? ((['TLSv1.2', 'TLSv1.3'] as readonly string[]).includes(tls.version) ? 'observed' : 'review') : 'unverified',
-    observedValue: tls?.version || tls?.cipherSuite
-      ? `${tls.version ?? 'TLS バージョン未確認'} / 暗号スイート ${tls.cipherSuite ?? '未確認'}` : '取得できませんでした。',
+    status: negotiatedVersion !== undefined && negotiatedVersion !== null && negotiatedVersion !== '' ? (MODERN_TLS_VERSIONS.includes(negotiatedVersion) ? 'observed' : 'review') : 'unverified',
+    observedValue: hasNegotiatedVersion || hasNegotiatedCipher
+      ? `${negotiatedVersion ?? 'TLS バージョン未確認'} / 暗号スイート ${negotiatedCipher ?? '未確認'}` : '取得できませんでした。',
     evidence: '1 回の接続で選択された値です。サーバーが許可する TLS バージョンや暗号スイートの全体は未確認です。',
     criterion: 'TLS 1.2 または TLS 1.3 が選択されたかを確認し、その接続で観測した暗号スイート名を表示します。',
     recommendation: 'TLS の許可範囲は Web サーバーまたは CDN の管理画面で確認します。',
@@ -1354,8 +1420,8 @@ function observedReferrerPolicy(value: string): string | undefined {
   // 従来の findLast と同じ後方走査（型ライブラリに findLast が無いため逆順に探す）。
   const tokens: string[] = value.split(',').map((token) => token.trim());
   for (let i = tokens.length - 1; i >= 0; i -= 1) {
-    const token: string = tokens[i] as string;
-    if (REFERRER_POLICIES.has(token)) return token;
+    const token: string | undefined = tokens[i];
+    if (token !== undefined && REFERRER_POLICIES.has(token)) return token;
   }
   return undefined;
 }
@@ -1366,7 +1432,9 @@ function observedHsts(value: string): { readonly age: number; readonly subdomain
     if (!part.trim()) continue;
     const match = /^([a-zA-Z0-9_-]+)(?:\s*=\s*([a-zA-Z0-9_.-]+|"[^"\x00-\x1f\x7f]*"))?$/.exec(part.trim());
     if (!match) return null;
-    const name: string = (match[1] as string).toLowerCase();
+    const nameRaw: string | undefined = match[1];
+    if (nameRaw === undefined) return null;
+    const name: string = nameRaw.toLowerCase();
     if (directives.has(name)) return null;
     directives.set(name, match[2]);
   }
@@ -1399,7 +1467,7 @@ const HEADER_CHECKS: HeaderCheckSpec[] = [
     criterion: 'RFC 6797 §6.1 を参考に受信した設定を確認します。15,768,000 秒（約6か月）は Securi 独自の採点条件です。',
     observe(value: string): string {
       const policy = observedHsts(value);
-      return policy ? `max-age=${policy.age} 秒 / includeSubDomains: ${policy.subdomains ? 'あり' : 'なし'}` : '重複や解釈できない値があり、HSTS の設定を確認できませんでした。';
+      return policy ? `max-age=${String(policy.age)} 秒 / includeSubDomains: ${policy.subdomains ? 'あり' : 'なし'}` : '重複や解釈できない値があり、HSTS の設定を確認できませんでした。';
     },
     verify: '反映後に同じURLを再診断し、max-age が想定値になったことを確認してください。',
     review: '有効期間が短いか、設定値を解釈できません。',
@@ -1424,7 +1492,7 @@ const HEADER_CHECKS: HeaderCheckSpec[] = [
         notes.push(`${directiveName} の ${suffix}`);
       };
       for (const detail of [weakness.elem, weakness.attr, weakness.script]) {
-        if (!detail.directive) continue;
+        if (detail.directive === null) continue;
         if (detail.unsafeInline) addNote(detail.directive, `'unsafe-inline'`);
         if (detail.unsafeEval) addNote(detail.directive, `'unsafe-eval'`);
         if (detail.wildcard) addNote(detail.directive, 'ワイルドカード／http: 指定');
@@ -1491,7 +1559,9 @@ function trimAsciiWhitespace(value: string): string {
 function frameAncestorsTokens(value: unknown): string[] | null {
   for (const policy of headerFieldText(value).split(/[;,]/)) {
     const match = /^[ \t\n\f\r]*([a-z][a-z0-9-]*)(?:[ \t\n\f\r]+([\s\S]*))?$/i.exec(policy);
-    if (!match || (match[1] as string).toLowerCase() !== 'frame-ancestors') continue;
+    if (!match) continue;
+    const directiveName: string | undefined = match[1];
+    if (directiveName === undefined || directiveName.toLowerCase() !== 'frame-ancestors') continue;
     return (match[2] ?? '').split(/[ \t\n\f\r]+/).filter(Boolean).map((token) => token.toLowerCase());
   }
   return null;
@@ -1516,14 +1586,14 @@ function frameAncestorsAllowsToken(token: string): boolean {
 // header rows this row carries no scoreable flag (scored by default).
 function frameCheck(headers: Record<string, unknown>, method: string): WebCheck {
   // 等級は CLI 簡易診断（evaluateFrame）から付ける。状態（両方なしは要確認）は従来どおりローカルで決める。
-  const cspEvaluation: CspEvaluationLike = evaluateCsp(headers?.['content-security-policy']);
-  const frameEvaluation: GradeEvaluationLike = evaluateFrame({ xfo: headers?.['x-frame-options'], csp: cspEvaluation });
-  const xfoRaw: unknown = headers?.['x-frame-options'];
+  const cspEvaluation: CspEvaluationLike = evaluateCsp(headers['content-security-policy']);
+  const frameEvaluation: GradeEvaluationLike = evaluateFrame({ xfo: headers['x-frame-options'], csp: cspEvaluation });
+  const xfoRaw: unknown = headers['x-frame-options'];
   const xfo: string = headerFieldText(xfoRaw).trim();
   const xfoOk: boolean = /^(?:DENY|SAMEORIGIN)$/i.test(xfo);
-  const ancestors: string[] | null = frameAncestorsTokens(headers?.['content-security-policy']);
-  const ancestorsOk: boolean = Boolean(ancestors?.length && !ancestors.some(frameAncestorsAllowsToken));
-  const ancestorsAllows: boolean = Boolean(ancestors?.some(frameAncestorsAllowsToken));
+  const ancestors: string[] | null = frameAncestorsTokens(headers['content-security-policy']);
+  const ancestorsOk: boolean = ancestors !== null && ancestors.length > 0 && !ancestors.some(frameAncestorsAllowsToken);
+  const ancestorsAllows: boolean = ancestors !== null && ancestors.some(frameAncestorsAllowsToken);
   const details = {
     id: 'frame', category: 'headers', title: 'フレーム埋め込みの制限', field: 'x-frame-options', analysis: STATIC,
     source: `対象ホストの公開 HTTPS ルートの ${method} 応答`,
@@ -1557,10 +1627,10 @@ function evaluateHeaders(headers: Record<string, unknown>, httpStatus: number | 
     const received: boolean = Number.isInteger(httpStatus);
     return [{
       id: 'head-response', category: 'headers', status: 'unverified', title: `公開ルートの ${method} 応答`, analysis: STATIC,
-      evidence: received ? `HTTP ${httpStatus} のためページ設定は未評価です。リダイレクト先には接続していません。` : 'HTTPS の検証が完了せず、ページ設定は未評価です。',
+      evidence: received ? `HTTP ${String(httpStatus)} のためページ設定は未評価です。リダイレクト先には接続していません。` : 'HTTPS の検証が完了せず、ページ設定は未評価です。',
       recommendation: `対象 URL とルートの ${method} 応答を管理者が確認する。`,
       criterion: `公開ルートの ${method} が 2xx を返した場合にヘッダーを評価します。`,
-      observedValue: received ? `HTTP ${httpStatus}` : 'HTTPS 応答なし',
+      observedValue: received ? `HTTP ${String(httpStatus)}` : 'HTTPS 応答なし',
       verify: `サイト側で ${method} 応答を確認し、2xx を返す公開ルートを再診断してください。`,
     }];
   }
@@ -1579,11 +1649,22 @@ function evaluateHeaders(headers: Record<string, unknown>, httpStatus: number | 
   }), frameCheck(headers, method)];
 }
 
-/** onTls に渡す観測値（host と observedAt を補った形）。 */
-export type TlsCallbackValue = TlsObservation & {
+/** onTls に渡す検証失敗の記録（host と observedAt を補った形。観測欄は持たない）。 */
+export interface TlsFailureCallbackValue {
+  readonly verificationFailure: string;
+  readonly authorized?: boolean;
+  readonly version?: string | null;
+  readonly leafSha256?: string;
+  readonly intermediateOcsp?: readonly IntermediateOcsp[];
   readonly host: string;
   readonly observedAt: Date;
-};
+}
+
+/** onTls に渡す観測値（host と observedAt を補った形）。検証失敗時は失敗記録も渡す。 */
+export type TlsCallbackValue = (TlsObservation & {
+  readonly host: string;
+  readonly observedAt: Date;
+}) | TlsFailureCallbackValue;
 
 /** onErrorResponse に渡す形（本文はここだけに出て報告には載らない）。 */
 export interface ErrorResponseInput {
@@ -1644,7 +1725,14 @@ export async function runPassiveAudit(raw: unknown, {
   const root: Partial<RootResult> = https.status === 'fulfilled' ? https.value : {};
   const { headers = {}, httpStatus = null, tls = null, html = null, cookie, errorSnippet = null, errorTruncated = false } = root;
   const now: Date = new Date();
-  if (tls) onTls({ ...tls, host, observedAt: (tls as TlsObservation).observedAt ?? now } as TlsCallbackValue);
+  if (tls !== null) {
+    if ('verificationFailure' in tls) {
+      const failureTls: TlsFailureCallbackValue = { ...tls, host, observedAt: now };
+      onTls(failureTls);
+    } else {
+      onTls({ ...tls, host, observedAt: tls.observedAt ?? now });
+    }
+  }
   const method: string = includeHtml ? 'GET' : 'HEAD';
   if (httpStatus != null || redirect?.httpStatus != null) onAddress(address);
   onProgress('evaluating');
@@ -1709,8 +1797,10 @@ function brokerRequest(path: string, { body = Buffer.alloc(0), leaseId, timeout,
     }, (response: PassiveResponseLike): void => {
       const readResponse = async (): Promise<void> => {
         try {
+          const contentTypeHeader: unknown = response.headers['content-type'];
+          const contentType: string | undefined = typeof contentTypeHeader === 'string' ? contentTypeHeader.split(';')[0] : undefined;
           if (response.statusCode !== status
-              || (status === 200 && (response.headers['content-type'] as string | undefined)?.split(';')[0] !== 'application/json')) {
+              || (status === 200 && contentType !== 'application/json')) {
             throw new Error('Local diagnostic broker was unavailable.');
           }
           const chunks: Buffer[] = [];
@@ -1742,7 +1832,9 @@ export interface DiagnosticLease {
 }
 
 export async function beginDiagnosticLease(): Promise<DiagnosticLease> {
-  const { lease: id } = await brokerRequest('/lease', { timeout: 2500 }) as { readonly lease?: unknown };
+  const leaseResult: unknown = await brokerRequest('/lease', { timeout: 2500 });
+  const leaseRecord: Record<string, unknown> = isRecord(leaseResult) ? leaseResult : {};
+  const id: unknown = leaseRecord['lease'];
   if (typeof id !== 'string' || !leasePattern.test(id)) throw new Error('The local broker returned an invalid lease.');
   return { id, release: (): Promise<unknown> => brokerRequest('/release', { leaseId: id, timeout: 18_000, status: 204 }) };
 }
@@ -1757,7 +1849,7 @@ export async function requestOfflineReplay(
   const evidence: unknown = await brokerRequest('/replay', { body, leaseId, timeout: 20_000, signal });
   const evidenceView: Record<string, unknown> = isRecord(evidence) ? evidence : {};
   const capabilities: Record<string, unknown> = isRecord(evidenceView['capabilities']) ? evidenceView['capabilities'] : {};
-  if (!offlineReplayView(evidence)
+  if (offlineReplayView(evidence) === null
       || capabilities['networkGuard'] !== 'loopback-only-at-start'
       || capabilities['processGuard'] !== 'non-root-capabilities-empty-no-new-privileges-seccomp-filter') {
     throw new Error('Offline replay result did not contain verified isolation.');
