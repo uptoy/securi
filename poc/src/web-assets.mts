@@ -724,6 +724,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** reader が関数であるものとして受ける型述語（戻り値は parseReaderResult で実行時検証する）。 */
+function isAssetReader(value: unknown): value is AssetReader {
+  return typeof value === "function";
+}
+
+/** AbortSignal と同じ受け口（aborted・addEventListener・removeEventListener）を持つかを構造で検査する。 */
+function isSignalLike(value: unknown): value is AbortSignal {
+  if (value === null || typeof value !== "object") {
+    return false;
+  }
+  if (!("aborted" in value) || typeof value.aborted !== "boolean") {
+    return false;
+  }
+  if (!("addEventListener" in value) || typeof value.addEventListener !== "function") {
+    return false;
+  }
+  if (!("removeEventListener" in value) || typeof value.removeEventListener !== "function") {
+    return false;
+  }
+  return true;
+}
+
 function normalizeKind(value: unknown): AssetKind | null {
   if (value === "script" || value === "js" || value === "javascript") {
     return "script";
@@ -792,18 +814,16 @@ function parseOptions(input: unknown): ParsedOptions {
     );
   }
   const readerRaw: unknown = input["reader"];
-  if (typeof readerRaw !== "function") {
+  if (!isAssetReader(readerRaw)) {
     throw new TypeError("fetchSameOriginAssets: reader must be a function");
   }
   const signalRaw: unknown = input["signal"];
-  if (
-    signalRaw !== undefined &&
-    signalRaw !== null &&
-    (typeof signalRaw !== "object" ||
-      typeof (signalRaw as { aborted?: unknown }).aborted !== "boolean" ||
-      typeof (signalRaw as { addEventListener?: unknown }).addEventListener !== "function" ||
-      typeof (signalRaw as { removeEventListener?: unknown }).removeEventListener !== "function")
-  ) {
+  let signal: AbortSignal | undefined;
+  if (signalRaw === undefined || signalRaw === null) {
+    signal = undefined;
+  } else if (isSignalLike(signalRaw)) {
+    signal = signalRaw;
+  } else {
     throw new TypeError("fetchSameOriginAssets: signal must be an AbortSignal");
   }
   const timeoutRaw: unknown = input["timeoutMs"];
@@ -828,19 +848,19 @@ function parseOptions(input: unknown): ParsedOptions {
   const assets: AssetRefInput[] = assetsRaw.map(
     (entry: unknown, index: number): AssetRefInput => {
       if (!isRecord(entry)) {
-        throw new TypeError(`fetchSameOriginAssets: assets[${index}] must be an object`);
+        throw new TypeError(`fetchSameOriginAssets: assets[${String(index)}] must be an object`);
       }
       const urlRaw: unknown =
         entry["url"] ?? entry["href"] ?? entry["src"];
       if (typeof urlRaw !== "string" || urlRaw.length === 0) {
         throw new TypeError(
-          `fetchSameOriginAssets: assets[${index}].url must be a string`,
+          `fetchSameOriginAssets: assets[${String(index)}].url must be a string`,
         );
       }
       const kind = normalizeKind(entry["kind"] ?? entry["type"]);
       if (kind === null) {
         throw new TypeError(
-          `fetchSameOriginAssets: assets[${index}].kind is invalid`,
+          `fetchSameOriginAssets: assets[${String(index)}].kind is invalid`,
         );
       }
       return { url: urlRaw, kind };
@@ -849,8 +869,8 @@ function parseOptions(input: unknown): ParsedOptions {
   return {
     pageUrl: parsedPage.href,
     assets,
-    reader: readerRaw as AssetReader,
-    signal: (signalRaw ?? undefined) as AbortSignal | undefined,
+    reader: readerRaw,
+    signal,
     timeoutMs,
     limits: parseLimits(input),
   };
@@ -1061,7 +1081,7 @@ export async function fetchSameOriginAssets(
   let totalMaskedCount = 0;
 
   for (const asset of options.assets) {
-    if (options.signal?.aborted) {
+    if (options.signal?.aborted === true) {
       // 外部中断後は次資産を取得しない (race 側で捨てられても
       // 背景ループが reader を呼び続けないこと)。
       break;
@@ -1245,7 +1265,7 @@ export async function fetchSameOriginAssets(
         sizeBytes,
         maskedText: null,
         maskedCount: 0,
-        error: `http-${parsed.status}`,
+        error: `http-${String(parsed.status)}`,
         skipReason: null,
         truncated: parsed.truncated,
         contentType: parsed.contentType,

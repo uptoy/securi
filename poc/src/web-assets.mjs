@@ -548,6 +548,26 @@ export function maskSecrets(text) {
 function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+/** reader が関数であるものとして受ける型述語（戻り値は parseReaderResult で実行時検証する）。 */
+function isAssetReader(value) {
+    return typeof value === "function";
+}
+/** AbortSignal と同じ受け口（aborted・addEventListener・removeEventListener）を持つかを構造で検査する。 */
+function isSignalLike(value) {
+    if (value === null || typeof value !== "object") {
+        return false;
+    }
+    if (!("aborted" in value) || typeof value.aborted !== "boolean") {
+        return false;
+    }
+    if (!("addEventListener" in value) || typeof value.addEventListener !== "function") {
+        return false;
+    }
+    if (!("removeEventListener" in value) || typeof value.removeEventListener !== "function") {
+        return false;
+    }
+    return true;
+}
 function normalizeKind(value) {
     if (value === "script" || value === "js" || value === "javascript") {
         return "script";
@@ -593,16 +613,18 @@ function parseOptions(input) {
         throw new TypeError("fetchSameOriginAssets: pageUrl must be http or https");
     }
     const readerRaw = input["reader"];
-    if (typeof readerRaw !== "function") {
+    if (!isAssetReader(readerRaw)) {
         throw new TypeError("fetchSameOriginAssets: reader must be a function");
     }
     const signalRaw = input["signal"];
-    if (signalRaw !== undefined &&
-        signalRaw !== null &&
-        (typeof signalRaw !== "object" ||
-            typeof signalRaw.aborted !== "boolean" ||
-            typeof signalRaw.addEventListener !== "function" ||
-            typeof signalRaw.removeEventListener !== "function")) {
+    let signal;
+    if (signalRaw === undefined || signalRaw === null) {
+        signal = undefined;
+    }
+    else if (isSignalLike(signalRaw)) {
+        signal = signalRaw;
+    }
+    else {
         throw new TypeError("fetchSameOriginAssets: signal must be an AbortSignal");
     }
     const timeoutRaw = input["timeoutMs"];
@@ -622,15 +644,15 @@ function parseOptions(input) {
     }
     const assets = assetsRaw.map((entry, index) => {
         if (!isRecord(entry)) {
-            throw new TypeError(`fetchSameOriginAssets: assets[${index}] must be an object`);
+            throw new TypeError(`fetchSameOriginAssets: assets[${String(index)}] must be an object`);
         }
         const urlRaw = entry["url"] ?? entry["href"] ?? entry["src"];
         if (typeof urlRaw !== "string" || urlRaw.length === 0) {
-            throw new TypeError(`fetchSameOriginAssets: assets[${index}].url must be a string`);
+            throw new TypeError(`fetchSameOriginAssets: assets[${String(index)}].url must be a string`);
         }
         const kind = normalizeKind(entry["kind"] ?? entry["type"]);
         if (kind === null) {
-            throw new TypeError(`fetchSameOriginAssets: assets[${index}].kind is invalid`);
+            throw new TypeError(`fetchSameOriginAssets: assets[${String(index)}].kind is invalid`);
         }
         return { url: urlRaw, kind };
     });
@@ -638,7 +660,7 @@ function parseOptions(input) {
         pageUrl: parsedPage.href,
         assets,
         reader: readerRaw,
-        signal: (signalRaw ?? undefined),
+        signal,
         timeoutMs,
         limits: parseLimits(input),
     };
@@ -797,7 +819,7 @@ export async function fetchSameOriginAssets(input) {
     let totalBytes = 0;
     let totalMaskedCount = 0;
     for (const asset of options.assets) {
-        if (options.signal?.aborted) {
+        if (options.signal?.aborted === true) {
             // 外部中断後は次資産を取得しない (race 側で捨てられても
             // 背景ループが reader を呼び続けないこと)。
             break;
@@ -981,7 +1003,7 @@ export async function fetchSameOriginAssets(input) {
                 sizeBytes,
                 maskedText: null,
                 maskedCount: 0,
-                error: `http-${parsed.status}`,
+                error: `http-${String(parsed.status)}`,
                 skipReason: null,
                 truncated: parsed.truncated,
                 contentType: parsed.contentType,
