@@ -127,6 +127,10 @@ fi
 install_replay_dropin() {
   install -d -m 0755 /etc/systemd/system/securi-public.service.d
   install -m 0644 "$base/securi-public-replay.conf" /etc/systemd/system/securi-public.service.d/securi-public-replay.conf
+  # Readiness gate must use /healthz (body "ok"), valid in both Basic and
+  # public modes. The pre-public /report.pdf 401 expectation loops forever
+  # once PORTFOLIO_AUTH=none serves the sample PDF anonymously (200).
+  install -m 0755 "$base/securi-public-ready" /usr/local/sbin/securi-public-ready
 }
 if [ "${1:-}" = --modes ]; then
   if [ "$#" -eq 3 ] && [ "$3" = --lease ]; then shared_lease=1; else [ "$#" -eq 2 ] || exit 2; fi

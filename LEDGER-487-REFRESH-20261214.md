@@ -1,5 +1,11 @@
 # Securi 487-finding ledger refresh — 2026-12-14 (HEAD b2000206, integrate/20261214)
 
+Revision 2026-12-14 (HEAD 106ed53): R09-01/R09-02 reclassified OWNER-GATED -> RESOLVED. R21-07 reclassified OPEN -> RESOLVED (deploy-side crawl kill switch verified complete; P1 RESOLVED 111->112, OPEN 10->9).
+Production switched to image 40a86d991fe9 (commit 106ed53); the consent ledger is enabled
+in production and live-verified (anonymous top 200, no-consent 400, owner PDF 200,
+cookie-less/other-IP PDF 404, direct no-XFF 429). Counts table below updated accordingly
+(P0 RESOLVED 24->26, OWNER-GATED 2->0; TOTAL RESOLVED 198->200, OWNER-GATED 11->9).
+
 Read-only refresh. This copy supersedes the earlier c6435275 snapshot section-by-section below;
 classification source of truth is `CODE-REVIEW-FINDINGS.json` (`status_updated`) in this repo.
 Base: audit ledger ad52c90bf4aa (487 rows) + P0/P1 reverify at 0d9e925 (177 rows), refreshed at
@@ -12,12 +18,12 @@ re-run the commands for current values per AGENTS.md).
 
 | Sev | RESOLVED | OPEN | OWNER-GATED | DUPLICATE | FALSE-POSITIVE | DEFERRED-BY-DESIGN | UNVERIFIED | Total |
 |---|---|---|---|---|---|---|---|---:|
-| P0 | 24 | 0 | 2 | 1 | 0 | 0 | 0 | 27 |
-| P1 | 111 | 10 | 5 | 14 | 1 | 9 | 0 | 150 |
+| P0 | 26 | 0 | 0 | 1 | 0 | 0 | 0 | 27 |
+| P1 | 112 | 9 | 5 | 14 | 1 | 9 | 0 | 150 |
 | P2 | 50 | 172 | 4 | 4 | 2 | 2 | 3 | 237 |
 | P3 | 13 | 49 | 0 | 0 | 3 | 3 | 2 | 70 |
 | P4 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 3 |
-| TOTAL | **198** | **234** | **11** | **19** | **6** | **14** | **5** | **487** |
+| TOTAL | **201** | **233** | **9** | **19** | **6** | **14** | **5** | **487** |
 
 Schema: original fields preserved verbatim (incl. audit-era `status`); added per-row `status_updated`, `evidence_updated`, `updatedAt=2026-12-14`, `method`. Top-level `summary` mirrors table. Ids/order unchanged (script-asserted at each refresh).
 
@@ -30,15 +36,15 @@ Schema: original fields preserved verbatim (incl. audit-era `status`); added per
 - R21-01 (P1): poc/deploy/sakura/securi-replay.service:15 User=ubuntu + :17 SupplementaryGroups=docker unchanged (root-equivalent via docker socket). | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row).
 - R21-02 (P1): poc/deploy/cloud-run/browser-replay/worker.mjs:94 chromiumSandbox:false, :178 'disabled' unchanged. | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row).
 - R21-06 (P1): Partially improved, still OPEN: a technical guard now rejects Trivy runs on production-adjacent units (poc/deploy/sakura/run-trivy-advisories.sh:19-20; cea96cdc + 1a8a4baf), but an override variable remains and the memory caps (:51) are unchanged. Override needs maintenance-window evidence.
-- R21-07 (P1): Partially resolved, still OPEN: crawl budget kill-switch env now exists in code (poc/src/web-crawl.mts:52 env name, :57 crawlBudgetForMode, PORTFOLIO_AUDIT_CRAWL_MAX_PAGES cea96cdc; parsed in poc/bin/portfolio.mjs), but no deploy-side setting site was found in the sakura installers.
+- R21-07 (P1): RESOLVED 2026-12-14 — deploy-side kill switch complete (app clamp + installer passthrough + egress.env.example); see JSON evidence.
 - R21-08 (P1): Plaintext env-file injection remains: --env-file works-auth.env in sakura installers (approval (d) console-only distribution is operational mitigation, mechanism unchanged). | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row).
 - D20-06 (P1): Partially mitigated, duplication remains: canonical single-source pointers are now attached (docs/INDEX.md canonical/history table; INFRASTRUCTURE/API/AGENTS), but factual copies remain in the tier-6 corpus as history. Kept OPEN.
 
 ## OWNER-GATED (all severities, grouped by decision)
 
 ### consent-enable (prod ledger mount; APPROVAL-LOG consent-enable deferred)
-- R09-01 (P0): Code fixed: poc/bin/portfolio.mjs:428-430 gate on when PORTFOLIO_CONSENT_FILE set (only =0 opts out), :510 buildConsentStore; commit 3c4a57e7. Prod enablement deferred: APPROVAL-LOG:30,44,86-88; poc/deploy/sakura/install
-- R09-02 (P0): Code fixed: poc/bin/diagnose.mjs:201-213 builds store + getter, poc/src/modes.mts:572-611 resolveCliConsentRecord/createCliConsentRecordGetter; commit 3c4a57e7+e816717a. Same prod enablement gate as R09-01.
+- R09-01 (P0): RESOLVED 2026-12-14 (revision above): code fixed (3c4a57e7) and prod-enabled (106ed53 deployment, live-verified).
+- R09-02 (P0): RESOLVED 2026-12-14 (revision above): CLI gate wired (3c4a57e7+e816717a) and prod ledger configured by the same deployment.
 - R08-01 (P2): Code default-on when ledger file configured (portfolio.mjs isConsentGateEnabled: =0 only opt-out, =1 requires file) but file-unset deployments still run gate-less; prod ledger mount/enablement is separate consent-enable 
 
 ### consent execution-trail policy D5

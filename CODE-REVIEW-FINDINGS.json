@@ -10,25 +10,12 @@
   },
   "refresh": {
     "refreshedAt": "2026-12-14",
-    "head": "b20002063708db251aa601110ea1c52eb19cea2e",
+    "head": "106ed5357b988570a2ccf8901a2ef0bd20671a19",
     "baseReverify": "0d9e9259 (P0P1-REVERIFY-20261214.md, 177 rows)",
     "deltaCommits": "c6435275..b2000206 (34 commits incl. 8 integ merges into integrate/20261214) + this refresh",
-    "note": "Original fields preserved verbatim incl. audit-era status/review. Updated classification in status_updated/evidence_updated. status_updated in this file is the current classification source; LEDGER-487-REFRESH-20261214.md was regenerated from this file at the same HEAD."
+    "note": "Original fields preserved verbatim incl. audit-era status/review. Updated classification in status_updated/evidence_updated. status_updated in this file is the current classification source; LEDGER-487-REFRESH-20261214.md was regenerated from this file at the same HEAD. Revision 2026-12-14 (HEAD 106ed5357): R09-01/R09-02 OWNER-GATED -> RESOLVED (production consent ledger enabled and live-verified)."
   },
   "summary": {
-    "P0": {
-      "OWNER-GATED": 2,
-      "RESOLVED": 24,
-      "DUPLICATE": 1
-    },
-    "P1": {
-      "RESOLVED": 111,
-      "DUPLICATE": 14,
-      "OPEN": 10,
-      "OWNER-GATED": 5,
-      "DEFERRED-BY-DESIGN": 9,
-      "FALSE-POSITIVE": 1
-    },
     "P2": {
       "OPEN": 172,
       "RESOLVED": 50,
@@ -37,6 +24,14 @@
       "DUPLICATE": 4,
       "FALSE-POSITIVE": 2,
       "DEFERRED-BY-DESIGN": 2
+    },
+    "P1": {
+      "RESOLVED": 112,
+      "DUPLICATE": 14,
+      "OPEN": 9,
+      "OWNER-GATED": 5,
+      "DEFERRED-BY-DESIGN": 9,
+      "FALSE-POSITIVE": 1
     },
     "P3": {
       "FALSE-POSITIVE": 3,
@@ -48,23 +43,27 @@
     "P4": {
       "OPEN": 3
     },
+    "P0": {
+      "RESOLVED": 26,
+      "DUPLICATE": 1
+    },
     "TOTAL": {
-      "OWNER-GATED": 11,
-      "RESOLVED": 198,
-      "DUPLICATE": 19,
-      "OPEN": 234,
-      "DEFERRED-BY-DESIGN": 14,
+      "OPEN": 233,
+      "RESOLVED": 201,
+      "OWNER-GATED": 9,
       "FALSE-POSITIVE": 6,
-      "UNVERIFIED": 5
+      "UNVERIFIED": 5,
+      "DUPLICATE": 19,
+      "DEFERRED-BY-DESIGN": 14
     },
     "byStatus": {
-      "OWNER-GATED": 11,
-      "RESOLVED": 198,
-      "DUPLICATE": 19,
-      "OPEN": 234,
-      "DEFERRED-BY-DESIGN": 14,
+      "OPEN": 233,
+      "RESOLVED": 201,
+      "OWNER-GATED": 9,
       "FALSE-POSITIVE": 6,
-      "UNVERIFIED": 5
+      "UNVERIFIED": 5,
+      "DUPLICATE": 19,
+      "DEFERRED-BY-DESIGN": 14
     }
   },
   "findings": [
@@ -1877,10 +1876,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "OWNER-GATED",
-      "evidence_updated": "Code fixed and conditionally approved; deployment staged on the VPS host 2026-12-14 (ledger dir 0700 created, works-auth.env consent vars + integrity key appended in-host, latest installer copied, dry-run READY) but the root installer swap is pending operator execution (sudo requires the operator password). Gate behavior verified locally by consent-ledger-e2e.test.mjs and public-mode.test.mjs.",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "Code fixed and prod-enabled 2026-12-14: production container switched to image 40a86d991fe9 (commit 106ed53, integrate/20261214) via securi-public.service; consent ledger files created in the prod ledger dir; live checks on https://securi.aigent-works.com: anonymous top 200, no-consent POST 400, simple/detailed/honkaku accepted, owner PDF 200, cookie-less same-IP and other-IP PDF 404, direct no-XFF 429. Gate behavior also covered by consent-ledger-e2e.test.mjs and public-mode.test.mjs.",
       "updatedAt": "2026-12-14",
-      "method": "Integrate HEAD re-verification 2026-12-14: code read + targeted tests pass; prod deployment setting remains operator-side where stated."
+      "method": "Prod re-verification 2026-12-14: live HTTPS checks + consent-ledger-e2e/public-mode tests pass."
     },
     {
       "id": "R09-02",
@@ -1896,10 +1895,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "OWNER-GATED",
-      "evidence_updated": "Code fixed, same staged deployment as R09-01. CLI shares isConsentGateEnabled/buildConsentStore when the ledger file is configured; unconfigured CLI keeps legacy range enforcement only. Remaining step is the operator root installer run.",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "Code fixed and prod-enabled 2026-12-14 with R09-01: CLI shares isConsentGateEnabled/buildConsentStore when the ledger file is configured (prod PORTFOLIO_CONSENT_FILE=/run/securi-consent/consent-ledger.json since 106ed53 deployment); unconfigured CLI keeps legacy range enforcement only.",
       "updatedAt": "2026-12-14",
-      "method": "Integrate HEAD re-verification 2026-12-14: code read + targeted tests pass; prod deployment setting remains operator-side where stated."
+      "method": "Prod re-verification 2026-12-14: same deployment as R09-01; CLI gate wired to ledger when configured."
     },
     {
       "id": "R09-03",
@@ -4955,10 +4954,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "OPEN",
-      "evidence_updated": "Partially resolved, still OPEN: crawl kill-switch env exists in code (web-crawl.mts) and the sakura installer now passes PORTFOLIO_AUDIT_CRAWL_MAX_PAGES through when the operator shell sets it (install-public-replay.sh, egress.env.example documented). No prod value is set yet, so enablement remains an operator setting.",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "Resolved 2026-12-14: deploy-side crawl kill switch complete — app clamps PORTFOLIO_AUDIT_CRAWL_MAX_PAGES to built-in mode budgets (poc/bin/portfolio.mjs parse + web-crawl.mts clamping), install-public-replay.sh passes the operator-shell value into the app container (make_app passthrough), and egress.env.example documents it. Unset keeps built-in budgets; the value can only lower them.",
       "updatedAt": "2026-12-14",
-      "method": "Integrate HEAD re-verification 2026-12-14: code read + targeted tests pass; prod deployment setting remains operator-side where stated."
+      "method": "HEAD re-verification 2026-12-14: code + installer + example read; mechanism end-to-end present."
     },
     {
       "id": "R21-08",
