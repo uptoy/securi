@@ -8,12 +8,13 @@
 // and communication logs (with wall-clock fields stripped).
 //
 // Migration is detected at runtime, never assumed:
-// - probe / evaluate / modes: .mts present -> pair equivalence below.
-// - target-lock: .mts absent -> reported as 未移行 (UNMIGRATED). Only
-//   baseline behaviour of the .mjs is checked; that is NOT equivalence
-//   evidence. If target-lock.mts appears, the status test fails on
-//   purpose so this harness gets extended with a pair section instead
-//   of silently claiming coverage.
+// - probe / evaluate / modes / target-lock: .mts present -> pair
+//   equivalence below. target-lock landed as a types-only port: tsc
+//   emit is not byte-identical to the former hand-written .mjs
+//   (formatting normalized by tsc; two runtime-inert deltas), so its
+//   equivalence evidence is this harness's filesystem scenarios plus
+//   the target-lock suites and the 200-iteration concurrency probe
+//   run at landing time.
 //
 // Hermetic by construction: no external network (injected fake
 // resolvers/transports/TLS sockets, plus 127.0.0.1 port-0 servers only),
@@ -222,8 +223,8 @@ async function tmpOut(t, prefix) {
 
 // ---- migration status + export surface -----------------------------------
 
-test('AL10 status: probe/evaluate/modes have .mts pairs; target-lock is 未移行', async (t) => {
-  for (const name of ['probe', 'evaluate', 'modes']) {
+test('AL10 status: probe/evaluate/modes/target-lock have .mts pairs', async (t) => {
+  for (const name of ['probe', 'evaluate', 'modes', 'target-lock']) {
     assert.equal(
       existsSync(fileURLToPath(new URL(`${name}.mts`, SRC_URL))),
       true,
@@ -231,17 +232,10 @@ test('AL10 status: probe/evaluate/modes have .mts pairs; target-lock is 未移�
     );
     t.diagnostic(`${name}: MIGRATED (.mjs + .mts pair)`);
   }
-  const targetLockMts = existsSync(fileURLToPath(new URL('target-lock.mts', SRC_URL)));
-  t.diagnostic(`target-lock: ${targetLockMts ? 'MIGRATED (.mts appeared)' : '未移行 UNMIGRATED (.mts absent; baseline checks only)'}`);
-  assert.equal(
-    targetLockMts,
-    false,
-    'target-lock.mts appeared: extend this harness with AL04 pair equivalence',
-  );
   comparisons += 1;
 });
 
-for (const name of ['probe', 'evaluate', 'modes']) {
+for (const name of ['probe', 'evaluate', 'modes', 'target-lock']) {
   test(`AL10 ${name}: runtime export surface identical (.mjs vs .mts)`, async () => {
     const pair = await loadPair(name);
     assert.deepEqual(Object.keys(pair.mts).sort(), Object.keys(pair.mjs).sort(), `${name} export keys`);
@@ -251,6 +245,99 @@ for (const name of ['probe', 'evaluate', 'modes']) {
     comparisons += 1;
   });
 }
+
+// ---- AL04 target-lock: filesystem behaviour ------------------------------
+// Each invocation runs in a fresh mkdtemp directory and records only
+// relative observable state (outcomes, lock-dir presence, marker shape),
+// so .mjs and .mts results compare exactly despite different paths and
+// random marker suffixes.
+
+async function lockState(dir) {
+  const lockDir = join(dir, '.target-lock');
+  if (!existsSync(lockDir)) return { present: false, entries: [] };
+  const names = await readdir(lockDir);
+  return {
+    present: true,
+    entries: names.map((n) => (/^owner-\d+-[a-f0-9]{32}$/.test(n) ? 'OWNER' : n)).sort(),
+  };
+}
+
+async function withLockDir(fn) {
+  const dir = await mkdtemp(join(tmpdir(), 'al10-target-lock-'));
+  try {
+    return await fn(dir);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+const LOCK_WAIT = { waitMs: 0, pollMs: 1 };
+
+async function plantOwner(dir, markerName) {
+  const lockDir = join(dir, '.target-lock');
+  await mkdir(lockDir, { recursive: true });
+  await writeFile(join(lockDir, markerName), '');
+}
+
+test('AL04 target-lock: fresh claim, contention, release, reclaim', async () => {
+  const pair = await loadPair('target-lock');
+  await assertEquivalent('target-lock fresh+contention+release', pair, async (mod) => withLockDir(async (dir) => {
+    const release = await mod.claimTargetLock(dir, LOCK_WAIT);
+    const held = await lockState(dir);
+    const second = await capture(() => mod.claimTargetLock(dir, LOCK_WAIT));
+    release();
+    const afterRelease = await lockState(dir);
+    const release2 = await mod.claimTargetLock(dir, LOCK_WAIT);
+    const reclaimed = await lockState(dir);
+    release2();
+    return { result: 'ok', evidence: { held, second, afterRelease, reclaimed, final: await lockState(dir) } };
+  }));
+});
+
+test('AL04 target-lock: dead owner is reaped and claimed', async () => {
+  const pair = await loadPair('target-lock');
+  await assertEquivalent('target-lock dead-owner takeover', pair, async (mod) => withLockDir(async (dir) => {
+    await plantOwner(dir, `owner-424242-${'a'.repeat(32)}`);
+    const release = await mod.claimTargetLock(dir, { ...LOCK_WAIT, isAlive: () => false });
+    const during = await lockState(dir);
+    release();
+    return { result: 'ok', evidence: { during, after: await lockState(dir) } };
+  }));
+});
+
+test('AL04 target-lock: live owner blocks until wait exceeds', async () => {
+  const pair = await loadPair('target-lock');
+  await assertEquivalent('target-lock live-owner block', pair, async (mod) => withLockDir(async (dir) => {
+    await plantOwner(dir, `owner-424242-${'b'.repeat(32)}`);
+    const attempt = await capture(() => mod.claimTargetLock(dir, { ...LOCK_WAIT, isAlive: () => true }));
+    return { result: 'ok', evidence: { attempt, state: await lockState(dir) } };
+  }));
+});
+
+test('AL04 target-lock: legacy pid lock of a dead owner is refused', async () => {
+  const pair = await loadPair('target-lock');
+  await assertEquivalent('target-lock legacy pid refusal', pair, async (mod) => withLockDir(async (dir) => {
+    const lockDir = join(dir, '.target-lock');
+    await mkdir(lockDir, { recursive: true });
+    await writeFile(join(lockDir, 'pid'), '424242');
+    const attempt = await capture(() => mod.claimTargetLock(dir, { ...LOCK_WAIT, isAlive: () => false }));
+    return { result: 'ok', evidence: { attempt, state: await lockState(dir) } };
+  }));
+});
+
+test('AL04 target-lock: invalid options and aborted signal are refused', async () => {
+  const pair = await loadPair('target-lock');
+  await assertEquivalent('target-lock invalid waitMs', pair, async (mod) => withLockDir(async (dir) => {
+    const attempt = await capture(() => mod.claimTargetLock(dir, { waitMs: -1, pollMs: 1 }));
+    return { result: 'ok', evidence: { attempt, state: await lockState(dir) } };
+  }));
+  await assertEquivalent('target-lock aborted signal', pair, async (mod) => withLockDir(async (dir) => {
+    const controller = new AbortController();
+    controller.abort(new Error('test-abort'));
+    const attempt = await capture(() => mod.claimTargetLock(dir, { ...LOCK_WAIT, signal: controller.signal }));
+    return { result: 'ok', evidence: { attempt, state: await lockState(dir) } };
+  }));
+});
 
 // ---- AL02 evaluate: pure functions, table-driven -------------------------
 
