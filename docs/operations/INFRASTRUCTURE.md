@@ -2,11 +2,11 @@
 
 本書は Securi のインフラに関する**正本**である。本書と稼働コード（`poc/deploy/sakura/` の install スクリプト・systemd unit・Dockerfile）が優先し、他の運用文書は本書へのポインタとして読む。矛盾を見つけた場合は本書とコードを直し、他文書の記述を本書に合わせる。本番イメージ名・サービス名・ポートの数値は本書の表が唯一の出典であり、他文書に転記しない（D18-01 / D18-02 是正）。
 
-- 現行本番: さくらVPS の公開リプレイ（crawl5）。正規 URL は https://securi.aigent-works.com/
+- 現行本番: さくらVPS の公開リプレイ（公開モード版。稼働イメージは `securi-portfolio:sakura-replay` タグの公開モード世代で、Git HEAD が唯一の正本）。正規 URL は https://securi.aigent-works.com/
 - Cloud Run は履歴。現行の公開先ではない（実行可能な手順の形で残っていることに注意、D18-10）。
 - M1 は検証・ステージング専用。さくら用 amd64 成果物と混同しない（D18-08）。
 
-## 1. 現行本番（さくらVPS / crawl5）
+## 1. 現行本番（さくらVPS / 公開モード版）
 
 ### イメージとコンテナ
 
@@ -63,7 +63,8 @@
 
 | 世代 | 内容 | 状態 |
 | --- | --- | --- |
-| crawl5 | さくらVPS 公開リプレイ（`securi-portfolio:sakura-replay` / `sakura-modes`） | **現行本番** |
+| crawl5 | さくらVPS 公開リプレイ（`securi-portfolio:sakura-replay` / `sakura-modes`） | 履歴（公開モード版の前世代。ロールバック候補） |
+| 公開モード版 | `securi-portfolio:sakura-replay` への公開モード（認証なし・3方式・所有者分離）反映世代 | **現行本番** |
 | crawl4 | さくら公開リプレイの前世代 | 履歴 / ロールバック候補 |
 | crawl3 | それ以前の世代 | 履歴 / ロールバック候補 |
 | Cloud Run `portfolio` 系 | `portfolio-r3-b0a50f` 等の旧配信と検証リビジョン群 | 履歴（現行の公開先ではない） |
@@ -167,6 +168,22 @@ Trivy アドバイザリ実行は 1g の cap で Lab 専用であり、本番診
 6. `poc/README.md` 運用節（概要。手順の正本ではない）
 
 データ更新（KEV / EOL / Retire / Carpathian 等の投影生成）は [DATA-UPDATE](DATA-UPDATE.md) を参照する。
+
+## 11. root所有デプロイへの移行（S03手順）
+
+目標形: デプロイヤー・チェッカー・staging を `/usr/local/libexec/securi/deploy/` に root所有で配置し、sudoers はその絶対パスと固定引数形のみを許可する（SETENVなし）。実装は `poc/deploy/sakura/deploy-public-replay.sh`（デプロイヤー本体）、`poc/deploy/sakura/securi-deploy.sudoers`（雛形）、`poc/deploy/sakura/install-public-replay.sh` の `SECURIP_PUBLIC_BASE` 上書き対応。静的テストは `poc/test/deploy-root-owned.test.mjs`。
+
+オペレータのコンソール1回作業（rootコンソールを開いたまま実施し、検証完了まで閉じない）:
+
+1. 現行 sudoers と配置スクリプトの棚卸し（値は転記しない）。旧 sudoers を root のみ読める場所へ退避する。
+2. `/etc/securi/egress.env` を root所有0640で作成する（キーは `poc/deploy/sakura/egress.env.example` の許可キーのみ。値はコンソールでのみ入力）。
+3. リポジトリからデプロイヤー・チェッカー・installer・staging雛形を取り出し、`/usr/local/libexec/securi/deploy/` へ root所有で配置する。`works-auth.env` は root所有0600で同所へ置く（ubuntu所有コピーは使わない）。配置後に ubuntu から書換え不可であることを確認する。
+4. `securi-deploy.sudoers` を一時ファイルへ0440で書き、`visudo -cf` で検証してから `/etc/sudoers.d/securi-deploy` へ置換する。
+5. 新規SSHセッションで `deploy-public-replay --dry-run <release-dir>` が通り、想定外のsudoが拒否されることを確認する。失敗したら退避した旧sudoersへ戻す。
+
+移行後の通常デプロイ: ubuntu が `~/.local/share/securi/releases/<release-id>/` を作成（`image.tar`・`image.tar.sha256`・`overlay/`）。`sudo /usr/local/libexec/securi/deploy/deploy-public-replay <release-dir>` を実行し、結果を読み取り専用で確認する。ロールバックは `deploy-public-replay --rollback`。guarded startup（reboot付き）と egress 再構築は従来どおりコンソール作業に残す。
+
+未移行の間は現行経路（ubuntu所有 `public-candidate/` の installer を NOPASSWD+SETENV で root実行）を維持するが、これは既知の残存リスク（R21-01/R21-08）であり、移行完了後に旧sudoers行と旧経路を無効化する。ubuntu の docker グループ所属の扱いは移行時にオーナーが決定する（外す場合は読み取り診断の代替手段を用意してから行う）。
 
 ## 付録: 是正した矛盾（D18 是正記録）
 

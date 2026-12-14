@@ -1,0 +1,9 @@
+# Securi root-owned deployer sudoers entry (template).
+# Install as /etc/sudoers.d/securi-deploy (root:root, mode 0440) AFTER
+# placing the root-owned deployer at the absolute path below and running
+# `visudo -cf` on this file. Deliberately no SETENV: host-local settings
+# come from /etc/securi/egress.env (root-owned, allowlisted keys).
+# Only fixed argument forms are permitted; nothing else runs via sudo.
+ubuntu ALL=(root) NOPASSWD: /usr/local/libexec/securi/deploy/deploy-public-replay /home/ubuntu/.local/share/securi/releases/*
+ubuntu ALL=(root) NOPASSWD: /usr/local/libexec/securi/deploy/deploy-public-replay --dry-run /home/ubuntu/.local/share/securi/releases/*
+ubuntu ALL=(root) NOPASSWD: /usr/local/libexec/securi/deploy/deploy-public-replay --rollback
