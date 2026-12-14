@@ -24,14 +24,14 @@ const permissions = (value: unknown): string | null => {
   if (!policies.every((policy) => declaration.test(policy))
       || !origins.every((origin) => URL.parse(origin)?.origin === origin)
       || new Set(names).size !== names.length) return null;
-  return `認識できる宣言 ${policies.length} 件。機能名・許可先の値は記録していません。`;
+  return `認識できる宣言 ${String(policies.length)} 件。機能名・許可先の値は記録していません。`;
 };
 
 const CACHE_DIRECTIVES = new Set(['no-cache', 'no-store', 'private', 'public', 'max-age', 's-maxage', 'must-revalidate']);
 function cacheDirectives(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const values = value.match(/(?:[^,"]|"[^"\r\n]*")+/g);
-  if (!values?.length) return null;
+  if (values === null || values.length === 0) return null;
   const count = (value.match(/"/g) ?? []).length;
   if (count % 2 !== 0) return null;
   const known = new Set<string>();
@@ -179,9 +179,10 @@ export function inspectDetailedPublicResponse(
     }
     const value = headers[field];
     const observation = typeof value === 'string' && value.length <= 4096 ? observe(value, headers) : null;
-    const wildcard = observation && id === 'declared-cors' ? wildcardCorsFinding(value, headers) : null;
-    return observation
-      ? { ...check, status: 'observed', observedValue: observation, evidence: scope, ...wildcard }
-      : { ...check, status: 'unverified', observedValue: 'この応答に宣言がありますが、値を確認できませんでした。', evidence: scope };
+    if (observation === null || observation === undefined || observation === '') {
+      return { ...check, status: 'unverified', observedValue: 'この応答に宣言がありますが、値を確認できませんでした。', evidence: scope };
+    }
+    const wildcard = id === 'declared-cors' ? wildcardCorsFinding(value, headers) : null;
+    return { ...check, status: 'observed', observedValue: observation, evidence: scope, ...wildcard };
   });
 }
