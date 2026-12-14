@@ -947,7 +947,7 @@ export function createRequestPolicy({ target, maxRequests = DEFAULT_REQUEST_BUDG
     allowed += 1;
     return verdict;
   };
-  return Object.freeze({ target: page.href, origin: page.origin, maxRequests, permits, decide }) as RequestPolicy;
+  return Object.freeze({ target: page.href, origin: page.origin, maxRequests, permits, decide });
 }
 
 /**
@@ -965,16 +965,16 @@ export function browserIsolationArgs(target: string): readonly string[] {
 }
 
 function normalizeRequest(entry: unknown, policy: RequestPolicy): NormalizedRequest {
-  if (!isRecord(entry) || typeof entry['url'] !== 'string' || (entry['url'] as string).length > MAX_URL_LENGTH
+  if (!isRecord(entry) || typeof entry['url'] !== 'string' || entry['url'].length > MAX_URL_LENGTH
       || typeof entry['blocked'] !== 'boolean') return { invalid: true };
-  const urlText: string = entry['url'] as string;
-  if (!(entry['blocked'] as boolean) && !policy.permits(urlText, entry['method'] ?? 'GET').allow) return { breach: true };
+  const urlText: string = entry['url'];
+  if (!entry['blocked'] && !policy.permits(urlText, entry['method'] ?? 'GET').allow) return { breach: true };
   const url = URL.parse(urlText);
   const web = url !== null && (HTTP_SCHEMES.has(url.protocol) || url.protocol === 'ws:' || url.protocol === 'wss:');
-  const type = typeof entry['resourceType'] === 'string' ? (entry['resourceType'] as string).toLowerCase() : 'other';
+  const type = typeof entry['resourceType'] === 'string' ? entry['resourceType'].toLowerCase() : 'other';
   return {
     host: web ? displayHost(url) : null, scheme: web ? url.protocol : null,
-    resourceType: RESOURCE_TYPES.has(type) ? type : 'other', blocked: entry['blocked'] as boolean,
+    resourceType: RESOURCE_TYPES.has(type) ? type : 'other', blocked: entry['blocked'],
   };
 }
 
@@ -983,7 +983,7 @@ function normalizeCookie(entry: unknown): NormalizedCookie | null {
   const sameSiteValue: unknown = entry['sameSite'];
   const sameSite: string | null = typeof sameSiteValue === 'string' ? sameSiteValue.toLowerCase() : null;
   return {
-    secure: entry['secure'] as boolean, httpOnly: entry['httpOnly'] as boolean,
+    secure: entry['secure'], httpOnly: entry['httpOnly'],
     sameSite: sameSite !== null && ['strict', 'lax', 'none'].includes(sameSite) ? sameSite : null,
   };
 }
