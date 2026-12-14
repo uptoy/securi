@@ -8,7 +8,7 @@
 // every other mode), never the input array itself, so display code cannot
 // corrupt the internal list through it. Only 'simple' withholds items;
 // every other mode (detailed, verified, ...) shows all.
-import type { AuditMode, WebCheck } from './web-types.mts';
+import type { WebCheck } from './web-types.mts';
 import { selectModeChecks } from './web-mode-policy.mjs';
 
 export interface ModeProjection<T> {
@@ -32,7 +32,7 @@ function categoryOf(item: WebCheck | null | undefined): string {
  */
 export function projectForMode<T extends WebCheck | null | undefined>(
   findings: T[],
-  mode: AuditMode | string,
+  mode: string,
 ): ModeProjection<T> {
   const total = findings.length;
   if (mode !== 'simple') {
@@ -51,6 +51,6 @@ export function projectForMode<T extends WebCheck | null | undefined>(
     const category = categoryOf(item);
     withheld.set(category, (withheld.get(category) ?? 0) + 1);
   }
-  const withheldCounts = Object.fromEntries(withheld) as Record<string, number>;
+  const withheldCounts = Object.fromEntries(withheld);
   return Object.freeze({ displayed, withheldCounts: Object.freeze(withheldCounts), total });
 }
