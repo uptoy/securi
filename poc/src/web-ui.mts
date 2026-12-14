@@ -380,7 +380,7 @@ function targetForm(allowedHosts: readonly string[] | null | undefined, csrfToke
     <label for="target-url">調べたいサイトのアドレス</label>
     <input id="target-url" name="url" type="${allowPublicLookup ? 'text' : 'url'}" inputmode="url" required maxlength="2048"
       autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="targets${allowPublicChecks ? ' diagnosis-estimate' : allowPublicLookup ? '' : ' registered-hosts'}"
-      placeholder="${allowPublicLookup ? '例：example.com' : 'https://' + hosts[0] + '/'}"${!allowPublicChecks && !allowPublicLookup && hosts.length === 1 ? ` value="https://${hosts[0]}/"` : ''}${allowPublicChecks || allowPublicLookup ? '' : ' list="registered-urls"'}>
+      placeholder="${allowPublicLookup ? '例：example.com' : 'https://' + (hosts[0] ?? '') + '/'}"${!allowPublicChecks && !allowPublicLookup && hosts.length === 1 ? ` value="https://${hosts[0]}/"` : ''}${allowPublicChecks || allowPublicLookup ? '' : ' list="registered-urls"'}>
     ${allowPublicChecks || allowPublicLookup ? '' : `<datalist id="registered-urls">${hosts.map(host => `<option value="https://${host}/"></option>`).join('')}</datalist>
     <p id="registered-hosts" class="hint">登録済み　${hosts.join('、')}</p>`}
     ${allowPublicChecks ? `<p id="diagnosis-estimate" class="hint">${DURATION_ESTIMATE} ${HONKAKU_REASON}</p>` : modeChoice(allowPublicLookup || hosts.includes(getOwnHost()), consentEnabled)}
@@ -572,7 +572,7 @@ ${landingDetails(internal, allowPublicChecks, allowPublicLookup)}`, false, true)
   const pending = job?.state === 'queued' || job?.state === 'running';
   // 結果画面は HTML・PDF と同じ表示モデル（同じ評価関数の結果）を表示する。audience は HTML・PDF と同じ値を渡す。
   // タイトル欠落の項目IDは HTML・PDF と同じ辞書ラベルに置く（applyCheckLabels）。
-  const builtModel = completed ? applyCheckLabels(buildAuditReportModel(job!.report, { audience })) : null;
+  const builtModel = completed ? applyCheckLabels(buildAuditReportModel(job.report, { audience })) : null;
   const displayMode = job?.mode?.replace(/^public-(?=simple$|detailed$)/u, '');
   // 内部検査数の行は簡易診断の結果画面だけに載せる。行の書式はレポート側の共通部品が作る。
   const model = builtModel && displayMode !== 'simple' && builtModel.mode !== 'simple'
