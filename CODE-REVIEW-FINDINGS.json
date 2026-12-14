@@ -31,42 +31,41 @@
       "FALSE-POSITIVE": 1
     },
     "P2": {
-      "OPEN": 149,
-      "RESOLVED": 47,
+      "OPEN": 171,
+      "RESOLVED": 50,
       "OWNER-GATED": 4,
-      "UNVERIFIED": 30,
+      "UNVERIFIED": 4,
       "DUPLICATE": 4,
       "FALSE-POSITIVE": 2,
-      "DEFERRED-BY-DESIGN": 1
+      "DEFERRED-BY-DESIGN": 2
     },
     "P3": {
-      "UNVERIFIED": 19,
-      "OPEN": 39,
-      "RESOLVED": 10,
-      "DEFERRED-BY-DESIGN": 1,
-      "FALSE-POSITIVE": 1
+      "FALSE-POSITIVE": 3,
+      "OPEN": 49,
+      "RESOLVED": 13,
+      "DEFERRED-BY-DESIGN": 3,
+      "UNVERIFIED": 2
     },
     "P4": {
-      "OPEN": 2,
-      "UNVERIFIED": 1
+      "OPEN": 3
     },
     "TOTAL": {
-      "OPEN": 207,
-      "RESOLVED": 185,
+      "OPEN": 240,
+      "RESOLVED": 191,
       "OWNER-GATED": 11,
-      "UNVERIFIED": 50,
+      "UNVERIFIED": 6,
       "DUPLICATE": 19,
-      "FALSE-POSITIVE": 4,
-      "DEFERRED-BY-DESIGN": 11
+      "FALSE-POSITIVE": 6,
+      "DEFERRED-BY-DESIGN": 14
     },
     "byStatus": {
-      "OPEN": 207,
-      "RESOLVED": 185,
+      "OPEN": 240,
+      "RESOLVED": 191,
       "OWNER-GATED": 11,
-      "UNVERIFIED": 50,
+      "UNVERIFIED": 6,
       "DUPLICATE": 19,
-      "FALSE-POSITIVE": 4,
-      "DEFERRED-BY-DESIGN": 11
+      "FALSE-POSITIVE": 6,
+      "DEFERRED-BY-DESIGN": 14
     }
   },
   "findings": [
@@ -424,10 +423,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Local artifact co-location (poc/out, venvs) is checkout-state dependent, not HEAD-determined; .gitignore covers tracked tree. Clean-clone state undecidable here. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "FALSE-POSITIVE",
+      "evidence_updated": "Tracked tree clean: `git ls-files poc/out poc/tools/semgrep-venv` empty, 87 tracked files under poc/tools. `.gitignore:62` covers `poc/out/`, `.gitignore` covers `poc/tools/semgrep-venv/`. On-disk co-location in this checkout is local state, not HEAD content; a clean clone has neither tree. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R02-09",
@@ -637,9 +636,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "UNVERIFIED",
-      "evidence_updated": "Discriminated-union exhaustiveness weak sites: segment truncates before site list; no exhaustive-switch audit run this session. Do not guess. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "evidence_updated": "Probed cited files: policy runtime switch throws on unknown mode (`poc/src/policy.mts:192` default) and AuditMode cases (`:186-191`); dedup `severityRank` switch covers all Severity members with no default (`poc/src/web-finding-dedup.mts:349-364`); `specStatusOf` defaults unknown status to UNKNOWN (`poc/src/web-score.mts:1425-1437`). Weak-site list is beyond the 200-char truncation. Missing: original weak-site enumeration. [triage-276 @9574b9cf, confidence n/a]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R03-09",
@@ -656,9 +655,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "UNVERIFIED",
-      "evidence_updated": "API-boundary validation unevenness needs boundary-by-boundary enumeration beyond truncated segment; spot good examples exist (parseDiagnosticFinding) but full claim undecided. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "evidence_updated": "Strong parsers confirmed (unknown-in, null-out: `poc/src/web-types.mts:314-464`, `poc/src/kev.mts:137` parseKev) and tolerant header parser confirmed (`poc/src/evaluate.mts:147` parseCsp). Unevenness needs the boundary list, which is truncated away. Missing: enumerated weak boundaries beyond segment. [triage-276 @9574b9cf, confidence n/a]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R03-10",
@@ -803,10 +802,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Bare numeric tool times: modes timeout literals not censused this session. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Bare timeout literals persist, no named constants: `poc/src/modes.mts:820` 300000, `:1550` and `:1878` and `:1962` and `:2065` 1800000, `:1896` and `:1984` 1200000, each inline as `timeoutMs: <literal>` with only the tool label for context. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R04-07",
@@ -818,10 +817,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Range-check duplication + bare protocol constants not censused. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Three spellings of the 100-599 range persist: `poc/src/web-assets.mts:579-580` (`<100`, `>599`), `:673-674` (`>=100`, `<=599`), `poc/src/web-asset-reader.mts:275-276` (`<100`, `>599`); bare 253 hostname cap at `poc/src/web-asset-reader.mts:91`. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R04-08",
@@ -833,10 +832,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Lab address dual management (loopback constants policy vs runners) not compared. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Dual management persists: frozen policy constants `poc/src/policy.mts:16-18` (LAB_TARGET, LAB_ORIGIN) vs bare re-check literals `poc/bin/diagnose.mjs:184-185` (`http:`, `127.0.0.1`, `3000` inline) vs loopback config literals `poc/src/modes.mts:1631-1632`. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R04-09",
@@ -863,10 +862,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Generic names raw/run census not done (style row, low value vs cost). Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "`const run = await runTool(...)` persists at 7 sites (`poc/src/modes.mts:815,1545,1873,1891,1956,1978,2054`). The `raw` alias sites in web-asset-checks were reconstructed from the truncated segment and not re-censused; the run half alone keeps the row live. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R04-11",
@@ -1410,10 +1409,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Owner-value typing: portfolio wiring now passes owner string (portfolio.mjs:258-268, JWT verify returns owner at HEAD) but full multi-site typing claim truncated; mixed evidence, undecided. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Owner typing still diverges by auth mode: Basic verify returns the owner string (`poc/bin/portfolio.mjs:193-204`, returns fields[1] or false) while JWT verify returns boolean (`poc/bin/portfolio.mjs:223` delegates to validAccessToken, `:75-105` returns true/false expressions). Consumers require string owner (`poc/src/web-audit-routes.mts:726` owner: string; `:235` typeof guard collapses boolean true to role user), so JWT identity is lost for proof and roles. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R07-02",
@@ -1582,10 +1581,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Consent host-count cap: targetHosts/excludedHosts parse site not located quickly (parseStringList 100-cap verified only for tools field web-consent.mts:1986; PSL data noise). Cap presence undecided. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Host-scope parser has no count cap: `parseHostScopeEntries` (`poc/src/web-consent.mts:1325-1362`) checks only non-empty when required, with no length limit. Contrast `parseStringList` cap of 100 at `poc/src/web-consent.mts:1389-1390`, applied only to the tools field (`:1986`). targetHosts and excludedHosts parse via `:1582-1585` without a cap. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R07-11",
@@ -2061,10 +2060,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Bundle of small sub-claims (punycode-TLD rejection, IDN issuance, etc.) truncated at 200c; sub-claims need enumeration. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Decisive sub-claim live (bundle remainder truncated): `HOST_TLD_RE = /^[a-z]{2,}$/` (`poc/src/web-consent.mts:383`) rejects punycode TLDs such as xn--p1ai, while the adjacent comment (`:380-382`) instructs callers to punycode IDNs before submitting, so IDN consent under a punycode TLD is unissuable (fail-closed). Remaining sub-claims need enumeration. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R10-01",
@@ -2456,10 +2455,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Multi-site bundle (free-string retention lengths + installer hostname on command lines) truncated; sites not re-grepped. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Free-string half mitigated: length caps via requireString (`poc/src/web-consent.mts:1596` consenterId 200, `:1624` revocationReason 500). Command-line half persists: hostname passed as docker `-e SECURI_OWN_HOST=...` on the installer command line (`poc/deploy/sakura/install-public-replay.sh:214`, `poc/deploy/sakura/install-public-egress.sh:56`), visible in process listings. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R11-11",
@@ -2648,10 +2647,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "KEV review->P3 priority default mapping (web-score) not probed at HEAD lines. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Priority mapping unchanged: `priorityOf` (`poc/src/web-score.mts:822-829`) returns P3 for every non-missing status (P1 only for tls/https missing, P2 for other missing), so a KEV review check defaults to P3 per the P3 definition at `:997`. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R12-09",
@@ -2667,10 +2666,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Advisory evidence-strength display loss (verified vs estimated version) not traced through CODE-2 display paths. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Basis is produced (`poc/src/web-advisories.mts:1384-1386` basisLabel confirmed vs candidate; counts at `:1474-1476`) but dropped in display rows: `cveCandidates` (`poc/src/web-score.mts:1304-1328`) maps only component, version, cve, discarding basis before `advisoryView` (`:1364-1390`). Per-row verified-vs-estimated strength disappears; only aggregate counts in observedValue retain it. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R12-10",
@@ -2687,10 +2686,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Low-confidence CMS clue status mapping (observed vs unverified) not traced; catalog shows unverified possible, firing rule undecided. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Bridge fixed but signals path not: `convertCmsResultToWebCheck` forces unverified when all detections are low confidence (`poc/src/web-cms-bridge.mts:437-442`), while `cmsCheck` in `poc/src/web-signals.mts:1355` returns observed for any non-empty products unless conflicts exist, with no all-low check. Low-confidence clues can still surface as observed via the signals path. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R12-11",
@@ -2747,10 +2746,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Mode-name vs notRun-reality naming gap: CODE-2 notRun list mitigates display, naming specifics truncated. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "Mitigations at HEAD: modes header states no full-diagnosis entry exists (`poc/src/modes.mts:2-5`); policy rejects unknown modes (`poc/src/policy.mts:186-194`); notRun reality is enumerated in reports (`poc/src/web-report.mts:366-382` notRunHtml, `:470` coverage line) and the display-only full-diagnosis label carries its reason (`poc/src/web-ui.mts` HONKAKU_LABEL/HONKAKU_REASON). Naming specifics reconstructed from title; residual risk is cosmetic. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R12-14",
@@ -2767,10 +2766,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Quarantine-asset semantics drift: documentation canonicalized (ADR-008/OSS) but code-semantics comparison not done. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "DEFERRED-BY-DESIGN",
+      "evidence_updated": "Quarantine is explicit at HEAD: `poc/src/web-cms-detect.mts:1-2` and `poc/src/web-wp-detect.mts:1-2` declare NOT-WIRED quarantine assets with production detection in web-signals. Dead, labeled code cannot drift production semantics; remaining hazard is reader confusion only. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R12-15",
@@ -3222,10 +3221,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Freshness single-use boundary (staleAfterMs-only, epoch units) impl semantics not read. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Boundary behavior confirmed in code: with only staleAfterMs set, age over threshold yields stale forever and never expired (`poc/src/web-data-freshness.mts:281-313`); expiry requires expiresAt or expiredAfterMs. Epoch inputs are read as ms (`:17-19` contract, conversion at `:70`), so a seconds-epoch value silently misjudges freshness for single-use callers. Equality boundaries are documented (`:4-5`); the unit trap is not. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R14-14",
@@ -3491,10 +3490,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Root-response body-read reject-side hypothetical: exception paths in web-passive readers not traced. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "Both body readers never throw (try/catch to null/none: `poc/src/web-passive.mts:933-970` captureHtml, `:983-1020` captureErrorSnippet) and both root-response call sites carry reject handlers that resolve with the result (`:1278-1295`). The hypothetical future-exception hang is mitigated at HEAD. Reconstructed from title plus cited sites. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R16-01",
@@ -3542,10 +3541,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Three sub-claims (retention hold, lazy expiry sweep, HTML regen): retention values confirmed (routes maxJobs/retentionMs) but sweep timing/regen behavior not traced. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "All three sub-claims confirmed: retention `maxJobs=20`, `retentionMs=30min` (`poc/src/web-audit-routes.mts:317-318`); expiry swept lazily only on enqueue (`:963`) while access paths merely ignore expired records (`:718`, `:748`); HTML re-rendered per request (`:789` renderAuditHtml on stored report) while PDF is rendered once (`:612-614`). Overlaps R19-14 on regen only. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R16-04",
@@ -3578,10 +3577,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Ledger full reread/reparse: store IO abstraction hides read caching; grep inconclusive this session (no direct readFile/cache hit). Needs IO-path trace + measurement. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "DEFERRED-BY-DESIGN",
+      "evidence_updated": "Full reread/reparse is the stated integrity design: store is stateless and rereads the ledger per operation (`poc/src/web-consent-store.mts:1499-1501` comment; `readState` at `:1523` reads ledger and head every call; file IO `read()` at `:1145+` opens and stats per call). Cross-process safety (R09-03 lock design in the same comment) depends on it. Revisit only under a measured perf budget. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R16-06",
@@ -3668,9 +3667,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "UNVERIFIED",
-      "evidence_updated": "Observation row: deriving cap 4 exists (portfolio.mjs:189 AUTH_BUSY) but residual scrypt memory vs cgroup judgment needs measurement. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "evidence_updated": "Mitigation present: derivation capped at 4 concurrent scrypt operations, excess returns AUTH_BUSY (`poc/bin/portfolio.mjs:190-199`; busy handling `:260-263`). Residual memory judgment undecided. Missing: measured RSS with 4 concurrent derivations against the deployment cgroup limit (owner-supplied limit plus a load measurement). [triage-276 @9574b9cf, confidence n/a]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R16-11",
@@ -3978,10 +3977,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "diagnose.mjs now masks (diagnose.mjs:358 maskErrorMessage) but offline/shared/engine-profile/fetch-eol stderr paths not all traced; scope undecided. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Partially fixed: diagnose masks errors (`poc/bin/diagnose.mjs:358` via maskErrorMessage `:50-51`), but three cited CLIs still print raw exception text to stderr (`poc/bin/diagnose-offline.mjs:186`, `poc/bin/engine-profile.mjs:450`, `poc/bin/fetch-eol.mjs:183`). [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R17-15",
@@ -4035,10 +4034,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "web-ui frame() defense specifics truncated (robots meta present web-ui.mts:267; CSP via portfolio SECURITY_HEADERS outer layer); diagnose-offline:141 site not read. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Residual: `frame()` emits robots meta but no CSP meta (`poc/src/web-ui.mts:261-276`); served pages are covered by outer CSP (`poc/bin/portfolio.mjs:21` SECURITY_HEADERS; `poc/src/web-audit-routes.mts:404` dashboard CSP), but the offline preview file written by diagnose-offline uses this frame markup without a CSP meta (the sibling renderAuditHtml file does carry one). Defense specifics reconstructed from truncated segment. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R18-02",
@@ -4072,10 +4071,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Consent-UI misrecognition/input-loss: UX-F1/F2 mitigations landed (details form, 429 preserved input routes:800) but validation-error loss paths not traced. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Input-loss half persists outside the 429 path: preserved form plumbing exists (`poc/src/web-audit-routes.mts:803-812`, `:968` 429 with preserved input; `poc/src/web-ui.mts:352` value restore) but general validation errors go through `dashboard()` without preserved input (`:560` default undefined). Consent misrecognition sub-claims reconstructed from title; needs fixture check to fully close. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R18-04",
@@ -4090,10 +4089,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "aria-describedby error linkage at HEAD lines (shifted by UX waves) not re-read. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Error not linked to the field: target input aria-describedby lists targets, estimate, or registered-hosts only (`poc/src/web-ui.mts:351`), while errors render as a separate role=alert paragraph with no id referenced by the input (`:546`, job error `:415`). [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R18-05",
@@ -4127,10 +4126,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Focus-display unevenness across ui/report CSS not audited rule-by-rule. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Focus styling uneven: `:focus-visible` rule exists in web-ui (`poc/src/web-ui.mts:109`) but no focus rule was found in web-report, render, or sales CSS at HEAD (grep over the four cited files returns only the web-ui hit and the skip-link rule at `:182`). [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R18-07",
@@ -4145,10 +4144,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Print info-loss (gapsSection collapsible + print CSS) sites shifted; @media print exists (3 files) but loss specifics not traced. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Print loss persists: gaps section is always collapsible (`poc/src/web-report.mts:568` foldSection with true) and print CSS only sets break-inside and hides nav (`:285-288`, DOC_CSS `:679`), never expanding closed details elements, so printed output omits unopened gap findings. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R18-08",
@@ -4162,10 +4161,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Heading hierarchy h2->h4 sites shifted by report rewrites; tag sequence not re-read. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Jump persists in finding lists: section headings are h2 (`poc/src/web-report.mts:546`) and finding titles are h4 (`:535`) with no intervening h3 in those lists; h3s exist elsewhere (`:476-477`, `:489`, `:517`) but do not cover the finding-list path. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R18-09",
@@ -4180,10 +4179,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Mobile thead-hiding semantics sites shifted; media-query rules not re-read. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Mobile semantics still visual-only: thead hidden at 39rem (`poc/src/web-report.mts:280`) with per-cell data-label pseudo-content as mitigation (`:284`, emitted at `:309-312`). Sighted mobile readers keep labels; assistive tech loses header association when thead is display:none. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R18-10",
@@ -4237,10 +4236,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Numeric-attribute interpolation sites (radar/meter) not traced for validation presence. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "FALSE-POSITIVE",
+      "evidence_updated": "Interpolated meter and radar values are internally computed numbers, not attacker strings: score and points types are number or null (`poc/src/web-report.mts:59`; `poc/src/web-score.mts:113,437`), points come from fixed arithmetic (`poc/src/web-score.mts:567` table, `:791` reduce), and radar axes score from the same computed model (`poc/src/web-report.mts:323`). `String(number)` cannot break out of the attribute; a numeric guard at render would be defense-in-depth only. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R18-13",
@@ -4254,10 +4253,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Consent-button :has disabled-look at HEAD (web-ui rewritten by UX-F1) not re-read. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Disabled-look persists: submit is dimmed by `:has(...)` when consent is unchecked (`poc/src/web-ui.mts:184` landing form rule) without disabling the button, so appearance says unavailable while the control remains active. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R18-14",
@@ -4273,9 +4272,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "UNVERIFIED",
-      "evidence_updated": "A11y detail bundle (multiple surfaces) partially UX-improved; residual unevenness not audited. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "evidence_updated": "Bundle row: sub-claims beyond the 200-char segment (multiple surfaces at web-ui:537ff and web-report:508ff in the original numbering) were not enumerated. Missing: the original sub-claim list, then a surface-by-surface a11y audit. Partial UX improvements landed (R18-03/R18-04 mitigations) but residual unevenness cannot be bounded without the list. [triage-276 @9574b9cf, confidence n/a]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R18-15",
@@ -4383,10 +4382,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "HTML/PDF classification divergence needs fixture-level diff (verified/observed/confidence-unknown buckets); line-shifted segment sites not re-traced. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Divergence persists by explicit code paths: HTML confirmed requires observed plus verified group (`poc/src/web-report.mts:603-604`), while PDF promotes determined findings of unknown confidence group into a confirmed-style bucket (`:1231-1240`, title at `:1236`). Same finding, different bucket by format. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R19-05",
@@ -4439,9 +4438,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "UNVERIFIED",
-      "evidence_updated": "Public-check PDF annotation specifics (pdfCover publicLookup branches web-report.mts:402-424 inspected) — PDF-only note claim not isolated. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "evidence_updated": "Partially probed: PDF cover in publicLookup simple mode adds counts and priority lines (`poc/src/web-report.mts:1083-1084`) and HTML overview suppresses scoring detail for publicLookup (`:402-424`), but the PDF-only annotation-line claim was not isolated. Missing: an HTML-vs-PDF fixture diff for publicLookup in both simple and detailed modes. [triage-276 @9574b9cf, confidence n/a]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R19-08",
@@ -4513,10 +4512,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Control/bidi handling HTML-vs-PDF sanitizer diff not traced (escape paths vs PDF blanking). Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Sanitizers differ: HTML escaping covers only `&<>\"'` (`poc/src/web-report.mts:204-206` escapeHtml over displayString `:177-202`, control and bidi characters pass through), while PDF blanks Cc and Cf characters to spaces (`sanitizedPdfChar` in web-report.mts, used by pdfCharWidth). Control/bidi handling still differs by format. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R19-12",
@@ -4532,10 +4531,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Compat summary masking bypass: renderAuditSummary path (web-report.mts:661+) masking call not traced vs maskReportModel. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Compat path bypasses masking: `renderAuditSummary` (`poc/src/web-report.mts:661-668`) renders describeSummary output directly with no mask call, while the main model path masks (`poc/src/web-score.mts:2055` return maskReportModel(model), impl `:1784`). Only test callers found at HEAD, but the exported compat API itself lacks the mask layer. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R19-13",
@@ -4571,10 +4570,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "PDF-once vs HTML-regen caching: job record storage traced partially (report object retained) but cache invalidation claim undecided. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "DEFERRED-BY-DESIGN",
+      "evidence_updated": "Asymmetry confirmed and structural: PDF rendered once at completion and stored (`poc/src/web-audit-routes.mts:612-615`), HTML re-rendered per request from the same stored report object (`:787-789`). Content source is identical; only render timing differs. Accepted tradeoff for binary PDF storage. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R19-15",
@@ -4723,10 +4722,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Coverage exclusion + main-CLI-untested: ratchet metrics exist (tools/quality-metrics.mjs) but no coverage run this session to re-measure per-file exclusion. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "No coverage gate exists (poc/package.json scripts have test, lint, ratchet, mutation; no coverage run), and the dnssec module still has zero direct tests (no poc/test file references web-dnssec-unbound or validateUnboundDnssec) while portfolio dynamically imports it (`poc/bin/portfolio.mjs:570`). Main-CLI entry paths are exercised only indirectly via the server factory. Per-file coverage percentages remain unmeasured. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R20-07",
@@ -4841,10 +4840,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Bench freeze pins/suite exclusion: precision-guard pins not re-run; bench runner outside-suite status needs invocation trace. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "Freeze brittleness mitigated: PG-01 now derives denominators from ground truth, freezing only the deliberate positive count (`poc/test/precision-guard.test.mjs:148-172` with rationale comment), and bench fixtures run inside the suite via PG-18 to PG-20 (`:991+`, `:1056`, `:1130`) under the standard test glob (`poc/package.json` test script). Standalone bench runners under tools/bench-synth remain opt-in heavyweight scripts by design. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "R21-01",
@@ -5629,10 +5628,10 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Per-module doc-density (13 modules 0-comment counts) not recounted; MODULE-MAP responsibility strings mitigate partially, counts undecided. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Thin documentation persists under recount (export preceded by comment within 3 lines; method differs from the original direct-preceding count, so figures are indicative): own-host still 0/4, web-crawl 4/12, probe 8/19, evaluate 14/43, web-score 17/72. Improved since the original 0-comment census, but header-vs-content gaps remain. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "D06-01",
@@ -6344,10 +6343,10 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Progress-phase vs firing-position alignment needs runtime stage trace; static grep insufficient. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Phase misalignment visible statically: 7 phases defined (`poc/src/web-audit.mts:235-243`); passive transport fires resolving, requesting, evaluating (`poc/src/web-passive.mts:1713,1715,1738`) before dns, assets, tls fire (`poc/src/web-audit.mts:744,839,1053`) and a final evaluating (`:1063`), while the route wrapper suppresses every evaluating forward (`:704-706`). Progress display therefore skips or misorders phases. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "D08-12",
@@ -6715,10 +6714,10 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "License-abbreviation diffs per binary need THIRD-PARTY vs README vs render line-by-line check beyond spot probes. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Abbreviation drift persists in README: Wapiti listed as GPL-2.0 (GitHub API) (`poc/README.md:108`) vs GPL-2.0-or-later in the canonical ledger (`THIRD-PARTY-COMPONENTS.md:50`) and render table (`poc/src/render.mts:372`); testssl.sh likewise GPL-2.0 (GitHub API) (`poc/README.md:110`) vs GPL-2.0-only (`THIRD-PARTY-COMPONENTS.md:46`). Canonical ledger now exists, primary license texts for venv tools remain absent by design (noted as not bundled). [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "D10-10",
@@ -6733,10 +6732,10 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Bundle (Wappalyzer mixing + scattered ledgers): ledgers canonicalized (THIRD-PARTY/MODULE-MAP/registry) but Wappalyzer vendored state not re-verified. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Ledger half resolved (canonical THIRD-PARTY-COMPONENTS.md with per-component pins, suspense against scattered ledgers), vendoring half live: `web-check/node_modules/wappalyzer/package.json` is version 6.10.66, license GPL-3.0, with no LICENSE file in the package (confirmed absent at HEAD); enthec webappanalyzer correctly recorded as not introduced (`poc/src/render.mts:378`). [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "D11-01",
@@ -6872,10 +6871,10 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Sales banned-word layer documented (sales.mts layer notes; D14-04 canonical) but inspection-asymmetry half not traced. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Documentation half resolved (canonical list named per RESOLVED D14-04: REPORT-SPEC; sales layer commented at `poc/src/sales.mts:158-159`), inspection asymmetry persists: prospect lint iterates only BANNED_PHRASES (`poc/src/policy.mts:205`) while the sales check unions both lists (`poc/src/sales.mts:261`), so sales-extra words pass prospect inspection unchecked. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "D11-08",
@@ -6892,10 +6891,10 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Lab isolation port definitions (policy loopback-unlimited vs runner fixed ports) not compared line-by-line this session. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "Two-stage semantics now documented in code: classify treats loopback broadly (`poc/src/policy.mts:14` comment, `:43` lab type comment) and assertModeAllowed narrows to the exact LAB_ORIGIN (`:16-18`, `:149-150`, enforcement `:182-183`). The apparent port contradiction is explained as intentional staging. Runner-side README comparison was spot-checked only; residual risk is doc drift, not definition conflict. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "D11-09",
@@ -7078,10 +7077,10 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Watch injection/stop surface + delay-cap documentation: CONSENT-POLICY grep for watch terms not decisive; checkConsentFn injection (web-consent-watch.mts) traced only partially. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Code facts confirmed: injected checker takes priority (`poc/src/web-consent-watch.mts:362`, contract `:373`) and bare true is accepted as valid (`:169-172` normalizeConsentCheckResult; recognisable at `:187`). Documentation half still open: `docs/security/CONSENT-POLICY.md` mentions watch once (`:7`) with no detection-delay bound; the portfolio interval cap (10..60000 ms, `poc/bin/portfolio.mjs:428-432`) bounds polling period but worst-case detection delay is nowhere documented. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "D12-09",
@@ -7135,10 +7134,10 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Record-level TTL cap: portfolio env parse caps hours 1..8760, but web-consent.mts record validation (expires>start only per segment) not re-read at HEAD lines. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "OPEN",
+      "evidence_updated": "Record-level cap still absent: validation requires only expiresAt after consentedAt (`poc/src/web-consent.mts:1591-1592`). Admission path is capped (env TTL 1..8760 hours, `poc/bin/portfolio.mjs:438-439`, schema `:678`), but direct store writers can mint arbitrarily long records, and CONSENT-POLICY.md documents neither the absence of a record cap nor issuance-time freedom (grep for TTL/上限 finds no such statement). [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "D12-12",
@@ -7284,10 +7283,10 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "Freshness windows split (KEV tolerance/Retire future-reject per segment) vs shared-module options (evaluateFreshness exports verified, impl windows not read). Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "Shared freshness module is wired everywhere (consumers `poc/src/web-advisories.mts:10`, `poc/src/web-eol.mts:9`, `poc/src/web-product-advisories.mts:11`, `poc/bin/stage-engine.mjs:7`, with R14-04 comments e.g. advisories `:1427`); future dates are stale through the shared window (`:1424-1425`) and the inclusive 45-day boundary is preserved via the +1ms mapping (`poc/src/web-data-freshness.mts:390-402`). RESOLVED R14-04 left this row as its open tracker; the tracker now closes. [triage-276 @9574b9cf, confidence Medium]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "D13-07",
@@ -7329,10 +7328,10 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "UNVERIFIED",
-      "evidence_updated": "DESIGN:83 KEV line fixed+annotated, but :112/:162 constraint sites cited in segment not re-read at HEAD numbering. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "All three cited DESIGN sites fixed and annotated: KEV license file present (7592 bytes, `poc/data/kev/LICENSE-CISA-KEV.txt`), required by packaging (`poc/bin/stage-engine.mjs:24`), and DESIGN notes at `poc/DESIGN.md:86`, `:115`, `:165` each carry the current-status annotation stating the file is now included. [triage-276 @9574b9cf, confidence High]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "D14-01",
@@ -7678,9 +7677,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "UNVERIFIED",
-      "evidence_updated": "PDF link-annotation coverage (write vs out routes) needs doc.write/doc.out call-site census. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).",
+      "evidence_updated": "Census started: most body URLs go through doc.write; doc.out call sites exist for criteria text, table cells, and radar (`poc/src/web-report.mts:1070,1130-1135,1178`); link annotations are emitted from collected links (`:1646` Annots, `:1655` maskPdfAnnotationUrl). Missing: whether textLine link collection (near `:760`) registers links for doc.out paths as well as doc.write paths (write impl near `:983`). One focused read settles it. [triage-276 @9574b9cf, confidence n/a]",
       "updatedAt": "2026-12-14",
-      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient."
+      "method": "P2-P4: title+segment+files probed at HEAD c6435275 (gates/counts/wiring/docs); UNVERIFIED where 200-char segment insufficient. UNVERIFIED50 triage 2026-12-14"
     },
     {
       "id": "D15-11",
