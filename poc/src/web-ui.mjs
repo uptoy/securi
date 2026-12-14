@@ -133,7 +133,6 @@ const CSS = `
   .lp-mode-details { font-size: .9rem; }
   .lp-mode-details h3 { margin: .55rem 0 .25rem; }
   .lp-table-scroll { overflow-x: auto; }
-  .lp-access-note { display: flex; flex-wrap: wrap; column-gap: .8rem; }
   .lp-outcome { margin-top: 1rem; font-size: .9rem; }
   .lp-secondary { margin-top: .65rem; background: transparent; color: var(--accent); }
   .lp-secondary:hover { background: #eaf4df; }
@@ -287,7 +286,7 @@ function targetForm(allowedHosts, csrfToken, allowPublicChecks, allowPublicLooku
         return '<section id="diagnosis" tabindex="-1"><h2>診断対象</h2><p>管理者が診断対象ドメインを登録すると、ここから診断できます。簡易診断と詳細診断が選べます。本格診断（能動診断）は厳格な所有権確認が必要で、現在は管理者向けLab環境でのみ実施し一般公開フォームからは利用できません。</p></section>';
     }
     return `<section id="diagnosis" tabindex="-1" aria-label="診断フォーム">
-  <p id="targets" class="hint lp-access-note">${publicLookup ? '<span>Securiにログイン済み</span><span>点検するサイトは登録不要</span>' : publicChecks ? '一般の公開サイトも簡易確認できます。' : '診断対象は管理者が許可したサイトです。'}</p>
+  ${publicLookup ? '' : `<p id="targets" class="hint">${publicChecks ? '一般の公開サイトも簡易確認できます。' : '診断対象は管理者が許可したサイトです。'}</p>`}
   <form method="post" action="/diagnosis">
     ${csrfField(csrfToken)}
     <label for="target-url">調べたいサイトのアドレス</label>
@@ -299,6 +298,7 @@ function targetForm(allowedHosts, csrfToken, allowPublicChecks, allowPublicLooku
     ${publicChecks ? `<p id="diagnosis-estimate" class="hint">${DURATION_ESTIMATE} ${HONKAKU_REASON}</p>` : modeChoice(publicLookup || hosts.includes(getOwnHost()), preserved?.mode)}
     <label class="lp-consent"><input type="checkbox" name="consent" value="1" required><span>必須　自分で管理するか、点検の許可を得たサイトです。</span></label>
     <button class="lp-submit" type="submit">診断を開始する</button>
+    ${publicLookup ? '<p id="targets" class="hint">点検するサイトは登録不要です。</p>' : ''}
     <details class="lp-consent-details"><summary>同意と診断範囲について</summary><p class="lp-consent-reason">${consentEnabled ? '診断は公開情報の確認のみです。簡易診断と公開ドメインの詳細診断は、このチェックで開始できます。確認できない項目は未確認と表示します。自社ドメインの詳細診断には、DNS TXTなどによる所有権の確認記録が必要です。DNSで所有権を確認する場合は、実行時にDNS TXTで確認します。' : '診断は公開情報の確認のみです。このチェックは、対象サイトを管理しているか点検の許可を得ていることの申告です。'}</p></details>
     ${publicChecks ? '' : modeDetails(consentEnabled)}
     ${publicChecks ? '<button class="lp-secondary" type="submit" name="mode" value="challenge">DNSで所有権を確認する</button>' : ''}
