@@ -4,6 +4,7 @@
 // 型付けメモ:
 // - report は未信頼の Trivy JSON として unknown で受け、実行時に絞ってから使う（境界の検証）。
 //   欠けた欄や想定外の型は、従来の ?? による既定値と同じ扱いに寄せる。
+//   オブジェクトや配列のような文字列化できない値は欠けた欄として扱う（基底の toString の結果は採らない）。
 //   ただし対象（target）は文字列だけを採用する（従来は真値の非文字列もそのまま渡った）。
 //   Results / Vulnerabilities が配列でなければ 0 件にする（従来は反復できない値で例外になった）。
 // - Finding / FindingInput は normalize/common.mts（元の型は ../web-types.mts）から import する。
@@ -19,7 +20,7 @@ export interface TrivyMeta {
   readonly version?: unknown;
 }
 
-/** trivyDedupeKey の入力。値はテンプレートリテラルと同じ文字列化にする。 */
+/** trivyDedupeKey の入力。文字列化できる値だけを採り、欠けた欄は "undefined"、null は "null" にする。 */
 export interface TrivyDedupeKeyInput {
   readonly pkgName: unknown;
   readonly installedVersion: unknown;
@@ -39,10 +40,24 @@ function asRecord(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};
 }
 
-// ?? の意味を保ちながら文字列化する。null / undefined のときだけ undefined を返す。
+// 文字列・数値・真理値・bigint だけを文字列化する。それ以外（オブジェクト・配列など）は undefined を返す。
+function scalarText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value);
+  return undefined;
+}
+
+// PkgName など必須の欄用。欠けた欄は従来のテンプレートと同じ "undefined"、null は "null" にし、
+// 文字列化できない値は欠けた欄として扱う。
+function requiredScalarText(value: unknown): string {
+  if (value === undefined) return 'undefined';
+  if (value === null) return 'null';
+  return scalarText(value) ?? 'undefined';
+}
+
+// ?? の意味を保ちながら文字列化する。null / undefined や文字列化できない値は undefined を返す。
 function stringField(record: Record<string, unknown>, key: string): string | undefined {
-  const value = record[key];
-  return value === undefined || value === null ? undefined : String(value);
+  return scalarText(record[key]);
 }
 
 // 配列の要素をレコードとして取り出す。配列でなければ空の一覧にする。
@@ -53,7 +68,7 @@ function childRecords(record: Record<string, unknown>, key: string): Record<stri
 
 // CVSS v3 の基準値を返す。無ければ null（値を作らない）。
 export function pickCvssV3(cvss: unknown): number | null {
-  if (!cvss || !isRecord(cvss)) return null;
+  if (!isRecord(cvss)) return null;
   const others = Object.keys(cvss).filter((source) => !CVSS_PREFERRED.includes(source));
   for (const source of [...CVSS_PREFERRED, ...others]) {
     const entry = cvss[source];
@@ -65,21 +80,24 @@ export function pickCvssV3(cvss: unknown): number | null {
 
 // FixedVersion（">=4.17.19"、"1.2.6, 0.2.4" など）を助言の文にする。
 export function remediationText(pkgName: unknown, fixedVersion: unknown): string {
-  const versions = String(fixedVersion ?? '')
+  const versions = (scalarText(fixedVersion) ?? '')
     .split(',')
     .map((v) => v.trim().replace(/^>=\s*/, ''))
     .filter(Boolean);
-  if (versions.length === 0) return '修正版は未確認';
-  if (versions.length === 1) return `${String(pkgName)} を ${versions[0]} 以上へ更新`;
-  return `${String(pkgName)} を ${versions.join('、')} のいずれかの修正版へ更新`;
+  const [firstVersion, secondVersion] = versions;
+  if (firstVersion === undefined) return '修正版は未確認';
+  const pkgText = requiredScalarText(pkgName);
+  if (secondVersion === undefined) return `${pkgText} を ${firstVersion} 以上へ更新`;
+  return `${pkgText} を ${versions.join('、')} のいずれかの修正版へ更新`;
 }
 
 export function trivyDedupeKey({ pkgName, installedVersion, vulnerabilityId }: TrivyDedupeKeyInput): string {
-  return `dep|${String(pkgName)}|${String(installedVersion)}|${String(vulnerabilityId)}`;
+  return `dep|${requiredScalarText(pkgName)}|${requiredScalarText(installedVersion)}|${requiredScalarText(vulnerabilityId)}`;
 }
 
 function sourceLabel(version: unknown): string {
-  return /^trivy\b/i.test(String(version ?? '')) ? String(version) : `trivy ${String(version ?? '')}`.trim();
+  const text = scalarText(version) ?? '';
+  return /^trivy\b/i.test(text) ? text : `trivy ${text}`.trim();
 }
 
 export function normalizeTrivy(report: unknown, meta: TrivyMeta = {}): Finding[] {
@@ -89,9 +107,9 @@ export function normalizeTrivy(report: unknown, meta: TrivyMeta = {}): Finding[]
     const target = stringField(result, 'Target') ?? '';
     for (const v of childRecords(result, 'Vulnerabilities')) {
       const id = stringField(v, 'VulnerabilityID') ?? '';
-      // 従来のテンプレートリテラルと同じ文字列化にする（欠けた欄は "undefined" になる）。
-      const pkgName = String(v['PkgName']);
-      const installedVersion = String(v['InstalledVersion']);
+      // 従来のテンプレートリテラルと同じ文字列化にする（欠けた欄や文字列化できない値は "undefined" になる）。
+      const pkgName = requiredScalarText(v['PkgName']);
+      const installedVersion = requiredScalarText(v['InstalledVersion']);
       const titleText = stringField(v, 'Title');
       const severity = stringField(v, 'Severity');
       out.push(
@@ -103,7 +121,7 @@ export function normalizeTrivy(report: unknown, meta: TrivyMeta = {}): Finding[]
           title: `${pkgName} ${installedVersion}: ${id}`,
           ...(severity !== undefined ? { severity } : {}),
           target,
-          evidence: titleText ? titleText : (stringField(v, 'Description') ?? ''),
+          evidence: titleText !== undefined && titleText !== '' ? titleText : (stringField(v, 'Description') ?? ''),
           confidence: CONFIDENCE.estimated,
           cve: CVE_ID.test(id) ? [id] : [],
           cvss: pickCvssV3(v['CVSS']),
