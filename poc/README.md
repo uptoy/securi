@@ -1,5 +1,7 @@
 # securi/poc — [自社ドメイン] 診断ツール（PoC）
 
+> **【履歴を含む運用文書】** 等級・採点の現行方針は v3（[DIAGNOSTIC-RULES](../docs/specifications/DIAGNOSTIC-RULES.md)、`poc/src/web-score.mts` の `WEB_SCORE_METHOD`）を正とする。本文中の旧版評価・旧数値スコア付きの実測は時点記録であり、現行等級ではない。外部サービスへの送信記録の承認区分は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md) を参照する。
+
 ## 本番公開版
 
 現行の正規URLは https://securi.aigent-works.com/ です。入口は Caddy と Basic 認証です。トップの許可対象は登録済みホスト（[自社ドメイン] など）が基本ですが、公開設定チェック（`PORTFOLIO_AUDIT_PUBLIC_LOOKUP=1`）を有効にした環境では、登録されていない公開ドメインも対象にできます（下表および「さくらのVPS公開版の運用」を参照）。入力フォーム、結果画面、HTML・PDF に対応します。旧 Cloud Run 版は履歴であり、現行の公開先ではありません。
@@ -63,7 +65,7 @@ Node.js 22 以上で `node bin/build-portfolio-demo.mjs <未作成の出力デ�
 
 - 無料で、ローカルで動かす。有料サービスは使わない。Docker は使わない。
 - 外部へ送るのは、データ源の取得（Nuclei テンプレート、Trivy DB、Retire.js のリポジトリ、CISA KEV の公開 JSON）だけ。対象の情報は送らない（取得の通信は egress.json に記録される）。
-- コードレビューのため、securi/poc のコードを Codex と Muse のサービスへ送った（対象のデータは送っていない）。
+- コードレビューのため、securi/poc のコードを Codex と Muse のサービスへ送った（対象のデータは送っていない）。【2026-12-12 のコードレビュー実施時の記録であり、恒常的な外部送信の承認ではない。承認区分は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md) を参照する】
 
 ## 2. 実行範囲（コードで強制する方針）
 
@@ -237,13 +239,13 @@ npm test                                                                    # �
 - Juice Shop の結果は、検証環境での挙動であり、本番の評価ではない。
 - 誤検知の精査は手動の検証が必要。
 - 未確認：Nikto の商用条件、KEV と NVD の利用条件。
-- 外部へ送ったもの：コードレビューのため、securi/poc のコードを Codex と Muse のサービスへ送った。
+- 外部へ送ったもの：コードレビューのため、securi/poc のコードを Codex と Muse のサービスへ送った。（2026-12-12 実施。承認区分は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md) を参照する）
 
 ### 診断結果の読み方
 
 接続・転送・DNS・Cookie 属性は公開応答に基づきます。CMS、JS の版、CVE・KEV・サポート終了は表示を区別し、公開HTMLからの推定とデータ上の候補を、対象サイトへの影響確定として扱いません。確認済み、設定なし、要確認、未確認、対象外を分けます。[参考サービスとの比較・ライセンス](research/WEB-AUDIT-COMPARISON.md)
 
-Web の公開設定評価 v2 は、TLS・HTTPS 転送・HTTP ヘッダーの所見が不足すると総合等級を判定不能にします。メール認証・混在コンテンツの所見が不足する場合は総合等級の上限が A になります。ポートフォリオの結果画面・HTML・PDF は同じ評価データを使います。営業向け出力では等級・点数・配点根拠・内部用 KEV 情報を非表示にします。CLI 簡易診断の等級は別の評価規則に従います。
+Web の公開設定評価 v2 は、TLS・HTTPS 転送・HTTP ヘッダーの所見が不足すると総合等級を判定不能にします。メール認証・混在コンテンツの所見が不足する場合は総合等級の上限が A になります。ポートフォリオの結果画面・HTML・PDF は同じ評価データを使います。営業向け出力では等級・点数・配点根拠・内部用 KEV 情報を非表示にします。CLI 簡易診断の等級は別の評価規則に従います。【旧版。本段落は公開設定評価 v2 時点の記述。現行は v3（2026-12-14）。エンジン別の扱いは [DIAGNOSTIC-RULES](../docs/specifications/DIAGNOSTIC-RULES.md)と [ADR-004](../docs/adr/ADR-004-two-diagnostic-engines.md)を参照する】
 
 TLS 詳細は取得済み出力の6項目を表示します。証明書期限の注意基準は60日、保存済み結果の鮮度は7日です。CBC と静的 RSA は P3、詳細判定は Web の採点外です。失効照会の外部送信は既定で無効です。
 

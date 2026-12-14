@@ -63,6 +63,7 @@
 - [DATA-UPDATE](operations/DATA-UPDATE.md)
 - [MONITORING](operations/MONITORING.md#monitoring)
 - [RECOVERY](operations/RECOVERY.md#recovery)
+- [APPROVAL-REGISTRY](operations/APPROVAL-REGISTRY.md)
 
 ## adr
 

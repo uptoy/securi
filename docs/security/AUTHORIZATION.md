@@ -34,8 +34,8 @@
 - 登録ホストの経路では、対象は許可一覧のホストでなければならない。公開検査と公開検索の両方が無効な場合、受付は `validatePassiveTarget` で許可一覧への一致を要求する。詳細モードが登録ホストで受理されるのは、対象が `https://aigent-ace.com/` で許可一覧に含まれる場合だけである（`createAuditRoutes` の受付分岐にハードコードされた条件）。
 - 公開検査の経路では、モードの語彙が固定される。フォームのモードは `FORM_MODES` の列挙に無ければ拒否され、`challenge` と `verified` は公開検査が無効な場合は利用できない。`challenge` では `proofFor` がホストと所有者の組に対する HMAC の証明値を発行して画面に表示し、`verified` の実行時は `hasProof` が DNS の TXT レコードを照合し、一致しなければ診断を失敗させる。証明の鍵は `proofSecret` が設定されなければプロセスごとに生成される一時値である。
 - 公開検索の経路では、詳細モードと簡易モードが派生モードへ寄せられる。対象が自社ホストでない詳細は公開詳細として予算の部分集合で実行され、自社ホストの詳細は登録ホストの条件で実行される。モードの判定は `docs/specifications/DIAGNOSTIC-MODES.md` の語彙の区別と合わせて読む。
-- 同意台帳は現行の Web 経路の許可条件には含まれない。`createAuditRoutes` が `createWebAudit` を組み立てる際の引数に同意記録は無く、実行時の呼び出しにも同意記録は渡されない。したがって同意の検証はこの経路では走らない。これは既知の欠陥として `SECURITY-POLICY.md` の同意ゲートの節と `CONSENT-POLICY.md` が正本であり、本書は台帳が許可条件であるかのように書かない。
-- 環境変数の `PORTFOLIO_CONSENT=1` は台帳の構築と起動時の検証までを行う。`buildConsentStore` は台帳ファイルが無ければ起動時エラーにし、構築直後に台帳を読み切って破損や権限の不正を起動時エラーにする。ただし `createAuditRoutes` のパラメータの一覧に同意ストアは無く、この設定は診断ごとの許可条件には届かない。
+- 同意台帳は、台帳が設定された環境では Web 経路の許可条件に含まれる。`createAuditRoutes` は `consentStore` パラメータ（`poc/src/web-audit-routes.mts` の `CreateAuditRoutesOptions`）を受け取り、受付時に `loadByHost` で対象ホストの有効記録を確認し、実行時は `getById` の再読込ゲッターを診断へ渡す。拒否時は `appendDenial` で記録する。`poc/bin/portfolio.mjs` はゲート有効時に `buildConsentStore` のストアを診断設定へ渡し、未設定時はキーを渡さない（その場合は従来どおり同意検証が走らない）。
+- 環境変数の扱い: `PORTFOLIO_CONSENT=1` は台帳ファイル必須とし、`PORTFOLIO_CONSENT_FILE` の設定だけでもゲートは有効になる。明示的な無効化は `PORTFOLIO_CONSENT=0` のみである（`isConsentGateEnabled`、`CONSENT-POLICY.md`）。`buildConsentStore` は台帳ファイルが無ければ起動時エラーにし、構築直後に台帳を読み切って破損や権限の不正を起動時エラーにする。ただし本番配信での有効化（台帳ファイルの配置）は別承認であり、既定のインストーラは同意台帳を有効化しない（[APPROVAL-REGISTRY](../operations/APPROVAL-REGISTRY.md)）。コード上の経路は用意済みで、設定した環境でのみ許可条件に届く。
 - チェックボックスはサーバー側の条件ではない。`poc/src/web-ui.mjs` の `targetForm` のチェックボックスには `name` 属性が無く、送信されずブラウザー内での必須入力としてだけ働く。受付側の `readTarget` は `url` と `mode` だけを読み、他のフォーム部品は同意の証拠として扱わない。DNS 証明の画面と再診断のフォームにはチェックボックス自体が無い。
 
 ## 運用規則（コードの強制ではない）

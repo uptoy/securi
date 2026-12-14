@@ -1,5 +1,7 @@
 # 診断ツール設計（securi/poc）
 
+> **【履歴文書】** 本書は tier-4 の時点記録である。等級・カバー率などの現行方針は [DIAGNOSTIC-RULES](../docs/specifications/DIAGNOSTIC-RULES.md)（公開設定評価 v3）と `poc/src/web-score.mts` の `WEB_SCORE_METHOD` を正とする。本文は当時の判断として保存する。現行と矛盾する現在形の主張は履歴として読み、訂正は上記正本で行う。承認の正本台帳は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md)。
+
 ## 現行デプロイ（さくらVPS）
 
 現行はさくらVPS（https://securi.aigent-works.com/）です。旧 Cloud Run（履歴）は `portfolio-r3-b0a50f` に100%配信でした。切り戻し先は `portfolio-recursive-3b0040`。以下は旧 Cloud Run の仕様（履歴）です：Basic 認証、東京、1 vCPU・512 MiB、リクエストベース課金、最小0・最大1、HTTP 同時受付8、診断同時1。許可対象は [自社ドメイン] のみ。夜間の停止・再開は従来の Scheduler を維持。
@@ -17,7 +19,7 @@
 - Playwright は Linux の専用ローカルコンテナで `--network none` を必須とし、保存済み入力だけを600 ms再生する。観測データは参考として表示でき、診断対象への接続、総合評価、カバー率から分離する。
 
 - カバー率改善候補では、`PORTFOLIO_AUDIT_OWN_SCRIPTS=1` の場合のみ事前登録した `[自社ドメイン]` の公開ルートに明記された同一オリジンの静的 JS を最大4件取得する。HTTPS 接続に使った公開 IPv4 に固定し、1ファイル128 KiB、取得全体3秒、転送なし。取得本文は Retire.js の規則照合に使う。外部資産、任意ドメイン、DNS 所有確認で追加されたドメインは対象外。
-- `feeds` ターゲットは原本・ライセンスを確認した KEV・EOL 投影を使う。カバー率は表示対象の判定済み項目を全表示項目で割る。採点項目数は独立表示する。
+- `feeds` ターゲットは原本・ライセンスを確認した KEV・EOL 投影を使う。カバー率は表示対象の判定済み項目を全表示項目で割る。採点項目数は独立表示する。【旧定義。現行のカバー率定義はコードが正（[DIAGNOSTIC-RULES](../docs/specifications/DIAGNOSTIC-RULES.md)参照）】
 - TLS の信頼チェーンは接続時に実行環境が信頼した経路を示す。個別の期限は実際の接続から得られた証明書だけを対象にする。OCSP ステープルの受信有無は通常接続で観測し、署名と鮮度を検証していない応答は失効判定に使わない。
 - オプションの DNSSEC イメージは固定ループバックで非 root の Unbound を動かす。アプリ側は登録済み自社ホストの A 応答だけを照合し、署名検証済み、署名保護なし、検証失敗、取得不能を区別する。信頼アンカーを構成しても、上流が必要な署名を返さなければ取得不能になる。
 
@@ -37,7 +39,7 @@ Basic 認証と固定 Origin 検証後に受け付け、結果をリクエスト
 - ライセンス確認では利用、成果物への転載、再配布を用途ごとに照合する。Nikto 由来データと用途別条件が未確認の素材は限定閲覧から除外する。商用利用条件は将来の判断資料として扱う。
 - Cloudflare Zero Trust Free のシート上限内で運用し、既存のドメインと名前付き Tunnel を使用する。既存アカウントのプラン、シート残数とホスト名の割り当ては公開前に照合する。 [Cloudflare プラン](https://www.cloudflare.com/plans/) · [Access トークン](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/)
 
-状態：設計と実装（2026-12-12）。承認の範囲は securi/RESUME.md を参照。
+状態：設計と実装（2026-12-12）。承認の範囲は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md) を参照する（RESUME.md は tier-6 の履歴であり、承認の参照先ではない）。
 securi/ 配下のため、親リポジトリには追跡されない。
 
 ## 1. 目的と範囲
@@ -66,7 +68,7 @@ securi/ 配下のため、親リポジトリには追跡されない。
 |---|---|---|---|---|---|---|
 | Retire.js | 6.1.2 | Apache-2.0（LICENSE.md） | Node（ネイティブなし） | なし | 同一オリジン JS のライブラリ検出 | 採用 |
 | HTTP Observatory | Dockerfile.local の固定版（0.9.3） | MPL-2.0（LICENSE） | Python（venv） | なし | HTTP ヘッダの診断。既存結果の参照、検証環境での実行 | 採用（Docker は使わない） |
-| Web-Check | リポジトリの版 | MIT（LICENSE） | Node | なし | 公開情報の取得 | 不採用（今回）。api/ の多くが対象のドメインや IP を第三者の API に送る（subdomains、tls-labs、location、threats、whois、archives、breaches、quality、shodan、social-presence など）。重複も大きい |
+| Web-Check | リポジトリの版 | MIT（LICENSE） | Node | なし | 公開情報の取得 | 不採用（今回）。api/ の多くが対象のドメインや IP を第三者の API に送る（subdomains、tls-labs、location、threats、whois、archives、breaches、quality、shodan、social-presence など）。重複も大きい 【現行 2026-12-14】不採用の判断は置換済み。既定OFFでbridge接続済み（ADR-002。`PORTFOLIO_WEB_CHECK=1` のみ有効、sidecar未同梱）。amd64本番での有効化は未達（QEMU amd64ビルドでのSIGILLが確認されており、ネイティブ検証が必要） |
 | OWASP ZAP | 2.17.1 | Apache-2.0（GitHub API） | aarch64 の dmg（cask） | なし（無料） | Web アプリ診断（XSS、SQLi など） | 採用（検証環境のみ） |
 | Nuclei | 3.11.1 | MIT（GitHub API、brew） | arm64 の bottle | なし（クラウド機能は使わない） | 既知の脆弱性・設定不備 | 採用（`-ni`、`-duc`、除外タグあり） |
 | nuclei-templates | 取得時の版 | MIT（GitHub API） | — | — | テンプレート（取得は inbound） | データ |
@@ -75,7 +77,7 @@ securi/ 配下のため、親リポジトリには追跡されない。
 | testssl.sh | 3.3dev（git clone） | GPL-2.0（GitHub API、brew の GPL-2.0-only） | bash 5 + openssl@3 | なし | TLS の詳細診断 | 採用（自社の本番 1 回） |
 | Trivy | 0.77.0 | Apache-2.0（brew） | arm64 の bottle | なし | 依存関係の脆弱性（内部診断） | 採用（`--scanners vuln` のみ。secret は無効） |
 | trivy-db | 取得時の版 | Apache-2.0（GitHub API） | — | — | 脆弱性 DB（取得は inbound） | データ |
-| OSV-Scanner | — | Apache-2.0（GitHub API） | — | — | 依存関係 | 不採用。Trivy と重複。online モードは依存情報を外部 API に送る |
+| OSV-Scanner | — | Apache-2.0（GitHub API） | — | — | 依存関係 | 不採用。Trivy と重複。online モードは依存情報を外部 API に送る 【現行も不採用】OSV-Scanner本体は診断経路に接続していない。検証環境向けに外部送信しないオフライン照合モジュール `poc/tools/lab/osv-offline-matcher.mjs`（`README-osv.md`）があるが、本番同梱・実行は対象外。新規採用には別途承認を要し、記録先は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md) |
 | OWASP Juice Shop | 20.5.0（git clone） | MIT（GitHub API） | Node 22–26（この環境の Node 26 で可） | — | 検証対象（127.0.0.1 のみ） | 採用 |
 
 - 有料機能は使わない。Docker も使わない。
@@ -170,7 +172,7 @@ securi/ 配下のため、親リポジトリには追跡されない。
 - 許可済み IPv4 に固定した HTTPS GET と HTTP HEAD は各1回。外部スクリプト、転送先、CMS の管理用パスに接続しない。MX・CAA・SPF・DMARC・登録済み DKIM は公開 DNS を照会する。
 - 証明書と合意した暗号スイート、Cookie 属性は既存の HTTPS 応答で観測。TLS 設定全体、実メールの検証、Cookie の用途、JavaScript の実行は未確認。
 - WordPress プラグインと JavaScript の版は静的参照からの推定。Retire.js、CISA KEV、endoflife.date のローカル投影データで確認できる候補だけを表示する。
-- 公開設定評価 v2 では、未確認・対象外・参考項目を採点から除外する。契約外の状態は未確認に正規化し、同一項目の同じ所見は統合、異なる所見は未確認とする。必須3分野の不足は総合等級を判定不能とし、メール認証・混在コンテンツの不足は上限 A とする。Web 画面・HTML・PDF は同じ表示モデルを使う。
+- 公開設定評価 v2 では、未確認・対象外・参考項目を採点から除外する。契約外の状態は未確認に正規化し、同一項目の同じ所見は統合、異なる所見は未確認とする。必須3分野の不足は総合等級を判定不能とし、メール認証・混在コンテンツの不足は上限 A とする。Web 画面・HTML・PDF は同じ表示モデルを使う。【旧版。本行は公開設定評価 v2 時点の記述。現行は v3（2026-12-14）】
 - 表示モデルは内部用と営業・外部提示用を受け付ける。後者では等級、点数、配点根拠、内部用 KEV 情報を出力しない。CLI 簡易診断は既存の等級方式を使う。
 - Basic 認証と利用者別の結果保護を全ページに適用する。1リビジョンのプロセス内で同時診断1件。Cloud Run のスケーリング上限は運用設定であり、リビジョン切り替えなどで複数プロセスが動く時間帯にアプリ内ロックを共有しない。
 ## 公開TLS診断の失効情報
@@ -181,7 +183,7 @@ securi/ 配下のため、親リポジトリには追跡されない。
 ## さくらVPS向けの表示と診断根拠
 
 - LPと結果の2ページ構成。状態画面は実際のジョブ工程を表示し、完了と失敗はサーバーの状態を使う。ブラウザーで通信が途切れた場合も同じ状態を確認し、起動要求は自動再送しない。
-- Web、HTML、PDFは同じ診断モデルを使う。経営者向けの改善候補は既存の重要度から最大3件を抽出し、技術的な詳細へ案内する。診断カバー率は判定済み件数と既存の対象件数に基づく。
+- Web、HTML、PDFは同じ診断モデルを使う。経営者向けの改善候補は既存の重要度から最大3件を抽出し、技術的な詳細へ案内する。診断カバー率は判定済み件数と既存の対象件数に基づく。【現行定義はコードが正（[DIAGNOSTIC-RULES](../docs/specifications/DIAGNOSTIC-RULES.md)）】
 - JSの本文証拠は対応する同一資産の推定に限定して優先する。配布パスとファイル名の矛盾が解消できない資産は、対象バージョンの既知問題と結び付けない。
 - DNSSECは署名付きの否定応答を正の応答と区別する。メール認証では明示されたセレクターを使う。データ提供元の記録を検証できない評判照合は未確認とする。
 - 詳細モードのTLS証跡には現在の接続時刻と証明書別のSHA-256を記録する。ステープルの受信だけでは失効状態を判定しない。保存済みの署名検証結果を参照する場合は、対象の証明書と鮮度の一致を確認する。
@@ -190,7 +192,7 @@ securi/ 配下のため、親リポジトリには追跡されない。
 
 - 簡易は公開情報の基本確認20〜30項目、詳細は共通項目と追加の確認を合わせて50〜80項目を目標とする。数値は設計目標。項目は独立した判定と根拠を持つ単位で数え、同じ観測の表示分割は加算しない。
 - 共通スコアは両モードで同じ項目ID、配点、評価基準を使う。詳細でのみ得た所見は追加診断として別枠に掲載する。比較可能なスコアを維持するため、詳細固有の所見は共通スコアに含めない。
-- モード別カバー率は「判定済み ÷（判定済み＋未確認）」とする。実行予定だった検査の取得不能は未確認とし、構造上適用されない検査は対象外として件数を別記する。モードで選択されない検査はそのモードの分母から外す。診断対象が0件の場合は割合を表示しない。
+- モード別カバー率は「判定済み ÷（判定済み＋未確認）」とする。実行予定だった検査の取得不能は未確認とし、構造上適用されない検査は対象外として件数を別記する。モードで選択されない検査はそのモードの分母から外す。診断対象が0件の場合は割合を表示しない。【旧定義。現行定義はコードが正（[DIAGNOSTIC-RULES](../docs/specifications/DIAGNOSTIC-RULES.md)、`WEB_SCORE_METHOD.coverage`）】
 - 簡易PDFは総合評価、優先改善、主要な判定根拠を掲載する。詳細PDFはそれらに追加の確認結果、証跡、未確認理由を加える。Web・HTML・PDFが同じ共通スコアとモード別件数を表示することを受け入れ条件とする。
 
 ### 一般公開ドメインの静的観測

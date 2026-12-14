@@ -17,7 +17,7 @@
 - 生成物 .mjs を直接編集しない。必ず .mts を編集し `npm run build:ts` + `npm run check:drift`。
 - vendored OSS本体 (web-check/src等) を変更しない。改変は poc/src のbridge/adapter/normalizeに隔離する。
 - poc/src/target-lock.mjs は未移行の凍結中モジュール。変更時は同ファイルのテストを必ず通す。
-- 本番反映・能動診断・外部送信・営業資料公開は承認必須。「沈黙は承認ではない」。
+- 本番反映・能動診断・外部送信・営業資料公開は承認必須。「沈黙は承認ではない」。承認の正本台帳は docs/operations/APPROVAL-REGISTRY.md。
 
 ## 不変条件 (安全境界、要約。詳細は docs/security/)
 - 公開診断は DNS解決→全件非公開検査→固定IP接続、ポート80/443、リダイレクト不追従 (docs/security/NETWORK-SAFETY.md)
