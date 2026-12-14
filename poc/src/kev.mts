@@ -16,8 +16,7 @@ import { isRecord } from './web-types.mjs';
 type BufferBytes = Uint8Array & { toString(encoding: string): string };
 
 interface HashLike {
-  update(data: string): HashLike;
-  update(data: Uint8Array): HashLike;
+  update(data: string | Uint8Array): HashLike;
   digest(encoding: string): string;
 }
 type CreateHashFn = (algorithm: string) => HashLike;
@@ -107,10 +106,6 @@ interface KevJsonView {
   readonly dateReleased?: unknown;
 }
 
-interface KevEntryView {
-  readonly cveID?: unknown;
-}
-
 /** parseKev の戻り値（凍結オブジェクト）。ids は CVE の集合。 */
 export interface KevCatalog {
   readonly catalogVersion: string | null;
@@ -127,8 +122,8 @@ export function parseKev(json: unknown): KevCatalog {
   }
   const vulnerabilities: readonly unknown[] = view.vulnerabilities;
   const ids: string[] = vulnerabilities.map((entry: unknown, index: number): string => {
-    const entryView = entry as KevEntryView | null;
-    const id = String(entryView?.cveID ?? '').trim().toUpperCase();
+    const rawCveId: unknown = isRecord(entry) ? entry['cveID'] : undefined;
+    const id = (typeof rawCveId === 'string' ? rawCveId : '').trim().toUpperCase();
     if (!CVE_PATTERN.test(id)) {
       throw new Error(`KEV の ${index} 件目の cveID が不正です`);
     }

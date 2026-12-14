@@ -81,8 +81,8 @@ export function parseKev(json) {
     }
     const vulnerabilities = view.vulnerabilities;
     const ids = vulnerabilities.map((entry, index) => {
-        const entryView = entry;
-        const id = String(entryView?.cveID ?? '').trim().toUpperCase();
+        const rawCveId = isRecord(entry) ? entry['cveID'] : undefined;
+        const id = (typeof rawCveId === 'string' ? rawCveId : '').trim().toUpperCase();
         if (!CVE_PATTERN.test(id)) {
             throw new Error(`KEV の ${index} 件目の cveID が不正です`);
         }
