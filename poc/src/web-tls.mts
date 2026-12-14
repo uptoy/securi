@@ -28,7 +28,17 @@ const evaluateCertValue: unknown = isRecord(evaluateModule) ? evaluateModule['ev
 if (typeof evaluateCertValue !== 'function') {
   throw new TypeError('./evaluate.mjs の evaluateCert を取得できませんでした');
 }
-const evaluateCert: EvaluateCertFn = evaluateCertValue as EvaluateCertFn;
+const evaluateCert: EvaluateCertFn = (cert, now) => {
+  const result: unknown = Reflect.apply(evaluateCertValue, undefined, [cert, now]);
+  if (!isRecord(result)) {
+    throw new TypeError('./evaluate.mjs の evaluateCert の戻り値を取得できませんでした');
+  }
+  const grade: unknown = result['grade'];
+  if (typeof grade !== 'string') {
+    throw new TypeError('./evaluate.mjs の evaluateCert の戻り値を取得できませんでした');
+  }
+  return { grade };
+};
 
 /** toTlsCheck が読む判定項目（web-tls-checks.mjs）の最小形。 */
 interface TlsCheckItemLike {
@@ -48,13 +58,15 @@ const revocationResultsValue: unknown = isRecord(webTlsChecksModule) ? webTlsChe
 if (!isRecord(revocationResultsValue)) {
   throw new TypeError('./web-tls-checks.mjs の REVOCATION_RESULTS を取得できませんでした');
 }
+const revocationResultsBuilt: Record<string, string> = {};
 for (const key of ['revoked', 'no-revocation-info', 'check-failed', 'not-checked', 'not-revoked']) {
-  if (typeof revocationResultsValue[key] !== 'string') {
+  const value: unknown = revocationResultsValue[key];
+  if (typeof value !== 'string') {
     throw new TypeError(`./web-tls-checks.mjs の REVOCATION_RESULTS.${key} を取得できませんでした`);
   }
+  revocationResultsBuilt[key] = value;
 }
-const REVOCATION_RESULTS: Readonly<Record<string, string>> =
-  revocationResultsValue as Readonly<Record<string, string>>;
+const REVOCATION_RESULTS: Readonly<Record<string, string>> = Object.freeze(revocationResultsBuilt);
 
 const tlsDetailIdsValue: unknown = isRecord(webTlsChecksModule) ? webTlsChecksModule['TLS_DETAIL_IDS'] : undefined;
 if (!Array.isArray(tlsDetailIdsValue) || !tlsDetailIdsValue.every((value: unknown): value is string => typeof value === 'string')) {
@@ -62,17 +74,41 @@ if (!Array.isArray(tlsDetailIdsValue) || !tlsDetailIdsValue.every((value: unknow
 }
 export const TLS_DETAIL_IDS: readonly string[] = tlsDetailIdsValue;
 
+/** toTlsCheck の戻り値が WebCheck の形か（id は文字列必須。任意欄は宣言どおりの型のときだけ通す）。 */
+function isWebCheckLike(value: unknown): value is WebCheck {
+  if (!isRecord(value)) return false;
+  if (typeof value['id'] !== 'string') return false;
+  const category: unknown = value['category'];
+  const status: unknown = value['status'];
+  const scoreable: unknown = value['scoreable'];
+  return (category === undefined || typeof category === 'string')
+    && (status === undefined || typeof status === 'string')
+    && (scoreable === undefined || typeof scoreable === 'boolean');
+}
+
 const toTlsCheckValue: unknown = isRecord(webTlsChecksModule) ? webTlsChecksModule['toTlsCheck'] : undefined;
 if (typeof toTlsCheckValue !== 'function') {
   throw new TypeError('./web-tls-checks.mjs の toTlsCheck を取得できませんでした');
 }
-const toTlsCheck: ToTlsCheckFn = toTlsCheckValue as ToTlsCheckFn;
+const toTlsCheck: ToTlsCheckFn = (id, item, source) => {
+  const result: unknown = Reflect.apply(toTlsCheckValue, undefined, [id, item, source]);
+  if (!isWebCheckLike(result)) {
+    throw new TypeError('./web-tls-checks.mjs の toTlsCheck の戻り値を取得できませんでした');
+  }
+  return result;
+};
 
 const unverifiedTlsChecksValue: unknown = isRecord(webTlsChecksModule) ? webTlsChecksModule['unverifiedTlsChecks'] : undefined;
 if (typeof unverifiedTlsChecksValue !== 'function') {
   throw new TypeError('./web-tls-checks.mjs の unverifiedTlsChecks を取得できませんでした');
 }
-const unverifiedTlsChecks: UnverifiedTlsChecksFn = unverifiedTlsChecksValue as UnverifiedTlsChecksFn;
+const unverifiedTlsChecks: UnverifiedTlsChecksFn = (reason, options) => {
+  const result: unknown = Reflect.apply(unverifiedTlsChecksValue, undefined, [reason, options]);
+  if (!Array.isArray(result) || !result.every((value: unknown): value is WebCheck => isWebCheckLike(value))) {
+    throw new TypeError('./web-tls-checks.mjs の unverifiedTlsChecks の戻り値を取得できませんでした');
+  }
+  return result;
+};
 
 const DAY_MS = 86_400_000;
 // 保存済みの結果を後で使う場合の鮮度の上限。証明書の更新や設定の変更を取り逃がさないため、7 日を超えた結果で「問題なし」と判定しない。
@@ -121,7 +157,8 @@ function readEntries(raw: unknown): ReadEntriesResult {
   }
   const entries: TestsslEntry[] = [];
   let invalid = 0;
-  for (const item of raw as readonly unknown[]) {
+  const list: readonly unknown[] = raw;
+  for (const item of list) {
     if (!isRecord(item)) {
       invalid += 1;
       continue;
@@ -264,7 +301,7 @@ function protocolStates(index: ReadonlyMap<string, readonly TestsslEntry[]>): Re
     const list = index.get(id) ?? [];
     const states = list.map(protocolEntryState);
     const state = PROTOCOL_STATE_ORDER.find((candidate) => states.some((s) => s.state === candidate)) ?? 'unknown';
-    return [id, { state, anomaly: states.some((s) => s.anomaly), findings: list.map((e) => e.finding.trim()) }];
+    return [id, { state, anomaly: states.some((s) => s.anomaly === true), findings: list.map((e) => e.finding.trim()) }];
   }));
 }
 
@@ -324,7 +361,7 @@ const CIPHER_BUCKETS: Readonly<Record<string, string>> =
   Object.freeze({ CRITICAL: 'insecure', HIGH: 'weak', MEDIUM: 'tdes', LOW: 'cbc' });
 const CIPHER_ID = /^cipher-(ssl[23]|tls1(?:_[123])?)_(x[0-9a-f]{2,6})$/i;
 const CIPHER_PROTOCOL = /^(?:SSLv[23]|TLSv1(?:\.[0-3])?)$/;
-const OFFER_LABELS: Readonly<Record<string, string>> =
+const OFFER_LABELS: Readonly<Record<OfferState, string>> =
   Object.freeze({ offered: '提供あり', 'not-offered': '提供なし', unknown: '未確認' });
 
 // 暗号の行（例："TLSv1.2   xc02f   ECDHE-RSA-AES128-GCM-SHA256   ECDH 253   AESGCM   128   TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"）。
@@ -334,22 +371,22 @@ export function parseCipherLine(text: unknown): ParsedCipherLine | null {
   if (tokens.length < 3 || !CIPHER_PROTOCOL.test(tokens[0] ?? '') || !/^x[0-9a-f]{2,6}$/i.test(tokens[1] ?? '')) return null;
   const lastToken: string | undefined = tokens.at(-1);
   const rfc = tokens.length > 3 && lastToken !== undefined && /^(?:TLS|SSL)_[A-Z0-9_]+$/.test(lastToken) ? lastToken : null;
-  const rest = tokens.slice(3, rfc ? -1 : undefined);
+  const rest = tokens.slice(3, rfc !== null ? -1 : undefined);
   const lastRest: string | undefined = rest.at(-1);
   const bits = rest.length >= 2 && lastRest !== undefined && /^\d+(?:,exp)?$/.test(lastRest) ? lastRest : null;
   return {
     protocol: tokens[0] ?? '',
     hex: (tokens[1] ?? '').toLowerCase(),
     openssl: tokens[2] ?? '',
-    kx: bits && rest.length >= 3 ? rest.slice(0, -2).join(' ') : null,
-    enc: bits ? rest.at(-2) : null,
+    kx: bits !== null && rest.length >= 3 ? rest.slice(0, -2).join(' ') : null,
+    enc: bits !== null ? rest.at(-2) : null,
     bits,
     rfc,
   };
 }
 
 function offerState(list: readonly TestsslEntry[] | undefined): OfferState {
-  if (!list?.length) return 'unknown';
+  if (list === undefined || list.length === 0) return 'unknown';
   const states = list.map(({ severity, finding }) => {
     if (!KNOWN_SEVERITIES.has(severity) || severity === 'WARN') return 'unknown';
     if (/^not offered\b/i.test(finding.trim())) return 'not-offered';
@@ -361,7 +398,7 @@ function offerState(list: readonly TestsslEntry[] | undefined): OfferState {
 
 function cipherSummary(index: ReadonlyMap<string, readonly TestsslEntry[]>): CipherSummary {
   const categories: Record<string, OfferState> = Object.fromEntries(CIPHER_CATEGORIES.map(({ name, alias }): readonly [string, OfferState] => [
-    name, offerState([...(index.get(`cipherlist_${name}`) ?? []), ...(alias ? index.get(`cipherlist_${alias}`) ?? [] : [])]),
+    name, offerState([...(index.get(`cipherlist_${name}`) ?? []), ...(alias !== undefined ? index.get(`cipherlist_${alias}`) ?? [] : [])]),
   ]));
   const ciphers: CipherEntry[] = [];
   for (const [id, list] of index) {
@@ -493,10 +530,10 @@ function protocolsVerdict(protocols: Readonly<Record<string, ProtocolStateInfo>>
   for (const protocol of PROTOCOLS) {
     const state = protocols[protocol.id] ?? { state: 'unknown', anomaly: false, findings: [] };
     const deprecated = protocol.deprecated;
-    if (deprecated && state.state === 'offered') {
+    if (deprecated !== undefined && deprecated !== '' && state.state === 'offered') {
       issues.push({ priority: deprecated, text: `非推奨の ${protocol.label} を提供しています。` });
     }
-    if (deprecated && state.state === 'likely-not-offered') {
+    if (deprecated !== undefined && deprecated !== '' && state.state === 'likely-not-offered') {
       issues.push({ priority: 'P3', text: `${protocol.label} は「提供なしの可能性が高い」との結果で、確定していません。` });
     }
     if (state.state === 'anomaly' || state.anomaly) {
@@ -544,19 +581,19 @@ function ciphersVerdict({ categories, ciphers, fs }: CipherSummary): TlsVerdict 
       issues.push({ priority: category.priority, text: `${category.label}を提供しています。` });
     }
   }
-  if (insecure) issues.push({ priority: 'P1', text: `NULL・匿名・EXPORT・RC4・DES などの弱い暗号 ${insecure} 件を提供しています。` });
-  if (tdes) issues.push({ priority: 'P2', text: `3DES・IDEA の暗号 ${tdes} 件を提供しています。` });
-  if (cbc) issues.push({ priority: 'P3', text: `CBC 暗号（AEAD でない）${cbc} 件を提供しています。` });
-  if (staticRsa) issues.push({ priority: 'P3', text: `静的 RSA 鍵交換（前方秘匿性なし）の暗号 ${staticRsa} 件を提供しています。` });
-  if (staticDh) issues.push({ priority: 'P3', text: `静的 DH・ECDH 鍵交換（前方秘匿性なし）の暗号 ${staticDh} 件を提供しています。` });
+  if (insecure) issues.push({ priority: 'P1', text: `NULL・匿名・EXPORT・RC4・DES などの弱い暗号 ${String(insecure)} 件を提供しています。` });
+  if (tdes) issues.push({ priority: 'P2', text: `3DES・IDEA の暗号 ${String(tdes)} 件を提供しています。` });
+  if (cbc) issues.push({ priority: 'P3', text: `CBC 暗号（AEAD でない）${String(cbc)} 件を提供しています。` });
+  if (staticRsa) issues.push({ priority: 'P3', text: `静的 RSA 鍵交換（前方秘匿性なし）の暗号 ${String(staticRsa)} 件を提供しています。` });
+  if (staticDh) issues.push({ priority: 'P3', text: `静的 DH・ECDH 鍵交換（前方秘匿性なし）の暗号 ${String(staticDh)} 件を提供しています。` });
   if (fs === 'not-offered') issues.push({ priority: 'P2', text: '前方秘匿性（FS）のある暗号を提供していません。' });
 
   const unknownCategories = CIPHER_CATEGORIES.filter((c) => categories[c.name] === 'unknown').map((c) => c.label);
   const byProtocol = [...new Set(ciphers.map((c) => c.protocol))].sort().reverse()
-    .map((protocol) => `${protocol} ${ciphers.filter((c) => c.protocol === protocol).length}`).join('、');
+    .map((protocol) => `${protocol} ${String(ciphers.filter((c) => c.protocol === protocol).length)}`).join('、');
   const observed = ciphers.length
-    ? [`提供 ${ciphers.length} 件（${byProtocol}）`, `弱い暗号 ${insecure} 件`, `3DES・IDEA ${tdes} 件`, `CBC（AEAD でない）${cbc} 件`,
-      `静的 RSA 鍵交換 ${staticRsa} 件`, `前方秘匿性: ${OFFER_LABELS[fs]}`].join(' ／ ')
+    ? [`提供 ${String(ciphers.length)} 件（${byProtocol}）`, `弱い暗号 ${String(insecure)} 件`, `3DES・IDEA ${String(tdes)} 件`, `CBC（AEAD でない）${String(cbc)} 件`,
+      `静的 RSA 鍵交換 ${String(staticRsa)} 件`, `前方秘匿性: ${OFFER_LABELS[fs]}`].join(' ／ ')
     : ['個別の暗号の一覧なし', ...CIPHER_CATEGORIES.map((c) => `${c.name}: ${OFFER_LABELS[categories[c.name] ?? 'unknown']}`),
       `前方秘匿性: ${OFFER_LABELS[fs]}`].join(' ／ ');
   const unknownText = unknownCategories.length ? [`次の区分の提供の有無を確認できませんでした: ${unknownCategories.join('、')}。`] : [];
@@ -586,7 +623,7 @@ function chainVerdict(fields: ReadonlyMap<string, readonly TestsslEntry[]>): Tls
   const issuer = first(fields, 'cert_caIssuers')?.finding.trim();
   const observed = [
     `検証: ${failed ? '失敗' : partial ? '一部の信頼ストアで失敗' : passed ? '成功' : '未確認'}`,
-    issuer ? `発行元: ${issuer}` : null,
+    issuer !== undefined && issuer !== '' ? `発行元: ${issuer}` : null,
     path.length ? `中間証明書: ${path.join(' ／ ')}` : null,
   ].filter(Boolean).join(' ／ ');
   if (issues.length) return verdict('review', observed, { priority: topPriority(issues), evidence: issues.map((i) => i.text) });
@@ -605,8 +642,8 @@ function daysUntil(date: Date, now: Date): number {
 function expiryIssue(label: string, validTo: Date, now: Date): VerdictIssue | null {
   const { grade } = evaluateCert({ validTo }, now);
   if (grade === 'D') return { priority: 'P1', text: `${label}は期限切れです。` };
-  if (grade === 'C') return { priority: 'P2', text: `${label}の期限まで残り ${daysUntil(validTo, now)} 日です（30 日未満）。` };
-  if (grade === 'B') return { priority: 'P3', text: `${label}の期限まで残り ${daysUntil(validTo, now)} 日です（60 日未満）。` };
+  if (grade === 'C') return { priority: 'P2', text: `${label}の期限まで残り ${String(daysUntil(validTo, now))} 日です（30 日未満）。` };
+  if (grade === 'B') return { priority: 'P3', text: `${label}の期限まで残り ${String(daysUntil(validTo, now))} 日です（60 日未満）。` };
   return null;
 }
 
@@ -623,7 +660,7 @@ function expiryVerdict(fields: ReadonlyMap<string, readonly TestsslEntry[]>, now
     if (issue) issues.push(issue);
   }
   for (const item of intermediates) {
-    const label = `中間証明書 #${item.number}`;
+    const label = `中間証明書 #${String(item.number)}`;
     if (item.notAfter) {
       const issue = expiryIssue(label, item.notAfter, now);
       if (issue) issues.push(issue);
@@ -637,8 +674,8 @@ function expiryVerdict(fields: ReadonlyMap<string, readonly TestsslEntry[]>, now
     .filter((date): date is Date => date instanceof Date)
     .sort((a, b) => a.getTime() - b.getTime())[0];
   const observed = [
-    notAfter ? `サーバー証明書: ${formatUtc(notAfter)} まで（残り ${daysUntil(notAfter, now)} 日）` : 'サーバー証明書: 有効期限は未確認',
-    intermediates.length ? `中間証明書 ${intermediates.length} 件: ${earliest ? `最短 ${formatUtc(earliest)} まで` : '有効期限は未確認'}` : null,
+    notAfter ? `サーバー証明書: ${formatUtc(notAfter)} まで（残り ${String(daysUntil(notAfter, now))} 日）` : 'サーバー証明書: 有効期限は未確認',
+    intermediates.length ? `中間証明書 ${String(intermediates.length)} 件: ${earliest ? `最短 ${formatUtc(earliest)} まで` : '有効期限は未確認'}` : null,
   ].filter(Boolean).join(' ／ ');
   if (issues.length) return verdict('review', observed, { priority: topPriority(issues), evidence: [...issues.map((i) => i.text), ...unknown] });
   if (unknown.length) return verdict('unverified', observed, { evidence: unknown });
@@ -649,7 +686,7 @@ function hostnameVerdict(fields: ReadonlyMap<string, readonly TestsslEntry[]>, {
   const san = first(fields, 'cert_subjectAltName')?.finding.trim();
   const trust = (fields.get('cert_trust') ?? []).map((e) => ({ severity: e.severity, text: e.finding.trim() }));
   const observed = [
-    san ? `SAN: ${san.split(/\s+/).join('、')}` : 'SAN: 未確認',
+    san !== undefined && san !== '' ? `SAN: ${san.split(/\s+/).join('、')}` : 'SAN: 未確認',
     trust.length ? `testssl の判定: ${trust.map((t) => t.text).join('、')}` : null,
   ].filter(Boolean).join(' ／ ');
   if (ipTarget) {
@@ -676,6 +713,9 @@ const REVOCATION_ORDER: readonly string[] =
 
 /** 失効照会の結果区分。 */
 type RevocationOutcome = 'revoked' | 'not-revoked' | 'error';
+
+/** OCSP stapling 応答の状態区分。 */
+type StaplingState = 'offered' | 'not-offered' | 'error' | 'unknown';
 
 function revocationOutcome({ severity, finding }: { readonly severity: string; readonly finding: string }): RevocationOutcome {
   const text = finding.trim();
@@ -768,9 +808,9 @@ function offlineSegment(offline: NormalizedOfflineCrl, applied: boolean): string
     ? (applied ? '掲載なし（検証済みCRL）' : '証跡あり（この判定では未使用）')
     : OFFLINE_STATUS_LABEL[offline.status];
   const parts = [`保存CRL（オフライン）: ${label}`];
-  if (offline.crlSha256) parts.push(`CRL SHA-256 ${offline.crlSha256}`);
-  if (offline.thisUpdate) parts.push(`thisUpdate ${offline.thisUpdate}`);
-  if (offline.nextUpdate) parts.push(`nextUpdate ${offline.nextUpdate}`);
+  if (offline.crlSha256 !== null && offline.crlSha256 !== undefined && offline.crlSha256 !== '') parts.push(`CRL SHA-256 ${offline.crlSha256}`);
+  if (offline.thisUpdate !== null && offline.thisUpdate !== undefined && offline.thisUpdate !== '') parts.push(`thisUpdate ${offline.thisUpdate}`);
+  if (offline.nextUpdate !== null && offline.nextUpdate !== undefined && offline.nextUpdate !== '') parts.push(`nextUpdate ${offline.nextUpdate}`);
   return parts.join(' ／ ');
 }
 
@@ -783,10 +823,10 @@ function offlineEvidenceLines(offline: NormalizedOfflineCrl | null, applied: boo
       .replace(/は掲載されていないため失効なしと判定しました。?/, 'には掲載されていませんでした。')
       .replace(/の失効なしを示しているため失効なしと判定しました。?/, 'の失効なしを示していました。')}`);
   const provenance: string[] = [];
-  if (offline.crlSha256) provenance.push(`保存CRL SHA-256 ${offline.crlSha256}`);
-  if (offline.rootsSha256) provenance.push(`ルート SHA-256 ${offline.rootsSha256}`);
-  if (offline.thisUpdate && offline.nextUpdate) provenance.push(`CRL 有効期間 thisUpdate ${offline.thisUpdate}〜nextUpdate ${offline.nextUpdate}`);
-  if (offline.verifier) provenance.push(`検証器 ${offline.verifier}`);
+  if (offline.crlSha256 !== null && offline.crlSha256 !== undefined && offline.crlSha256 !== '') provenance.push(`保存CRL SHA-256 ${offline.crlSha256}`);
+  if (offline.rootsSha256 !== null && offline.rootsSha256 !== undefined && offline.rootsSha256 !== '') provenance.push(`ルート SHA-256 ${offline.rootsSha256}`);
+  if (offline.thisUpdate !== null && offline.thisUpdate !== undefined && offline.thisUpdate !== '' && offline.nextUpdate !== null && offline.nextUpdate !== undefined && offline.nextUpdate !== '') provenance.push(`CRL 有効期間 thisUpdate ${offline.thisUpdate}〜nextUpdate ${offline.nextUpdate}`);
+  if (offline.verifier !== null && offline.verifier !== undefined && offline.verifier !== '') provenance.push(`検証器 ${offline.verifier}`);
   if (provenance.length) lines.push(`${provenance.join('、')}。`);
   if (offline.status === 'unknown' && offline.reasons.length) lines.push(`保存CRL（オフライン）: ${offline.reasons.join('、')}`);
   return lines;
@@ -824,7 +864,7 @@ function revocationVerdict(fields: ReadonlyMap<string, readonly TestsslEntry[]>,
   const crl = uriList(first(fields, 'cert_crlDistributionPoints'));
   const ocsp = uriList(first(fields, 'cert_ocspURL'));
   const staplingEntry = first(fields, 'OCSP_stapling');
-  const stapling: string = !staplingEntry ? 'unknown' : staplingEntry.severity === 'WARN' ? 'error'
+  const stapling: StaplingState = !staplingEntry ? 'unknown' : staplingEntry.severity === 'WARN' ? 'error'
     : /^offered$/i.test(staplingEntry.finding.trim()) ? 'offered' : /^not offered$/i.test(staplingEntry.finding.trim()) ? 'not-offered' : 'unknown';
   const mustStapleBroken = first(fields, 'cert_mustStapleExtension')?.severity === 'HIGH';
   const noInfo = /neither crl nor ocsp uri/i.test(first(fields, 'cert_revocation')?.finding ?? '');
@@ -846,7 +886,7 @@ function revocationVerdict(fields: ReadonlyMap<string, readonly TestsslEntry[]>,
   const notRevokedMethods = [...new Set(byOutcome('not-revoked').map((r) => r.method))];
   const headlineLabel: string = mergedResult === 'not-revoked' ? '失効なし（確認済み・リーフのみ）' : REVOCATION_RESULTS[mergedResult] ?? mergedResult;
   const offlineApplied = offlineGoodApplies && result !== 'revoked';
-  const staplingLabels: Readonly<Record<string, string>> =
+  const staplingLabels: Readonly<Record<StaplingState, string>> =
     Object.freeze({ offered: 'あり', 'not-offered': 'なし', error: '応答に問題あり', unknown: '未確認' });
   const observed = [
     `結果: ${headlineLabel}${mergedResult === result && resultMethods ? `（${resultMethods}）` : ''}${mergedResult === 'not-revoked' && errors.length ? '（一部照会失敗あり）' : ''}`,
@@ -875,7 +915,7 @@ function revocationVerdict(fields: ReadonlyMap<string, readonly TestsslEntry[]>,
       evidence: ['期限切れの証明書は保存CRL（オフライン）でも失効なしとは判定しません。', ...offlineLines, ...errors, ...notes],
     });
   }
-  if (offlineGoodApplies && offline) {
+  if (offlineGoodApplies) {
     const evidence = [
       '署名検証済みで有効期間内の保存CRLに対象サーバー証明書の掲載がなく、失効していないと判定しました。中間証明書は対象外です。',
       ...(result === 'not-revoked' ? testsslNotRevokedLines(notRevokedMethods) : []),
@@ -977,7 +1017,7 @@ function endpointVerdicts(endpoint: { readonly entries: readonly TestsslEntry[] 
   const index = indexById(endpoint.entries);
   const certs: CertificateWithChain[] = certificateGroups(endpoint.entries).map((cert) => ({ ...cert, chain: chainVerdict(cert.fields) }));
   const certPart = (make: (cert: CertificateWithChain) => TlsVerdict, extra: { readonly result?: string } = {}): TlsVerdict => (certs.length
-    ? combine(certs.map((cert) => ({ label: `証明書 #${cert.number}`, verdict: make(cert) })))
+    ? combine(certs.map((cert) => ({ label: `証明書 #${String(cert.number)}`, verdict: make(cert) })))
     : verdict('unverified', '証明書の結果なし', { ...extra, evidence: ['testssl の結果に証明書の項目がありません。'] }));
   const result: Record<string, TlsVerdict> = {
     'tls-protocols': protocolsVerdict(protocolStates(index)),
@@ -1047,8 +1087,8 @@ export function assessTestssl(raw: unknown, { host, now = new Date(), scannedAt 
   if (scan.state !== 'completed') {
     reasons.push(`testssl の走査が完了していません（${scan.state}${scanReasons.length ? `: ${scanReasons.join('、')}` : ''}）。問題なしとは判定しません。`);
   }
-  if (read.invalid) reasons.push(`不正な結果項目 ${read.invalid} 件を除外しました。問題なしとは判定しません。`);
-  if (ageMs > maxAgeMs) reasons.push(`testssl の結果は ${Math.floor(ageMs / DAY_MS)} 日前のもので、鮮度の条件を満たしません。問題なしとは判定しません。`);
+  if (read.invalid) reasons.push(`不正な結果項目 ${String(read.invalid)} 件を除外しました。問題なしとは判定しません。`);
+  if (ageMs > maxAgeMs) reasons.push(`testssl の結果は ${String(Math.floor(ageMs / DAY_MS))} 日前のもので、鮮度の条件を満たしません。問題なしとは判定しません。`);
   if (ageMs < 0) reasons.push('testssl の実行時刻が判定時刻より後になっています。問題なしとは判定しません。');
   const phoneOut = read.entries.some((e) => /^pwnedkeys(?: <hostCert#\d{1,2}>)?$/.test(e.id));
   const ipTarget = read.entries.some((e) => e.id === 'cmdline_ip-target');
