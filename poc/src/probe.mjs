@@ -128,6 +128,29 @@ function errorName(error) {
 function errorMessage(error) {
     return error instanceof Error ? error.message : String(error);
 }
+// Promise の reject 理由は Error にする。Error はそのまま、非 Error は文言と code を写して包む。
+function rejectionError(error) {
+    if (error instanceof Error)
+        return error;
+    const wrapped = new Error(errorMessage(error));
+    const code = errorStatusCode(error);
+    if (code !== undefined)
+        Object.assign(wrapped, { code });
+    return wrapped;
+}
+// 中断理由を reject 用の Error にする（理由自体が Error ならそのまま。理由なしの中断は
+// 従来の AbortError（code 20）と同じ形にする）。呼び出し側への再throwは throwIfAborted が理由そのものを使う。
+function abortRejection(signal) {
+    const reason = signal.reason;
+    if (reason instanceof Error)
+        return reason;
+    if (reason === null || reason === undefined) {
+        const fallback = Object.assign(new Error('This operation was aborted'), { code: 20 });
+        fallback.name = 'AbortError';
+        return fallback;
+    }
+    return rejectionError(reason);
+}
 export function logEntry(kind, method, target, status, bytes, started) {
     return Object.freeze({
         at: new Date().toISOString(),
@@ -169,7 +192,7 @@ async function resolvePinnedAddress(hostname, kind, { log, resolver, dnsTimeoutM
     const aborted = signal
         ? new Promise((_resolve, reject) => {
             onAbort = () => {
-                reject(signal.reason ?? new DOMException('This operation was aborted', 'AbortError'));
+                reject(abortRejection(signal));
                 cancelOnce();
             };
             signal.addEventListener('abort', onAbort, { once: true });
@@ -265,7 +288,7 @@ function pinnedRequestOnce(url, pinnedAddress, { timeoutMs, headers = {}, httpRe
             }, resolve);
         }
         catch (error) {
-            reject(error);
+            reject(rejectionError(error));
             return;
         }
         req.on('error', reject);
@@ -370,7 +393,7 @@ export async function probeCert(host, { log, timeoutMs = 10000, port = 443, allo
             finish({
                 validTo: cert.valid_to ? new Date(cert.valid_to) : null,
                 authorized,
-                error: authorized ? null : String(socket.authorizationError ?? 'unauthorized'),
+                error: authorized ? null : socket.authorizationError ?? 'unauthorized',
             }, 'ok');
         });
         // 中断理由の表示ラベル。理由が無い中断（abort(null) など）は AbortError とする。
@@ -451,7 +474,7 @@ async function lookup(kind, name, log, resolver, timeoutMs, signal) {
     const aborted = signal
         ? new Promise((_resolve, reject) => {
             onAbort = () => {
-                reject(signal.reason ?? new DOMException('This operation was aborted', 'AbortError'));
+                reject(abortRejection(signal));
                 cancelOnce();
             };
             signal.addEventListener('abort', onAbort, { once: true });

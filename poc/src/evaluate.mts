@@ -94,28 +94,42 @@ function item(fields: ItemFields): EvaluationItem {
   });
 }
 
+// 文字列と原始値（数値・真理値・bigint）だけを文字列化する。表示・状態文専用で、
+// それ以外（null・undefined・オブジェクトなど）は空にする（生の値は状態文に出さない）。
+function displayText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value);
+  return '';
+}
+
+// ヘッダー値の文字列化。文字列・配列は headerText、原始値は displayText、それ以外は空。
+function headerValueText(value: unknown): string {
+  return headerText(value) ?? displayText(value);
+}
+
 // ---- 安全なブラウザ設定 ----
 
 export function evaluateHsts(value: unknown): GradeResult {
   if (!value) return { grade: 'C', status: 'Strict-Transport-Security なし' };
   // web-passive observedHsts と同じ読み方：重複・値付き includeSubDomains・解釈できない
   // ディレクティブがあれば解釈できない値として D。max-age は引用符付きも認める。
+  const text = headerValueText(value);
   const directives = new Map<string, string | undefined>();
-  for (const part of String(value).split(';')) {
+  for (const part of text.split(';')) {
     if (!part.trim()) continue;
     const match = /^([a-zA-Z0-9_-]+)(?:\s*=\s*([a-zA-Z0-9_.-]+|"[^"\x00-\x1f\x7f]*"))?$/.exec(part.trim());
-    if (!match) return { grade: 'D', status: `解釈できない値: ${value}` };
+    if (!match) return { grade: 'D', status: `解釈できない値: ${text}` };
     const nameRaw = match[1];
-    if (nameRaw === undefined) return { grade: 'D', status: `解釈できない値: ${value}` };
+    if (nameRaw === undefined) return { grade: 'D', status: `解釈できない値: ${text}` };
     const name = nameRaw.toLowerCase();
-    if (directives.has(name)) return { grade: 'D', status: `解釈できない値: ${value}` };
+    if (directives.has(name)) return { grade: 'D', status: `解釈できない値: ${text}` };
     directives.set(name, match[2]);
   }
   if (directives.get('includesubdomains') !== undefined) {
-    return { grade: 'D', status: `解釈できない値: ${value}` };
+    return { grade: 'D', status: `解釈できない値: ${text}` };
   }
   const age = /^(?:"(\d{1,15})"|(\d{1,15}))$/.exec(directives.get('max-age') ?? '');
-  if (!age) return { grade: 'D', status: `解釈できない値: ${value}` };
+  if (!age) return { grade: 'D', status: `解釈できない値: ${text}` };
   const maxAge = Number(age[1] ?? age[2]);
   const includeSubDomains = directives.has('includesubdomains');
   if (maxAge >= ONE_YEAR && includeSubDomains) return { grade: 'S', status: `max-age=${maxAge}、includeSubDomains あり` };
@@ -128,7 +142,7 @@ export function parseCsp(value: unknown): Record<string, string[]> {
   const directives: Record<string, string[]> = {};
   // Node は重複ヘッダーをカンマで結合するため、カンマも区切りとして読む（web-passive と同じ）。
   // 区切りは CSP の ASCII 空白（tab・LF・FF・CR・space）だけとし、NBSP 等の Unicode 空白は区切りにしない。
-  for (const part of String(value ?? '').split(/[;,]/)) {
+  for (const part of headerValueText(value).split(/[;,]/)) {
     const tokens = part.split(/[ \t\n\f\r]+/).filter(Boolean);
     if (tokens.length === 0) continue;
     const [name, ...sources] = tokens;
@@ -192,8 +206,8 @@ function scriptResolutions(value: unknown): ScriptResolution[] {
   }
   const resolve = (...chain: string[]) => {
     for (const name of chain) {
-      if (!directives.has(name)) continue;
-      const tokens = directives.get(name) as Set<string>;
+      const tokens = directives.get(name);
+      if (tokens === undefined) continue;
       return {
         unsafeInline: tokens.has("'unsafe-inline'") && !hasValidNonceOrHash([...tokens]),
         unsafeEval: tokens.has("'unsafe-eval'"),
@@ -337,9 +351,10 @@ export function evaluateReferrer(value: unknown): GradeResult {
   if (!value) return { grade: 'C', status: 'Referrer-Policy なし' };
   // web-passive observedReferrerPolicy と同じ：引用符・制御文字を含む値には既知ポリシーがない。
   // カンマ区切りのうち最後の既知ポリシーを読む（未知のトークンは読み飛ばす）。
-  const policy = /["\x00-\x08\x0a-\x1f\x7f]/.test(value as string)
+  const text = headerValueText(value);
+  const policy = /["\x00-\x08\x0a-\x1f\x7f]/.test(text)
     ? undefined
-    : (String(value).split(',').map((s) => s.trim()) as unknown as { findLast(predicate: (token: string) => boolean): string | undefined }).findLast((token) => KNOWN_REFERRER.includes(token));
+    : text.split(',').map((s) => s.trim()).reverse().find((token) => KNOWN_REFERRER.includes(token));
   if (policy === undefined) return { grade: 'C', status: 'Referrer-Policy: 既知のポリシーを確認できませんでした' };
   if (STRICT_REFERRER.includes(policy)) return { grade: 'S', status: `Referrer-Policy: ${policy}` };
   if (policy === 'unsafe-url') return { grade: 'B', status: 'Referrer-Policy: unsafe-url（全 URL を送信する）' };
@@ -355,7 +370,7 @@ const VALID_SAMESITE = new Set(['strict', 'lax', 'none']);
 // 空名・空白や制御文字を含む名・区切り文字を含む名はこの形にならない（判読不能）。
 const COOKIE_NAME_TOKEN = /^[ \t]*([!#$%&'*+.\w`|~-]+)[ \t]*=/;
 
-export function evaluateCookies(setCookies: unknown, { isHttps: _isHttps }: { isHttps?: boolean | undefined }): GradeResult {
+export function evaluateCookies(setCookies: unknown): GradeResult {
   // 値が無い（取得していない）ことは「Set-Cookie なし」と区別する。空の配列だけを対象外にする。
   if (setCookies == null || !Array.isArray(setCookies)) return { grade: UNCONFIRMED, status: 'Set-Cookie を確認できず（応答を取得していない）' };
   if (setCookies.length === 0) return { grade: NOT_APPLICABLE, status: 'Set-Cookie なし' };
@@ -367,12 +382,16 @@ export function evaluateCookies(setCookies: unknown, { isHttps: _isHttps }: { is
   let unreadable = 0;
   let grade: Grade = 'S';
   for (const cookie of setCookies) {
-    const nameMatch = typeof cookie === 'string' ? COOKIE_NAME_TOKEN.exec(cookie) : null;
+    if (typeof cookie !== 'string') {
+      unreadable += 1;
+      continue;
+    }
+    const nameMatch = COOKIE_NAME_TOKEN.exec(cookie);
     if (!nameMatch) {
       unreadable += 1;
       continue;
     }
-    const text = cookie;
+    const text: string = cookie;
     const name = nameMatch[1];
     if (name === undefined) {
       unreadable += 1;
@@ -544,10 +563,10 @@ export function evaluateSpf(records: unknown, { dmarcPolicy, dmarcUnconfirmed = 
     }
     if (name === 'all' && !hasAll) {
       hasAll = true;
-      qualifier = (mechanism as RegExpExecArray)[1] || '+';
+      qualifier = mechanism?.[1] || '+';
     }
   }
-  if (qualifier === '-') return { grade: 'S', status: `${text}` };
+  if (qualifier === '-') return { grade: 'S', status: text };
   if (qualifier === '~') {
     // DMARC を確認できなかった場合、~all の等級（A か B）は決められない。
     if (dmarcUnconfirmed) return { grade: UNCONFIRMED, status: `${text}（DMARC を確認できず、判定できない）` };
@@ -599,14 +618,15 @@ function dkimKeyPlausible(data: string, type: string): boolean {
 
 export function evaluateDkim({ selector, records }: { selector?: unknown; records?: unknown }): GradeResult {
   if (!selector) return { grade: UNCONFIRMED, status: 'セレクタ未指定' };
-  if (records === null) return { grade: UNCONFIRMED, status: `セレクタ ${selector}：確認できず（DNS の一時的な失敗）` };
+  const selectorText = displayText(selector);
+  if (records === null) return { grade: UNCONFIRMED, status: `セレクタ ${selectorText}：確認できず（DNS の一時的な失敗）` };
   // タグの読み方は web-mail dkimTags と同じ（名前は大文字小文字を区別し、重複タグと "=" の無い断片を構文エラーとする）。
   // 空白で折り畳まれた鍵も読む。
   const parsed = ((records ?? []) as unknown[]).map((record) => {
     const tags = new Map<string, string>();
     let first: string | null = null;
     let invalid = false;
-    for (const part of String(record).split(';').map((t) => t.trim()).filter(Boolean)) {
+    for (const part of headerValueText(record).split(';').map((t) => t.trim()).filter(Boolean)) {
       const match = /^([A-Za-z][A-Za-z0-9_]*)\s*=\s*([\s\S]*)$/.exec(part);
       if (!match) {
         invalid = true;
@@ -628,36 +648,37 @@ export function evaluateDkim({ selector, records }: { selector?: unknown; record
   // v が無い場合は p があるものを鍵レコードとする。
   const keys = parsed.filter(({ tags, first }) => (tags.has('v') ? first === 'v' && tags.get('v') === 'DKIM1' : tags.has('p')));
   if (keys.length > 1) {
-    return { grade: 'D', status: `セレクタ ${selector} の公開鍵レコードが複数あるため解釈できない` };
+    return { grade: 'D', status: `セレクタ ${selectorText} の公開鍵レコードが複数あるため解釈できない` };
   }
   if (keys.length === 0) {
     // v=DKIM1 が先頭でない記録は鍵レコードではないが、単独では構文エラーとして見る（web-mail は対象外として review）。
     const vNotFirst = parsed.some(({ tags, first }) => tags.has('v') && first !== 'v' && tags.get('v') === 'DKIM1');
     if (vNotFirst) {
-      return { grade: 'D', status: `セレクタ ${selector} の公開鍵レコードの構文が不正（v タグが先頭でない）` };
+      return { grade: 'D', status: `セレクタ ${selectorText} の公開鍵レコードの構文が不正（v タグが先頭でない）` };
     }
-    return { grade: 'C', status: `セレクタ ${selector} の公開鍵なし` };
+    return { grade: 'C', status: `セレクタ ${selectorText} の公開鍵なし` };
   }
   const keyRecord = keys[0];
   if (keyRecord === undefined) {
-    return { grade: 'C', status: `セレクタ ${selector} の公開鍵なし` };
+    return { grade: 'C', status: `セレクタ ${selectorText} の公開鍵なし` };
   }
   const { tags, invalid } = keyRecord;
-  if (invalid || !tags.has('p')) {
-    return { grade: 'D', status: `セレクタ ${selector} の公開鍵レコードの構文が不正（タグの重複・区切り、または p タグなし）` };
+  const pValue = tags.get('p');
+  if (invalid || pValue === undefined) {
+    return { grade: 'D', status: `セレクタ ${selectorText} の公開鍵レコードの構文が不正（タグの重複・区切り、または p タグなし）` };
   }
-  const data = (tags.get('p') as string).replace(/\s+/g, '');
+  const data = pValue.replace(/\s+/g, '');
   // 空の p は鍵の失効を表す（web-mail と同じ）。鍵なし（C）ではなく D とする。
   if (!data) {
-    return { grade: 'D', status: `セレクタ ${selector} の公開鍵は失効している（p が空）` };
+    return { grade: 'D', status: `セレクタ ${selectorText} の公開鍵は失効している（p が空）` };
   }
   // 公開鍵の値は base64 の文字で始まる必要がある（p==== のような値を鍵ありと数えない。R5-15）。
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
-    return { grade: 'C', status: `セレクタ ${selector} の公開鍵なし` };
+    return { grade: 'C', status: `セレクタ ${selectorText} の公開鍵なし` };
   }
   const keyType = (tags.get('k') ?? 'rsa').trim().toLowerCase();
   if (!dkimKeyPlausible(data, keyType)) {
-    return { grade: 'D', status: `セレクタ ${selector} の公開鍵を解釈できない` };
+    return { grade: 'D', status: `セレクタ ${selectorText} の公開鍵を解釈できない` };
   }
   // t・h・s タグの値を見る（web-mail interpretDkimRecord の問題判定と同じ）。
   const tagList = (name: string) => tags.get(name)?.split(':').map((value: string) => value.trim().toLowerCase());
@@ -665,9 +686,9 @@ export function evaluateDkim({ selector, records }: { selector?: unknown; record
   const sTags = tagList('s');
   const tTags = tagList('t');
   if ((hTags && !hTags.includes('sha256')) || (sTags && !sTags.some((value: string) => value === '*' || value === 'email')) || tTags?.includes('y')) {
-    return { grade: 'D', status: `セレクタ ${selector} の公開鍵レコードの構文が不正（t・h・s タグの値）` };
+    return { grade: 'D', status: `セレクタ ${selectorText} の公開鍵レコードの構文が不正（t・h・s タグの値）` };
   }
-  return { grade: 'S', status: `セレクタ ${selector} の公開鍵あり` };
+  return { grade: 'S', status: `セレクタ ${selectorText} の公開鍵あり` };
 }
 
 // ---- 通信の暗号化 ----
@@ -752,7 +773,8 @@ function hasVersion(result: { version?: unknown }): boolean {
 
 // 絶対パスは末尾のファイル名だけにする（報告書に端末の場所を出さない）。
 export function scrubPaths(text: unknown): string {
-  return String(text ?? '')
+  const raw = text instanceof Error ? `${text.name}: ${text.message}` : headerValueText(text);
+  return raw
     .replace(/(?:<[a-z]+>)?(?:\/[^\s'"`]*)+/g, (path) => `…/${path.split('/').pop()}`)
     .replace(/\s+/g, ' ')
     .trim();
@@ -804,7 +826,7 @@ export function evaluateJsLibraries(retire: RetireLike | null | undefined, scan:
   const results = (retire.data ?? []).flatMap((f) => f.results ?? []);
   const errors = (retire.errors ?? []).map((e) => shortText(e));
   const missing = (scan.sameOriginCount as number) > 0 && scan.fetchedCount !== undefined ? Math.max(0, (scan.sameOriginCount as number) - scan.fetchedCount) : 0;
-  const basis = results.map((r) => `${r.component} ${hasVersion(r) ? r.version : UNVERSIONED}（${r.detection ?? '署名'}）`).join('、');
+  const basis = results.map((r) => `${displayText(r.component)} ${hasVersion(r) ? displayText(r.version) : UNVERSIONED}（${displayText(r.detection ?? '署名')}）`).join('、');
   const versioned = results.filter(hasVersion);
   const vulnerable = versioned.filter((r) => (r.vulnerabilities ?? []).length > 0);
   const names = (list: RetireResultLike[]) => list.map((r) => `${r.component} ${r.version}`).join(', ');
@@ -867,6 +889,10 @@ export interface AggregateResult {
 
 // ---- 集約（REPORT_DESIGN.md §4）----
 
+function isGrade(grade: GradeLabel): grade is Grade {
+  return grade in GRADE_RANK;
+}
+
 // 分野の等級は、項目等級の最も低いものに合わせる。未確認が一つでもあれば A が上限。
 export function aggregate(items: EvaluationItem[]): AggregateResult {
   const areas: Record<string, EvaluationItem[]> = {};
@@ -880,21 +906,21 @@ export function aggregate(items: EvaluationItem[]): AggregateResult {
     if (applicable.length === 0) {
       return { name, grade: NOT_APPLICABLE, unconfirmed: false, counts: countGrades(members) };
     }
-    const graded = applicable.filter((m) => m.grade in GRADE_RANK);
     // 未知の等級表記は未確認として扱う（安全側）: 対象外は applicable から除かれており、
     // 等級ランクに無い残りは未確認と未知表記だけである（R12-06）。
-    const unconfirmed = applicable.some((m) => !(m.grade in GRADE_RANK));
-    const lowest = graded.reduce<Grade | null>(
-      (min, m) => (min === null || GRADE_RANK[m.grade as Grade] < GRADE_RANK[min as Grade] ? m.grade as Grade : min),
-      null,
-    );
+    const unconfirmed = applicable.some((m) => !isGrade(m.grade));
+    const lowest = applicable
+      .map((m) => m.grade)
+      .filter(isGrade)
+      .reduce<Grade | null>((min, g) => (min === null || GRADE_RANK[g] < GRADE_RANK[min] ? g : min), null);
     return { name, grade: capGrade(lowest, unconfirmed), unconfirmed, counts: countGrades(applicable) };
   });
   const anyUnconfirmed = areaResults.some((a) => a.unconfirmed);
   // 総合は、等級の付いた分野の中で最も低いもの。未確認の分野は下限の計算から外し、上限 A で示す。
   const overallLowest = areaResults
-    .filter((a) => a.grade in GRADE_RANK)
-    .reduce<Grade | null>((min, a) => (min === null || GRADE_RANK[a.grade as Grade] < GRADE_RANK[min as Grade] ? a.grade as Grade : min), null);
+    .map((a) => a.grade)
+    .filter(isGrade)
+    .reduce<Grade | null>((min, g) => (min === null || GRADE_RANK[g] < GRADE_RANK[min] ? g : min), null);
   const capped = capGrade(overallLowest, anyUnconfirmed);
   // 必須の分野に未確認があれば、確認できた分野だけで総合等級を付けない（判定不能）。
   const withheldAreas = areaResults.filter((a) => REQUIRED_AREAS.includes(a.name) && a.unconfirmed);
@@ -930,7 +956,7 @@ export function aggregate(items: EvaluationItem[]): AggregateResult {
 
 function capGrade(grade: Grade | null, unconfirmed: boolean): GradeLabel {
   if (grade === null) return UNCONFIRMED;
-  if (unconfirmed && GRADE_RANK[grade as Grade] > GRADE_RANK.A) return 'A';
+  if (unconfirmed && GRADE_RANK[grade] > GRADE_RANK.A) return 'A';
   return grade;
 }
 
@@ -1025,7 +1051,7 @@ export function evaluateSite(input: SiteInput): SiteResult {
     }),
   ];
   // Cookie の分野は、Set-Cookie が無いときも「対象外」として表に出す（REPORT_DESIGN.md §4）。
-  const cookies = evaluateCookies(input.setCookies, { isHttps: input.isHttps });
+  const cookies = evaluateCookies(input.setCookies);
   items.push(item({ id: 'cookie', area: 'Cookie', label: 'Cookie', ...cookies, scope: 'トップページの Set-Cookie', notChecked: '', source: 'HTTP 応答' }));
   const result = aggregate(items);
   return { items, ...result, references: referenceItems(input, scripts, headers, headersKnown) };

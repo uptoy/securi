@@ -93,11 +93,10 @@ interface PeerCertificateLike {
 
 interface TlsSocketLike {
   on(event: 'error', listener: (error: Error) => void): void;
-  on(event: 'timeout', listener: () => void): void;
-  on(event: 'close', listener: () => void): void;
+  on(event: 'timeout' | 'close', listener: () => void): void;
   getPeerCertificate(): PeerCertificateLike;
   readonly authorized?: boolean;
-  readonly authorizationError?: unknown;
+  readonly authorizationError?: string | null;
   end(): void;
   destroy(error?: unknown): void;
 }
@@ -244,6 +243,28 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// Promise の reject 理由は Error にする。Error はそのまま、非 Error は文言と code を写して包む。
+function rejectionError(error: unknown): Error {
+  if (error instanceof Error) return error;
+  const wrapped: Error = new Error(errorMessage(error));
+  const code: string | number | undefined = errorStatusCode(error);
+  if (code !== undefined) Object.assign(wrapped, { code });
+  return wrapped;
+}
+
+// 中断理由を reject 用の Error にする（理由自体が Error ならそのまま。理由なしの中断は
+// 従来の AbortError（code 20）と同じ形にする）。呼び出し側への再throwは throwIfAborted が理由そのものを使う。
+function abortRejection(signal: AbortSignal): Error {
+  const reason: unknown = signal.reason;
+  if (reason instanceof Error) return reason;
+  if (reason === null || reason === undefined) {
+    const fallback: Error = Object.assign(new Error('This operation was aborted'), { code: 20 });
+    fallback.name = 'AbortError';
+    return fallback;
+  }
+  return rejectionError(reason);
+}
+
 // 通信ログの 1 件。秘密は含めない（対象の URL と結果の概要だけ）。
 export interface LogEntry {
   readonly at: string;
@@ -313,7 +334,7 @@ async function resolvePinnedAddress(
   const aborted: Promise<never> | null = signal
     ? new Promise((_resolve, reject) => {
         onAbort = (): void => {
-          reject(signal.reason ?? new DOMException('This operation was aborted', 'AbortError'));
+          reject(abortRejection(signal));
           cancelOnce();
         };
         signal.addEventListener('abort', onAbort, { once: true });
@@ -428,7 +449,7 @@ function pinnedRequestOnce(
         signal: requestSignal(signal, timeoutMs),
       }, resolve);
     } catch (error) {
-      reject(error);
+      reject(rejectionError(error));
       return;
     }
     req.on('error', reject);
@@ -608,7 +629,7 @@ export async function probeCert(
           {
             validTo: cert.valid_to ? new Date(cert.valid_to) : null,
             authorized,
-            error: authorized ? null : String(socket.authorizationError ?? 'unauthorized'),
+            error: authorized ? null : socket.authorizationError ?? 'unauthorized',
           },
           'ok',
         );
@@ -692,7 +713,7 @@ async function lookup(
   const aborted: Promise<never> | null = signal
     ? new Promise((_resolve, reject) => {
         onAbort = (): void => {
-          reject(signal.reason ?? new DOMException('This operation was aborted', 'AbortError'));
+          reject(abortRejection(signal));
           cancelOnce();
         };
         signal.addEventListener('abort', onAbort, { once: true });
