@@ -11,56 +11,92 @@
 // 未移行の web-advisories.mjs（isKevCatalogFresh / MAX_DATA_AGE_DAYS）も
 // 文字列指定子の動的読込で最小型に絞る（web-eol.mts と同じ作法）。
 import { isRecord } from './web-types.mjs';
+/** node:crypto の createHash（関数であるもの）を判定する型述語。 */
+function isCreateHashFn(value) {
+    return typeof value === 'function';
+}
+/** node:crypto の randomUUID（関数であるもの）を判定する型述語。 */
+function isRandomUuidFn(value) {
+    return typeof value === 'function';
+}
+/** node:fs/promises の readFile（関数であるもの）を判定する型述語。 */
+function isReadFileFn(value) {
+    return typeof value === 'function';
+}
+/** node:fs/promises の mkdir（関数であるもの）を判定する型述語。 */
+function isMkdirFn(value) {
+    return typeof value === 'function';
+}
+/** node:fs/promises の rename（関数であるもの）を判定する型述語。 */
+function isRenameFn(value) {
+    return typeof value === 'function';
+}
+/** node:fs/promises の rm（関数であるもの）を判定する型述語。 */
+function isRmFn(value) {
+    return typeof value === 'function';
+}
+/** node:fs/promises の writeFile（関数であるもの）を判定する型述語。 */
+function isWriteFileFn(value) {
+    return typeof value === 'function';
+}
+/** node:path の dirname（関数であるもの）を判定する型述語。 */
+function isDirnameFn(value) {
+    return typeof value === 'function';
+}
+/** web-advisories の isKevCatalogFresh（関数であるもの）を判定する型述語。 */
+function isKevCatalogFreshFn(value) {
+    return typeof value === 'function';
+}
 const cryptoSpecifier = 'node:crypto';
 const cryptoModule = await import(cryptoSpecifier);
 const createHashValue = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (typeof createHashValue !== 'function') {
+if (!isCreateHashFn(createHashValue)) {
     throw new TypeError('node:crypto の createHash を取得できませんでした');
 }
 const createHash = createHashValue;
 const randomUuidValue = isRecord(cryptoModule) ? cryptoModule['randomUUID'] : undefined;
-if (typeof randomUuidValue !== 'function') {
+if (!isRandomUuidFn(randomUuidValue)) {
     throw new TypeError('node:crypto の randomUUID を取得できませんでした');
 }
 const randomUUID = randomUuidValue;
 const fsPromisesSpecifier = 'node:fs/promises';
 const fsPromisesModule = await import(fsPromisesSpecifier);
 const readFileValue = isRecord(fsPromisesModule) ? fsPromisesModule['readFile'] : undefined;
-if (typeof readFileValue !== 'function') {
+if (!isReadFileFn(readFileValue)) {
     throw new TypeError('node:fs/promises の readFile を取得できませんでした');
 }
 const readFile = readFileValue;
 const mkdirValue = isRecord(fsPromisesModule) ? fsPromisesModule['mkdir'] : undefined;
-if (typeof mkdirValue !== 'function') {
+if (!isMkdirFn(mkdirValue)) {
     throw new TypeError('node:fs/promises の mkdir を取得できませんでした');
 }
 const mkdir = mkdirValue;
 const renameValue = isRecord(fsPromisesModule) ? fsPromisesModule['rename'] : undefined;
-if (typeof renameValue !== 'function') {
+if (!isRenameFn(renameValue)) {
     throw new TypeError('node:fs/promises の rename を取得できませんでした');
 }
 const rename = renameValue;
 const rmValue = isRecord(fsPromisesModule) ? fsPromisesModule['rm'] : undefined;
-if (typeof rmValue !== 'function') {
+if (!isRmFn(rmValue)) {
     throw new TypeError('node:fs/promises の rm を取得できませんでした');
 }
 const rm = rmValue;
 const writeFileValue = isRecord(fsPromisesModule) ? fsPromisesModule['writeFile'] : undefined;
-if (typeof writeFileValue !== 'function') {
+if (!isWriteFileFn(writeFileValue)) {
     throw new TypeError('node:fs/promises の writeFile を取得できませんでした');
 }
 const writeFile = writeFileValue;
 const pathSpecifier = 'node:path';
 const pathModule = await import(pathSpecifier);
 const dirnameValue = isRecord(pathModule) ? pathModule['dirname'] : undefined;
-if (typeof dirnameValue !== 'function') {
+if (!isDirnameFn(dirnameValue)) {
     throw new TypeError('node:path の dirname を取得できませんでした');
 }
 const dirname = dirnameValue;
 const advisoriesSpecifier = './web-advisories.mjs';
 const advisoriesModule = await import(advisoriesSpecifier);
 const isKevCatalogFreshValue = isRecord(advisoriesModule) ? advisoriesModule['isKevCatalogFresh'] : undefined;
-if (typeof isKevCatalogFreshValue !== 'function') {
+if (!isKevCatalogFreshFn(isKevCatalogFreshValue)) {
     throw new TypeError('./web-advisories.mjs の isKevCatalogFresh を取得できませんでした');
 }
 const isKevCatalogFresh = isKevCatalogFreshValue;
@@ -75,27 +111,33 @@ const CVE_PATTERN = /^CVE-\d{4}-\d{4,}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 // 一覧の JSON を検査して、CVE の集合と版の情報を返す。形式が不正なら例外（途中で切れた取得を通さないため）。
 export function parseKev(json) {
-    const view = json;
-    if (!view || typeof view !== 'object' || !Array.isArray(view.vulnerabilities)) {
+    if (!isRecord(json)) {
         throw new Error('KEV の形式が不正です（vulnerabilities の配列がありません）');
     }
-    const vulnerabilities = view.vulnerabilities;
+    const vulnerabilitiesValue = json['vulnerabilities'];
+    if (!Array.isArray(vulnerabilitiesValue)) {
+        throw new Error('KEV の形式が不正です（vulnerabilities の配列がありません）');
+    }
+    const vulnerabilities = vulnerabilitiesValue;
     const ids = vulnerabilities.map((entry, index) => {
         const rawCveId = isRecord(entry) ? entry['cveID'] : undefined;
         const id = (typeof rawCveId === 'string' ? rawCveId : '').trim().toUpperCase();
         if (!CVE_PATTERN.test(id)) {
-            throw new Error(`KEV の ${index} 件目の cveID が不正です`);
+            throw new Error(`KEV の ${String(index)} 件目の cveID が不正です`);
         }
         return id;
     });
     if (new Set(ids).size !== ids.length)
         throw new Error('KEV に重複した CVE ID があります。');
-    if (typeof view.count === 'number' && view.count !== ids.length) {
-        throw new Error(`KEV の件数が一致しません（count=${view.count}、実際=${ids.length}）。取得が途中で切れた可能性があります`);
+    const countValue = json['count'];
+    if (typeof countValue === 'number' && countValue !== ids.length) {
+        throw new Error(`KEV の件数が一致しません（count=${String(countValue)}、実際=${String(ids.length)}）。取得が途中で切れた可能性があります`);
     }
+    const catalogVersionValue = json['catalogVersion'];
+    const dateReleasedValue = json['dateReleased'];
     return Object.freeze({
-        catalogVersion: typeof view.catalogVersion === 'string' ? view.catalogVersion : null,
-        dateReleased: typeof view.dateReleased === 'string' ? view.dateReleased : null,
+        catalogVersion: typeof catalogVersionValue === 'string' ? catalogVersionValue : null,
+        dateReleased: typeof dateReleasedValue === 'string' ? dateReleasedValue : null,
         count: ids.length,
         ids: new Set(ids),
     });
@@ -136,7 +178,7 @@ export function kevCatalogStatus(meta, { now = new Date(), maxAgeDays = KEV_MAX_
     if (!isKevCatalogFresh(catalogVersion, now, maxAgeDays)) {
         return Object.freeze({
             fresh: false, catalogVersion: catalogVersion ?? null,
-            reason: `KEV のカタログ版（${catalogVersion ?? '不明'}）が鮮度の条件（${maxAgeDays}日以内）を満たしません。`,
+            reason: `KEV のカタログ版（${catalogVersion ?? '不明'}）が鮮度の条件（${String(maxAgeDays)}日以内）を満たしません。`,
         });
     }
     return Object.freeze({ fresh: true, catalogVersion, reason: null });
@@ -147,15 +189,16 @@ export async function refreshKev({ fetchImpl, path, url = KEV_FEED_URL, timeoutM
     if (typeof fetchImpl !== 'function') {
         throw new Error('fetchImpl が必要です（既定の fetch は使わない）');
     }
-    if (!path) {
+    if (path === undefined || path === '') {
         throw new Error('保存先 path が必要です');
     }
     if (url !== KEV_FEED_URL || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1) {
         throw new Error('公式 KEV URL と正の整数のタイムアウトを指定してください。');
     }
     const res = await fetchImpl(url, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs), headers: { accept: 'application/json' } });
-    if (!res || !res.ok) {
-        throw new Error(`KEV の取得に失敗しました（HTTP ${res?.status ?? '不明'}）`);
+    if (res === null || res === undefined || !res.ok) {
+        const statusText = res === null || res === undefined ? '不明' : String(res.status);
+        throw new Error(`KEV の取得に失敗しました（HTTP ${statusText}）`);
     }
     const text = await res.text();
     const parsed = parseKev(JSON.parse(text));
