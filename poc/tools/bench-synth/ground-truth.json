@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "description": "Synthetic benchmark ground truth. Each entry states whether a diagnostic finding ID is expected to be PRESENT (issue should be detected) or ABSENT (issue should NOT be detected) for a given site and page. Findings are issue IDs: present = the problem exists on that page.",
+  "description": "Synthetic benchmark ground truth. Each entry states whether a diagnostic finding ID is expected to be PRESENT (issue should be detected) or ABSENT (issue should NOT be detected) for a given site and page. Findings are issue IDs: present = the problem exists on that page. CHARSET_MISSING definition (amended 2026-12-13, BOM source added same day): no charset declaration by a leading byte-order mark (BOM), by meta (charset attribute or http-equiv Content-Type within the prescan window), or by Content-Type header parameter, as served by serve.mjs. A declaration by any one source alone satisfies it, matching the WHATWG HTML encoding-determination order (BOM first, then transport layer, then meta prescan — every source authoritative). See BENCH-MISS-CLASSIFICATION.md addenda.",
   "sites": {
     "vulnerable": {
       "index.html": [
@@ -25,7 +25,76 @@
         { "id": "META_DESCRIPTION_MISSING", "expect": "present", "note": "Older template omits meta description" },
         { "id": "VIEWPORT_MISSING", "expect": "present", "note": "Older template omits viewport meta" },
         { "id": "LANG_MISSING", "expect": "present", "note": "<html> without lang attribute" },
-        { "id": "CHARSET_MISSING", "expect": "present", "note": "No <meta charset> declaration" }
+        { "id": "CHARSET_MISSING", "expect": "absent", "note": "No <meta charset>, but serve.mjs sends Content-Type: text/html; charset=utf-8 — header declaration alone satisfies the amended definition (was present under the old meta-only definition)" }
+      ],
+      "charset.html": [
+        { "id": "CHARSET_MISSING", "expect": "present", "note": "True positive: no <meta charset> and serve.mjs per-page override sends Content-Type: text/html without a charset parameter — no declaration by meta or header" }
+      ],
+      "bom.html": [
+        { "id": "CHARSET_MISSING", "expect": "absent", "note": "BOM basis: file starts with a UTF-8 BOM (EF BB BF) and has no <meta charset>; serve.mjs per-page override sends Content-Type: text/html without a charset parameter, so the BOM is the only declaration. WHATWG encoding determination ranks a leading BOM first (ahead of transport and prescan), so the declaration is present and CHARSET_MISSING is absent — production document-charset reads observed via BOM (W4-70)" }
+      ],
+      "fixed-csp.html": [
+        { "id": "CSP_MISSING", "expect": "absent", "note": "Z5 adversarial negative: verbatim copy of vulnerable/index.html (CSP_MISSING present there); the one fix is a Content-Security-Policy RESPONSE HEADER served by serve.mjs PAGE_HEADER_OVERRIDES (deliberately without frame-ancestors). Header present, so CSP_MISSING absent. All body defects remain (unscored)." }
+      ],
+      "fixed-nosniff.html": [
+        { "id": "XCTO_MISSING", "expect": "absent", "note": "Z5 adversarial negative: verbatim copy of vulnerable/index.html; the one fix is an X-Content-Type-Options: nosniff RESPONSE HEADER (serve.mjs PAGE_HEADER_OVERRIDES). XCTO_MISSING absent. All body defects remain (unscored)." }
+      ],
+      "fixed-frame-csp.html": [
+        { "id": "FRAME_PROTECTION_MISSING", "expect": "absent", "note": "Z5 adversarial negative: verbatim copy of vulnerable/index.html; the one fix is a CSP RESPONSE HEADER carrying frame-ancestors 'none' (serve.mjs PAGE_HEADER_OVERRIDES) with NO X-Frame-Options header. Frame protection present via CSP, so FRAME_PROTECTION_MISSING absent. All body defects remain (unscored)." }
+      ],
+      "fixed-frame-xfo.html": [
+        { "id": "FRAME_PROTECTION_MISSING", "expect": "absent", "note": "Z5 adversarial negative: verbatim copy of vulnerable/index.html; the one fix is an X-Frame-Options: DENY RESPONSE HEADER (serve.mjs PAGE_HEADER_OVERRIDES) with no CSP header at all. Frame protection present via XFO, so FRAME_PROTECTION_MISSING absent. All body defects remain (unscored)." }
+      ],
+      "fixed-referrer.html": [
+        { "id": "REFERRER_MISSING", "expect": "absent", "note": "Z5 adversarial negative: verbatim copy of vulnerable/index.html; the one fix is a Referrer-Policy: strict-origin-when-cross-origin RESPONSE HEADER (serve.mjs PAGE_HEADER_OVERRIDES). REFERRER_MISSING absent. All body defects remain (unscored)." }
+      ],
+      "fixed-mixed.html": [
+        { "id": "MIXED_CONTENT", "expect": "absent", "note": "Z5 adversarial negative: copy of vulnerable/index.html with every http:// attribute reference upgraded to https:// (CDN stylesheet/script, hero image, old-info link, form action). Adversarial residue: an http:// URL remains as plain body TEXT, not a reference. No mixed reference, so MIXED_CONTENT absent." }
+      ],
+      "fixed-lib.html": [
+        { "id": "VULN_LIB_VERSION", "expect": "absent", "note": "Z5 adversarial negative: copy of vulnerable/index.html with versions patched to fixed releases (bootstrap-3.3.7 -> 5.3.3, jquery-1.12.4 -> 3.7.1), still over http://. Adversarial residue: old version strings remain in an HTML comment, which is not a reference. VULN_LIB_VERSION absent." }
+      ],
+      "fixed-sri.html": [
+        { "id": "SRI_MISSING", "expect": "absent", "note": "Z5 adversarial negative: copy of vulnerable/index.html with integrity (sha384) + crossorigin=\"anonymous\" on both cross-origin CDN assets. SRI_MISSING absent by the frozen definition (integrity attribute present). Old versions and http:// schemes remain (unscored)." }
+      ],
+      "fixed-inline-handler.html": [
+        { "id": "INLINE_EVENT_HANDLER", "expect": "absent", "note": "Z5 adversarial negative: copy of vulnerable/index.html with the onclick attribute removed from the reserve button. INLINE_EVENT_HANDLER absent. The inline <script> block remains (unscored here)." }
+      ],
+      "fixed-inline-script.html": [
+        { "id": "INLINE_SCRIPT", "expect": "absent", "note": "Z5 adversarial negative: copy of vulnerable/index.html with the inline <script> block (document.write) removed. INLINE_SCRIPT absent. The onclick handler remains (unscored here)." }
+      ],
+      "fixed-target-blank.html": [
+        { "id": "TARGET_BLANK_NOOPENER", "expect": "absent", "note": "Z5 adversarial negative: copy of vulnerable/index.html with rel=\"noopener\" only (no noreferrer) added to the target=_blank partner link. TARGET_BLANK_NOOPENER absent under the documented fix (rel contains noopener)." }
+      ],
+      "fixed-img-alt.html": [
+        { "id": "IMG_ALT_MISSING", "expect": "absent", "note": "Z5 adversarial negative: copy of vulnerable/index.html with non-empty alt on both images (logo alt=\"\" and hero missing-alt fixed). IMG_ALT_MISSING absent. width/height still missing (unscored here)." }
+      ],
+      "fixed-img-alt-decorative.html": [
+        { "id": "IMG_ALT_MISSING", "expect": "absent", "note": "Z5 adversarial negative: copy of vulnerable/index.html where the logo keeps alt=\"\" but is explicitly declared decorative (role=\"presentation\"; empty alt is the correct markup for decorative images) and the hero image carries real alt text. No non-decorative image lacks alt, so IMG_ALT_MISSING absent (production img-alt criterion excludes decorative-declared empty alt, PG-20)." }
+      ],
+      "fixed-img-size.html": [
+        { "id": "IMG_SIZE_MISSING", "expect": "absent", "note": "Z5 adversarial negative: copy of vulnerable/index.html with width/height on both images. IMG_SIZE_MISSING absent. alt defects remain (unscored here)." }
+      ],
+      "fixed-form-https.html": [
+        { "id": "FORM_HTTP_ACTION", "expect": "absent", "note": "Z5 adversarial negative: copy of vulnerable/index.html with only the login form action upgraded to https://example.com/login. FORM_HTTP_ACTION absent. All other http:// references remain (unscored here)." }
+      ],
+      "fixed-password-autocomplete.html": [
+        { "id": "PASSWORD_AUTOCOMPLETE_MISSING", "expect": "absent", "note": "Z5 adversarial negative: copy of vulnerable/index.html with autocomplete=\"current-password\" on the password input. PASSWORD_AUTOCOMPLETE_MISSING absent. Everything else unchanged." }
+      ],
+      "fixed-meta-description.html": [
+        { "id": "META_DESCRIPTION_MISSING", "expect": "absent", "note": "Z5 adversarial negative: copy of vulnerable/about.html (META_DESCRIPTION_MISSING present there) with only a non-empty meta description added. META_DESCRIPTION_MISSING absent. Viewport/lang defects remain (unscored here)." }
+      ],
+      "fixed-viewport.html": [
+        { "id": "VIEWPORT_MISSING", "expect": "absent", "note": "Z5 adversarial negative: copy of vulnerable/about.html with only a viewport meta added. VIEWPORT_MISSING absent. Meta description/lang defects remain (unscored here)." }
+      ],
+      "fixed-lang.html": [
+        { "id": "LANG_MISSING", "expect": "absent", "note": "Z5 adversarial negative: copy of vulnerable/about.html with only lang=\"ja\" added to <html>. LANG_MISSING absent. Meta description/viewport defects remain (unscored here)." }
+      ],
+      "fixed-charset.html": [
+        { "id": "CHARSET_MISSING", "expect": "absent", "note": "Z5 adversarial negative: copy of vulnerable/charset.html (CHARSET_MISSING present there: no declaration anywhere) with <meta charset=\"utf-8\"> as the first head element (byte offset 203, inside the 1024-byte prescan window). serve.mjs per-page override sends Content-Type: text/html WITHOUT a charset parameter, so the meta is the only declaration. CHARSET_MISSING absent on meta basis." }
+      ],
+      "fixed-charset-http-equiv.html": [
+        { "id": "CHARSET_MISSING", "expect": "absent", "note": "Z5 adversarial negative: copy of vulnerable/charset.html with <meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\"> as the first head element (byte offset 203, inside the prescan window). serve.mjs override sends Content-Type: text/html without a charset parameter, so the http-equiv meta is the only declaration. CHARSET_MISSING absent on http-equiv meta basis (amended definition: meta includes http-equiv Content-Type)." }
       ]
     },
     "healthy": {
@@ -51,7 +120,7 @@
         { "id": "META_DESCRIPTION_MISSING", "expect": "absent", "note": "Meta description present" },
         { "id": "VIEWPORT_MISSING", "expect": "absent", "note": "Viewport meta present" },
         { "id": "LANG_MISSING", "expect": "absent", "note": "lang=\"ja\" present" },
-        { "id": "CHARSET_MISSING", "expect": "absent", "note": "meta charset present" }
+        { "id": "CHARSET_MISSING", "expect": "absent", "note": "meta charset present (Content-Type header also declares charset=utf-8)" }
       ]
     }
   }

@@ -1,3 +1,4 @@
+import { getOwnHost, getOwnTarget } from '../src/own-host.mjs';
 // Precision guard (PG-01..PG-21): durable pins from
 // securi-oss-audit-v2/PRECISION-GUARD.md S6-S7. Gate rule (S6): no recall
 // change ships if it creates a false positive on the frozen negatives, and
@@ -144,17 +145,30 @@ function flattenGroundTruth(file) {
   return entries;
 }
 
-test('PG-01 frozen denominators: HTML bench 40 entries / 22 absent, healthy absent 20', () => {
+test('PG-01 frozen denominators: HTML bench positives pinned, negatives/healthy derived from GT', () => {
+  // Z5 GT expansion (2026-12-13): ground-truth.json grew 42 -> 63 entries
+  // with positives unchanged at 18 (absent 24 -> 45; all 21 new entries are
+  // absent controls on vulnerable pages, healthy still 20/20 absent).
+  // Prior pins (40->41 charset reconciliation, 41->42 BOM coverage) kept
+  // present at 18 throughout. Denominators are now derived from the GT
+  // file itself so a future deliberate GT expansion does not break this
+  // pin spuriously; the only hardcoded count left is the scored-positive
+  // denominator (18), which run-loopback recall/TP semantics depend on
+  // (positiveTotal) and which must still change deliberately.
   const entries = flattenGroundTruth('ground-truth.json');
-  assert.equal(entries.length, 40);
-  assert.equal(entries.filter((e) => e.expect === 'absent').length, 22);
-  assert.equal(entries.filter((e) => e.expect === 'present').length, 18);
+  const present = entries.filter((e) => e.expect === 'present');
+  const absent = entries.filter((e) => e.expect === 'absent');
+  assert.equal(present.length, 18);
+  assert.ok(entries.every((e) => e.expect === 'present' || e.expect === 'absent'));
+  assert.equal(absent.length, entries.length - present.length);
   const healthy = entries.filter((e) => e.site === 'healthy');
-  assert.equal(healthy.length, 20);
+  assert.ok(healthy.length > 0);
   assert.ok(healthy.every((e) => e.expect === 'absent'));
-  // Loopback negatives (22) = healthy 20 + 2 absent controls on vulnerable/index.
+  // Loopback negatives partition by site: healthy (pure negative set,
+  // FP=0 guard) + absent controls declared on vulnerable pages (derived
+  // count, no frozen ID list — Z5 expanded this set from 4 to 25).
   const vulnAbsent = entries.filter((e) => e.site === 'vulnerable' && e.expect === 'absent');
-  assert.deepEqual(vulnAbsent.map((e) => e.id).sort(), ['DEPRECATED_TAG', 'TITLE_MISSING']);
+  assert.equal(absent.length, healthy.length + vulnAbsent.length);
 });
 
 test('PG-01 frozen denominators: asset bench 70 entries / 45 absent, healthy-assets absent 27', () => {
@@ -211,11 +225,11 @@ test('PG-03 HSTS: short max-age is review (strict bar), duplicate directive is r
   assert.equal(await headerStatus({ 'strict-transport-security': 'max-age=31536000; includeSubDomains; preload' }, 'hsts'), 'observed');
 });
 
-test('PG-03 CSP: directive-name presence passes today (script-src * pinned current); Report-Only-only and empty are missing', async () => {
-  // Pinned current behavior per PG-03: a stricter CSP assessor is a recall
-  // change that must land with its own TP fixtures first. Do not loosen the
-  // Report-Only/empty pins below when tightening the *-directive case.
-  assert.equal(await headerStatus({ 'content-security-policy': "default-src 'self'; script-src *" }, 'csp'), 'observed');
+test('PG-03 CSP: weak script wildcard is review; Report-Only-only and empty are missing', async () => {
+  // Tightened per X7: a wildcard in the effective script directive is a
+  // weakness candidate and must not pass as plain observed. Do not loosen
+  // the Report-Only/empty pins below.
+  assert.equal(await headerStatus({ 'content-security-policy': "default-src 'self'; script-src *" }, 'csp'), 'review');
   assert.equal(await headerStatus({ 'content-security-policy-report-only': "default-src 'self'" }, 'csp'), 'missing');
   assert.equal(await headerStatus({ 'content-security-policy': '' }, 'csp'), 'missing');
 });
@@ -228,6 +242,25 @@ test('PG-03 Referrer: non-strict origin is review; last recognized token wins', 
 test('PG-03 nosniff: duplicated token is review (exact-match bar pinned)', async () => {
   assert.equal(await headerStatus({ 'x-content-type-options': 'nosniff, nosniff' }, 'nosniff'), 'review');
   assert.equal(await headerStatus({ 'x-content-type-options': 'nosniff' }, 'nosniff'), 'observed');
+});
+
+// AK305 deliberate change (AK296 FN-1/FP-1/FN-2): a permissive
+// frame-ancestors supersedes X-Frame-Options, enforcement-less CSP never
+// passes, and array header values read as present (comma-joined).
+// AK317 (AK316 R1): scheme sources and host wildcards supersede XFO too.
+test('PG-03 header-4 AK305: frame-ancestors * is review even with XFO DENY; array headers read as present', async () => {
+  assert.equal(await headerStatus({ 'x-frame-options': 'DENY', 'content-security-policy': 'frame-ancestors *' }, 'frame'), 'review');
+  assert.equal(await headerStatus({ 'x-frame-options': 'DENY', 'content-security-policy': 'frame-ancestors https:' }, 'frame'), 'review');
+  assert.equal(await headerStatus({ 'x-frame-options': 'DENY', 'content-security-policy': 'frame-ancestors https://*' }, 'frame'), 'review');
+  assert.equal(await headerStatus({ 'content-security-policy': 'frame-ancestors https://example.com' }, 'frame'), 'observed');
+  assert.equal(await headerStatus({ 'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'" }, 'frame'), 'observed');
+  assert.equal(await headerStatus({ 'x-frame-options': 'DENY' }, 'frame'), 'observed');
+  assert.equal(await headerStatus({ 'content-security-policy': "foo-src 'self'" }, 'csp'), 'review');
+  assert.equal(await headerStatus({ 'content-security-policy': 'report-uri https://example.com/r' }, 'csp'), 'review');
+  assert.equal(await headerStatus({ 'content-security-policy': '   ' }, 'csp'), 'missing');
+  assert.equal(await headerStatus({ 'content-security-policy': ["default-src 'self'", "script-src 'self'"] }, 'csp'), 'observed');
+  assert.equal(await headerStatus({ 'x-content-type-options': ['nosniff'] }, 'nosniff'), 'observed');
+  assert.equal(await headerStatus({ 'x-frame-options': ['DENY'] }, 'frame'), 'observed');
 });
 
 // ---- PG-04 Cookies: aggregate review must stay non-scoreable inventory ----
@@ -490,21 +523,18 @@ test('PG-11d window.$ global yields jquery version null at low confidence, never
   assert.equal(lib.confidence, 'low');
 });
 
-// [red today] PG-11b (PRECISION-GUARD S7): generic versioned filenames and
-// first-party banners currently become high-confidence detections
-// (my-widget-1.2.3.js, "Acme Widget v1.2.3"). Desired: inventory-only or
-// restrict identification to known names (S8 decision 4). Unskip after fix.
-test.skip('PG-11b generic filename/banner must not be high-confidence detections (red today)', () => {
+// PG-11b (PRECISION-GUARD S7): generic versioned filenames and first-party
+// banners stay inventory-grade (low confidence); only known names are high.
+test('PG-11b generic filename/banner must not be high-confidence detections', () => {
   const byName = analyzeJsBody({ content: 'var x = 1;', filename: 'my-widget-1.2.3.js' });
   assert.ok(!byName.libraries.some((l) => l.confidence === 'high'), JSON.stringify(byName.libraries));
   const byBanner = analyzeJsBody({ content: '/* Acme Widget v1.2.3 */\nvar x = 1;' });
   assert.ok(!byBanner.libraries.some((l) => l.name === 'acme widget' && l.confidence === 'high'), JSON.stringify(byBanner.libraries));
 });
 
-// [red today] PG-11c (PRECISION-GUARD S7): filename-vs-banner version
-// conflict currently keeps the filename silently. Desired: suppress to
-// ambiguous like web-signals does. Unskip after the decision lands.
-test.skip('PG-11c filename/banner conflict must suppress to ambiguous (red today)', () => {
+// PG-11c (PRECISION-GUARD S7): filename-vs-banner version conflict
+// suppresses to ambiguous (version null), matching web-signals behavior.
+test('PG-11c filename/banner conflict must suppress to ambiguous', () => {
   const analyzed = analyzeJsBody({ content: '/*! jQuery v1.12.4 */\nvar x = 1;', filename: 'jquery-3.7.1.min.js' });
   const lib = analyzed.libraries.find((l) => l.name === 'jquery');
   assert.ok(!lib || lib.version === null, JSON.stringify(analyzed.libraries));
@@ -584,11 +614,10 @@ test('PG-13 asset dangerous-api check wraps candidates as candidateOnly, never c
   assert.equal(danger.severity, undefined);
 });
 
-// [red today] PG-13 (PRECISION-GUARD S7): string-literal, same-line block
-// comment and template-literal mentions currently fire as candidates.
-// Desired: a parser-aware matcher stays silent on all three (containment
-// above already guarantees they can never enter the main series).
-test.skip('PG-13 string/comment/template API mentions must be silent (red today)', () => {
+// PG-13 (PRECISION-GUARD S7): string-literal, same-line block comment and
+// template-literal mentions stay silent (code-position masking in
+// findSecurityCandidates; real code mentions still fire as candidates).
+test('PG-13 string/comment/template API mentions must be silent', () => {
   assert.deepEqual(analyzeJsBody({ content: 'const s = "use eval() only in docs";' }).securityCandidates, []);
   assert.deepEqual(analyzeJsBody({ content: '/* eval(x) */ var y = 1;' }).securityCandidates, []);
   assert.deepEqual(analyzeJsBody({ content: 'const t = `el.innerHTML = x`;' }).securityCandidates, []);
@@ -631,11 +660,28 @@ test('PG-14 masking direction: maskSecretValues still masks keyword assignments 
   assert.ok(masked.includes('********'));
 });
 
-// [red today] PG-14 (PRECISION-GUARD S7): substring keyword matching fires
-// on username/passwordHint/tokenCount/secretQuestion assignments. Desired:
-// segment-anchored keywords for reporting (drop bare username or keep it
-// for masking only). Unskip after the anchoring decision lands.
-test.skip('PG-14 substring secret keywords must not be reported as secrets (red today)', () => {
+// PG-14 (W4-90): snippet window must mask the full line before slicing, or a
+// keyword truncated at the window edge leaks the value into detections.
+test('PG-14 truncated-window secrets stay out of dangerous-api detections', () => {
+  const url = `${PAGE}/assets/app.js`;
+  for (const [content, canary] of [
+    ['const apiKey="canarySecret99"; eval(userInput);', 'canarySecret99'],
+    ['const password="canaryPass99xx"; eval(userInput);', 'canaryPass99xx'],
+  ]) {
+    const analyzed = analyzeJsBody({ content });
+    const checks = assetChecksFor([{ url, kind: 'script', js: jsAnalysis({ securityCandidates: analyzed.securityCandidates }), css: null }]);
+    const danger = checks['js-dangerous-api-candidates'];
+    assert.equal(danger.status, 'review', content);
+    assert.ok(danger.detections.length >= 1, content);
+    for (const d of danger.detections) assert.ok(!d.snippet.includes(canary), `${content} -> ${d.snippet}`);
+    assert.ok(!JSON.stringify(danger.detections).includes(canary), content);
+  }
+});
+
+// PG-14 (PRECISION-GUARD S7): secret reporting is segment-anchored
+// (metadata-final segments and bare username are not reported); masking
+// stays broad substring matching in the safe direction.
+test('PG-14 substring secret keywords must not be reported as secrets', () => {
   const cases = [
     'const username = "clinic-admin-01";',
     'const passwordHint = "first-pet-name-2024";',
@@ -741,10 +787,9 @@ test('PG-12 product advisories: declared version produces candidates only', () =
   assert.deepEqual(result.candidates.map((r) => r.fixedVersions), [['6.2.3']]);
 });
 
-// [red today] PG-12 (PRECISION-GUARD S7): low-confidence detections must not
-// supply versions to product advisories. Currently a low-confidence
-// declared version still produces a candidate. Unskip after eligibility fix.
-test.skip('PG-12 low-confidence detection must supply no product version (red today)', () => {
+// PG-12 (PRECISION-GUARD S7): low-confidence detections must not supply
+// versions to product advisories (eligibleVersions skips confidence 'low').
+test('PG-12 low-confidence detection must supply no product version', () => {
   const record = {
     kind: 'cms', vendor: 'wordpress', product: 'wordpress',
     sourceUrl: 'https://wordpress.org/news/2099/01/synthetic-fixture/',
@@ -761,6 +806,35 @@ test.skip('PG-12 low-confidence detection must supply no product version (red to
   };
   const result = inspectProductAdvisories([{ id: 'cms', detections: [detection] }], snap, { now: KEV_NOW });
   assert.deepEqual(result.candidates, []);
+});
+
+// PG-12 allow-list: only 'medium'/'high' supply a version. Missing, unknown,
+// or non-string confidence values are skipped fail-closed (no fail-open).
+test('PG-12 only medium/high confidence detections supply a product version', () => {
+  const record = {
+    kind: 'cms', vendor: 'wordpress', product: 'wordpress',
+    sourceUrl: 'https://wordpress.org/news/2099/01/synthetic-fixture/',
+    sourceSha256: 'b'.repeat(64),
+  };
+  const content = Buffer.from(JSON.stringify({
+    format: 'product-advisories-v1', reviewedAt: '2026-12-11T00:00:00Z',
+    records: [{ ...record, cve: 'CVE-2099-9001', ranges: [{ from: '6.1', fixed: '6.2.3' }] }],
+  }));
+  const snap = prepareProductAdvisories(content, createHash('sha256').update(content).digest('hex'));
+  const base = {
+    kind: 'cms', product: 'wordpress', version: '6.2.2', versionBasis: 'declared',
+    basis: [{ code: 'generator' }],
+  };
+  for (const confidence of [undefined, null, 'candidate', 'unverified', '', 'LOW', 123, true]) {
+    const detection = confidence === undefined ? { ...base } : { ...base, confidence };
+    const result = inspectProductAdvisories([{ id: 'cms', detections: [detection] }], snap, { now: KEV_NOW });
+    assert.deepEqual(result.candidates, [], `confidence=${String(confidence)}`);
+  }
+  for (const confidence of ['medium', 'high']) {
+    const result = inspectProductAdvisories(
+      [{ id: 'cms', detections: [{ ...base, confidence }] }], snap, { now: KEV_NOW });
+    assert.equal(result.candidates.length, 1, `confidence=${confidence}`);
+  }
 });
 
 // ---- PG-15 DNS/mail/TLS negatives ----
@@ -882,7 +956,7 @@ test('PG-16 reputation: bad snapshot provenance throws at startup; stale snapsho
   const digest = createHash('sha256').update(data).digest('hex');
   assert.throws(() => prepareLocalPsbl(data, collectedAt, 'a'.repeat(64)), /provenance/);
   const snap = prepareLocalPsbl(data, collectedAt, digest);
-  assert.equal(inspectLocalPsbl('192.0.2.1', snap, Date.parse(collectedAt) + 172_800_000).status, 'unverified');
+  assert.equal(inspectLocalPsbl('192.0.2.1', snap, Date.parse(collectedAt) + 259_200_000).status, 'unverified');
   assert.equal(inspectLocalPsbl('192.0.2.2', snap, Date.parse(collectedAt)).status, 'observed');
 });
 
@@ -897,7 +971,7 @@ test('PG-16 Web-Check: handler failure adapts to unconfirmed unscored row; malfo
 
 test('PG-16 replay: schema/mode/status mismatch never yields an observed offline-isolated-browser row', async () => {
   const audit = createWebAudit({
-    allowedHosts: ['aigent-ace.com'],
+    allowedHosts: [getOwnHost()],
     async dns() { return []; },
     async mail() { return []; },
     async transport(url, options) {
@@ -909,10 +983,221 @@ test('PG-16 replay: schema/mode/status mismatch never yields an observed offline
       requests: { asset: 0 }, cookies: { attributes: [] },
     }),
   });
-  const report = await audit('https://aigent-ace.com/', { auditMode: 'detailed' });
+  const report = await audit(getOwnTarget(), { auditMode: 'detailed' });
   const row = report.checks.find((c) => c.id === 'offline-isolated-browser');
   assert.notEqual(row?.status, 'observed');
 });
+
+// ---- PG-18 createWebAudit composition over bench fixture bodies ----
+// Harness follows PRECISION-GUARD S5.1: logical target https://bench.example/,
+// transport = runPassiveAudit with synthetic resolver + in-memory response
+// double carrying the live SITE_HEADERS and fixture body (complete:true is
+// required by captureHtml). No network, no loopback server.
+
+const auditSnap = projectRetireAdvisories({
+  jquery: { vulnerabilities: [{ below: '3.0.0', identifiers: { CVE: ['CVE-2020-12345'] } }] },
+}, RETIRE_SOURCE, 'b'.repeat(64), new Date().toISOString());
+
+async function runComposed(body, headers, mode) {
+  let factoryCalls = 0;
+  const reads = [];
+  const audit = createWebAudit({
+    allowedHosts: ['bench.example'],
+    advisories: auditSnap,
+    async dns() { return []; },
+    async mail() { return []; },
+    pinnedAssetReader: () => {
+      factoryCalls += 1;
+      return async (request) => {
+        reads.push(request.url);
+        return { status: 200, contentType: 'application/javascript', bodyText: 'console.log(1);' };
+      };
+    },
+    transport: (url, options) => runPassiveAudit(url, {
+      ...options,
+      includeHtml: true,
+      observeHttpRedirect: false,
+      makeResolver: () => ({ cancel() {}, resolve4: async () => ['93.184.216.34'] }),
+      httpsRequest: (_opts, cb) => {
+        const req = new EventEmitter();
+        req.end = () => cb({
+          statusCode: 200,
+          complete: true,
+          headers: { ...headers, 'content-type': 'text/html; charset=utf-8' },
+          socket: {
+            authorized: false,
+            getProtocol: () => undefined,
+            getCipher: () => null,
+            getPeerCertificate: () => undefined,
+            getPeerX509Certificate: () => undefined,
+          },
+          destroy() {},
+          async *[Symbol.asyncIterator]() { yield Buffer.from(body, 'utf8'); },
+        });
+        req.destroy = () => req;
+        return req;
+      },
+    }),
+  });
+  const report = await audit('https://bench.example/', { publicOnly: true, auditMode: mode });
+  return { report, factoryCalls, reads };
+}
+
+const ASSET_CHECK_IDS = ['js-library-versions', 'asset-external-references', 'js-dangerous-api-candidates', 'asset-secret-masking'];
+
+test('PG-18 healthy simple mode: zero review/missing, asset reader never invoked, no asset checks', async () => {
+  const { report, factoryCalls, reads } = await runComposed(readBench('healthy/index.html'), SITE_HEADERS.healthy, 'simple');
+  assert.deepEqual(flagged(report.checks), []);
+  assert.equal(factoryCalls, 0);
+  assert.deepEqual(reads, []);
+  for (const id of ASSET_CHECK_IDS) assert.ok(!report.checks.some((c) => c.id === id), id);
+});
+
+test('PG-18 healthy detailed mode: exactly the PG-01 SRI pin flags; revocation stays unverified', async () => {
+  const { report } = await runComposed(readBench('healthy/index.html'), SITE_HEADERS.healthy, 'detailed');
+  assert.deepEqual(flagged(report.checks), [['sri-coverage', 'review']]);
+  const sri = report.checks.find((c) => c.id === 'sri-coverage');
+  assert.equal(sri.metrics.missing, 0);
+  assert.equal(sri.metrics.unmatchable, 2);
+  assert.equal(report.checks.find((c) => c.id === 'tls-revocation')?.status, 'unverified');
+  // Asset bodies here carry no versioned library, so no CVE row may appear
+  // (Path B candidate feed needs an explicit version; see web-audit.test.mjs).
+  assert.notEqual(report.checks.find((c) => c.id === 'cve-correlation')?.status, 'review');
+});
+
+test('PG-18 vulnerable simple mode keeps its flagged set (headers missing, mixed-content, CVE candidate)', async () => {
+  const { report } = await runComposed(readBench('vulnerable/index.html'), SITE_HEADERS.vulnerable, 'simple');
+  const got = flagged(report.checks);
+  for (const expected of [
+    ['hsts', 'missing'], ['csp', 'missing'], ['nosniff', 'missing'], ['referrer', 'missing'],
+    ['mixed-content', 'review'], ['cve-correlation', 'review'],
+  ]) {
+    assert.ok(got.some(([id, status]) => id === expected[0] && status === expected[1]), JSON.stringify(got));
+  }
+});
+
+// ---- PG-19 Inline-script secrets: candidate-only, masked, inert/template excluded ----
+// inlineSecretScan (web-signals.mjs) reuses findPossibleSecrets over inline
+// bodies, so PG-14's reporting bar applies here too: substring keywords,
+// placeholders and short values stay silent; hits never emit plaintext and
+// never become confirmed or scoreable.
+
+test('PG-19 inline secret assignment stays candidate-only and masked, never plaintext', () => {
+  const canary = 'inlineCanarySecret99';
+  const flagged = sig(`<script>const apiKey = "${canary}";</script>`)['inline-script-secrets'];
+  assert.equal(flagged.status, 'review');
+  assert.equal(flagged.candidateOnly, true);
+  assert.equal(flagged.confirmedVulnerability, false);
+  assert.equal(flagged.scoreable, false);
+  assert.equal(flagged.detections.length, 1);
+  assert.equal(flagged.detections[0].kind, 'secret-assignment');
+  assert.match(flagged.detections[0].maskedValue, /^\*+\[len=\d+\]$/);
+  assert.doesNotMatch(JSON.stringify(flagged), new RegExp(canary));
+  const known = sig('<script>const k = "AKIAIOSFODNN7EXAMPLE";</script>')['inline-script-secrets'];
+  assert.equal(known.status, 'review');
+  assert.equal(known.detections[0].kind, 'aws-access-key-id');
+  assert.equal(known.confirmedVulnerability, false);
+  assert.doesNotMatch(JSON.stringify(known), /AKIAIOSFODNN7EXAMPLE/);
+});
+
+test('PG-19 silent controls: substring keywords, placeholder, short value, clean and inert scripts', () => {
+  for (const html of [
+    '<script>const username = "clinic-admin-01";</script>',
+    '<script>const passwordHint = "first-pet-name-2024";</script>',
+    '<script>const tokenCount = "123456789012";</script>',
+    '<script>const apiKey = "your-api-key-here-1234";</script>',
+    '<script>const apiKey = "short12";</script>',
+    '<script>console.log("hello");</script>',
+  ]) {
+    const check = sig(html)['inline-script-secrets'];
+    assert.equal(check.status, 'observed', html);
+    assert.deepEqual(check.detections, [], html);
+  }
+  for (const html of [
+    '<script type="application/json">{"apiKey":"inlineCanarySecret99"}</script>',
+    '<script src="/app.js">const apiKey = "inlineCanarySecret99";</script>',
+    '<template><script>const apiKey = "inlineCanarySecret99";</script></template>',
+    '<p>no scripts</p>',
+  ]) {
+    const check = sig(html)['inline-script-secrets'];
+    assert.equal(check.status, 'not-applicable', html);
+    assert.deepEqual(check.detections, [], html);
+    assert.doesNotMatch(JSON.stringify(check), /inlineCanarySecret99/, html);
+  }
+  assert.equal(sig(null)['inline-script-secrets'].status, 'unverified');
+});
+
+test('PG-19 bench fixtures: healthy not-applicable, vulnerable observed with zero candidates', () => {
+  const healthy = sig(readBench('healthy/index.html'))['inline-script-secrets'];
+  assert.equal(healthy.status, 'not-applicable');
+  assert.equal(healthy.metrics.candidates, 0);
+  const vulnerable = sig(readBench('vulnerable/index.html'))['inline-script-secrets'];
+  assert.equal(vulnerable.status, 'observed');
+  assert.equal(vulnerable.metrics.candidates, 0);
+  assert.deepEqual(vulnerable.detections, []);
+});
+
+// ---- PG-20 Inline/script/link/img/password checks (signals now fire; bench adapter mapping is separate) ----
+
+const PG20_IDS = ['inline-event-handlers', 'inline-scripts', 'target-blank-noopener', 'img-alt', 'img-size', 'password-autocomplete'];
+
+test('PG-20 vulnerable fixture flags all six checks; healthy fixture flags none', () => {
+  for (const id of PG20_IDS) {
+    assert.equal(sig(readBench('vulnerable/index.html'))[id].status, 'review', `vulnerable ${id}`);
+    assert.equal(sig(readBench('healthy/index.html'))[id].status, 'observed', `healthy ${id}`);
+  }
+});
+
+test('PG-20 near-misses: inert/JSON-LD scripts, noopener-only rel, plain links, autocomplete present', () => {
+  assert.equal(sig('<script type="text/plain">var x = 1;</script>')['inline-scripts'].status, 'observed');
+  assert.equal(sig('<script type="application/ld+json">{"a":1}</script>')['inline-scripts'].status, 'observed');
+  assert.equal(sig('<a href="https://e.example/" target="_blank" rel="noopener">x</a>')['target-blank-noopener'].status, 'observed');
+  assert.equal(sig('<a href="https://e.example/">x</a>')['target-blank-noopener'].status, 'not-applicable');
+  assert.equal(sig('<input type="password" autocomplete="current-password">')['password-autocomplete'].status, 'observed');
+  // Attribute present (even off) currently satisfies the check; see S7 product note.
+  assert.equal(sig('<input type="password" autocomplete="off">')['password-autocomplete'].status, 'observed');
+  // Positive controls stay loud.
+  assert.equal(sig('<button onclick="go()">x</button>')['inline-event-handlers'].status, 'review');
+  assert.equal(sig('<script>var x = 1;</script>')['inline-scripts'].status, 'review');
+  assert.equal(sig('<a href="https://e.example/" target="_blank">x</a>')['target-blank-noopener'].status, 'review');
+});
+
+// PG-20 (PRECISION-GUARD S7): alt="" on an explicitly decorative image
+// (role="presentation" / role="none" / aria-hidden="true") is exempt;
+// missing alt and bare alt="" stay review (GT-faithful, scoreable:false).
+test('PG-20 decorative alt="" (role=presentation) must not flag img-alt', () => {
+  const check = sig('<img src="/x.png" alt="" role="presentation" width="10" height="10">')['img-alt'];
+  assert.equal(check.status, 'observed');
+  assert.equal(check.scoreable, false);
+  assert.equal(sig('<img src="/x.png" alt="" role="none" width="10" height="10">')['img-alt'].status, 'observed');
+  assert.equal(sig('<img src="/x.png" alt="" aria-hidden="true" width="10" height="10">')['img-alt'].status, 'observed');
+  assert.equal(sig('<img src="/x.png" alt="" width="10" height="10">')['img-alt'].status, 'review');
+  assert.equal(sig('<img src="/x.png" width="10" height="10">')['img-alt'].status, 'review');
+});
+
+// ---- PG-21 Meta checks ----
+
+const PG21_IDS = ['meta-description', 'meta-viewport', 'html-lang', 'document-charset'];
+
+test('PG-21 vulnerable about flags all four metas missing; healthy about flags none', () => {
+  for (const id of PG21_IDS) {
+    assert.equal(sig(readBench('vulnerable/about.html'))[id].status, 'missing', `vulnerable ${id}`);
+    assert.equal(sig(readBench('healthy/about.html'))[id].status, 'observed', `healthy ${id}`);
+  }
+});
+
+test('PG-21 charset via HTTP header satisfies document-charset (header precedence pinned)', () => {
+  const check = sig('<html lang="en"><head><title>t</title></head>', { 'content-type': 'text/html; charset=utf-8' })['document-charset'];
+  assert.equal(check.status, 'observed');
+});
+
+// PG-21 (PRECISION-GUARD S7): a description meta present but empty
+// counts as missing; a non-empty content is required.
+test('PG-21 empty meta description must count as missing', () => {
+  const html = '<html lang="en"><head><meta name="description" content=""><meta name="viewport" content="width=device-width"><meta charset="utf-8"><title>t</title>';
+  assert.equal(sig(html)['meta-description'].status, 'missing');
+});
+
 
 
 

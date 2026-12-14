@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- SYNTHETIC BENCHMARK FIXTURE (Z5 adversarial negative). Copy of vulnerable/index.html where the logo keeps alt="" but is explicitly declared decorative with role="presentation" (empty alt is correct for decorative images), and the hero image has real alt text. width/height still missing. -->
+<html>
+<head>
+<title>Example Dental Clinic | 予約・診療案内</title>
+<link rel="stylesheet" href="http://cdn.example.com/bootstrap-3.3.7.min.css">
+<link rel="stylesheet" href="assets/style.css">
+<link rel="icon" href="assets/logo.svg">
+</head>
+<body>
+<header class="site-header">
+<img src="assets/logo.svg" alt="" role="presentation">
+<h1>Example Dental Clinic</h1>
+<p>地域のみなさまに寄り添う歯科医院です。初診のご予約を承っています。</p>
+</header>
+<main>
+<section>
+<h2>診療のご案内</h2>
+<img src="http://cdn.example.com/hero.jpg" alt="診療室の写真">
+<p>一般歯科・小児歯科・矯正歯科に対応しています。お気軽にご相談ください。</p>
+<p>提携先のご案内は <a href="https://example.org/partner" target="_blank">パートナーページ</a> をご覧ください。</p>
+<p>旧サイトの情報は <a href="http://example.org/old-info">こちら</a> にあります。</p>
+<button type="button" onclick="trackClick()">Web予約をはじめる</button>
+</section>
+<section>
+<h2>会員ログイン</h2>
+<form action="http://example.com/login" method="post">
+<label>メールアドレス <input type="email" name="email" required></label>
+<label>パスワード <input type="password" name="password" required></label>
+<button type="submit">ログイン</button>
+</form>
+</section>
+</main>
+<footer><small>&copy; Example Dental Clinic</small></footer>
+<script src="http://cdn.example.com/jquery-1.12.4.min.js"></script>
+<script>
+document.write('<p>キャンペーン実施中</p>');
+</script>
+<script src="assets/app.js"></script>
+</body>
+</html>
