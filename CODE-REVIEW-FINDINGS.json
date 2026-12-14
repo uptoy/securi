@@ -4663,9 +4663,9 @@
       "status": "partial: drift gate in npm test/CI; runtime equivalence still 3 modules only",
       "review": "pending-independent-review",
       "status_updated": "OPEN",
-      "evidence_updated": "Partial only, extended 2026-12-14: runtime invoke-equivalence now covers 23 modules (+normalize/nuclei, normalize/testssl, web-finding-dedup, web-finding-normalize, web-wp-detect, own-host; ts-skiplist-equivalence 80 tests pass). Byte-equivalence covered repo-wide by the drift gate (0 diffs). Remaining modules use clock defaults, async evidence collection, or I/O and are not safely invoke-comparable; full runtime comparison coverage remains open.",
+      "evidence_updated": "Partial only, extended 2026-12-14 (two waves): runtime invoke-equivalence now covers 29 modules (wave1 +normalize/nuclei, normalize/testssl, web-finding-dedup, web-finding-normalize, web-wp-detect, own-host; wave2 +web-eol, web-reputation, web-advisories, web-data-freshness, web-finding-lifecycle, web-history-sink with explicit now/injected sinks; ts-skiplist-equivalence 97 tests / 413 comparisons pass). Byte-equivalence covered repo-wide by the drift gate (0 diffs). Residual: async evidence-collection paths that budget elapsed time or perform caller-transport fetches (e.g. web-advisories collectScriptEvidence fetch path) are paired only on their deterministic pre-fetch paths; full runtime comparison coverage remains open.",
       "updatedAt": "2026-12-14",
-      "method": "HEAD re-verification 2026-12-14: targeted equivalence suite run (80 pass), lint clean."
+      "method": "HEAD re-verification 2026-12-14: equivalence suite 97 pass/413 comparisons, lint clean."
     },
     {
       "id": "R20-04",
