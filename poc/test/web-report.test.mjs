@@ -298,7 +298,7 @@ test('executed tier label appears in the HTML header and on the PDF first page',
     const firstPage = firstPageContent(pdf.toString('latin1'));
     assert.ok(firstPage);
     const cover = pdfText(Buffer.from(firstPage, 'latin1'));
-    assert.ok(cover.includes(`診断モード　${label}`), `PDF 1ページ目に ${label}: ${cover.slice(0, 200)}`);
+    assert.ok(cover.includes(`診断モード\u3000${label}`), `PDF 1ページ目に ${label}: ${cover.slice(0, 200)}`);
     const all = pdfText(pdf);
     assert.ok(all.includes(model.coverageLine));
     assert.doesNotMatch(all, /本格診断/);
@@ -698,7 +698,7 @@ test('確度の記録がない判定済み所見は HTML と PDF の両方に同
       assert.ok(pdf.includes(finding.title), `PDF にない: ${finding.id}`);
     }
     assert.ok(pdf.includes(model.coverageLine), 'PDF にカバー率の行がない');
-    assert.ok(pdf.includes('証跡ID　hsts'), 'PDF の判定済み一覧に hsts の証跡がない');
+    assert.ok(pdf.includes('証跡ID\u3000hsts'), 'PDF の判定済み一覧に hsts の証跡がない');
     assert.match(pdf, /確認できた設定（確度の記録なし）/);
     // 未確認は確定側の見出しには載せず、末尾の一覧だけに残す。
     assert.doesNotMatch(pdf, /確認できた設定（確度の記録なし）[\s\S]*DMARC（なりすまし対策）（未確認）/);
@@ -719,7 +719,7 @@ test('未確認は 0 点として表示せず、採点対象数・未確認数�
     assert.ok(pdf.includes(text), `PDF にない: ${text}`);
   }
   assert.ok(html.includes('未確認のため採点から除外（0点にしない）'), 'HTML に未確認の配点注記がない');
-  assert.ok(!html.includes('mixed-content 0 点') && !pdf.includes('mixed-content）　0 点'));
+  assert.ok(!html.includes('mixed-content 0 点') && !pdf.includes('mixed-content）\u30000 点'));
   const withheld = { ...full, checks: full.checks.filter((check) => check.category !== 'tls') };
   for (const output of [htmlText(renderAuditHtml(withheld)), pdfText(renderAuditPdf(withheld))]) {
     assert.ok(output.includes('総合評価：判定不能'));
