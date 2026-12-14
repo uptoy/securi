@@ -10,7 +10,7 @@ scripts が正です。Rust同等の保証（所有権・ライフタイム・�
 |---|---|---|---|
 | 型検査 | `npm run typecheck` | 0件（TS 7.0.2） | 0件（TS 5.9.3、tsc 2.2s） |
 | 型負テスト | `npm run test:types` | なし | `type-tests/`（ts-expect-error はこのdirのみ許可） |
-| 生成ドリフト | `npm run check:drift` | 75ペア0件 | 75ペア0件 |
+| 生成ドリフト | `npm run check:drift` | 75ペア0件 | 76ペア0件 |
 | 型付きlint | `npm run lint` | なし | 導入済み。error級を波次修正中（下記）。CIはラチェット検査で配線済み |
 | 依存検査 | 未導入 | S7クロージャ試験のみ | `npm run check:deps`（dependency-cruiser）導入済み |
 | 計算import検査 | なし | S7ピン試験のみ | `npm run check:imports`（computed-specifier import の検出）導入済み |
