@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
-import { renderAuditHtml, renderAuditPdf, renderAuditSummary, renderExecutionEvidencePdf, renderReportSections } from '../src/web-report.mjs';
+import { AUDIT_SUMMARY_CSS, renderAuditHtml, renderAuditPdf, renderAuditSummary, renderExecutionEvidencePdf, renderReportSections } from '../src/web-report.mjs';
 import { buildAuditReportModel, summarizeWebAudit } from '../src/web-score.mjs';
 import { selectModeChecks } from '../src/web-mode-policy.mjs';
 import { MODE_COMPARISON_ROWS, PUBLIC_MODE_COMPARISON_NOTE, PUBLIC_MODE_COMPARISON_ROWS } from '../src/web-mode-comparison.mjs';
@@ -778,13 +778,13 @@ test('分野別・項目別の説明文は数値の得点を示さず等級で�
   }
 });
 
-test('HTML レポートでは未確認・対象外の詳細を折りたたみ、確認できた所見とカバー率は展開し、PDF の一覧は末尾に集約する', () => {
+test('HTML レポートでは未確認・対象外を常時表示し、確認できた所見とカバー率は展開し、PDF の一覧は末尾に集約する', () => {
   const html = renderAuditHtml(full);
   const sectionOf = (markup, label) =>
     markup.match(new RegExp(`<section aria-labelledby="${label}">[\\s\\S]*?(?=<section|$)`))?.[0] ?? '';
   const gaps = sectionOf(html, 'rpt-gaps');
-  assert.match(gaps, /^<section aria-labelledby="rpt-gaps"><details class="fold-section"><summary id="rpt-gaps">未確認・対象外（未確認 3件・対象外 1件）<\/summary>/);
-  assert.ok(!/<details[^>]*\bopen\b/.test(gaps.split('</summary>')[0]), '未確認・対象外の詳細が HTML レポートで展開されている');
+  assert.match(gaps, /^<section aria-labelledby="rpt-gaps"><h2 id="rpt-gaps">未確認・対象外（未確認 3件・対象外 1件）<\/h2>/);
+  assert.ok(!gaps.startsWith('<section aria-labelledby="rpt-gaps"><details'), '未確認・対象外が折りたたまれている');
   for (const title of ['DKIM（公開鍵）', '公開ルートの Cookie 属性']) {
     assert.ok(gaps.includes(title), `折りたたんだ詳細にない: ${title}`);
   }
@@ -798,9 +798,9 @@ test('HTML レポートでは未確認・対象外の詳細を折りたたみ、
   assert.doesNotMatch(sectionOf(html, 'rpt-risk'), /<details\b/, '判定の内訳（カバー率）が折りたたまれている');
   assert.match(html, /class="rpt-coverage"/);
   assert.ok(htmlText(html).includes('設定を確認 10 ／ 設定なし 1 ／ 管理者による確認が必要 6 ／ 未確認 3 ／ 対象外 1'));
-  // 結果画面（collapsible）は従来どおり所見ごとの根拠も折りたたむ。
+  // 結果画面（collapsible）でも未確認・対象外の節自体は常時表示し、所見ごとの根拠だけを折りたたむ。
   const screenGaps = sectionOf(renderReportSections(buildAuditReportModel(full), { collapsible: true }), 'rpt-gaps');
-  assert.match(screenGaps, /^<section aria-labelledby="rpt-gaps"><details class="fold-section">/);
+  assert.match(screenGaps, /^<section aria-labelledby="rpt-gaps"><h2 id="rpt-gaps">/);
   assert.ok(screenGaps.includes('根拠・判定基準・出典（DKIM（公開鍵））'), '結果画面で所見の根拠が折りたたまれていない');
   // PDF は折りたたみに相当する要素がなく、一覧をそのまま末尾に集約する。
   const pdf = pdfText(renderAuditPdf(full));
@@ -809,16 +809,29 @@ test('HTML レポートでは未確認・対象外の詳細を折りたたみ、
   assert.ok(pdf.indexOf('未確認・対象外・診断範囲外') > pdf.indexOf('診断所見（判定根拠別）'));
 });
 
-test('結果画面は優先する改善を先に示し、技術項目への移動先を折りたたみの内側に置く', () => {
+test('結果画面は結論を先に示し、未確認・対象外を常時表示し、技術項目への移動先を折りたたみの内側に置く', () => {
   const screen = renderReportSections(buildAuditReportModel(full), { collapsible: true });
-  assert.ok(screen.startsWith('<section aria-labelledby="rpt-summary">'));
+  assert.ok(screen.startsWith('<section class="rpt-overview"'), '結果画面の先頭は結論（総合評価）');
   assert.ok(screen.indexOf('id="rpt-actions"') < screen.indexOf('id="rpt-risk"'));
-  for (const id of ['risk', 'confirmed', 'categories', 'items', 'findings', 'products', 'advisories', 'gaps', 'scope', 'method']) {
+  assert.ok(screen.includes('<h2 id="rpt-gaps">'), '未確認・対象外の見出しが常時表示される');
+  assert.ok(screen.includes('href="#rpt-gaps"'), '未確認・対象外への移動リンク');
+  for (const id of ['risk', 'confirmed', 'categories', 'items', 'findings', 'products', 'advisories', 'scope', 'method']) {
     const details = `<details class="fold-section"><summary id="rpt-${id}">`;
     assert.ok(screen.includes(details), `初期状態で閉じていない技術項目: ${id}`);
     assert.ok(screen.includes(`</summary><div id="rpt-${id}-content">`), `折りたたみの内側に移動先がない: ${id}`);
     if (id !== 'items') assert.ok(screen.includes(`href="#rpt-${id}-content"`), `移動リンクがない: ${id}`);
   }
+});
+
+test('UI/UX batch B: priority evidence and request text stay visible in every view; status badges carry symbols', () => {
+  const screen = renderReportSections(buildAuditReportModel(full), { collapsible: true });
+  assert.ok(!screen.includes('class="rpt-web"'), 'summary is not limited to the web view');
+  assert.ok(!screen.includes('<details class="rpt-executive">'), 'request text is not executive-only');
+  assert.ok(screen.includes('data-status="'), 'status badges carry data-status for symbol encoding');
+  assert.ok(screen.includes('P1 優先対応'), 'dashboard counts carry the P1 prefix');
+  assert.ok(AUDIT_SUMMARY_CSS.includes('--tone: #5f6f77'), 'not-applicable tone meets AA contrast');
+  assert.ok(AUDIT_SUMMARY_CSS.includes('.rpt-summary-cards { grid-template-columns: minmax(0, 1fr) }'), 'summary cards stack on narrow screens');
+  assert.ok(AUDIT_SUMMARY_CSS.includes(':focus-visible'), 'standalone report CSS defines focus visibility');
 });
 
 test('検出した製品・版、CVE 候補、KEV（内部用のみ）、EOL、未確認・範囲外の一覧を示す', () => {

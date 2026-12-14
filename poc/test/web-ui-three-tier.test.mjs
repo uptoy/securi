@@ -10,7 +10,7 @@ import { renderAuditPage } from '../src/web-ui.mjs';
 import { createAuditRoutes } from '../src/web-audit-routes.mjs';
 
 const ORIGIN = 'https://portfolio.example';
-const HONKAKU_REASON = '本格診断では公開情報の確認を最大限実施します。能動的な検査は事前許可済みの対象に限るため、このフォームでは実施せず、報告書に未実施として表示します。';
+const HONKAKU_REASON = '本格診断では、簡易診断と詳細診断の確認項目をすべて受動的に確認します。ページの巡回は行いません。能動的な検査は事前許可済みの対象に限るため、このフォームでは実施せず、報告書に未実施として表示します。';
 
 function formRegion(html) {
   const start = html.indexOf('<form method="post" action="/diagnosis">');
@@ -41,10 +41,10 @@ test('form presents 3 tiers: selectable simple/detailed/honkaku radios', () => {
   assert.match(form, /<input[^>]*id="mode-detailed"[^>]*value="detailed"/);
   assert.doesNotMatch(form, /<input[^>]*id="mode-detailed"[^>]*\bdisabled\b[^>]*>/);
   // Honest reason + conditional crawl wording (W5-14 intent).
-  assert.ok(form.includes(HONKAKU_REASON), 'honkaku reason sentence is shown');
-  assert.match(form, /巡回が有効な環境では/);
-  assert.match(form, /同一オリジン/);
-  assert.match(form, /下層ページ/);
+  assert.ok(html.includes(HONKAKU_REASON), 'honkaku reason sentence is shown');
+  assert.match(html, /巡回が有効な環境では/);
+  assert.match(html, /同一オリジン/);
+  assert.match(html, /下層ページ/);
   assert.doesNotMatch(form, /詳細診断では同一サイト内の下層ページの応答ヘッダーも確認します/);
 });
 
@@ -222,4 +222,51 @@ test('price copy: scoped FAQ and neutral button also hold in allowPublicChecks b
   assert.ok(!html.includes('<p>利用料は無料です。'), 'no blanket free claim in FAQ');
   // Mode cards are shown in this branch too: BASIC card label + scoped FAQ.
   assert.equal([...html.matchAll(/無料/g)].length, 2, '無料 only in BASIC card and scoped FAQ');
+});
+
+test('UI/UX batch A: mobile mode cards, hero chips, form heading, consent order, sample for public audience', () => {
+  const html = renderAuditPage({
+    allowedHosts: [getOwnHost()], csrfToken: 'test-csrf', audience: 'public',
+  });
+  // Smartphone: the 39rem media rule must carry the landing-scoped selector so
+  // it can win over the base two-column rule (specificity fix).
+  assert.ok(html.includes('.row, .mode-options, .landing .mode-options, .categories, .lp-grid'), 'media rule includes landing-scoped mode-options');
+  // Hero condition chips are visible without price wording.
+  assert.ok(html.includes('class="lp-chips"'), 'hero chips present');
+  assert.ok(html.includes('目安は数秒〜1分程度'), 'chip states duration');
+  // Form section has its own heading; consent explanation precedes the button.
+  assert.ok(html.includes('<h2>診断対象</h2>'), 'form section heading present');
+  const form = formRegion(html);
+  assert.ok(form.indexOf('lp-consent-details') < form.indexOf('lp-submit'), 'consent explanation before submit button');
+  assert.ok(form.includes('id="diagnosis-confirm"'), 'pre-submit confirmation line present');
+  // Single registered host: no prefilled value, placeholder carries the example.
+  const inputTag = form.match(/<input[^>]*id="target-url"[^>]*>/)?.[0] ?? '';
+  assert.ok(!inputTag.includes('value="https://'), 'target input is not prefilled');
+  assert.ok(inputTag.includes('placeholder="例：example.com"'), 'target input placeholder shows example.com');
+  assert.ok(html.includes(`登録済み\u3000${getOwnHost()}`), 'registered hosts line shows the registered host');
+  assert.ok(html.includes('aria-label="診断方法の違い'), 'plain-language mode summary table present');
+  assert.ok(html.includes('ログイン後の画面確認や攻撃を用いた動作確認'), 'summary table explains honkaku');
+  assert.ok(html.includes('数十秒かかる場合があります'), 'summary table states detailed duration');
+  assert.ok(form.includes('の形式で入力してください'), 'format example line present next to input');
+  // Result sample is shown on the internal landing (integrated gating).
+  const internalHtml = renderAuditPage({
+    allowedHosts: [getOwnHost()], csrfToken: 'test-csrf', audience: 'internal',
+  });
+  assert.ok(internalHtml.includes('id="sample"'), 'sample section present for internal audience');
+  assert.ok(html.includes('診断フォームに戻る'), 'back links to the diagnosis form present');
+});
+
+test('UI/UX batch A: progress completion marks, queue reason, and mode-conditional estimate', () => {
+  const running = renderAuditPage({
+    job: { id: 'job-detailed', state: 'running', phase: 'dns', mode: 'detailed', target: 'https://example.test/' },
+  });
+  assert.ok(!running.includes('所要時間の目安は数秒〜1分程度です'), 'detailed progress omits the simple-mode estimate');
+  assert.ok(running.includes('✓ '), 'completed steps carry a check mark');
+  assert.ok(running.includes('（現在）'), 'current step is labelled in text');
+  assert.ok(running.includes('段階が完了'), 'completed step count is shown');
+  const queued = renderAuditPage({
+    job: { id: 'job-queued', state: 'queued', mode: 'simple', target: 'https://example.test/' },
+  });
+  assert.ok(queued.includes('順番待ちです。診断は1件ずつ実行されます。'), 'queue reason is explained');
+  assert.ok(queued.includes('この画面を閉じても診断は続きます'), 'closing the tab is explained');
 });

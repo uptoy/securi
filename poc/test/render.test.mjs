@@ -60,7 +60,7 @@ test('見込み向けの文章：等級・点数・CVSS を含まず、禁止語
   assert.deepEqual(lintProspectText(text), []);
   assert.doesNotMatch(text, /総合|等級|点数|CVSS/);
   assert.match(text, /確認できなかったこと/);
-  assert.match(text, /安全性を保証するものではない/);
+  assert.match(text, /安全性を保証するものではありません/);
 });
 
 test('内部用の報告書：免責と総合等級を含み、外部のスクリプトを読み込まない', () => {
@@ -75,7 +75,7 @@ test('内部用の報告書：免責と総合等級を含み、外部のスク�
     timings: [],
     egress: [],
   });
-  assert.match(html, /安全性を保証するものではない/);
+  assert.match(html, /安全性を保証するものではありません/);
   assert.match(html, /総合等級/);
   assert.doesNotMatch(html, /<script\b[^>]*\bsrc=/i);
   assert.doesNotMatch(html, /<link\b[^>]*\bhref=["']https?:/i);

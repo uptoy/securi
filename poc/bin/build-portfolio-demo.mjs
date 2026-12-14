@@ -44,7 +44,7 @@ export function renderPortfolioDemo({ pdf = true } = {}) {
   const evaluation = describeSummary(summarizeWebAudit({ checks: demoChecks }));
   const rows = observations.map((row) => {
     const [id, priority, status, title, evidence, action] = row.map(esc);
-    return `<tr><th scope="row">${id}<span>${priority}</span></th><td>${title}<span>${status}</span></td><td>${evidence}</td><td>${action}</td></tr>`;
+    return `<tr><th scope="row">${id}<span>${priority}</span></th><td data-label="項目と状態">${title}<span>${status}</span></td><td data-label="観測の根拠">${evidence}</td><td data-label="次の対応">${action}</td></tr>`;
   }).join('\n');
   return `<!doctype html>
 <html lang="ja"><head><meta charset="utf-8">
@@ -69,6 +69,13 @@ th, td { text-align: start; vertical-align: top; padding: .55em; border-bottom: 
 thead { background: #edf3f6 }
 th[scope="row"] { white-space: nowrap }
 td span, th span { display: block; color: #435966; font-size: .85em }
+@media (max-width: 39rem) {
+ thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+ tbody tr { display: block; border-bottom: 1px solid #b9c9d1; padding-block: .35rem }
+ th, td { display: block; border-bottom: 0; padding: .3rem 0 }
+ th[scope="row"] { white-space: normal }
+ td::before { content: attr(data-label) "："; font-weight: bold; display: block }
+}
 @page { size: A4; margin: 15mm }
 @media print {
  body, main { padding: 0; background: white }

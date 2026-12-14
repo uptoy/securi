@@ -7,7 +7,7 @@ if [ "$#" -ne 1 ]; then
 fi
 
 release=$1
-host='<user>@<mac-host>'
+host=<user>@<mac-host>
 (cd "$release" && shasum -a 256 -c SHA256SUMS)
 sha=$(cut -d ' ' -f 1 "$release/SHA256SUMS")
 case "$sha" in ''|*[!a-f0-9]*) exit 2 ;; esac

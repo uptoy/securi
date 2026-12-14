@@ -700,19 +700,30 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         let target;
         let mode;
         let consentValues = [];
-        // The user's own validated input, echoed back into the form only on
-        // the store-full 429 (the one rejection after full validation) so a
-        // retry never costs a retype. Raw invalid submissions are never
-        // reflected: credential-bearing URLs must not be echoed.
-        let preservedUrl;
+        // The user's own input, echoed back into the form only after it passed
+        // validation (store-full 429 and the post-validation rejections below)
+        // so a retry never costs a retype. Invalid submissions are never
+        // reflected, and credentials/fragment are stripped from the echo.
         let preservedMode;
-        const preservedInput = () => preservedUrl === undefined && preservedMode === undefined
+        let validatedTarget;
+        const echoableTarget = (value) => {
+            try {
+                const parsed = new URL(value);
+                parsed.username = '';
+                parsed.password = '';
+                parsed.hash = '';
+                return parsed.toString();
+            }
+            catch {
+                return value;
+            }
+        };
+        const validatedInput = () => validatedTarget === undefined
             ? undefined
-            : { ...(preservedUrl !== undefined ? { url: preservedUrl } : {}), ...(preservedMode !== undefined ? { mode: preservedMode } : {}) };
+            : { url: validatedTarget, ...(preservedMode !== undefined ? { mode: preservedMode } : {}) };
         try {
             const form = await readTarget(request);
             consentValues = form.consent;
-            preservedUrl = form.url;
             preservedMode = form.mode;
             if (response.destroyed === true)
                 return true;
@@ -721,6 +732,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             // 全モード共通の入口正規化の後でモードを振り分ける。公開フラグが
             // どちらも無い構成では登録済みホスト以外を拒否する（従来の登録モードと同じ）。
             target = normalizeWebTarget(form.url);
+            validatedTarget = echoableTarget(form.url);
             const host = new URL(target).hostname;
             if (publicAccess && admissionLimited(request, Date.now())) {
                 dashboard(response, '診断の受付が密集しています。1分ほど時間をおいてお試しください。', 429);
@@ -735,7 +747,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                         owned += 1;
                 }
                 if (owned >= 4) {
-                    dashboard(response, 'この接続からの診断結果の保存枠が埋まっています。保存期限を過ぎてからお試しください。', 429, preservedInput());
+                    dashboard(response, 'この接続からの診断結果の保存枠が埋まっています。保存期限を過ぎてからお試しください。', 429, validatedInput());
                     return true;
                 }
             }
@@ -763,7 +775,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                     mode = allowPublicLookup && form.mode === 'simple' ? 'public-simple' : 'public';
                 }
             }
-            // 本格診断は公開情報の受動検査を最大限実施する方式として常時解決する。
+            // 本格診断は簡易診断と詳細診断の確認項目をすべて受動的に確認する方式として常時解決する（巡回なし）。
             // 能動検査は実行しない（事前許可済み対象のみ。未実施は報告書に表示する）。
             if (form.mode === 'honkaku' && mode === undefined)
                 mode = 'public-honkaku';
@@ -772,7 +784,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             if (form.mode === 'detailed' && mode !== 'public-detailed'
                 && !(consentValues.length === 1 && consentValues[0] === '1')
                 && (target !== getOwnTarget() || !allowedHosts.includes(getOwnHost()))) {
-                dashboard(response, '詳細診断は登録済みの自社ドメインに限ります。');
+                dashboard(response, '詳細診断は登録済みの自社ドメインに限ります。', 400, validatedInput());
                 return true;
             }
             if (mode === undefined && form.mode !== undefined && REGISTERED_MODES.has(form.mode))
@@ -801,7 +813,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                     .filter(record => record.consenterId === owner);
             }
             catch {
-                dashboard(response, '同意台帳を確認できませんでした。少し時間をおいてお試しください。', 503);
+                dashboard(response, '同意台帳を確認できませんでした。少し時間をおいてお試しください。', 503, validatedInput());
                 return true;
             }
             // Diagnosis-kind gate (W4-67): a checkbox attestation records
@@ -897,7 +909,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                     consentId = created.id;
                 }
                 catch {
-                    dashboard(response, '同意台帳を確認できませんでした。少し時間をおいてお試しください。', 503);
+                    dashboard(response, '同意台帳を確認できませんでした。少し時間をおいてお試しください。', 503, validatedInput());
                     return true;
                 }
             }
@@ -925,7 +937,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                 }
                 const detailedDenial = detailedMode
                     && (covered.length > 0 || (consentValues.length === 1 && consentValues[0] === '1'));
-                dashboard(response, `${detailedDenial ? detailedConsentMessage : consentRequiredMessage} 同意記録が確認できませんでした。対象ホストの有効な同意記録を同意台帳に登録してください。`);
+                dashboard(response, `${detailedDenial ? detailedConsentMessage : consentRequiredMessage} 同意記録が確認できませんでした。対象ホストの有効な同意記録を同意台帳に登録してください。`, 400, validatedInput());
                 return true;
             }
         }
@@ -940,7 +952,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         if (jobs.size >= maxJobs) {
             const nextExpiry = Math.min(...[...jobs.values()].map(record => record.expires));
             response.setHeader('Retry-After', String(Math.max(1, Math.ceil((nextExpiry - now) / 1000))));
-            dashboard(response, '保存枠が埋まっています。既存の診断結果の保存期限を過ぎてからお試しください。', 429, preservedInput());
+            dashboard(response, '保存枠が埋まっています。既存の診断結果の保存期限を過ぎてからお試しください。', 429, validatedInput());
             return true;
         }
         const id = randomUUID();

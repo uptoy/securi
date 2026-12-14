@@ -60,7 +60,7 @@ const WEB_STATUS_LABELS = Object.freeze({
     unconfirmed: requiredWebStatusLabel(webStatusLabelsValue, 'unconfirmed'),
     'not-applicable': requiredWebStatusLabel(webStatusLabelsValue, 'not-applicable'),
 });
-export const DISCLAIMER = '今回確認した範囲の設定評価であり、安全性を保証するものではない。';
+export const DISCLAIMER = '今回確認した範囲の設定評価であり、安全性を保証するものではありません。';
 const OVERALL_STATUS = Object.freeze({ final: '確定', capped: '上限あり（A まで）', withheld: '判定不能' });
 // 総合等級の状態、理由、採点の内訳（等級付き・未確認・対象外・参考の件数）を示す。
 function overallDetails(evaluation) {

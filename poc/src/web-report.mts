@@ -206,6 +206,12 @@ export function escapeHtml(value: unknown): string {
 }
 
 export const AUDIT_SUMMARY_CSS: string = `
+  :focus-visible { outline: 3px solid #2677b8; outline-offset: 3px; }
+  .rpt-badge[data-status="observed"]::before { content: "✓ "; }
+  .rpt-badge[data-status="missing"]::before { content: "✕ "; }
+  .rpt-badge[data-status="review"]::before { content: "! "; }
+  .rpt-badge[data-status="unconfirmed"]::before { content: "… "; }
+  .rpt-badge[data-status="not-applicable"]::before { content: "－ "; }
   .rpt-jump { display: flex; flex-wrap: wrap; gap: .35rem 1.15rem; padding: .75rem .95rem;
     background: #eaf2f0; border-radius: .65rem; font-size: .88rem; font-weight: 700 }
   .rpt-jump a { color: #155747; padding: .45rem 0; text-underline-offset: .18em }
@@ -213,7 +219,7 @@ export const AUDIT_SUMMARY_CSS: string = `
   .rpt-overview { border-top: 4px solid #226c59 }
   .rpt-finding summary, .rpt-overview summary { cursor: pointer; color: #155747; font-weight: 700; padding-block: .55rem }
   .fold-section > summary { cursor: pointer; color: #155747; font-weight: 700; padding-block: .55rem }
-  .rpt-action-list { list-style: none; padding: 0; margin: .7rem 0 0; display: grid; gap: .6rem }
+  .rpt-action-list { list-style: decimal; padding-left: 1.4rem; margin: .7rem 0 0; display: grid; gap: .6rem }
   .rpt-action-list li { padding: .75rem .95rem; border: 1px solid #d4e1df; border-left: 4px solid var(--tone, #2a526d);
     border-radius: .5rem; overflow-wrap: anywhere }
   .rpt-view-picker { display: flex; flex-wrap: wrap; gap: .4rem .7rem; border: 0; padding: 0; margin: 0 0 .6rem }
@@ -246,15 +252,15 @@ export const AUDIT_SUMMARY_CSS: string = `
   .rpt-numbers dt, .rpt-cards dt { color: #3d535b; font-size: .84rem; font-weight: 700 }
   .rpt-numbers dd, .rpt-cards dd { margin: .1rem 0 0 }
   .rpt-n { font-size: 1.55rem; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.15 }
-  .rpt-cards small { display: block; color: #3d535b; font-size: .78rem; line-height: 1.45 }
+  .rpt-cards small { display: block; color: #3d535b; font-size: .875rem; line-height: 1.45 }
   .tone-P1 { --tone: #93261c } .tone-P2 { --tone: #7a5300 } .tone-P3 { --tone: #2a526d }
   .tone-observed { --tone: #17663f } .tone-missing { --tone: #9c4317 } .tone-review { --tone: #5b4f86 }
-  .tone-unconfirmed { --tone: #55636b } .tone-not-applicable { --tone: #8a989f }
+  .tone-unconfirmed { --tone: #55636b } .tone-not-applicable { --tone: #5f6f77 }
   .rpt-coverage { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55rem; margin: .7rem 0 }
   .rpt-coverage div { display: flex; flex-direction: column; padding: .65rem .55rem; text-align: center;
     border: 1px solid #d4e1df; border-radius: .5rem; background: #f1f6f4 }
-  .rpt-coverage dt { color: #3d535b; font-size: .85rem; font-weight: 700 }
-  .rpt-coverage dd { margin: 0; font-size: .8rem }
+  .rpt-coverage dt { color: #3d535b; font-size: .875rem; font-weight: 700 }
+  .rpt-coverage dd { margin: 0; font-size: .875rem }
   .rpt-disclaimer { border-left: 4px solid #ad5b11; background: #fff4e5; padding: .5rem .8rem; color: #4a2a06 }
   .audit-breakdown { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 1.25rem; align-items: start }
   .rpt-radar-figure { margin: 0; padding: .65rem; border-radius: .7rem; background: #f1f6f4 }
@@ -267,7 +273,7 @@ export const AUDIT_SUMMARY_CSS: string = `
   .rpt-category-header strong { color: #182622; font-size: .98rem; margin-right: .45rem }
   .audit-categories meter, .rpt-bars meter { display: block; width: 100%; height: 1rem; accent-color: #226c59 }
   .audit-categories meter::-webkit-meter-optimum-value, .rpt-bars meter::-webkit-meter-optimum-value { background: #226c59 }
-  .rpt-trace { color: #3d535b; font-size: .8rem }
+  .rpt-trace { color: #3d535b; font-size: .875rem }
   .audit-radar { width: 100%; max-width: 22rem; height: auto; display: block; margin: auto }
   .rpt-bars { list-style: none; margin: 0 0 .6rem; padding: 0 }
   .rpt-bars li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(4.5rem, 10rem) minmax(5.5rem, max-content); gap: .5rem; align-items: center;
@@ -290,7 +296,8 @@ export const AUDIT_SUMMARY_CSS: string = `
     .rpt-details dd { margin-bottom: .3rem }
     .rpt-bars li { grid-template-columns: minmax(0, 1fr) minmax(5.5rem, max-content) }
     .rpt-bars meter { grid-column: 1 / -1; grid-row: 2 }
-    .rpt-table thead { display: none }
+    .rpt-summary-cards { grid-template-columns: minmax(0, 1fr) }
+    .rpt-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
     .rpt-table tr { display: block; padding: .35rem 0; border-bottom: 1px solid #d4e1df }
     .rpt-table td { display: block; padding: .1rem 0; border: 0 }
     .rpt-table td::before { content: attr(data-label) '：'; font-weight: 700 }
@@ -346,8 +353,8 @@ function htmlRadar(axes: readonly RadarAxisLike[] | null | undefined): string {
   const description = axes.map((axis) => `${String(axis.index)} ${axis.label} ${String(axis.score)}点`).join('、');
   return `<svg class="audit-radar" viewBox="0 0 220 220" role="img" aria-label="分野別等級のレーダーチャート。${escapeHtml(description)}">
     <title>分野別等級のレーダーチャート</title>
-    ${geometry.rings.map((ring) => `<polygon fill="none" stroke="#9ebcb3" points="${polygon(ring)}"/>`).join('')}
-    ${geometry.spokes.map((point) => `<line x1="110" y1="110" x2="${mapPoint(point)[0]}" y2="${mapPoint(point)[1]}" stroke="#c5d5d5"/>`).join('')}
+    ${geometry.rings.map((ring) => `<polygon fill="none" stroke="#5f7a6e" points="${polygon(ring)}"/>`).join('')}
+    ${geometry.spokes.map((point) => `<line x1="110" y1="110" x2="${mapPoint(point)[0]}" y2="${mapPoint(point)[1]}" stroke="#6d8a7d"/>`).join('')}
     <polygon fill="#7fb7a6" fill-opacity=".4" stroke="#226c59" stroke-width="2" points="${polygon(geometry.plot)}"/>
     ${geometry.plot.map((point) => {
       const [x, y] = mapPoint(point);
@@ -469,12 +476,12 @@ function prioritySection(model: ReportModel, findingsTarget = '#rpt-findings', g
     return `<li class="tone-${escapeHtml(finding.priority)}">
       <span class="rpt-badge">${escapeHtml(finding.priority)} ${escapeHtml(rank?.label)}</span>
       <strong>${escapeHtml(finding.title)}</strong>
-      ${interactive ? `<p><span class="rpt-badge">${escapeHtml(finding.statusLabel)}</span></p>` : ''}
+      ${interactive ? `<p><span class="rpt-badge" data-status="${escapeHtml(finding.status)}">${escapeHtml(finding.statusLabel)}</span></p>` : ''}
       ${finding.impact !== '' ? `<p${interactive ? ' class="rpt-executive"' : ''}><strong>想定される事業上の影響</strong> ${escapeHtml(finding.impact)}</p>` : ''}
-      ${interactive && finding.summary ? `<p class="rpt-web">${escapeHtml(finding.summary)}</p>` : ''}
+      ${interactive && finding.summary ? `<p>${escapeHtml(finding.summary)}</p>` : ''}
       ${interactive ? `<p class="rpt-technical">判定根拠や参照資料は所見の詳細で確認できます。</p>` : ''}
       <p>${escapeHtml(finding.recommendation || '担当者が判定根拠を確認し、必要な対応を決めてください。')}</p>
-      ${interactive && finding.recommendation ? `<details class="rpt-executive"><summary>制作会社への依頼文</summary>
+      ${interactive && finding.recommendation ? `<details><summary>制作会社への依頼文</summary>
         <textarea class="rpt-request-text" readonly aria-label="制作会社への依頼文（${escapeHtml(finding.title)}）">${escapeHtml(`今回のWebサイト診断で「${finding.title}」の確認が推奨されました。公開設定の状況と、既存機能への影響をご確認いただけますか。\n推奨対応：${finding.recommendation}`)}</textarea>
       </details>` : ''}
       ${anchorLink(finding.anchor, 'この所見の詳細')}
@@ -548,7 +555,7 @@ function findingMarkup(finding: FindingView, collapsible: boolean): string {
   if (finding.sources.length) rows.push(['出典', sourceMarkup(finding.sources)]);
   const details = `<dl class="rpt-details">${rows.map(([label, value]) => `<dt>${escapeHtml(label)}</dt><dd>${value}</dd>`).join('')}</dl>`;
   return `<article class="rpt-finding" id="${escapeHtml(finding.anchor)}">
-  <h4>${escapeHtml(finding.title)}</h4> <span class="rpt-badge">${escapeHtml(finding.statusLabel)}</span>
+  <h4>${escapeHtml(finding.title)}</h4> <span class="rpt-badge" data-status="${escapeHtml(finding.status)}">${escapeHtml(finding.statusLabel)}</span>
   ${finding.priority !== null ? `<span class="rpt-badge">改善優先度 ${escapeHtml(finding.priority)}</span>` : ''}
   <span class="rpt-trace">${escapeHtml(finding.categoryLabel)}</span>
   ${finding.summary ? `<p>${escapeHtml(finding.summary)}</p>` : ''}
@@ -575,8 +582,9 @@ function gapsSection(findings: readonly FindingView[], collapsible: boolean): st
   const inner = findings.length
     ? `<p>判定できなかった項目と、今回の診断では対象とならなかった項目です。安全とも設定なしとも判定していません。</p>${findings.map((finding) => findingMarkup(finding, collapsible)).join('')}`
     : '<p>該当なし</p>';
-  // 件数の見出しだけを見せ、詳細は HTML レポートでも折りたたむ（画面と同じ）。内側の所見の根拠は collapsible のまま。
-  return foldSection('rpt-gaps', `未確認・対象外（未確認 ${String(unconfirmed)}件・対象外 ${String(notApplicable)}件）`, inner, true);
+  // 未確認・対象外は折りたたまず常時表示する（判定できなかった範囲を見落とさないため）。
+  // 内側の所見の根拠は collapsible のまま。
+  return foldSection('rpt-gaps', `未確認・対象外（未確認 ${String(unconfirmed)}件・対象外 ${String(notApplicable)}件）`, inner, false);
 }
 
 function scopeSection(model: ReportModel, collapsible: boolean): string {
@@ -608,7 +616,7 @@ export function renderMetaList(meta: readonly StringPair[]): string {
   return definitionList(meta, 'rpt-details rpt-meta');
 }
 
-// 結果画面と HTML レポートは本文を共有する。結果画面では内訳と根拠を折りたたみ、HTML レポートでも未確認・対象外の詳細だけを折りたたむ（確認できた所見は印刷用に展開したまま）。
+// 結果画面と HTML レポートは本文を共有する。結果画面では内訳と根拠を折りたたむが、結論（総合評価）は先頭に置き、未確認・対象外は折りたたまず常時表示する。
 export function renderReportSections(model: ReportModel, { collapsible = false }: { collapsible?: boolean } = {}): string {
   const anchors = new Map(model.findings.map((finding): [string, string | undefined] => [finding.id, finding.anchor]));
   const detailed = model.mode === 'detailed' || model.mode === 'honkaku';
@@ -643,18 +651,18 @@ export function renderReportSections(model: ReportModel, { collapsible = false }
     + (common.residual.length ? `<a href="${target('rpt-findings')}">診断所見</a>` : '')
     + (detailed && additionalFindings.length ? `<a href="${target('rpt-additional')}">追加診断</a>` : '')
     + `<a href="${target('rpt-products')}">検出したソフトウェア</a><a href="${target('rpt-advisories')}">脆弱性情報</a>`
-    + `<a href="${target('rpt-gaps')}">未確認・対象外</a><a href="${target('rpt-scope')}">診断範囲</a><a href="${target('rpt-method')}">評価基準</a></nav>`;
+    + `<a href="#rpt-gaps">未確認・対象外</a><a href="${target('rpt-scope')}">診断範囲</a><a href="${target('rpt-method')}">評価基準</a></nav>`;
   const priority = prioritySection(model, target(common.residual.length ? 'rpt-findings'
-    : (detailed && additionalFindings.length ? 'rpt-additional' : 'rpt-confirmed')), target('rpt-gaps'), collapsible);
+    : (detailed && additionalFindings.length ? 'rpt-additional' : 'rpt-confirmed')), '#rpt-gaps', collapsible);
   const dashboard = `<section aria-labelledby="rpt-summary">
     <h2 id="rpt-summary">改善項目の概要</h2>
     <dl class="rpt-summary-cards">${model.riskCards.map((card) => `<div class="tone-${escapeHtml(card.key)}">
-      <dt>${escapeHtml(card.label)}</dt><dd><span class="rpt-n">${String(card.count)}</span> 件</dd>
+      <dt>${escapeHtml(card.key.startsWith('P') ? `${card.key} ${card.label}` : card.label)}</dt><dd><span class="rpt-n">${String(card.count)}</span> 件</dd>
     </div>`).join('')}</dl>
-    <p><a href="${target('rpt-gaps')}">未確認・対象外を確認する</a></p>
+    <p><a href="#rpt-gaps">未確認・対象外を確認する</a></p>
   </section>`;
   return [
-    ...(collapsible ? [dashboard, priority, head, nav] : [head, nav, priority]),
+    ...(collapsible ? [head, dashboard, priority, nav] : [head, nav, priority]),
     riskSection(model, collapsible),
     ...(confirmed.length ? [findingListSection(confirmed, collapsible, {
       id: 'rpt-confirmed', title: '確認できた設定',
@@ -739,25 +747,42 @@ function wrappedLines(value: unknown, limit: number): { start: number; character
   let line: string[] = [];
   let width = 0;
   let start = 0;
+  // ASCII の区切り（URL の / や . など）の直後で折り返せるよう、最後の候補位置を覚える。
+  // 単語の途中より区切りの後で折る方が、長い URL を読みやすく保てる。
+  let breakAt = -1;
+  const BREAK_AFTER: ReadonlySet<string> = new Set(['/', '-', '_', '.', '~', '?', '&', '=', '%', '+']);
+  const charSize = (character: string): number => {
+    const code = sanitizedPdfChar(character).codePointAt(0);
+    return code !== undefined && code <= 0x7f ? 1.2 : 2;
+  };
   Array.from(displayString(value)).forEach((character, index) => {
     if (character === '\n') {
       lines.push({ start, characters: line });
       line = [];
       width = 0;
       start = index + 1;
+      breakAt = -1;
       return;
     }
-    const safeCharacter = sanitizedPdfChar(character);
-    const code = safeCharacter.codePointAt(0);
-    const size = code !== undefined && code <= 0x7f ? 1.2 : 2;
+    const size = charSize(character);
     if (width + size > limit) {
-      lines.push({ start, characters: line });
-      line = [];
-      width = 0;
-      start = index;
+      if (breakAt >= 4 && breakAt < line.length) {
+        const deferred = line.splice(breakAt);
+        lines.push({ start, characters: line });
+        width = deferred.reduce((sum, deferredChar) => sum + charSize(deferredChar), 0);
+        line = deferred;
+        start = index - deferred.length;
+      } else {
+        lines.push({ start, characters: line });
+        line = [];
+        width = 0;
+        start = index;
+      }
+      breakAt = -1;
     }
     line.push(character);
     width += size;
+    if (BREAK_AFTER.has(character)) breakAt = line.length;
   });
   lines.push({ start, characters: line });
   return lines;
@@ -974,7 +999,7 @@ const ACCENT: string = '0.04 0.41 0.39';
 const HAIRLINE: string = '0.74 0.83 0.82';
 const TONES: Record<string, string> = {
   P1: '0.58 0.15 0.11', P2: '0.48 0.33 0', P3: '0.16 0.32 0.43', observed: '0.09 0.4 0.25', missing: '0.61 0.26 0.09',
-  review: '0.36 0.31 0.53', unconfirmed: '0.33 0.39 0.42', 'not-applicable': '0.54 0.6 0.62',
+  review: '0.36 0.31 0.53', unconfirmed: '0.33 0.39 0.42', 'not-applicable': '0.37 0.44 0.47',
 };
 
 function createPdfLayout(title: string): PdfLayout {
@@ -1141,7 +1166,7 @@ function pdfModeComparison(doc: PdfLayout, publicLookup: boolean): void {
   const columns: readonly number[] = [175, 110, 110, 110];
   const size = 9;
   const comparison = publicLookup ? PUBLIC_MODE_COMPARISON_ROWS : MODE_COMPARISON_ROWS;
-  const rows: string[][] = [['診断項目', '簡易診断', '詳細診断', '本格診断'], ...comparison.map((row) => [...row, '公開検査を最大限実施'])];
+  const rows: string[][] = [['診断項目', '簡易診断', '詳細診断', '本格診断'], ...comparison.map((row) => [...row, '詳細診断と同じ項目'])];
   const prepared = rows.map((row) => {
     const lines = row.map((cell, i) => wrap(cell, Math.floor(2 * ((columns[i] ?? 0) - 16) / size)));
     return { lines, height: 6 + Math.max(...lines.map((cell) => cell.length)) * 12 };
@@ -1299,7 +1324,7 @@ function pdfSimpleResults(doc: PdfLayout, model: ReportModel): void {
       finding.fixLabel && finding.recommendation ? `${finding.fixLabel}　${finding.recommendation}` : null,
     ].filter((line): line is string => typeof line === 'string' && line !== '');
     const rowHeight = lines.reduce((height, line) => height + wrap(line, 109).length * 14, 28);
-    if (rowHeight <= 640) doc.ensure(rowHeight);
+    doc.ensure(rowHeight <= 640 ? rowHeight : 180);
     doc.write(heading, { size: 10, bold: true, gap: 2 });
     for (const line of lines) doc.write(line, options);
   }
@@ -1385,8 +1410,11 @@ function pdfFooterLine(model: ReportModel): string {
 function pdfPages(model: ReportModel): { links: PdfLinkLike[][]; pages: string[] } {
   const doc = createPdfLayout(model.title);
   doc.newPage({ cover: true });
+  const coverPageCount = doc.pages.length;
   pdfCover(doc, model);
-  doc.newPage();
+  // 表紙が1ページに収まったときだけ次のページから本文を始める。表紙が溢れた場合は
+  // 続きから本文を続けて、半ページの空白ページを作らない。
+  if (doc.pages.length === coverPageCount) doc.newPage();
   if (model.mode === 'simple') {
     // 簡易PDFでも HTML と同じく製品・版と CVE/EOL 照合を示す（R19-01）。
     // 順序は HTML（所見 → 製品・版 → 脆弱性情報 → 未確認・対象外）に合わせる。

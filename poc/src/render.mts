@@ -158,7 +158,7 @@ const WEB_STATUS_LABELS: Readonly<Record<WebCheckStatus, string>> = Object.freez
   'not-applicable': requiredWebStatusLabel(webStatusLabelsValue, 'not-applicable'),
 });
 
-export const DISCLAIMER: string = '今回確認した範囲の設定評価であり、安全性を保証するものではない。';
+export const DISCLAIMER: string = '今回確認した範囲の設定評価であり、安全性を保証するものではありません。';
 const OVERALL_STATUS: Readonly<Record<string, string>> =
   Object.freeze({ final: '確定', capped: '上限あり（A まで）', withheld: '判定不能' });
 

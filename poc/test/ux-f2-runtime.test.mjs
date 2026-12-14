@@ -101,6 +101,7 @@ test('recent jobs: landing lists only the caller\'s jobs, with link and re-run',
   const landingA = await getPath(handler, '/', 'owner-a');
   assert.equal(landingA.status, 200);
   assert.match(landingA.body, /最近の診断/);
+  assert.match(landingA.body, /他の人には表示されません/, 'recent jobs state they are visible only to the owner');
   assert.ok(landingA.body.includes(`/results/${mineId}`), 'own job link shown');
   assert.ok(!landingA.body.includes(theirsId), 'other owner job id must not leak');
   assert.match(landingA.body, /完了/);
