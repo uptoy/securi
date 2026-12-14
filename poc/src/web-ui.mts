@@ -364,7 +364,7 @@ function targetForm(allowedHosts: readonly string[] | null | undefined, csrfToke
     <button class="lp-submit" type="submit">診断を開始する</button>
     ${publicLookup ? '<p id="targets" class="hint">点検するサイトは登録不要です。</p>' : ''}
     <details class="lp-consent-details"><summary>同意と診断範囲について</summary><p class="lp-consent-reason">${consentEnabled ? '診断は公開情報の確認のみです。簡易診断・詳細診断・本格診断は、このチェックで開始できます。確認できない項目は未確認と表示します。自社ドメインの深い詳細確認には、DNS TXTなどによる所有権の確認記録が必要です。DNSで所有権を確認する場合は、実行時にDNS TXTで確認します。' : '診断は公開情報の確認のみです。このチェックは、対象サイトを管理しているか点検の許可を得ていることの申告です。'}</p></details>
-    ${publicChecks ? '' : modeDetails(consentEnabled)}
+    ${modeDetails(consentEnabled)}
     ${publicChecks ? '<button class="lp-secondary" type="submit" name="mode" value="challenge">DNSで所有権を確認する</button>' : ''}
   </form>
 </section>`;
@@ -562,7 +562,7 @@ ${error !== undefined && error !== '' ? `<p class="feedback" role="alert">${esca
 ${recentJobsSection(recentJobs, csrfToken)}
 ${allowPublicLookup === true ? '<p class="lp-outcome">お客様のサイトは誰でも見られるページだけを点検します。結果は項目別で、総合点はありません。</p>' : ''}
 ${internal ? landingSample(allowPublicChecks, allowPublicLookup) : ''}
-${allowPublicChecks !== true && (allowedHosts?.length ?? 0) > 0 ? modeComparison(allowPublicLookup) : ''}
+${(allowedHosts?.length ?? 0) > 0 ? modeComparison(allowPublicLookup) : ''}
 <section id="evaluation-criteria" aria-labelledby="evaluation-criteria-title">
   <h2 id="evaluation-criteria-title">診断の評価基準</h2>
   <p>国際的なセキュリティ基準や公的機関の情報を参考に、Webサイトの公開設定を点検します。確認できたことと、情報が足りず判断できなかったことを分け、見直す方法を示します。</p>

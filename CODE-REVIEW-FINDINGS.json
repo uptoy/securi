@@ -1247,9 +1247,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "OPEN",
-      "evidence_updated": "Partial only: 54 import( occurrences in poc/src/**/*.mts at integrate/20261214 (grep-counted; was 57 at the previous refresh, 66 originally). Remaining sites are categorized; conversion to static import continues module by module.",
+      "evidence_updated": "Partial only: 41 import( occurrences in poc/src/**/*.mts at integrate HEAD (grep-counted; was 54 at b2000206, 66 originally). Remaining sites are the intentional lazy/shape-validated loaders; builtin conversions continue module by module.",
       "updatedAt": "2026-12-14",
-      "method": "HEAD b2000206 (integrate/20261214) re-verification 2026-12-14: code/docs read + grep counts quoted in evidence_updated."
+      "method": "Integrate HEAD re-verification 2026-12-14: code read + targeted tests pass; prod deployment setting remains operator-side where stated."
     },
     {
       "id": "R06-03",
@@ -1878,9 +1878,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "OWNER-GATED",
-      "evidence_updated": "Code fixed and conditionally approved for prod enablement: gate on when PORTFOLIO_CONSENT_FILE set (only =0 opts out, portfolio.mjs:466-469); admission auto-creates an internal passive-check record from the checkbox for passive tiers incl. honkaku (public-honkaku) and downgrades own detailed without proof coverage to public-detailed (web-audit-routes.mts admission gate; consent-ledger-e2e.test.mjs enabled-vs-disabled matrix). Remaining: operator deployment setting (SECURI_CONSENT_DIR mount + PORTFOLIO_CONSENT=1 in works-auth.env) per APPROVAL-REGISTRY 2026-12-14 conditional approval; installer preparation exists, default off (install-public-replay.sh consent mount comments).",
+      "evidence_updated": "Code fixed and conditionally approved; deployment staged on the VPS host 2026-12-14 (ledger dir 0700 created, works-auth.env consent vars + integrity key appended in-host, latest installer copied, dry-run READY) but the root installer swap is pending operator execution (sudo requires the operator password). Gate behavior verified locally by consent-ledger-e2e.test.mjs and public-mode.test.mjs.",
       "updatedAt": "2026-12-14",
-      "method": "Integrate HEAD re-verification 2026-12-14 (conditional prod-enablement approval): code read + consent-ledger-e2e routes tests pass; deployment setting remains operator-side."
+      "method": "Integrate HEAD re-verification 2026-12-14: code read + targeted tests pass; prod deployment setting remains operator-side where stated."
     },
     {
       "id": "R09-02",
@@ -1897,9 +1897,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "OWNER-GATED",
-      "evidence_updated": "Code fixed, same conditional prod enablement as R09-01: CLI builds the same store via isConsentGateEnabled/buildConsentStore when the ledger file is configured (diagnose.mjs:204-213; modes.mts resolveCliConsentRecord/createCliConsentRecordGetter) and checks simple/tls/detail before execution. Unconfigured CLI keeps legacy range enforcement only. Remaining enablement is the shared operator deployment setting above.",
+      "evidence_updated": "Code fixed, same staged deployment as R09-01. CLI shares isConsentGateEnabled/buildConsentStore when the ledger file is configured; unconfigured CLI keeps legacy range enforcement only. Remaining step is the operator root installer run.",
       "updatedAt": "2026-12-14",
-      "method": "Integrate HEAD re-verification 2026-12-14 (conditional prod-enablement approval): code read + consent-ledger-e2e routes tests pass; deployment setting remains operator-side."
+      "method": "Integrate HEAD re-verification 2026-12-14: code read + targeted tests pass; prod deployment setting remains operator-side where stated."
     },
     {
       "id": "R09-03",
@@ -4664,9 +4664,9 @@
       "status": "partial: drift gate in npm test/CI; runtime equivalence still 3 modules only",
       "review": "pending-independent-review",
       "status_updated": "OPEN",
-      "evidence_updated": "Partial only: runtime equivalence extended to 13 modules (skiplist 4 + CODE-3 EXTRA_PAIRS 3 + P1SAFE_PAIRS 3 + 103ddeeb pure-function comparisons 3); byte-equivalence is covered repo-wide by the drift gate (0 diffs verified at this refresh). Full runtime comparison coverage remains open.",
+      "evidence_updated": "Partial only: runtime equivalence now covers 17 modules (skiplist 4 + CODE-3 incl. normalize/semgrep,zap,wapiti + P1SAFE 3 + pure-function 3 + html scanHtml invoke cases); byte-equivalence covered repo-wide by check:drift (77 pairs, 0 diffs). Full runtime coverage remains open.",
       "updatedAt": "2026-12-14",
-      "method": "HEAD b2000206 (integrate/20261214) re-verification 2026-12-14: code/docs read + grep counts quoted in evidence_updated."
+      "method": "Integrate HEAD re-verification 2026-12-14: code read + targeted tests pass; prod deployment setting remains operator-side where stated."
     },
     {
       "id": "R20-04",
@@ -4938,9 +4938,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "OPEN",
-      "evidence_updated": "Partially improved, still OPEN: a technical guard now rejects Trivy runs on production-adjacent units (poc/deploy/sakura/run-trivy-advisories.sh:19-20; cea96cdc + 1a8a4baf), but an override variable remains and the memory caps (:51) are unchanged. Override needs maintenance-window evidence.",
+      "evidence_updated": "Partially improved, still OPEN: production-adjacent Trivy runs are refused by technical guard (run-trivy-advisories.sh:19-20) and SECURI_TRIVY_OVERRIDE=1 additionally requires SECURI_TRIVY_MAINTENANCE_EVIDENCE since 2932bde. Memory caps unchanged (:~54).",
       "updatedAt": "2026-12-14",
-      "method": "HEAD b2000206 (integrate/20261214) re-verification 2026-12-14: code/docs read + grep counts quoted in evidence_updated."
+      "method": "Integrate HEAD re-verification 2026-12-14: code read + targeted tests pass; prod deployment setting remains operator-side where stated."
     },
     {
       "id": "R21-07",
@@ -4956,9 +4956,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "OPEN",
-      "evidence_updated": "Partially resolved, still OPEN: crawl budget kill-switch env now exists in code (poc/src/web-crawl.mts:52 env name, :57 crawlBudgetForMode, PORTFOLIO_AUDIT_CRAWL_MAX_PAGES cea96cdc; parsed in poc/bin/portfolio.mjs), but no deploy-side setting site was found in the sakura installers.",
+      "evidence_updated": "Partially resolved, still OPEN: crawl kill-switch env exists in code (web-crawl.mts) and the sakura installer now passes PORTFOLIO_AUDIT_CRAWL_MAX_PAGES through when the operator shell sets it (install-public-replay.sh, egress.env.example documented). No prod value is set yet, so enablement remains an operator setting.",
       "updatedAt": "2026-12-14",
-      "method": "HEAD b2000206 (integrate/20261214) re-verification 2026-12-14: code/docs read + grep counts quoted in evidence_updated."
+      "method": "Integrate HEAD re-verification 2026-12-14: code read + targeted tests pass; prod deployment setting remains operator-side where stated."
     },
     {
       "id": "R21-08",
