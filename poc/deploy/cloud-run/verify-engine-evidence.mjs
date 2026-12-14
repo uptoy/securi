@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 const run = promisify(execFile);
 const SHA256 = /^[a-f0-9]{64}$/;
 const DIGEST = /^sha256:[a-f0-9]{64}$/;
-const STAGE_PATH = /^(?:bin|src|demo|data)(?:\/[A-Za-z0-9][A-Za-z0-9_.-]*)+$/;
+const STAGE_PATH = /^(?:(?:bin|src|demo|data)(?:\/[A-Za-z0-9][A-Za-z0-9_.-]*)+|node_modules\/valibot(?:\/[A-Za-z0-9][A-Za-z0-9_.-]*)+)$/;
 const ENGINES = new Set([
   'release-feeds', 'tls-archive', 'retire', 'offline-report', 'ocsp-offline', 'crl-offline', 'trivy-config',
 ]);

@@ -16,6 +16,7 @@ COPY --from=engine /bin/ /app/bin/
 COPY --from=engine /src/ /app/src/
 COPY --from=engine /demo/ /app/demo/
 COPY --from=engine /data/ /app/data/
+COPY --from=engine /node_modules/ /app/node_modules/
 COPY --from=engine --chmod=0444 /engine-manifest.json /app/engine-manifest.json
 RUN set -eu; \
     test -z "$(find /app/bin /app/src /app/demo /app/data -type l -print -quit)"; \
@@ -30,8 +31,10 @@ RUN set -eu; \
     test -s /app/data/LICENSE-CISA-KEV.txt; \
     test -s /app/data/eol-projection.json; \
     test -s /app/data/LICENSE-endoflife.date.txt; \
-    find /app/bin /app/src /app/demo /app/data -type d -exec chmod 0555 {} +; \
-    find /app/bin /app/src /app/demo /app/data -type f -exec chmod 0444 {} +
+    test -s /app/node_modules/valibot/package.json; \
+    test -s /app/node_modules/valibot/dist/index.mjs; \
+    find /app/bin /app/src /app/demo /app/data /app/node_modules -type d -exec chmod 0555 {} +; \
+    find /app/bin /app/src /app/demo /app/data /app/node_modules -type f -exec chmod 0444 {} +
 
 # Default for local/Sakura runs publishing :8080; Cloud Run injects PORT and runtime -e/--env-file overrides this.
 # Web-Check bridge is default-off (DEPLOY-CONSISTENCY M3): enabling it needs runtime

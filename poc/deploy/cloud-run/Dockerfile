@@ -11,7 +11,10 @@ ENV PORT=8080 \
     PORTFOLIO_WEB_CHECK=0 \
     PORTFOLIO_WEB_CHECK_BASE_URL=
 COPY --chmod=0444 portfolio.mjs iap-public.jwks.json /app/
-RUN mkdir -m 0755 /app/demo
+# Valibot 1.6.0 runtime files (exact-pinned in package.json; staged node_modules/valibot subtree).
+COPY --chmod=0444 node_modules/valibot/package.json node_modules/valibot/LICENSE.md /app/node_modules/valibot/
+COPY --chmod=0444 node_modules/valibot/dist/index.mjs node_modules/valibot/dist/index.cjs /app/node_modules/valibot/dist/
+RUN mkdir -p -m 0755 /app/demo /app/node_modules/valibot /app/node_modules/valibot/dist
 COPY --chmod=0444 report.html report.pdf /app/demo/
 USER node
 # The slim base image includes no HTTP fetch command (verified), so the probe

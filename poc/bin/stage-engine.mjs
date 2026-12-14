@@ -31,7 +31,14 @@ const FORBIDDEN = new Set([
   'bin/diagnose.mjs', 'src/modes.mjs', 'src/exec.mjs', 'src/probe.mjs', 'src/target-lock.mjs',
   'node:child_process', 'child_process', 'playwright', 'playwright-core', 'puppeteer', 'puppeteer-core',
 ]);
-// Parse the literal module specifiers used in this dependency-free engine.
+const VALIBOT_PACKAGE = 'valibot';
+const VALIBOT_FILES = ['package.json', 'LICENSE.md', 'dist/index.mjs', 'dist/index.cjs'];
+// Valibot 1.6.0 (exact-pinned runtime dependency, zero transitive deps)
+// is the single permitted bare package: bin/portfolio.mjs imports it for
+// startup env validation. Only its runtime files stage (the package
+// exports resolve dist/index.mjs for ESM and dist/index.cjs for CJS;
+// type declarations never ship), under the same 256KiB per-file cap.
+// Parse the literal module specifiers used in this engine.
 const IMPORT = /(?:(?<!['"])\bfrom\s*|\bimport\s*\(\s*|^\s*import\s*)['"]([^'"]+)['"]/gm;
 
 function inside(root, path) {
@@ -93,7 +100,14 @@ async function collectModules(root) {
     for (const specifier of specifiers) {
       if (FORBIDDEN.has(specifier)) throw new Error('Unexpected runtime executable dependency.');
       if (specifier.startsWith('node:')) continue;
-      if (!specifier.startsWith('.')) throw new Error('Unexpected package in the dependency-free runtime.');
+      if (!specifier.startsWith('.')) {
+        if (specifier !== VALIBOT_PACKAGE) throw new Error('Unexpected package in the dependency-free runtime.');
+        for (const file of VALIBOT_FILES) {
+          const staged = join('node_modules', VALIBOT_PACKAGE, file);
+          if (!modules.has(staged)) modules.set(staged, await verifiedFile(root, join(root, staged), 256 << 10));
+        }
+        continue;
+      }
       const dependency = inside(root, resolve(root, dirname(name), specifier));
       if (!dependency) throw new Error('A module resolves outside the engine.');
       pending.push(dependency);

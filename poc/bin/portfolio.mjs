@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import * as v from 'valibot';
 
 const deriveKey = promisify(scrypt);
 
@@ -602,7 +603,117 @@ export async function loadPortfolioAuditSettings(env = process.env) {
   } : undefined;
 }
 
+// Startup environment boundary (Valibot 1.6.0, exact-pinned runtime
+// dependency; see test/valibot-env.test.mjs). validatePortfolioEnv runs
+// once in startPortfolio before any server creation and its output is
+// discarded: every existing parse still runs unchanged on the original
+// env, so defaults and fail-closed behavior are preserved. On failure
+// the error names only the offending variable paths — issue messages
+// and input values are never included, because several variables carry
+// credentials (PORTFOLIO_BASIC_CREDENTIALS, PORTFOLIO_AUDIT_PROOF_SECRET,
+// SECURI_CONSENT_INTEGRITY_KEY) and Valibot default messages echo the
+// received value. Composite values with existing strict parsers (Basic
+// credentials, audit roles, DKIM JSON, host list) and the '1'-gate
+// booleans (any value other than '1' means off) stay plain strings here;
+// their existing parsers remain the single validation source.
+const envInteger = (min, max) => v.pipe(
+  v.string(),
+  v.transform((value) => Number(value)),
+  v.number(), v.integer(), v.minValue(min), v.maxValue(max),
+);
+
+export const portfolioEnvSchema = v.object({
+  PORT: v.optional(envInteger(1, 65535)),
+  PORTFOLIO_PORT: v.optional(envInteger(1, 65535)),
+  PORTFOLIO_RUNTIME: v.optional(v.picklist(['cloud-run', ''])),
+  PORTFOLIO_AUTH: v.optional(v.picklist(['cloudflare', 'iap', 'basic'])),
+  PORTFOLIO_REPORT_DIR: v.optional(v.string()),
+  PORTFOLIO_BASIC_CREDENTIALS: v.optional(v.string()),
+  PORTFOLIO_ACCESS_ISSUER: v.optional(v.string()),
+  PORTFOLIO_ACCESS_AUD: v.optional(v.string()),
+  PORTFOLIO_ACCESS_JWKS: v.optional(v.string()),
+  PORTFOLIO_IAP_AUDIENCE: v.optional(v.string()),
+  PORTFOLIO_IAP_JWKS: v.optional(v.string()),
+  PORTFOLIO_AUDIT_ROLES: v.optional(v.string()),
+  PORTFOLIO_LOCAL_FEODO_DIR: v.optional(v.string()),
+  PORTFOLIO_AUDIT_FEODO_FILE: v.optional(v.string()),
+  PORTFOLIO_AUDIT_FEODO_COLLECTED_AT: v.optional(v.string()),
+  PORTFOLIO_AUDIT_FEODO_SHA256: v.optional(v.string()),
+  PORTFOLIO_OFFLINE_REVOCATION: v.optional(v.string()),
+  PORTFOLIO_OFFLINE_REVOCATION_MANIFEST: v.optional(v.string()),
+  PORTFOLIO_OFFLINE_REVOCATION_MANIFEST_SHA256: v.optional(v.string()),
+  PORTFOLIO_OFFLINE_REVOCATION_DIR: v.optional(v.string()),
+  SECURI_VERIFIER_PATH: v.optional(v.string()),
+  SECURi_VERIFIER_PATH: v.optional(v.string()),
+  PORTFOLIO_CONSENT: v.optional(v.string()),
+  PORTFOLIO_CONSENT_FILE: v.optional(v.string()),
+  PORTFOLIO_CONSENT_INTERVAL_MS: v.optional(envInteger(10, 60000)),
+  PORTFOLIO_CONSENT_TTL_HOURS: v.optional(envInteger(1, 8760)),
+  PORTFOLIO_CONSENT_DENIAL_FILE: v.optional(v.string()),
+  PORTFOLIO_CONSENT_HEAD_FILE: v.optional(v.string()),
+  PORTFOLIO_AUDIT_HOSTS: v.optional(v.string()),
+  PORTFOLIO_AUDIT_AUDIENCE: v.optional(v.picklist(['internal', 'external'])),
+  PORTFOLIO_AUDIT_ORIGIN: v.optional(v.string()),
+  PORTFOLIO_AUDIT_VERIFICATION_ORIGIN: v.optional(v.string()),
+  PORTFOLIO_AUDIT_OWN_SCRIPTS: v.optional(v.string()),
+  PORTFOLIO_REPLAY_SOCKET: v.optional(v.string()),
+  PORTFOLIO_DIAGNOSTIC_LEASE: v.optional(v.string()),
+  PORTFOLIO_AUDIT_TLS_MODERN: v.optional(v.string()),
+  PORTFOLIO_AUDIT_CRAWL: v.optional(v.string()),
+  PORTFOLIO_WEB_CHECK: v.optional(v.string()),
+  PORTFOLIO_WEB_CHECK_BASE_URL: v.optional(v.string()),
+  PORTFOLIO_AUDIT_TLS_REFERENCE: v.optional(v.string()),
+  PORTFOLIO_AUDIT_TLS_REFERENCE_SHA256: v.optional(v.string()),
+  PORTFOLIO_AUDIT_DNSSEC: v.optional(v.string()),
+  PORTFOLIO_AUDIT_PUBLIC_CHECKS: v.optional(v.string()),
+  PORTFOLIO_AUDIT_PUBLIC_LOOKUP: v.optional(v.string()),
+  PORTFOLIO_AUDIT_PROOF_SECRET: v.optional(v.string()),
+  PORTFOLIO_AUDIT_DKIM: v.optional(v.string()),
+  PORTFOLIO_AUDIT_ADVISORIES: v.optional(v.string()),
+  PORTFOLIO_AUDIT_PRODUCT_ADVISORIES: v.optional(v.string()),
+  PORTFOLIO_AUDIT_PRODUCT_ADVISORIES_SHA256: v.optional(v.string()),
+  PORTFOLIO_AUDIT_KEV: v.optional(v.string()),
+  PORTFOLIO_AUDIT_EOL: v.optional(v.string()),
+  PORTFOLIO_AUDIT_CARPATHIAN: v.optional(v.string()),
+  PORTFOLIO_AUDIT_CARPATHIAN_SHA256: v.optional(v.string()),
+  PORTFOLIO_AUDIT_CARPATHIAN_REFRESH: v.optional(v.string()),
+  PORTFOLIO_LOCAL_PSBL: v.optional(v.string()),
+  PORTFOLIO_LOCAL_PSBL_COLLECTED_AT: v.optional(v.string()),
+  PORTFOLIO_LOCAL_PSBL_SHA256: v.optional(v.string()),
+  SECURI_OWN_HOST: v.optional(v.string()),
+  SECURI_CONSENT_INTEGRITY_KEY: v.optional(v.string()),
+});
+
+export function validatePortfolioEnv(env) {
+  // Conditional relevance mirrors the existing parsers exactly: PORT is
+  // read only on Cloud Run, PORTFOLIO_PORT only locally, and the consent
+  // interval/TTL only when the consent gate is enabled. Irrelevant
+  // variables are dropped from the schema input copy (the caller's env
+  // is never mutated) so garbage in an unread variable cannot fail a
+  // startup that succeeds today.
+  const input = { ...env };
+  if (env.PORTFOLIO_RUNTIME === 'cloud-run') delete input.PORTFOLIO_PORT;
+  else delete input.PORT;
+  if (!isConsentGateEnabled(env)) {
+    delete input.PORTFOLIO_CONSENT_INTERVAL_MS;
+    delete input.PORTFOLIO_CONSENT_TTL_HOURS;
+  }
+  const result = v.safeParse(portfolioEnvSchema, input);
+  if (result.success) return;
+  const paths = [...new Set(
+    result.issues.map((issue) => issue.path?.[0]?.key).filter((key) => typeof key === 'string'),
+  )];
+  // A lone port issue keeps its exact pre-schema error (asserted by
+  // portfolio.test.mjs); all other failures list variable paths only.
+  if (paths.length === 1 && paths[0] === 'PORT') throw new Error('PORT must be a valid TCP port.');
+  if (paths.length === 1 && paths[0] === 'PORTFOLIO_PORT') {
+    throw new Error('PORTFOLIO_PORT must be a valid TCP port.');
+  }
+  throw new Error(`Invalid portfolio environment: ${paths.join(', ')}.`);
+}
+
 export async function startPortfolio(env = process.env) {
+  validatePortfolioEnv(env);
   const cloudRun = env.PORTFOLIO_RUNTIME === 'cloud-run';
   if (env.PORTFOLIO_RUNTIME && !cloudRun) {
     throw new Error('Unknown portfolio runtime.');

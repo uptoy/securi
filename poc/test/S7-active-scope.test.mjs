@@ -272,7 +272,7 @@ test('Cloud Run 用イメージ（Dockerfile.basic）は Web 診断の経路の�
   const { files, directories } = imageContents(DOCKERFILE);
   // ディレクトリ単位の COPY は中身を列挙できないため使わない（同梱物はファイル名で管理する）。
   assert.deepEqual(directories, [], 'ディレクトリ単位の COPY がある');
-  const shipped = [...files].filter((path) => path.endsWith('.mjs'));
+  const shipped = [...files].filter((path) => path.endsWith('.mjs') && !path.startsWith('/app/node_modules/'));
   // 例外はこの 1 ファイルだけ: diagnose-shared.mjs は共有イメージ内で運用者が
   // docker exec する CLI であり（deploy/cloud-run/README.md）、取り込む先は
   // portfolio.mjs・web-audit.mjs・web-report.mjs だけ。その到達範囲は Web 診断の
@@ -289,6 +289,16 @@ test('Cloud Run 用イメージ（Dockerfile.basic）は Web 診断の経路の�
   }
   assert.deepEqual(shipped.filter((path) => !reachable.has(path) && path !== '/app/bin/diagnose-shared.mjs'), [],
     'Web 診断の経路の外のモジュールを同梱している');
+  // Valibot 1.6.0 (exact-pinned, zero transitive deps) is the only package
+  // allowed under /app/node_modules/, and its runtime files must ship
+  // whenever the closure imports it (bin/portfolio.mjs env validation).
+  for (const path of [...files].filter((candidate) => candidate.startsWith('/app/node_modules/'))) {
+    assert.ok(path.startsWith('/app/node_modules/valibot/'), path);
+  }
+  if (WEB_GRAPH.builtins.has('valibot')) {
+    assert.ok(files.has('/app/node_modules/valibot/package.json'), 'valibot package.json が同梱されていない');
+    assert.ok(files.has('/app/node_modules/valibot/dist/index.mjs'), 'valibot の dist が同梱されていない');
+  }
   assert.doesNotMatch(DOCKERFILE, /nuclei|zap|wapiti|nikto|trivy|testssl|juice|playwright|puppeteer|chrom/i);
   assert.doesNotMatch(DOCKERFILE, /apt-get|apk add|npm (?:i|install|ci)\b|pip |curl |wget /);
 });
