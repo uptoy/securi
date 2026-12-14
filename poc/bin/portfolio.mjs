@@ -239,6 +239,8 @@ export async function createPortfolioServer({ directory, issuer, audience, jwksP
     createAuthenticator({ issuer, audience, jwksPath, auth, basicCredentials }),
   ]);
   if (auditSettings && auth !== 'basic' && auth !== 'none') throw new Error('Web diagnosis requires Basic authentication or explicit public mode (PORTFOLIO_AUTH=none).');
+  if (auth === 'none' && auditSettings && auditSettings.consentStore === undefined) throw new Error('Public mode (PORTFOLIO_AUTH=none) requires the consent ledger (consentStore).');
+  if (auth === 'none' && auditSettings?.reportAudience === 'internal') throw new Error('Public mode requires external report audience.');
   const auditRoute = auditSettings && (await import('../src/web-audit-routes.mjs')).createAuditRoutes(auditSettings);
   const reports = new Map([
     ['/report.html', { body: html, type: 'text/html; charset=utf-8' }],
@@ -561,6 +563,7 @@ export async function loadPortfolioAuditSettings(env = process.env) {
   }
   const offlineRevocation = env.PORTFOLIO_OFFLINE_REVOCATION === '1' && env.PORTFOLIO_AUDIT_HOSTS
     ? await buildOfflineRevocationLoader(env) : undefined;
+  if (env.PORTFOLIO_AUTH === 'none' && !isConsentGateEnabled(env)) throw new Error('Public mode (PORTFOLIO_AUTH=none) requires the consent ledger: set PORTFOLIO_CONSENT_FILE (and PORTFOLIO_CONSENT=1).');
   const consent = isConsentGateEnabled(env) ? await buildConsentStore(env) : undefined;
   return env.PORTFOLIO_AUDIT_HOSTS ? {
     // 一般公開時は内部向け表示に寄せない (権限ある旧認証デプロイ時のみ内部表示可)。

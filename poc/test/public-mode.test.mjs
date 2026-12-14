@@ -4,6 +4,7 @@
 import { getOwnHost } from '../src/own-host.mjs';
 import assert from 'node:assert/strict';
 import { request } from 'node:http';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +13,7 @@ import { test } from 'node:test';
 import { createPortfolioServer, loadPortfolioAuditSettings } from '../bin/portfolio.mjs';
 import { createConsentStore } from '../src/web-consent-store.mjs';
 
+process.env.SECURI_CONSENT_INTEGRITY_KEY ??= 'securi-test-only-consent-integrity-key-not-for-production';
 const ORIGIN = 'https://portfolio.example';
 const htmlFixture = '<!doctype html><title>public fixture</title>';
 const pdfFixture = '%PDF-1.7\n%%EOF\n';
@@ -39,7 +41,10 @@ async function boot(t, { consentStore } = {}) {
       origin: ORIGIN,
       allowPublicLookup: true,
       publicAccess: true,
-      ...(consentStore ? { consentStore } : {}),
+      consentStore: consentStore ?? createConsentStore({
+        ledger: { async read() { return null; }, async write() {} },
+        denialLog: { async appendLine() {} },
+      }),
       audit: async (target, options) => {
         calls.push({ target, options });
         return okReport(target);
@@ -58,7 +63,9 @@ async function boot(t, { consentStore } = {}) {
 
 function http(port, { path = '/', method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port, path, method, agent: false, headers }, (res) => {
+    // 公開モードは前段プロキシ経由が前提: 既定でクライアントIPを付ける。
+    const merged = { 'x-forwarded-for': '198.51.100.23', ...headers };
+    const req = request({ host: '127.0.0.1', port, path, method, agent: false, headers: merged }, (res) => {
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('error', reject);
@@ -198,9 +205,36 @@ test('public mode: per-IP admission limit returns 429, other IPs unaffected', as
 test('public mode settings force external audience (no internal views for anonymous users)', async () => {
   const settings = await loadPortfolioAuditSettings({
     PORTFOLIO_AUTH: 'none',
+    PORTFOLIO_CONSENT: '1',
+    PORTFOLIO_CONSENT_FILE: join(mkdtempSync(join(tmpdir(), 'securi-public-mode-settings-')), 'ledger.json'),
     PORTFOLIO_AUDIT_HOSTS: getOwnHost(),
     PORTFOLIO_AUDIT_ORIGIN: ORIGIN,
     PORTFOLIO_AUDIT_AUDIENCE: 'internal',
   });
   assert.equal(settings.reportAudience, 'external');
+  assert.ok(settings.consentStore !== undefined, 'public mode settings must carry the consent ledger');
+});
+
+test('public mode requires the consent ledger (settings and direct construction)', async () => {
+  await assert.rejects(
+    loadPortfolioAuditSettings({
+      PORTFOLIO_AUTH: 'none',
+      PORTFOLIO_AUDIT_HOSTS: getOwnHost(),
+      PORTFOLIO_AUDIT_ORIGIN: ORIGIN,
+    }),
+    /Public mode.*requires the consent ledger/,
+  );
+  const reportDir = mkdtempSync(join(tmpdir(), 'securi-public-mode-direct-'));
+  writeFileSync(join(reportDir, 'report.html'), 'x');
+  writeFileSync(join(reportDir, 'report.pdf'), 'x');
+  await assert.rejects(
+    createPortfolioServer({ auth: 'none', directory: reportDir, auditSettings: { allowedHosts: [getOwnHost()] }, }),
+    /requires the consent ledger/,
+  );
+});
+
+test('public mode rejects direct connections without a trusted client IP (fail-closed)', async (t) => {
+  const rig = await boot(t);
+  const res = await postDiagnosis(rig.port, { url: 'direct.example', mode: 'simple', consent: '1' }, { 'x-forwarded-for': '' });
+  assert.equal(res.status, 429, 'no trusted client IP must be rejected before consent recording');
 });

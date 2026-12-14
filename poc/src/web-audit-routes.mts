@@ -453,6 +453,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
   consentStore, consentIntervalMs, consentTtlMs, roleByOwner, publicAccess = false }: CreateAuditRoutesOptions): AuditRouteHandler {
   assertValidRoleByOwner(roleByOwner);
   if (reportAudience !== 'internal' && reportAudience !== 'external') throw new Error('Unknown report audience.');
+  const effectiveAudience: string = publicAccess ? 'external' : reportAudience;
   if (beginDiagnosticLease !== undefined && typeof beginDiagnosticLease !== 'function') {
     throw new Error('A diagnostic lease callback must be a function.');
   }
@@ -492,8 +493,8 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
   const jobs = new Map<string, AuditJobRecord>();
   // IP単位の受付制限 (一般公開時): 直前1分あたりの診断受付を上限で抑える。
   // 全体制御は maxJobs と単一実行スロット、ホスト単位は診断リースが担う。
-  // 前段プロキシ (Caddy) が付ける X-Forwarded-For を第一値で使い、無ければ
-  // 直接接続としてまとめて数える (本番はループバック公開+前段経由が前提)。
+  // 前段プロキシ (Caddy) が付ける X-Forwarded-For の全行を連結し末尾を信頼する
+  // (本番はループバック公開+前段経由が前提。公開時はIPが取れない接続を拒否する)。
   const admissionWindowMs = 60_000;
   const admissionMaxPerIp = 12;
   const admissionLog = new Map<string, number[]>();
@@ -501,8 +502,8 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     // 前段プロキシが実IPを末尾へ追記するため、先頭値ではなく末尾を信頼する
     // (先頭値はクライアントが詐称できる)。アプリはループバック公開が前提で、
     // 直接接続では XFF 自体が無いため 'direct' の共有バケットに倒れる。
-    const forwarded = request.headersDistinct['x-forwarded-for']?.[0];
-    const last = forwarded?.split(',').pop()?.trim() ?? '';
+    const forwarded = (request.headersDistinct['x-forwarded-for'] ?? []).join(',');
+    const last = forwarded.split(',').pop()?.trim() ?? '';
     return /^[0-9a-fA-F.:[\]-]{2,64}$/.test(last) ? last : 'direct';
   };
   // 一般公開時はIP単位の疑似ownerに分離する (台帳の同意者・ジョブ所有者・否認記録の
@@ -511,6 +512,9 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     'public:' + createHmac('sha256', 'securi-public-owner-v1').update(clientIpKey(request)).digest('hex').slice(0, 16);
   const admissionLimited = (request: AuditRequestLike, now: number): boolean => {
     const key = clientIpKey(request);
+    // 公開時は信頼できるクライアントIPが取れない接続を受け付けない
+    // (共有バケット 'direct' への fail-open を防ぐ)。
+    if (publicAccess && key === 'direct') return true;
     const recent = (admissionLog.get(key) ?? []).filter((at) => now - at < admissionWindowMs);
     if (recent.length >= admissionMaxPerIp) {
       admissionLog.set(key, recent);
@@ -521,6 +525,12 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     if (admissionLog.size > 1000) {
       for (const [other, stamps] of admissionLog) {
         if (!stamps.some((at) => now - at < admissionWindowMs)) admissionLog.delete(other);
+      }
+      // 窓内の洪水でも際限なく伸ばさない (最も古いエントリから落とす)。
+      while (admissionLog.size > 1000) {
+        const oldest = admissionLog.keys().next().value;
+        if (oldest === undefined) break;
+        admissionLog.delete(oldest);
       }
     }
     return false;
@@ -570,7 +580,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     'script-endpoint-not-allowed', 'script-url-not-allowed', 'page-endpoint-not-allowed',
   ]);
 
-  const auditPage = (props: AuditPageProps = {}): string => renderAuditPage({ allowPublicChecks, allowPublicLookup, consentEnabled: consentStore !== undefined, allowedHosts, audience: reportAudience, ...props });
+  const auditPage = (props: AuditPageProps = {}): string => renderAuditPage({ allowPublicChecks, allowPublicLookup, consentEnabled: consentStore !== undefined, allowedHosts, audience: effectiveAudience, ...props });
   type PreservedForm = NonNullable<AuditPageProps['preserved']>;
   const dashboard = (response: AuditResponseLike, error: string, status = 400, preserved?: PreservedForm): void => { html(response, status, auditPage({ error, ...(preserved !== undefined ? { preserved } : {}) })); };
 
@@ -625,7 +635,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         record.error = '診断が中断されたため、結果を完了できませんでした。時間をおいて最初からお試しください。';
         return 'failed';
       }
-      record.pdf = renderAuditPdf(report, { audience: reportAudience });
+      record.pdf = renderAuditPdf(report, { audience: effectiveAudience });
       record.report = report;
       record.state = 'completed';
       return 'completed';
@@ -801,7 +811,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         response.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="diagnosis.pdf"' });
         response.end(request.method === 'HEAD' ? undefined : record.pdf);
       } else {
-        html(response, 200, renderAuditHtml(record.report, { audience: reportAudience }), request.method === 'HEAD');
+        html(response, 200, renderAuditHtml(record.report, { audience: effectiveAudience }), request.method === 'HEAD');
       }
       return true;
     }
@@ -836,6 +846,18 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
       if (publicAccess && admissionLimited(request, Date.now())) {
         dashboard(response, '診断の受付が密集しています。1分ほど時間をおいてお試しください。', 429);
         return true;
+      }
+      if (publicAccess) {
+        // 同一IPの保持枠 (同意記録の作成より前に判定し、拒否された要求で台帳を増やさない)。
+        const accessNow = Date.now();
+        let owned = 0;
+        for (const record of jobs.values()) {
+          if (record.owner === owner && record.expires >= accessNow) owned += 1;
+        }
+        if (owned >= 4) {
+          dashboard(response, 'この接続からの診断結果の保存枠が埋まっています。保存期限を過ぎてからお試しください。', 429, preservedInput());
+          return true;
+        }
       }
       // DNS 所有権確認（challenge/verified）は proofKey を持つ公開チェック
       // 構成でのみ有効。それ以外は黙って別の診断に落とさず、使えない旨を伝える。
@@ -1016,17 +1038,6 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     // 429 below remains a hard rejection, with the typed input preserved.
     for (const [id, record] of jobs) {
       if (record.expires < now) jobs.delete(id);
-    }
-    if (publicAccess) {
-      // 同一IPが保持枠を埋め尽くす枯渇を防ぐ (全体上限とは別にIP単位で抑える)。
-      let owned = 0;
-      for (const record of jobs.values()) {
-        if (record.owner === owner && record.expires >= now) owned += 1;
-      }
-      if (owned >= 4) {
-        dashboard(response, 'この接続からの診断結果の保存枠が埋まっています。保存期限を過ぎてからお試しください。', 429, preservedInput());
-        return true;
-      }
     }
     if (jobs.size >= maxJobs) {
       const nextExpiry: number = Math.min(...[...jobs.values()].map(record => record.expires));
