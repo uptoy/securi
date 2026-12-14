@@ -103,27 +103,58 @@ function requireFunction(record: Record<string, unknown>, key: string, label: st
 }
 
 /**
- * 例外から message を読む。従来の error.message と同じく、null へのアクセスは例外にし、
- * 非文字列の値もそのまま返す（型は呼び出し側の都合で string | undefined に見せる）。
+ * 例外から文字列の欄を読む。従来の error.message 等と同じく、null／undefined への
+ * アクセスは TypeError にする（V8 と同じ文言）。記録でない値と非文字列の欄は
+ * undefined を返す（従来は非文字列もそのまま返したが、呼び出し側が扱うのは
+ * Error・fs エラーの文字列の欄だけである）。
  */
+function thrownStringField(error: unknown, key: string): string | undefined {
+  if (error === null || error === undefined) {
+    throw new TypeError(`Cannot read properties of ${error === null ? 'null' : 'undefined'} (reading '${key}')`);
+  }
+  if (!isRecord(error)) return undefined;
+  const value: unknown = error[key];
+  return typeof value === 'string' ? value : undefined;
+}
+
+/** 例外から message を読む。 */
 function errorMessage(error: unknown): string | undefined {
-  return (error as Record<string, unknown>)['message'] as string | undefined;
+  return thrownStringField(error, 'message');
 }
 
 /** 例外から code を読む（errorMessage と同じ規律。従来の error.code）。 */
 function errorCode(error: unknown): string | undefined {
-  return (error as Record<string, unknown>)['code'] as string | undefined;
+  return thrownStringField(error, 'code');
 }
 
 /** 例外から name を読む（errorMessage と同じ規律。従来の error.name）。 */
 function errorName(error: unknown): string | undefined {
-  return (error as Record<string, unknown>)['name'] as string | undefined;
+  return thrownStringField(error, 'name');
+}
+
+/**
+ * 欄を読むための記録を返す。null／undefined は従来のプロパティアクセスと
+ * 同じく TypeError にし、それ以外の非記録値は空の記録として読む
+ * （文字列・数値・配列の欄が undefined になる従来の読み方を保つ）。
+ */
+function recordForFieldAccess(value: unknown, key: string): Record<string, unknown> {
+  if (value === null || value === undefined) {
+    throw new TypeError(`Cannot read properties of ${value === null ? 'null' : 'undefined'} (reading '${key}')`);
+  }
+  return isRecord(value) ? value : {};
+}
+
+/** env の記録（値が文字列か undefined のものだけ）を判定する型述語。 */
+function isEnvRecord(value: unknown): value is Record<string, string | undefined> {
+  return isRecord(value) && Object.values(value).every((entry: unknown) => entry === undefined || typeof entry === 'string');
 }
 
 /** process.env（own-host.mts と同じ作法で globalThis 経由で読む）。 */
 function processEnv(): Record<string, string | undefined> {
-  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
-  return proc?.env ?? {};
+  const proc: unknown = globalThis.process;
+  if (!isRecord(proc)) return {};
+  const env: unknown = proc['env'];
+  return isEnvRecord(env) ? env : {};
 }
 
 /** Buffer の実体（使う操作だけの最小型）。 */
@@ -140,6 +171,12 @@ interface BufferCtorLike {
   from(data: string, encoding?: string): ByteBuffer;
 }
 
+/** Buffer コンストラクタ（allocUnsafe と from を関数として持つもの）を判定する型述語。 */
+function isBufferCtorLike(value: unknown): value is BufferCtorLike {
+  if (typeof value !== 'function') return false;
+  return typeof Reflect.get(value, 'allocUnsafe') === 'function' && typeof Reflect.get(value, 'from') === 'function';
+}
+
 const bufferSpecifier: string = 'node:buffer';
 const bufferModule: unknown = await import(bufferSpecifier);
 const bufferRecord: Record<string, unknown> = moduleRecord(bufferModule, 'node:buffer');
@@ -147,11 +184,10 @@ const bufferValue: unknown = bufferRecord['Buffer'];
 if (typeof bufferValue !== 'function') {
   throw new TypeError('node:buffer の Buffer を取得できませんでした');
 }
-const bufferCtorRecord: Record<string, unknown> = bufferValue as unknown as Record<string, unknown>;
-if (typeof bufferCtorRecord['allocUnsafe'] !== 'function' || typeof bufferCtorRecord['from'] !== 'function') {
+if (!isBufferCtorLike(bufferValue)) {
   throw new TypeError('node:buffer の Buffer.allocUnsafe / Buffer.from を取得できませんでした');
 }
-const Buffer: BufferCtorLike = bufferValue as unknown as BufferCtorLike;
+const Buffer: BufferCtorLike = bufferValue;
 
 /** node:fs/promises の使う関数だけの最小型。 */
 interface FsPromisesLike {
@@ -219,11 +255,16 @@ const cryptoSpecifier: string = 'node:crypto';
 const cryptoRecord: Record<string, unknown> = moduleRecord(await import(cryptoSpecifier), 'node:crypto');
 const createHash: (algorithm: string) => HashLike =
   requireFunction(cryptoRecord, 'createHash', 'node:crypto.createHash');
+/** X509Certificate コンストラクタ（関数であるもの）を判定する型述語。 */
+function isX509CertificateCtor(value: unknown): value is X509CertificateCtor {
+  return typeof value === 'function';
+}
+
 const x509Value: unknown = cryptoRecord['X509Certificate'];
-if (typeof x509Value !== 'function') {
+if (!isX509CertificateCtor(x509Value)) {
   throw new TypeError('node:crypto の X509Certificate を取得できませんでした');
 }
-const X509Certificate: X509CertificateCtor = x509Value as unknown as X509CertificateCtor;
+const X509Certificate: X509CertificateCtor = x509Value;
 
 /** node:fs の同期API（使う関数だけの最小型）。 */
 interface FsSyncLike {
@@ -238,10 +279,15 @@ interface FsSyncLike {
 const fsSpecifier: string = 'node:fs';
 const fsRecord: Record<string, unknown> = moduleRecord(await import(fsSpecifier), 'node:fs');
 const fsConstantsValue: unknown = fsRecord['constants'];
-if (!isRecord(fsConstantsValue)) {
+/** fs.constants（使う3定数を数値として持つもの）を判定する型述語。 */
+function isFsConstants(value: unknown): value is FsSyncLike['constants'] {
+  if (!isRecord(value)) return false;
+  return typeof value['O_RDONLY'] === 'number' && typeof value['O_NOFOLLOW'] === 'number' && typeof value['O_NONBLOCK'] === 'number';
+}
+if (!isFsConstants(fsConstantsValue)) {
   throw new TypeError('node:fs の constants を取得できませんでした');
 }
-const fsConstants: FsSyncLike['constants'] = fsConstantsValue as unknown as FsSyncLike['constants'];
+const fsConstants: FsSyncLike['constants'] = fsConstantsValue;
 const closeSync: FsSyncLike['closeSync'] = requireFunction(fsRecord, 'closeSync', 'node:fs.closeSync');
 const existsSync: FsSyncLike['existsSync'] = requireFunction(fsRecord, 'existsSync', 'node:fs.existsSync');
 const fstatSync: FsSyncLike['fstatSync'] = requireFunction(fsRecord, 'fstatSync', 'node:fs.fstatSync');
@@ -403,6 +449,11 @@ type OfflineRunVerifier = (request: {
   readonly untrustedChain?: boolean;
 }) => SpawnSyncResultLike | Promise<SpawnSyncResultLike>;
 
+/** 検証器の実行関数（関数であるもの）を判定する型述語。manifest の検証に使う。 */
+function isOfflineRunVerifier(value: unknown): value is OfflineRunVerifier {
+  return typeof value === 'function';
+}
+
 const revocationSpecifier: string = '../bin/revocation-process.mjs';
 const revocationRecord: Record<string, unknown> = moduleRecord(await import(revocationSpecifier), '../bin/revocation-process.mjs');
 const revocationCommand: RevocationCommandFn =
@@ -474,8 +525,10 @@ export async function openModesConsentGate({ consentRecord, host, diagnosisKind 
     return { assertConsent() {}, signal, stop() {} };
   }
   const watch = createConsentWatch({
-    // 明示的な null は同意ソースとしてそのまま渡し、失敗側に倒す（冒頭コメントの従来どおり）。
-    record: consentRecord as ConsentRecordSource, host: host as string, diagnosisKind, intervalMs: consentIntervalMs,
+    // 明示的な null は getter が null を返す形に寄せて渡し、失敗側に倒す
+    // （冒頭コメントの従来どおり。監視側は null を invalid-record として拒否する）。
+    // host 未指定は空文字で渡し、監視側の検証（非空の文字列を要求）に落とす。
+    record: consentRecord === null ? () => null : consentRecord, host: host ?? '', diagnosisKind, intervalMs: consentIntervalMs,
     nowFn: consentNowFn, setTimeoutFn: consentSetTimeoutFn, clearTimeoutFn: consentClearTimeoutFn,
   });
   await watch.start();
@@ -511,6 +564,11 @@ export const CLI_CONSENT_KIND_BY_MODE = Object.freeze({
   detail: 'content-check',
 } as const satisfies Record<string, DiagnosisKind>);
 
+/** モード名から同意種別を引く（未対応のモードは undefined）。 */
+function consentKindForMode(map: Readonly<Record<string, DiagnosisKind>>, mode: string): DiagnosisKind | undefined {
+  return map[mode];
+}
+
 export async function resolveCliConsentRecord({ consentStore, mode, host, now = new Date() }: {
   readonly consentStore?: CliConsentStoreLike | undefined;
   readonly mode: string;
@@ -518,8 +576,7 @@ export async function resolveCliConsentRecord({ consentStore, mode, host, now = 
   readonly now?: ConsentTimeInput;
 }): Promise<ConsentRecord | null> {
   if (consentStore === undefined) return null;
-  const kind: DiagnosisKind | undefined =
-    (CLI_CONSENT_KIND_BY_MODE as Readonly<Record<string, DiagnosisKind>>)[mode];
+  const kind: DiagnosisKind | undefined = consentKindForMode(CLI_CONSENT_KIND_BY_MODE, mode);
   if (kind === undefined) throw new Error(`同意ゲートが未対応のモードです: ${mode}`);
   const record = await findConsentRecordForDiagnosis(consentStore, host, kind, now);
   if (!record) {
@@ -549,8 +606,7 @@ export function createCliConsentRecordGetter({ consentStore, mode, host, nowFn =
   readonly nowFn?: (() => ConsentTimeInput) | undefined;
 }): ConsentRecordSource | undefined {
   if (consentStore === undefined) return undefined;
-  const kind: DiagnosisKind | undefined =
-    (CLI_CONSENT_WATCH_KIND_BY_MODE as Readonly<Record<string, DiagnosisKind>>)[mode];
+  const kind: DiagnosisKind | undefined = consentKindForMode(CLI_CONSENT_WATCH_KIND_BY_MODE, mode);
   if (kind === undefined) throw new Error(`同意ゲートが未対応のモードです: ${mode}`);
   return async () => findConsentRecordForDiagnosis(consentStore, host, kind, nowFn());
 }
@@ -632,10 +688,12 @@ export async function runSimple({ target, runDir, dkimSelector, now = new Date()
   const page = await fetchPage(target, { log, signal: gate.signal });
   gate.assertConsent();
   // 応答が正常な HTML でなければ評価しない（404 や JSON を自社の評価として扱わない。R3-8）。
-  if (page.status >= 400) throw new Error(`トップページの応答が ${page.status} です。評価を中止します`);
-  // probe の headers 値は string | string[] | undefined。従来どおり
-  // そのまま regex に渡す（実行時は配列でも文字列化される）ため型だけ絞る。
-  if (!/text\/html|application\/xhtml/i.test((page.headers?.['content-type'] ?? '') as string)) {
+  if (page.status >= 400) throw new Error(`トップページの応答が ${String(page.status)} です。評価を中止します`);
+  // probe の headers 値は string | string[] | undefined。配列は従来どおり
+  // 文字列化（カンマ区切り）して regex に渡し、欠落は空文字で渡す。
+  const contentType: string | string[] | undefined = page.headers['content-type'];
+  const contentTypeText: string = typeof contentType === 'string' ? contentType : Array.isArray(contentType) ? contentType.join(',') : '';
+  if (!/text\/html|application\/xhtml/i.test(contentTypeText)) {
     throw new Error('トップページが HTML ではありません。評価を中止します');
   }
   // 本文が上限を超えたときは、一部だけで評価しない（R3-9）。
@@ -666,13 +724,14 @@ export async function runSimple({ target, runDir, dkimSelector, now = new Date()
     dns,
     dkimSelector,
     retire: retire.report,
-    retireError: retire.summary?.error,
+    retireError: retire.summary.error,
     jsFetched: scripts.length,
   });
   const hoReference = await readHoReference();
   // 保存名（01.js …）から元の URL を引けるようにし、版の抽出に URL を使えるようにする（A3 の指摘）。
   const urlByFile = Object.fromEntries(scripts.map((s) => [s.file, s.url]));
-  const findings: Finding[] = retire.report ? normalizeRetire(retire.report, { mode: 'simple', version: '6.1.2', urlByFile }) : [];
+  const retireReportPresent: boolean = retire.report !== null && retire.report !== undefined;
+  const findings: Finding[] = retireReportPresent ? normalizeRetire(retire.report, { mode: 'simple', version: '6.1.2', urlByFile }) : [];
   const itemFindings: EvaluateItemFinding[] = evaluation.items
     .filter((it) => it.grade === 'C' || it.grade === 'D')
     .map((it) => ({
@@ -694,7 +753,7 @@ export async function runSimple({ target, runDir, dkimSelector, now = new Date()
     scripts,
     hoReference,
     retireSummary: retire.summary,
-    retireEvidence: retire.report && !retire.summary?.error ? classifyRetireResults(retire.report) : null,
+    retireEvidence: retireReportPresent && (retire.summary.error === undefined || retire.summary.error === '') ? classifyRetireResults(retire.report) : null,
     durationMs: Math.round(performance.now() - start),
     page: { finalUrl: redactUrl(page.finalUrl), status: page.status },
   };
@@ -709,21 +768,60 @@ interface RetireOnResult {
   readonly summary: ToolRun;
 }
 
+/**
+ * 実行に至らなかった工程の ToolRun 記録を、必須欄をそろえて作る。
+ * 従来の部分的な記録（欄が欠けたまま ToolRun として扱われていたもの）に、
+ * 実行結果の既定値（終了コードなし・時間超過なし・サンプリングなし）を補う。
+ * 任意の追加欄（error・failed・failure・code）は渡されたときだけ付く。
+ */
+function incompleteToolRun(fields: {
+  readonly label: string;
+  readonly command: string;
+  readonly args?: readonly string[] | undefined;
+  readonly error?: string | undefined;
+  readonly failed?: boolean | undefined;
+  readonly failure?: string | null | undefined;
+  readonly code?: string | undefined;
+}): ToolRun {
+  return {
+    label: fields.label,
+    command: fields.command,
+    args: fields.args ?? [],
+    startedAt: new Date().toISOString(),
+    exitCode: null,
+    signal: null,
+    timedOut: false,
+    forced: false,
+    aborted: false,
+    durationMs: 0,
+    egress: [],
+    sampling: { attempts: 0, failed: 0, lastError: null },
+    killError: null,
+    streamError: null,
+    outputTruncated: false,
+    ...(fields.error !== undefined ? { error: fields.error } : {}),
+    ...(fields.failed !== undefined ? { failed: fields.failed } : {}),
+    ...(fields.failure !== undefined ? { failure: fields.failure } : {}),
+    ...(fields.code !== undefined ? { code: fields.code } : {}),
+  };
+}
+
 async function runRetireOn(jsDir: string, runDir: string, { signal }: { readonly signal?: AbortSignal | null | undefined } = {}): Promise<RetireOnResult> {
   const outputFile = join(runDir, 'tool-outputs/retire.json');
   const cacheDir = join(SECURI_ROOT, 'poc/cache/retire');
   await mkdir(dirname(outputFile), { recursive: true });
   await mkdir(cacheDir, { recursive: true });
+  const retireArgs: readonly string[] = ['--path', jsDir, '--jsrepo', TOOLS.retireRepository, '-v', '--outputformat', 'json', '--outputpath', outputFile, '--cachedir', cacheDir, '--exitwith', '0'];
   const run = await runTool({
     label: 'retire',
     command: TOOLS.retire,
-    args: ['--path', jsDir, '--jsrepo', TOOLS.retireRepository, '-v', '--outputformat', 'json', '--outputpath', outputFile, '--cachedir', cacheDir, '--exitwith', '0'],
+    args: retireArgs,
     cwd: POC_ROOT,
     timeoutMs: 300000,
     signal,
     stdoutFile: join(runDir, 'tool-logs/retire.stdout'),
     stderrFile: join(runDir, 'tool-logs/retire.stderr'),
-  }).catch((error: unknown) => ({ label: 'retire', error: errorMessage(error), exitCode: null, timedOut: false, egress: [], durationMs: 0 }) as unknown as ToolRun);
+  }).catch((error: unknown): ToolRun => incompleteToolRun({ label: 'retire', command: TOOLS.retire, args: retireArgs, error: errorMessage(error) }));
   let report: unknown = null;
   try {
     report = JSON.parse(await readFile(outputFile, 'utf8'));
@@ -736,22 +834,28 @@ async function runRetireOn(jsDir: string, runDir: string, { signal }: { readonly
   // 報告は捨てない（A3 の指摘）。失敗の理由は summary.error に残し、評価が「未確認」の理由に使う。
   const errorsRaw: unknown = reportRecord?.['errors'] ?? [];
   // 従来の errors.length と同じ。長さ付きの非配列オブジェクトも真なら失敗扱いにする。
-  const errorsLength: unknown = (errorsRaw as Record<string, unknown>)['length'];
+  const errorsLength: unknown = Array.isArray(errorsRaw) || typeof errorsRaw === 'string'
+    ? errorsRaw.length
+    : isRecord(errorsRaw) ? errorsRaw['length'] : undefined;
+  const errorsPresent: boolean = errorsLength !== undefined && errorsLength !== null && errorsLength !== false
+    && errorsLength !== 0 && errorsLength !== '' && !(typeof errorsLength === 'number' && Number.isNaN(errorsLength));
   const decoded = filterReportRecords(reportData, ['results', 'vulnerabilities']);
   const failure = processFailure(run) ?? run.error
     ?? (!Array.isArray(reportData) ? 'Retire.js の出力が欠落しているか解析できません。' : null)
     ?? incompleteRecords(decoded.rejected)
-    ?? (errorsLength ? 'Retire.js が診断エラーを報告しました。' : null);
-  const partial: Record<string, unknown> | null = Array.isArray(reportData) && (decoded.rows.length || !failure) ? { ...(reportRecord ?? {}), data: decoded.rows } : null;
-  return { report: partial, summary: failure ? { ...run, error: failure } : run };
+    ?? (errorsPresent ? 'Retire.js が診断エラーを報告しました。' : null);
+  const failureText: string | null = typeof failure === 'string' && failure !== '' ? failure : null;
+  const partial: Record<string, unknown> | null = Array.isArray(reportData) && (decoded.rows.length > 0 || failureText === null) ? { ...(reportRecord ?? {}), data: decoded.rows } : null;
+  return { report: partial, summary: failureText !== null ? { ...run, error: failureText } : run };
 }
 
 // Keep complete records from an otherwise readable report; never label discarded rows as a clean scan.
 function filterReportRecords(value: unknown, nestedKeys: readonly string[] = []): { rows: Record<string, unknown>[]; rejected: number } {
   if (!Array.isArray(value)) return { rows: [], rejected: 1 };
+  const items: readonly unknown[] = value;
   const rows: Record<string, unknown>[] = [];
   let rejected = 0;
-  for (const item of value as readonly unknown[]) {
+  for (const item of items) {
     if (!isRecord(item)) {
       rejected += 1;
       continue;
@@ -761,7 +865,8 @@ function filterReportRecords(value: unknown, nestedKeys: readonly string[] = [])
       rows.push(item);
       continue;
     }
-    const [key, ...remaining] = nestedKeys as readonly [string, ...string[]];
+    const key: string = firstKey;
+    const remaining: string[] = nestedKeys.slice(1);
     const nested = filterReportRecords(item[key], remaining);
     rows.push({ ...item, [key]: nested.rows });
     rejected += nested.rejected;
@@ -770,13 +875,13 @@ function filterReportRecords(value: unknown, nestedKeys: readonly string[] = [])
 }
 
 function incompleteRecords(count: number): string | null {
-  return count ? `出力の ${count} 件を破損レコードとして除外しました。` : null;
+  return count > 0 ? `出力の ${String(count)} 件を破損レコードとして除外しました。` : null;
 }
 
 function processFailure(run: ToolRun): string | null {
-  if (run.outputTruncated || run.streamError) return 'ツールログの保存が不完全です。';
+  if (run.outputTruncated || (run.streamError !== null && run.streamError !== '')) return 'ツールログの保存が不完全です。';
   if (run.timedOut) return 'ツールが時間内に終了しませんでした。';
-  if (run.exitCode !== 0) return `ツール終了コード ${run.exitCode ?? '不明'}`;
+  if (run.exitCode !== 0) return `ツール終了コード ${run.exitCode === null ? '不明' : String(run.exitCode)}`;
   return null;
 }
 
@@ -784,10 +889,10 @@ async function readHoReference(): Promise<HoReference> {
   try {
     const raw: unknown = JSON.parse(await readFile(TOOLS.hoResult, 'utf8'));
     // 従来の raw.tests と同じ読み方。JSON が null のときはここで例外になり、catch の失敗形になる。
-    const rawRecord: Record<string, unknown> = raw as Record<string, unknown>;
+    const rawRecord: Record<string, unknown> = recordForFieldAccess(raw, 'tests');
     const testsRaw: unknown = rawRecord['tests'] ?? {};
     const testsEntries: readonly (readonly [string, unknown])[] =
-      (isRecord(testsRaw) || Array.isArray(testsRaw)) ? Object.entries(testsRaw as Record<string, unknown>) : [];
+      (isRecord(testsRaw) || Array.isArray(testsRaw)) ? Object.entries(testsRaw) : [];
     const tests = testsEntries.map(([name, t]) => {
       const tRecord: Record<string, unknown> | null = isRecord(t) ? t : null;
       return { name, pass: Boolean(tRecord?.['pass']), result: tRecord?.['result'] ?? '' };
@@ -852,7 +957,7 @@ function parsePemCertificates(bytes: ByteBuffer, maxCertificates: number, label:
   const bundle = bytes.toString('latin1');
   const pattern = /-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----/g;
   const matches = bundle.match(pattern);
-  if (!matches?.length || matches.length > maxCertificates || /[^ \t\r\n]/.test(bundle.replace(pattern, ''))) {
+  if (matches === null || matches.length === 0 || matches.length > maxCertificates || /[^ \t\r\n]/.test(bundle.replace(pattern, ''))) {
     throw new Error(`A local PEM ${label} containing only certificates is required.`);
   }
   return matches.map((pem) => new X509Certificate(pem));
@@ -927,7 +1032,7 @@ function parseCrlText(text: string): ParsedCrlText {
   const issuerRaw = find(/^\s*Issuer:\s*(.+?)\s*$/);
   const thisUpdate = parseOpensslDate(find(/^\s*Last Update:\s*(.+?)\s*$/));
   const nextRaw = find(/^\s*Next Update:\s*(.+?)\s*$/);
-  const issuerName = issuerRaw ? canonicalIssuerName(issuerRaw) : null;
+  const issuerName = issuerRaw === null ? null : canonicalIssuerName(issuerRaw);
   const revokedEntries: { serialNumber: string; revocationDate?: string }[] = [];
   let malformed = issuerName === null || thisUpdate === null;
   if (/No Revoked Certificates\./.test(text)) {
@@ -961,7 +1066,7 @@ function parseCrlText(text: string): ParsedCrlText {
     }
   }
   return {
-    issuerName, thisUpdate, nextUpdate: nextRaw ? parseOpensslDate(nextRaw) : null, revokedEntries, malformed,
+    issuerName, thisUpdate, nextUpdate: parseOpensslDate(nextRaw), revokedEntries, malformed,
   };
 }
 
@@ -970,7 +1075,8 @@ function opensslCrlText(der: ByteBuffer, command: string): string | null {
     input: der, encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', maxBuffer: OFFLINE_CRL_TEXT_MAX_BYTES,
     stdio: ['pipe', 'pipe', 'ignore'],
   });
-  return !run.error && !run.signal && run.status === 0 && typeof run.stdout === 'string' ? run.stdout : null;
+  return (run.error === null || run.error === undefined) && (run.signal === null || run.signal === undefined || run.signal === '')
+    && run.status === 0 && typeof run.stdout === 'string' ? run.stdout : null;
 }
 
 // env 上書き用の検証器実行器（web 経路の配線が使う）。引数の並びは
@@ -1027,7 +1133,7 @@ export interface OfflineRevocationCertificate {
 }
 
 function normalizeOfflineCertificate(raw: unknown, index: number): OfflineRevocationCertificate {
-  const label = `certificates[${index}]`;
+  const label = `certificates[${String(index)}]`;
   if (!isRecord(raw)) throw offlineManifestError(`${label} はオブジェクトで指定してください。`);
   const fields: {
     leafPath: string; issuerPath: string; crlPath: string;
@@ -1078,7 +1184,8 @@ export function normalizeOfflineRevocationManifest(manifest: unknown): Normalize
     if (!Array.isArray(certificatesRaw) || !certificatesRaw.length) {
       throw offlineManifestError('certificates は1件以上の配列で指定してください。');
     }
-    certificates = (certificatesRaw as readonly unknown[]).map((raw: unknown, i: number) => normalizeOfflineCertificate(raw, i));
+    const certificateList: readonly unknown[] = certificatesRaw;
+    certificates = certificateList.map((raw: unknown, i: number) => normalizeOfflineCertificate(raw, i));
   } else {
     certificates = [normalizeOfflineCertificate(manifest, 0)];
   }
@@ -1089,8 +1196,8 @@ export function normalizeOfflineRevocationManifest(manifest: unknown): Normalize
     rootsPath,
     rootsSha256,
     certificates: Object.freeze(certificates),
-    ...(runVerifierValue ? { runVerifier: runVerifierValue as OfflineRunVerifier } : {}),
-    ...(verifierLabelValue ? { verifierLabel: verifierLabelValue as string } : {}),
+    ...(isOfflineRunVerifier(runVerifierValue) ? { runVerifier: runVerifierValue } : {}),
+    ...(typeof verifierLabelValue === 'string' && verifierLabelValue !== '' ? { verifierLabel: verifierLabelValue } : {}),
   });
 }
 
@@ -1209,9 +1316,13 @@ async function loadOfflineCrlForCertificate(
   if (leaf.ca) {
     return fail(['invalid-certificate'], ['CA 証明書はリーフとして扱いません。'], { leafSha256, serialNumber: leaf.serialNumber });
   }
-  let matchedHost = null;
-  try { matchedHost = leaf.checkHost(host, { subject: 'never', partialWildcards: false }); } catch { matchedHost = null; }
-  if (!matchedHost) {
+  let matchedHost: string | null = null;
+  try {
+    // 実行時は不一致で undefined が返ることもあるため、unknown 経由で受ける。
+    const checkResult: unknown = leaf.checkHost(host, { subject: 'never', partialWildcards: false });
+    matchedHost = typeof checkResult === 'string' ? checkResult : null;
+  } catch { matchedHost = null; }
+  if (matchedHost === null || matchedHost === '') {
     return fail(['host-mismatch'], [`リーフ証明書の名前が対象ホスト（${host}）と一致しません。`], { leafSha256, serialNumber: leaf.serialNumber });
   }
 
@@ -1245,7 +1356,7 @@ async function loadOfflineCrlForCertificate(
 
   let chainPem: string | null = null;
   let chainHash: string | null = null;
-  if (certificate.chainPath) {
+  if (certificate.chainPath !== undefined && certificate.chainPath !== '') {
     try {
       const chainCerts = parsePemCertificates(readBoundedSync(certificate.chainPath, OFFLINE_MAX_CHAIN_BYTES), OFFLINE_MAX_CHAIN_CERTS, 'untrusted chain');
       const seen = new Set([leafSha256, issuerSha256]);
@@ -1300,10 +1411,10 @@ async function loadOfflineCrlForCertificate(
       writeFile(join(directory, 'issuer.pem'), issuer.toString(), options),
       writeFile(join(directory, 'roots.pem'), rootsPem, options),
       writeFile(join(directory, 'response.der'), crlBytes, options),
-      ...(chainPem ? [writeFile(join(directory, 'chain.pem'), chainPem, options)] : []),
+      ...(chainPem !== null ? [writeFile(join(directory, 'chain.pem'), chainPem, options)] : []),
     ]);
     try {
-      const word = parseRevocationResult('crl', await runVerifier({ kind: 'crl', directory, ...(chainPem ? { untrustedChain: true } : {}) }));
+      const word = parseRevocationResult('crl', await runVerifier({ kind: 'crl', directory, ...(chainPem !== null ? { untrustedChain: true } : {}) }));
       signatureVerified = word === 'verified-not-listed' || word === 'verified-revoked';
     } catch {
       signatureVerified = false;
@@ -1311,16 +1422,18 @@ async function loadOfflineCrlForCertificate(
   } catch {
     signatureVerified = false;
   } finally {
-    if (temporary) await rm(temporary, { recursive: true, force: true });
+    if (temporary !== null) await rm(temporary, { recursive: true, force: true });
   }
 
   const extra = {
     leafSha256, issuerSha256, crlSha256, rootsSha256: rootsHash, serialNumber: leaf.serialNumber,
-    ...(chainHash ? { chainSha256: chainHash } : {}),
+    ...(chainHash !== null ? { chainSha256: chainHash } : {}),
   };
   const text = opensslCrlText(crlBytes, opensslCommand);
   const parsed = text === null ? null : parseCrlText(text);
-  if (!parsed || parsed.malformed) {
+  const parsedIssuerName: string | null = parsed?.issuerName ?? null;
+  const parsedThisUpdate: string | null = parsed?.thisUpdate ?? null;
+  if (parsed === null || parsed.malformed || parsedIssuerName === null || parsedThisUpdate === null) {
     return fail(
       ['crl-parse-failed', ...(signatureVerified ? [] : ['signature-not-verified'])],
       ['CRL を判読できませんでした。'],
@@ -1331,8 +1444,8 @@ async function loadOfflineCrlForCertificate(
     { serialNumber: leaf.serialNumber, issuerName: certIssuerName },
     {
       // malformed でないことが上で保証される（issuerName と thisUpdate は非 null）。
-      issuerName: parsed.issuerName as string,
-      thisUpdate: parsed.thisUpdate as string,
+      issuerName: parsedIssuerName,
+      thisUpdate: parsedThisUpdate,
       nextUpdate: parsed.nextUpdate,
       revokedEntries: parsed.revokedEntries,
       signatureVerified,
@@ -1449,13 +1562,13 @@ export async function runTls({ target, runDir, offlineRevocation, consentStore, 
   const executionFailure = processFailure(run);
   const failed = Boolean(executionFailure) || status.state !== 'completed';
   const failure = executionFailure ?? (failed
-    ? `testssl ${run.timedOut ? '時間超過' : `終了コード ${run.exitCode}`}、状態 ${status.state}${status.reasons?.length ? `（${status.reasons.join('; ')}）` : ''}`
+    ? `testssl ${run.timedOut ? '時間超過' : `終了コード ${String(run.exitCode)}`}、状態 ${status.state}${status.reasons !== undefined && status.reasons.length > 0 ? `（${status.reasons.join('; ')}）` : ''}`
     : null);
   let offlineCrl: OfflineRevocationResult | readonly OfflineRevocationResult[] | undefined;
   let checks: WebCheck[];
-  if (executionFailure) {
+  if (executionFailure !== null && executionFailure !== '') {
     checks = tlsDetailChecks({ blocker: executionFailure }, { version });
-  } else if (offlineManifest && !outputError) {
+  } else if (offlineManifest !== null && (outputError === null || outputError === '')) {
     const now = new Date();
     offlineCrl = await loadOfflineCrlRevocation(offlineManifest, { now, host: targetInfo.host });
     checks = evaluateTestsslTls(entries, { host: targetInfo.host, scannedAt, now, inputError: outputError, version, offlineCrl });
@@ -1484,7 +1597,7 @@ async function readJsonDetailed(file: string): Promise<{ value: unknown; error: 
   try {
     return { value: JSON.parse(await readFile(file, 'utf8')), error: null };
   } catch (error) {
-    return { value: null, error: errorCode(error) === 'ENOENT' ? '出力ファイルなし' : `出力の解析に失敗（${errorName(error)}）` };
+    return { value: null, error: errorCode(error) === 'ENOENT' ? '出力ファイルなし' : `出力の解析に失敗（${String(errorName(error))}）` };
   }
 }
 
@@ -1534,13 +1647,22 @@ export function zapIncludePattern(target: string): string {
 }
 
 // 各ツールの引数（シェルを通さない配列）。範囲の設定（タグ・モジュール・上限）はここだけで決める。
-/** labToolArgs の入力。使う欄はツールごとに決まる（不足は従来どおり実行時に表れる）。 */
+/**
+ * labToolArgs の入力。使う欄はツールごとに決まる（不足は labToolArgs が
+ * TypeError で拒否する。従来は欠けた欄が undefined のまま引数に並んだ）。
+ */
 export interface LabToolArgsOptions {
   readonly target: string;
   readonly file?: string;
   readonly sessionDir?: string;
   readonly homeDir?: string;
   readonly planFile?: string;
+}
+
+/** ツールごとに必須のパス欄を必須として取り出す（欠落は TypeError）。 */
+function labRequiredPath(value: string | undefined, label: string): string {
+  if (value === undefined) throw new TypeError(`labToolArgs: ${label} を指定してください。`);
+  return value;
 }
 
 export function labToolArgs(tool: string, { target, file, sessionDir, homeDir, planFile }: LabToolArgsOptions): string[] {
@@ -1553,7 +1675,7 @@ export function labToolArgs(tool: string, { target, file, sessionDir, homeDir, p
         '-tags', NUCLEI_TAGS.join(','),
         '-etags', NUCLEI_EXCLUDED_TAGS.join(','),
         '-eid', NUCLEI_N1_EID,
-        '-ni', '-duc', '-rl', '20', '-timeout', '10', '-jsonl', '-o', file as string, '-silent', '-no-color',
+        '-ni', '-duc', '-rl', '20', '-timeout', '10', '-jsonl', '-o', labRequiredPath(file, 'nuclei.file'), '-silent', '-no-color',
         '-H', `User-Agent: ${USER_AGENT_LAB}`,
       ];
     case 'wapiti':
@@ -1564,16 +1686,16 @@ export function labToolArgs(tool: string, { target, file, sessionDir, homeDir, p
         '-m', WAPITI_MODULES.join(','),
         '--max-scan-time', '300', '--max-attack-time', '240', '--max-links-per-page', '40',
         '--max-files-per-dir', '10', '--max-parameters', '10', '--tasks', '3', '--timeout', '10',
-        '--no-bugreport', '--flush-session', '--store-session', sessionDir as string, '--store-config', sessionDir as string,
-        '-A', USER_AGENT_LAB, '-f', 'json', '-o', file as string,
+        '--no-bugreport', '--flush-session', '--store-session', labRequiredPath(sessionDir, 'wapiti.sessionDir'), '--store-config', labRequiredPath(sessionDir, 'wapiti.sessionDir'),
+        '-A', USER_AGENT_LAB, '-f', 'json', '-o', labRequiredPath(file, 'wapiti.file'),
       ];
     case 'zap':
       // OAST（帯域外）のコールバック受付は既定で 0.0.0.0 で待ち受ける。検証環境の実行では loopback に限る。
       // 確認：2026-12-12 に最小計画で、既定では *:port の待ち受けが出ること、この設定で 127.0.0.1 だけになることを観察した。
-      return ['-silent', '-dir', homeDir as string, ...ZAP_LOOPBACK_CONFIG, '-cmd', '-autorun', planFile as string];
+      return ['-silent', '-dir', labRequiredPath(homeDir, 'zap.homeDir'), ...ZAP_LOOPBACK_CONFIG, '-cmd', '-autorun', labRequiredPath(planFile, 'zap.planFile')];
     case 'nikto':
       // -nocheck は、更新確認で外部へ通信しないため。
-      return [TOOLS.nikto, '-host', target, '-Tuning', NIKTO_TUNING, '-Format', 'json', '-output', file as string,
+      return [TOOLS.nikto, '-host', target, '-Tuning', NIKTO_TUNING, '-Format', 'json', '-output', labRequiredPath(file, 'nikto.file'),
         '-nointeractive', '-nocheck', '-maxtime', '300s', '-timeout', '10'];
     default:
       throw new Error(`未知のツールです: ${tool}`);
@@ -1606,6 +1728,26 @@ function zapFailureRecord(code: string, failure: string, zapScript: string): Zap
     failed: true,
     code,
     failure,
+  };
+}
+
+/**
+ * ZAP 起動前の失敗レコードを ToolRun として記録する形に広げる。
+ * 必須欄のうち記録に無いものは、実行に至らなかった工程の既定値で補う。
+ */
+function zapFailureToolRun(record: ZapFailureRecord): ToolRun {
+  return {
+    ...record,
+    egress: [],
+    args: [],
+    startedAt: new Date().toISOString(),
+    signal: null,
+    forced: false,
+    aborted: false,
+    sampling: { attempts: 0, failed: 0, lastError: null },
+    killError: null,
+    streamError: null,
+    outputTruncated: false,
   };
 }
 
@@ -1683,7 +1825,7 @@ export async function runDetailLab({ target, runDir, tools = DEFAULT_LAB_TOOLS, 
       // 終了コード、時間超過、出力の欠落のどれかで失敗（ZAP は runLabTool が判定済み）。R1-12、R4-2。
       const failed = step.run.failed ?? (Boolean(processFailure(step.run)) || step.outputOk === false);
       const failure = step.run.failure ?? processFailure(step.run) ?? (failed
-        ? `終了コード ${step.run.exitCode}${step.run.timedOut ? '（時間超過）' : ''}、出力 ${step.outputOk === false ? 'なし' : 'あり'}`
+        ? `終了コード ${String(step.run.exitCode)}${step.run.timedOut ? '（時間超過）' : ''}、出力 ${step.outputOk === false ? 'なし' : 'あり'}`
         : null);
       results.push({ ...step.run, failed, failure });
       findings.push(...step.findings);
@@ -1691,7 +1833,7 @@ export async function runDetailLab({ target, runDir, tools = DEFAULT_LAB_TOOLS, 
       // 同意の喪失は工程の失敗として記録せず、fail-closed で全体を止める。
       if (error instanceof ConsentWatchError) throw error;
       // 1 つの工程の起動失敗で、先行工程の結果を捨てない（R4-4）。
-      results.push({ label: tool, exitCode: null, timedOut: false, egress: [], durationMs: 0, failed: true, failure: `起動に失敗（${errorMessage(error)}）` } as unknown as ToolRun);
+      results.push(incompleteToolRun({ label: tool, command: '', failed: true, failure: `起動に失敗（${String(errorMessage(error))}）` }));
     }
   }
   const deduped = dedupe(findings);
@@ -1740,7 +1882,7 @@ async function runLabTool(
     const text = await readText(file);
     if (text === null) return { run, findings: [], outputOk: false };
     const { findings, rejected } = readNucleiFindings(text, { mode: 'detail', version: 'nuclei 3.11.1', target });
-    return { run: rejected ? { ...run, failed: true, failure: `出力の ${rejected} 行は解析できませんでした。` } : run,
+    return { run: rejected ? { ...run, failed: true, failure: `出力の ${String(rejected)} 行は解析できませんでした。` } : run,
       findings, outputOk: rejected === 0 };
   }
   if (tool === 'wapiti') {
@@ -1760,17 +1902,20 @@ async function runLabTool(
     const groups: unknown = reportRecord?.['vulnerabilities'];
     if (!isRecord(groups)) return { run, findings: [], outputOk: false };
     let rejected = 0;
-    const vulnerabilities: Record<string, unknown> = Object.fromEntries(Object.entries(groups).map(([name, items]: readonly [string, unknown]) => {
+    const vulnerabilities: Record<string, unknown> = Object.fromEntries(Object.entries(groups).map(([name, items]: readonly [string, unknown]): readonly [string, unknown[]] => {
       if (!Array.isArray(items)) {
         rejected += 1;
-        return [name, []] as readonly [string, unknown[]];
+        const emptyEntry: readonly [string, unknown[]] = [name, []];
+        return emptyEntry;
       }
-      const valid: Record<string, unknown>[] = (items as readonly unknown[]).filter((item): item is Record<string, unknown> => isRecord(item));
-      rejected += items.length - valid.length;
-      return [name, valid] as readonly [string, unknown[]];
+      const itemList: readonly unknown[] = items;
+      const valid: Record<string, unknown>[] = itemList.filter((item): item is Record<string, unknown> => isRecord(item));
+      rejected += itemList.length - valid.length;
+      const validEntry: readonly [string, unknown[]] = [name, valid];
+      return validEntry;
     }));
     return {
-      run: rejected ? { ...run, failed: true, failure: `出力の ${rejected} 件は解析できませんでした。` } : run,
+      run: rejected ? { ...run, failed: true, failure: `出力の ${String(rejected)} 件は解析できませんでした。` } : run,
       findings: normalizeWapiti({ ...(reportRecord ?? {}), vulnerabilities }, { mode: 'detail', version: 'wapiti 3.2.3', target }),
       outputOk: rejected === 0,
     };
@@ -1779,7 +1924,7 @@ async function runLabTool(
     const zapScriptPath = zapScript ?? TOOLS.zap;
     const zapTemplatePath = zapPlanTemplate ?? TOOLS.zapPlanTemplate;
     const preflight = zapPreflight({ zapScript: zapScriptPath, zapPlanTemplate: zapTemplatePath, existsFn: zapExistsFn });
-    if (preflight) return { run: preflight as unknown as ToolRun, findings: [], outputOk: false };
+    if (preflight) return { run: zapFailureToolRun(preflight), findings: [], outputOk: false };
     const reportDir = join(outDir, 'zap-report');
     if (/["\\\x00-\x1f\x7f]/.test(reportDir)) throw new Error('報告書の出力先に未対応の文字があります。');
     const homeDir = join(runDir, 'tool-outputs/zap-home');
@@ -1789,7 +1934,7 @@ async function runLabTool(
       template = await readFile(zapTemplatePath, 'utf8');
     } catch {
       return {
-        run: zapFailureRecord('zap_plan_template_not_found', `zap_plan_template_not_found: ZAP plan template not found: ${zapTemplatePath}`, zapScriptPath) as unknown as ToolRun,
+        run: zapFailureToolRun(zapFailureRecord('zap_plan_template_not_found', `zap_plan_template_not_found: ZAP plan template not found: ${zapTemplatePath}`, zapScriptPath)),
         findings: [],
         outputOk: false,
       };
@@ -1847,8 +1992,13 @@ async function runLabTool(
       ?? (errors.length ? 'Nikto の出力に検査失敗が含まれます。' : null);
     return {
       run: { ...run, errors, failed: Boolean(failure), failure },
-      findings: normalizeNikto(decoded.rows, { mode: 'detail', version: 'nikto 2.6.1', target }) as unknown as Finding[],
-      outputOk: !failure,
+      // normalizeNikto の Finding は cve が readonly な局所型のため、共有型へ写す。
+      findings: normalizeNikto(decoded.rows, { mode: 'detail', version: 'nikto 2.6.1', target }).map((finding) => {
+        const mapped: Finding = { ...finding, cve: [...finding.cve] };
+        Object.freeze(mapped);
+        return mapped;
+      }),
+      outputOk: failure === null || failure === '',
     };
   }
   throw new Error(`未知のツールです: ${tool}`);
