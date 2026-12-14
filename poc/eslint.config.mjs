@@ -34,13 +34,15 @@ export default tseslint.config(
       '@typescript-eslint/switch-exhaustiveness-check': 'error',
       '@typescript-eslint/only-throw-error': 'error',
       '@typescript-eslint/ban-ts-comment': ['error', { 'ts-expect-error': true, 'ts-ignore': true, 'ts-nocheck': true }],
-      // Tracked classes (ledger EX-T1..T4): warn for now, gated by
-      // check:no-new-violations counts; promote to error as waves close.
-      '@typescript-eslint/consistent-type-assertions': ['warn', { assertionStyle: 'never' }],
-      '@typescript-eslint/no-unsafe-type-assertion': 'warn',
-      '@typescript-eslint/restrict-template-expressions': 'warn',
-      '@typescript-eslint/strict-boolean-expressions': 'warn',
-      '@typescript-eslint/no-unnecessary-condition': 'warn',
+      // Tracked classes (ledger EX-T1..T4): promoted warn→error on
+      // 2026-12-14 after the fix waves brought src/**/*.mts to a measured
+      // 0 errors / 0 warnings (remeasure in /tmp/eslint-scope-20261214.json).
+      // Any recurrence now fails `npm run lint` directly.
+      '@typescript-eslint/consistent-type-assertions': ['error', { assertionStyle: 'never' }],
+      '@typescript-eslint/no-unsafe-type-assertion': 'error',
+      '@typescript-eslint/restrict-template-expressions': 'error',
+      '@typescript-eslint/strict-boolean-expressions': 'error',
+      '@typescript-eslint/no-unnecessary-condition': 'error',
     },
   },
   {
