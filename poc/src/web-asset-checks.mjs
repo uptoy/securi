@@ -163,7 +163,8 @@ export function collectAssetLibraryCandidates(input) {
     const candidates = [];
     const seen = new Set();
     for (const pair of pairAssets(input)) {
-        if (!pair.fetched.ok || pair.fetched.truncated !== false || pair.fetched.maskedText === null)
+        const truncated = pair.fetched.truncated;
+        if (!pair.fetched.ok || truncated !== false || pair.fetched.maskedText === null)
             continue;
         const js = pair.analysis?.js ?? null;
         if (js === null)
@@ -614,16 +615,16 @@ function budgetCoverageCheck(fetchResult) {
             buckets.set(key, { kind, reason, count: 1 });
     };
     for (const asset of fetched) {
-        if (asset.attempted === true)
+        if (asset.attempted)
             attemptedCount += 1;
-        if (asset.ok === true)
+        if (asset.ok)
             okCount += 1;
-        if (asset.attempted === false &&
+        if (!asset.attempted &&
             typeof asset.skipReason === "string" &&
             asset.skipReason.length > 0) {
             addBucket(asset.kind, asset.skipReason);
         }
-        else if (asset.attempted === true && asset.error === "over-total-limit") {
+        else if (asset.attempted && asset.error === "over-total-limit") {
             addBucket(asset.kind, "over-total-limit");
         }
     }

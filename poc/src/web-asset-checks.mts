@@ -281,7 +281,8 @@ export function collectAssetLibraryCandidates(
   const candidates: AssetLibraryCandidateComponent[] = [];
   const seen = new Set<string>();
   for (const pair of pairAssets(input)) {
-    if (!pair.fetched.ok || pair.fetched.truncated !== false || pair.fetched.maskedText === null) continue;
+    const truncated: unknown = pair.fetched.truncated;
+    if (!pair.fetched.ok || truncated !== false || pair.fetched.maskedText === null) continue;
     const js = pair.analysis?.js ?? null;
     if (js === null) continue;
     const rawLibraries: unknown = js.libraries;
@@ -738,15 +739,15 @@ function budgetCoverageCheck(fetchResult: FetchSameOriginAssetsResult): WebCheck
     else buckets.set(key, { kind, reason, count: 1 });
   };
   for (const asset of fetched) {
-    if (asset.attempted === true) attemptedCount += 1;
-    if (asset.ok === true) okCount += 1;
+    if (asset.attempted) attemptedCount += 1;
+    if (asset.ok) okCount += 1;
     if (
-      asset.attempted === false &&
+      !asset.attempted &&
       typeof asset.skipReason === "string" &&
       asset.skipReason.length > 0
     ) {
       addBucket(asset.kind, asset.skipReason);
-    } else if (asset.attempted === true && asset.error === "over-total-limit") {
+    } else if (asset.attempted && asset.error === "over-total-limit") {
       addBucket(asset.kind, "over-total-limit");
     }
   }
