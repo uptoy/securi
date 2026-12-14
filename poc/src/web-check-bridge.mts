@@ -126,7 +126,7 @@ const BOT_CHECK_PATTERN = /bot.?check/i;
 const TIMED_OUT_PATTERN = /timed?\s?-?\s*out|timeout/i;
 
 function isAllowedHandlerString(value: string): value is WebCheckHandler {
-  return (ALLOWED_WEB_CHECK_HANDLERS as readonly string[]).includes(value);
+  return ALLOWED_WEB_CHECK_HANDLERS.some((handler) => handler === value);
 }
 
 /** 値が採用チェックの論理名かどうか（実行時検証）。 */
@@ -295,7 +295,7 @@ const extractDns: PayloadExtractor = (payload) => {
   return mapped(
     'DNS records observed via Web-Check',
     'info',
-    `A=${a.length} AAAA=${aaaa.length} MX=${mx.length} NS=${ns.length} TXT=${txt.length} CNAME=${cname}`,
+    `A=${String(a.length)} AAAA=${String(aaaa.length)} MX=${String(mx.length)} NS=${String(ns.length)} TXT=${String(txt.length)} CNAME=${String(cname)}`,
     '',
   );
 };
@@ -339,9 +339,9 @@ const extractMailConfig: PayloadExtractor = (payload) => {
   const daneCount = arrField(payload, 'dane')?.length ?? 0;
   const spfLookups = numField(payload, 'spfLookups');
   const evidence =
-    `MX=${mx.length} SPF=${spf ? 'present' : 'absent'} DMARC=${dmarc ? 'present' : 'absent'}`
-    + ` DKIM=${dkimCount} DANE=${daneCount}`
-    + (spfLookups === undefined ? '' : ` SPF lookups=${spfLookups}`);
+    `MX=${String(mx.length)} SPF=${spf ? 'present' : 'absent'} DMARC=${dmarc ? 'present' : 'absent'}`
+    + ` DKIM=${String(dkimCount)} DANE=${String(daneCount)}`
+    + (spfLookups === undefined ? '' : ` SPF lookups=${String(spfLookups)}`);
   return mapped(
     'Mail configuration observed via Web-Check',
     dmarc ? 'info' : 'low',
@@ -384,7 +384,7 @@ const extractHeaders: PayloadExtractor = (payload) => {
   return mapped(
     'Response headers observed via Web-Check',
     'info',
-    `headers=${names.length} (${names.join(', ')})`,
+    `headers=${String(names.length)} (${names.join(', ')})`,
     '',
   );
 };
@@ -419,7 +419,7 @@ const extractHttpSecurity: PayloadExtractor = (payload) => {
     return mapped(
       'Security headers present',
       'info',
-      `present headers=${presentCount} missing=none`,
+      `present headers=${String(presentCount)} missing=none`,
       '',
     );
   }
@@ -440,7 +440,7 @@ const extractRedirects: PayloadExtractor = (payload) => {
   return mapped(
     'Redirect chain observed via Web-Check',
     redirects.length > 6 ? 'low' : 'info',
-    `requests=${redirects.length} final=${finalUrl}`,
+    `requests=${String(redirects.length)} final=${finalUrl}`,
     redirects.length > 6 ? 'Shorten the redirect chain, ideally to a direct HTTPS response.' : '',
   );
 };
@@ -464,8 +464,8 @@ const extractMixedContent: PayloadExtractor = (payload) => {
   const passiveCount = passive?.length ?? 0;
   const formsCount = forms?.length ?? 0;
   const evidence =
-    `active=${activeCount} passive=${passiveCount} forms=${formsCount}`
-    + ` third-party scripts=${thirdParty ?? 0} missing SRI=${missingVersioned + missingUnversioned}`;
+    `active=${String(activeCount)} passive=${String(passiveCount)} forms=${String(formsCount)}`
+    + ` third-party scripts=${String(thirdParty ?? 0)} missing SRI=${String(missingVersioned + missingUnversioned)}`;
   if (activeCount > 0 || formsCount > 0) {
     return mapped(
       'Mixed content found on HTTPS page',
@@ -523,7 +523,7 @@ const extractRobotsTxt: PayloadExtractor = (payload) => {
   return mapped(
     robots.length > 0 ? 'robots.txt rules observed' : 'robots.txt has no rules',
     'info',
-    `rules=${robots.length} llmsTxt=${payload['llmsTxt'] === true}`,
+    `rules=${String(robots.length)} llmsTxt=${String(payload['llmsTxt'] === true)}`,
     '',
   );
 };
@@ -544,7 +544,7 @@ const extractSecurityTxt: PayloadExtractor = (payload) => {
   return mapped(
     'security.txt present',
     'info',
-    `foundIn=${foundIn} fields=${fields.join(', ') || 'none'} pgpSigned=${payload['isPgpSigned'] === true}`,
+    `foundIn=${foundIn} fields=${fields.join(', ') || 'none'} pgpSigned=${String(payload['isPgpSigned'] === true)}`,
     '',
   );
 };
@@ -558,7 +558,7 @@ const extractSitemap: PayloadExtractor = (payload) => {
   return mapped(
     'Sitemap observed via Web-Check',
     'info',
-    `urls=${urls} childSitemaps=${children}`,
+    `urls=${String(urls)} childSitemaps=${String(children)}`,
     '',
   );
 };
@@ -587,7 +587,7 @@ const extractBreachesLocalFilter: PayloadExtractor = (payload) => {
     .map((item: Record<string, unknown>) => strField(item, 'name'))
     .filter((name: string | undefined): name is string => name !== undefined);
   const evidence =
-    `domain=${domain} breaches=${filtered.length} totalReturned=${breaches.length}`
+    `domain=${domain} breaches=${String(filtered.length)} totalReturned=${String(breaches.length)}`
     + (names.length > 0 ? ` (${names.join(', ')})` : '');
   if (filtered.length > 0) {
     return mapped(
@@ -659,8 +659,12 @@ export function mapWebCheckPayload(
 }
 
 function errorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message === '' ? String(error.name) : error.message;
-  return String(error ?? 'unknown error');
+  if (error instanceof Error) return error.message === '' ? error.name : error.message;
+  if (typeof error === 'string') return error;
+  if (typeof error === 'number' || typeof error === 'boolean' || typeof error === 'bigint' || typeof error === 'symbol') {
+    return String(error);
+  }
+  return 'unknown error';
 }
 
 /**
@@ -705,7 +709,7 @@ export function createWebCheckBridge(options: WebCheckBridgeOptions): WebCheckBr
     const timedOut = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
         controller.abort();
-        reject(new Error(`timed out after ${timeoutMs} ms`));
+        reject(new Error(`timed out after ${String(timeoutMs)} ms`));
       }, timeoutMs);
     });
     const request: Promise<unknown> = (async (): Promise<unknown> =>
@@ -735,10 +739,10 @@ export function createWebCheckBridge(options: WebCheckBridgeOptions): WebCheckBr
       payload = await fetchPayload(url, signal);
     } catch (error) {
       // 外部中断は未確認行にせず理由のまま伝える (呼び出し側が中断と区別する)。
-      if (signal?.aborted) throwIfAborted(signal);
+      if (signal?.aborted === true) throwIfAborted(signal);
       const raw = errorMessage(error);
       const reason = TIMED_OUT_PATTERN.test(raw)
-        ? `request timed out after ${timeoutMs} ms`
+        ? `request timed out after ${String(timeoutMs)} ms`
         : `request failed: ${raw}`;
       return unverifiedFinding(resolved, resolvedTarget, reason, mode);
     }
