@@ -5,7 +5,8 @@
 //
 // 型付けメモ:
 // - report は未信頼の ZAP JSON として unknown で受け、実行時に絞ってから使う（境界の検証）。
-//   欠けた欄や想定外の型は、従来の ?? による既定値と同じ扱いに寄せる。
+//   文字列欄は文字列・数値・論理値・bigint だけを文字列化し、オブジェクトや配列は欠けた欄として扱う
+//   （"[object Object]" を作らない）。欠けた欄は従来の ?? による既定値と同じ扱いに寄せる。
 //   ただし対象（target）は文字列だけを採用する（従来は真値の非文字列もそのまま渡った）。
 // - Finding / FindingInput は normalize/common.mts（元の型は ../web-types.mts）から import する。
 //   実行時 import は './common.mjs' のまま（NodeNext の型解決で common.mts へ解決される）。
@@ -36,9 +37,16 @@ const ZAP_CONFIDENCE_LABEL: Readonly<Record<string, string>> = Object.freeze({
 } satisfies Record<string, string>);
 const ZAP_FALSE_POSITIVE = '0';
 
+// 文字列・数値・論理値・bigint だけを文字列にする。オブジェクトや配列は undefined にし、"[object Object]" を作らない（fail-closed）。
+function scalarText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value);
+  return undefined;
+}
+
 // ZAP の説明文は HTML を含む（solution など）。報告書に出す前に文字だけにする。
 function stripHtml(text: unknown): string {
-  return String(text ?? '')
+  return (scalarText(text) ?? '')
     .replace(/<[^>]*>/g, ' ')
     .replace(/&nbsp;/g, ' ')
     .replace(/&lt;/g, '<')
@@ -60,10 +68,9 @@ function asRecord(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};
 }
 
-// ?? の意味を保ちながら文字列化する。null / undefined のときだけ undefined を返す。
+// ?? の意味を保ちながら文字列化する。null / undefined や文字列化できない値は undefined を返す。
 function stringField(record: Record<string, unknown>, key: string): string | undefined {
-  const value = record[key];
-  return value === undefined || value === null ? undefined : String(value);
+  return scalarText(record[key]);
 }
 
 // 配列の要素をレコードとして取り出す。配列でなければ空の一覧にする。
@@ -88,7 +95,7 @@ function firstNonEmptyString(values: readonly unknown[]): string {
 }
 
 function severityOf(riskcode: unknown): FindingSeverity {
-  const key = String(riskcode);
+  const key = scalarText(riskcode) ?? '';
   return Object.hasOwn(ZAP_RISK, key) ? ZAP_RISK[key] ?? 'info' : 'info';
 }
 
@@ -112,7 +119,7 @@ export function normalizeZap(report: unknown, meta: ZapMeta): Finding[] {
   for (const site of childRecords(reportRecord, 'site')) {
     const siteName = site['@name'];
     for (const alert of childRecords(site, 'alerts')) {
-      const confidence = String(alert['confidence'] ?? '?');
+      const confidence = scalarText(alert['confidence']) ?? '?';
       if (confidence === ZAP_FALSE_POSITIVE) continue;
       const name = stringField(alert, 'name') ?? stringField(alert, 'alert') ?? 'ZAP alert';
       const count: unknown = alert['count'] ?? lengthField(alert['instances']) ?? 0;
@@ -122,7 +129,8 @@ export function normalizeZap(report: unknown, meta: ZapMeta): Finding[] {
       const remediation = stripHtml(alert['solution']);
       const source = `zap ${reportVersion ?? meta.version}`;
       for (const instance of instancesOf(alert)) {
-        const param: unknown = instance['param'];
+        const paramText = scalarText(instance['param']);
+        const param = paramText !== undefined && paramText !== '' ? `[param: ${paramText}] ` : '';
         out.push(
           makeFinding({
             tool: 'zap',
@@ -132,7 +140,7 @@ export function normalizeZap(report: unknown, meta: ZapMeta): Finding[] {
             title: name,
             severity,
             target: firstNonEmptyString([instance['uri'], siteName, meta.target]),
-            evidence: `${param ? `[param: ${String(param)}] ` : ''}${stripHtml(instance['evidence'])}（件数 ${String(count)}、ZAP の信頼度 ${confidence}（${label}））`,
+            evidence: `${param}${stripHtml(instance['evidence'])}（件数 ${scalarText(count) ?? '?'}、ZAP の信頼度 ${confidence}（${label}））`,
             confidence: CONFIDENCE.estimated,
             remediation,
           }),
