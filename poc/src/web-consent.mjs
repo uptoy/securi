@@ -27,41 +27,11 @@
 /* ------------------------------------------------------------------ */
 /* 実行時読込: node:crypto / node:buffer (完全性検証用)                */
 /*                                                                     */
-/* @types/node が無いため、tls-reference.mts 等と同じく文字列指定子の  */
-/* 動的読込で最小型に絞る (初期化時に top-level await)。              */
+/* @types/node の型付き静的読込を使う (web-consent-store.mts と同じ   */
+/* 作法)。動的読込で最小型へ絞る間接層は不要になった。                */
 /* ------------------------------------------------------------------ */
-function isRecordLike(value) {
-    return typeof value === "object" && value !== null;
-}
-const consentCryptoSpecifier = "node:crypto";
-const consentCryptoModule = await import(consentCryptoSpecifier);
-const consentCreateHmacValue = isRecordLike(consentCryptoModule)
-    ? consentCryptoModule["createHmac"]
-    : undefined;
-if (typeof consentCreateHmacValue !== "function") {
-    throw new TypeError("node:crypto の createHmac を取得できませんでした");
-}
-const consentCreateHmac = consentCreateHmacValue;
-const consentTimingSafeEqualValue = isRecordLike(consentCryptoModule)
-    ? consentCryptoModule["timingSafeEqual"]
-    : undefined;
-if (typeof consentTimingSafeEqualValue !== "function") {
-    throw new TypeError("node:crypto の timingSafeEqual を取得できませんでした");
-}
-const consentTimingSafeEqual = consentTimingSafeEqualValue;
-const consentBufferSpecifier = "node:buffer";
-const consentBufferModule = await import(consentBufferSpecifier);
-const consentBufferCtorValue = isRecordLike(consentBufferModule)
-    ? consentBufferModule["Buffer"]
-    : undefined;
-if (typeof consentBufferCtorValue !== "function") {
-    throw new TypeError("node:buffer の Buffer を取得できませんでした");
-}
-const consentBufferFromValue = consentBufferCtorValue["from"];
-if (typeof consentBufferFromValue !== "function") {
-    throw new TypeError("node:buffer の Buffer.from を取得できませんでした");
-}
-const consentBufferFrom = consentBufferFromValue;
+import { Buffer } from "node:buffer";
+import { createHmac, timingSafeEqual } from "node:crypto";
 /* ------------------------------------------------------------------ */
 /* 列挙 (実行時検証にも使うため const 配列で定義する)                  */
 /* ------------------------------------------------------------------ */
@@ -135,7 +105,7 @@ function requireString(value, field, maxLength) {
         fail("invalid-input", `${field} は空ではなりません`);
     }
     if (trimmed.length > maxLength) {
-        fail("invalid-input", `${field} は ${maxLength} 文字以内でなければなりません`);
+        fail("invalid-input", `${field} は ${String(maxLength)} 文字以内でなければなりません`);
     }
     return trimmed;
 }
@@ -284,7 +254,7 @@ function normalizeHostNameOrNull(value) {
 export function normalizeHostName(value) {
     const host = normalizeHostNameOrNull(value);
     if (host === null) {
-        fail("invalid-host", `host "${String(value)}" は有効なホスト名ではありません`);
+        fail("invalid-host", `host "${value}" は有効なホスト名ではありません`);
     }
     return host;
 }
@@ -363,8 +333,7 @@ const CONSENT_INTEGRITY_RE = /^[0-9a-f]{64}$/;
 // ドメイン分離用の接頭辞。正規表現の版を上げる場合はここを変える。
 const CONSENT_INTEGRITY_DOMAIN = "securi-consent-record-v1:";
 function consentIntegrityEnvValue() {
-    const proc = globalThis.process;
-    return proc?.env?.[CONSENT_INTEGRITY_KEY_ENV];
+    return process.env[CONSENT_INTEGRITY_KEY_ENV];
 }
 /**
  * 鍵文字列をバイト列へ解釈する。hex (偶数長) → hex、base64 /
@@ -376,16 +345,16 @@ function decodeConsentIntegrityKeyString(raw) {
     if (value === "")
         return null;
     if (/^[0-9a-fA-F]+$/.test(value) && value.length % 2 === 0) {
-        const bytes = consentBufferFrom(value, "hex");
+        const bytes = Buffer.from(value, "hex");
         return bytes.length >= CONSENT_INTEGRITY_MIN_KEY_BYTES ? bytes : null;
     }
     if (/^[A-Za-z0-9+/_-]+={0,2}$/.test(value)) {
         const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
-        const bytes = consentBufferFrom(normalized, "base64");
+        const bytes = Buffer.from(normalized, "base64");
         if (bytes.length >= CONSENT_INTEGRITY_MIN_KEY_BYTES)
             return bytes;
     }
-    const bytes = consentBufferFrom(value, "utf8");
+    const bytes = Buffer.from(value, "utf8");
     return bytes.length >= CONSENT_INTEGRITY_MIN_KEY_BYTES ? bytes : null;
 }
 /**
@@ -398,10 +367,10 @@ export function resolveConsentIntegrityKey(explicit) {
         const bytes = typeof explicit === "string"
             ? decodeConsentIntegrityKeyString(explicit)
             : explicit.length >= CONSENT_INTEGRITY_MIN_KEY_BYTES
-                ? consentBufferFrom(explicit)
+                ? Buffer.from(explicit)
                 : null;
         if (bytes === null) {
-            fail("integrity-key-missing", `同意台帳の完全性鍵が不正です (デコード後 ${CONSENT_INTEGRITY_MIN_KEY_BYTES} バイト以上が必要です)`);
+            fail("integrity-key-missing", `同意台帳の完全性鍵が不正です (デコード後 ${String(CONSENT_INTEGRITY_MIN_KEY_BYTES)} バイト以上が必要です)`);
         }
         return bytes;
     }
@@ -411,7 +380,7 @@ export function resolveConsentIntegrityKey(explicit) {
     }
     const bytes = decodeConsentIntegrityKeyString(envValue);
     if (bytes === null) {
-        fail("integrity-key-missing", `同意台帳の完全性鍵が不正です (環境変数 ${CONSENT_INTEGRITY_KEY_ENV} はデコード後 ${CONSENT_INTEGRITY_MIN_KEY_BYTES} バイト以上が必要です)`);
+        fail("integrity-key-missing", `同意台帳の完全性鍵が不正です (環境変数 ${CONSENT_INTEGRITY_KEY_ENV} はデコード後 ${String(CONSENT_INTEGRITY_MIN_KEY_BYTES)} バイト以上が必要です)`);
     }
     return bytes;
 }
@@ -424,7 +393,7 @@ function consentRecordCanonicalText(base) {
 }
 /** 本体に対する HMAC-SHA256 (16 進小文字) を鍵で計算する。 */
 function computeIntegrityForBase(base, keyBytes) {
-    return consentCreateHmac("sha256", keyBytes)
+    return createHmac("sha256", keyBytes)
         .update(consentRecordCanonicalText(base))
         .digest("hex");
 }
@@ -491,7 +460,7 @@ export function parseConsentRecordBase(value) {
     const obj = requirePlainObject(value, "consentRecord");
     assertNoUnknownKeys(obj, CONSENT_RECORD_KEYS, "consentRecord");
     if (obj["schemaVersion"] !== CONSENT_RECORD_SCHEMA_VERSION) {
-        fail("invalid-input", `schemaVersion は ${CONSENT_RECORD_SCHEMA_VERSION} でなければなりません`);
+        fail("invalid-input", `schemaVersion は ${String(CONSENT_RECORD_SCHEMA_VERSION)} でなければなりません`);
     }
     const id = requireString(obj["id"], "id", 200);
     const targetHosts = parseHostScopeEntries(obj["targetHosts"], "targetHosts", {
@@ -564,10 +533,10 @@ export function parseConsentRecord(value, integrityKey) {
     }
     const keyBytes = resolveConsentIntegrityKey(integrityKey);
     const expected = computeIntegrityForBase(base, keyBytes);
-    const actualBytes = consentBufferFrom(rawIntegrity, "hex");
-    const expectedBytes = consentBufferFrom(expected, "hex");
+    const actualBytes = Buffer.from(rawIntegrity, "hex");
+    const expectedBytes = Buffer.from(expected, "hex");
     if (actualBytes.length !== expectedBytes.length ||
-        !consentTimingSafeEqual(actualBytes, expectedBytes)) {
+        !timingSafeEqual(actualBytes, expectedBytes)) {
         fail("invalid-integrity", "integrity がレコード内容と一致しません (改竄された可能性があります)");
     }
     return Object.freeze({ ...base, integrity: rawIntegrity });
@@ -623,7 +592,23 @@ export function revokeConsent(record, input, integrityKey) {
     const revocationReason = inputObj["revocationReason"] === undefined
         ? undefined
         : requireString(inputObj["revocationReason"], "revocationReason", 500);
-    const { integrity: _previousIntegrity, ...canonicalBase } = canonical;
+    const canonicalBase = {
+        schemaVersion: canonical.schemaVersion,
+        id: canonical.id,
+        targetHosts: canonical.targetHosts,
+        excludedHosts: canonical.excludedHosts,
+        consentedAt: canonical.consentedAt,
+        expiresAt: canonical.expiresAt,
+        consenterKind: canonical.consenterKind,
+        consenterId: canonical.consenterId,
+        ownershipVerificationMethod: canonical.ownershipVerificationMethod,
+        allowedDiagnosisKinds: canonical.allowedDiagnosisKinds,
+        status: canonical.status,
+        ...(canonical.revokedAt !== undefined ? { revokedAt: canonical.revokedAt } : {}),
+        ...(canonical.revocationReason !== undefined
+            ? { revocationReason: canonical.revocationReason }
+            : {}),
+    };
     const revokedBase = parseConsentRecordBase({
         ...canonicalBase,
         status: "revoked",
@@ -783,7 +768,7 @@ export function parseDiagnosisAuditEntry(value) {
     const obj = requirePlainObject(value, "auditEntry");
     assertNoUnknownKeys(obj, AUDIT_ENTRY_KEYS, "auditEntry");
     if (obj["schemaVersion"] !== CONSENT_RECORD_SCHEMA_VERSION) {
-        fail("invalid-input", `schemaVersion は ${CONSENT_RECORD_SCHEMA_VERSION} でなければなりません`);
+        fail("invalid-input", `schemaVersion は ${String(CONSENT_RECORD_SCHEMA_VERSION)} でなければなりません`);
     }
     const executedMs = requireTimestampMs(obj["executedAt"], "executedAt");
     const targetHost = normalizeHostNameOrNull(obj["targetHost"]);
