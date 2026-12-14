@@ -22,31 +22,21 @@
 //   寄せず保留（severity: null）とし、元の表記を severityRaw に残す。
 // - 出力は決定的。配列は入力順に依らずコードユニット順でソートし、結果は凍結する。
 //
-// 出力形 CommonFinding は web-finding-types.mts の WebFinding と同じ欄名・同じ値域を
+// 出力形 CommonFinding は web-types.mts の WebFinding と同じ欄名・同じ値域を
 // 持つが、保留を表すために severity / severityBasis / targetUrl / diagnosedAt の
 // null を許す。保留を含む所見は parseWebFinding へ通さず、判断保留として扱うこと。
 
-/** 判定分類（8区分）。web-finding-types.mts の FINDING_CLASSIFICATIONS と同じ値域。 */
-export const FINDING_CLASSIFICATIONS = [
-  '確認された脆弱性',
-  '脆弱性候補',
-  '設定不備',
-  'サポート終了',
-  '追加確認必要',
-  '推奨設定確認',
-  '未確認',
-  '対象外',
-] as const;
+import {
+  FINDING_CLASSIFICATIONS,
+  WEB_FINDING_CVE_PATTERN,
+  WEB_FINDING_ISO_DATETIME_PATTERN,
+  WEB_FINDING_SEVERITIES,
+  severityRank,
+} from './web-types.mjs';
+import type { EvidenceConfidence, FindingClassification, WebFindingSeverity } from './web-types.mts';
 
-export type FindingClassification = (typeof FINDING_CLASSIFICATIONS)[number];
-
-/** 深刻度（Critical / High / Medium / Low / Info）。web-finding-types.mts と同じ値域。 */
-export const WEB_FINDING_SEVERITIES = ['Critical', 'High', 'Medium', 'Low', 'Info'] as const;
-
-export type WebFindingSeverity = (typeof WEB_FINDING_SEVERITIES)[number];
-
-/** 証拠信頼度。common.mjs の CONFIDENCE（日本語ラベル）に対応する英語キー。 */
-export type EvidenceConfidence = 'confirmed' | 'estimated' | 'unverified';
+export { FINDING_CLASSIFICATIONS, WEB_FINDING_SEVERITIES };
+export type { EvidenceConfidence, FindingClassification, WebFindingSeverity };
 
 /** CVSS の生値として受け付けるオブジェクト形（出典・ベクトル・版を含む場合がある）。 */
 export interface CvssRawObject {
@@ -158,7 +148,7 @@ export interface LegacyFindingInput {
 }
 
 /**
- * 変換出力（1件分）。欄名と値域は web-finding-types.mts の WebFinding に合わせるが、
+ * 変換出力（1件分）。欄名と値域は web-types.mts の WebFinding に合わせるが、
  * 判定保留を表すために severity / severityBasis / targetUrl / diagnosedAt の null を許す。
  * null は「未確認」を意味し、推測で埋めた値ではない。理由は pendingReasons に残る。
  */
@@ -242,10 +232,6 @@ export interface CommonFinding {
   /** makeFinding の sources（統合後の出典一覧。ソート済み）。 */
   readonly sources: string[];
 }
-
-const CVE_PATTERN = /^CVE-\d{4}-\d{4,}$/i;
-const ISO_DATETIME_PATTERN =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?([zZ]|[+-]\d{2}:?\d{2})?$/;
 
 /**
  * 深刻度の表記ゆれへの正規化規則（小文字化して引く）。
@@ -430,7 +416,7 @@ function resolveCves(input: LegacyFindingInput): CveOutcome {
     const token = value.trim();
     if (token === '') return;
     const upper = token.toUpperCase();
-    if (CVE_PATTERN.test(upper)) valid.add(upper);
+    if (WEB_FINDING_CVE_PATTERN.test(upper)) valid.add(upper);
     else unparsed.add(token);
   };
   if (typeof input.cve === 'string') push(input.cve);
@@ -567,28 +553,10 @@ interface DiagnosedAtOutcome {
 function resolveDiagnosedAt(input: LegacyFindingInput): DiagnosedAtOutcome {
   const raw = nullableNonEmpty(input.diagnosedAt) ?? nullableNonEmpty(input.scannedAt);
   if (raw === null) return { diagnosedAt: null, diagnosedAtRaw: null, missing: true };
-  if (ISO_DATETIME_PATTERN.test(raw) && !Number.isNaN(Date.parse(raw))) {
+  if (WEB_FINDING_ISO_DATETIME_PATTERN.test(raw) && !Number.isNaN(Date.parse(raw))) {
     return { diagnosedAt: raw, diagnosedAtRaw: raw, missing: false };
   }
   return { diagnosedAt: null, diagnosedAtRaw: raw, missing: true };
-}
-
-/** 深刻度の順位（ソート用）。保留（null）は最後尾に置く。 */
-function severityRank(severity: WebFindingSeverity | null): number {
-  switch (severity) {
-    case 'Critical':
-      return 5;
-    case 'High':
-      return 4;
-    case 'Medium':
-      return 3;
-    case 'Low':
-      return 2;
-    case 'Info':
-      return 1;
-    case null:
-      return 0;
-  }
 }
 
 /**

@@ -22,24 +22,11 @@
 //   寄せず保留（severity: null）とし、元の表記を severityRaw に残す。
 // - 出力は決定的。配列は入力順に依らずコードユニット順でソートし、結果は凍結する。
 //
-// 出力形 CommonFinding は web-finding-types.mts の WebFinding と同じ欄名・同じ値域を
+// 出力形 CommonFinding は web-types.mts の WebFinding と同じ欄名・同じ値域を
 // 持つが、保留を表すために severity / severityBasis / targetUrl / diagnosedAt の
 // null を許す。保留を含む所見は parseWebFinding へ通さず、判断保留として扱うこと。
-/** 判定分類（8区分）。web-finding-types.mts の FINDING_CLASSIFICATIONS と同じ値域。 */
-export const FINDING_CLASSIFICATIONS = [
-    '確認された脆弱性',
-    '脆弱性候補',
-    '設定不備',
-    'サポート終了',
-    '追加確認必要',
-    '推奨設定確認',
-    '未確認',
-    '対象外',
-];
-/** 深刻度（Critical / High / Medium / Low / Info）。web-finding-types.mts と同じ値域。 */
-export const WEB_FINDING_SEVERITIES = ['Critical', 'High', 'Medium', 'Low', 'Info'];
-const CVE_PATTERN = /^CVE-\d{4}-\d{4,}$/i;
-const ISO_DATETIME_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?([zZ]|[+-]\d{2}:?\d{2})?$/;
+import { FINDING_CLASSIFICATIONS, WEB_FINDING_CVE_PATTERN, WEB_FINDING_ISO_DATETIME_PATTERN, WEB_FINDING_SEVERITIES, severityRank, } from './web-types.mjs';
+export { FINDING_CLASSIFICATIONS, WEB_FINDING_SEVERITIES };
 /**
  * 深刻度の表記ゆれへの正規化規則（小文字化して引く）。
  * 基礎は common.mjs の SEVERITY_ALIASES（informational / information → Info、
@@ -208,7 +195,7 @@ function resolveCves(input) {
         if (token === '')
             return;
         const upper = token.toUpperCase();
-        if (CVE_PATTERN.test(upper))
+        if (WEB_FINDING_CVE_PATTERN.test(upper))
             valid.add(upper);
         else
             unparsed.add(token);
@@ -338,27 +325,10 @@ function resolveDiagnosedAt(input) {
     const raw = nullableNonEmpty(input.diagnosedAt) ?? nullableNonEmpty(input.scannedAt);
     if (raw === null)
         return { diagnosedAt: null, diagnosedAtRaw: null, missing: true };
-    if (ISO_DATETIME_PATTERN.test(raw) && !Number.isNaN(Date.parse(raw))) {
+    if (WEB_FINDING_ISO_DATETIME_PATTERN.test(raw) && !Number.isNaN(Date.parse(raw))) {
         return { diagnosedAt: raw, diagnosedAtRaw: raw, missing: false };
     }
     return { diagnosedAt: null, diagnosedAtRaw: raw, missing: true };
-}
-/** 深刻度の順位（ソート用）。保留（null）は最後尾に置く。 */
-function severityRank(severity) {
-    switch (severity) {
-        case 'Critical':
-            return 5;
-        case 'High':
-            return 4;
-        case 'Medium':
-            return 3;
-        case 'Low':
-            return 2;
-        case 'Info':
-            return 1;
-        case null:
-            return 0;
-    }
 }
 /**
  * makeFinding 形の1件を共通所見形式へ変換する純粋関数。

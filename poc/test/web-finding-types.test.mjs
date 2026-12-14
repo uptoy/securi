@@ -1,7 +1,7 @@
-// Goal3 共通所見ドラフト（web-finding-types.mts）の実行時検証のみをテストする。型自体の検証は typecheck で担保する。
+// Goal3 共通所見（web-types.mts）の実行時検証のみをテストする。型自体の検証は typecheck で担保する。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseWebFinding, FINDING_CLASSIFICATIONS, WEB_FINDING_SEVERITIES } from '../src/web-finding-types.mjs';
+import { parseWebFinding, FINDING_CLASSIFICATIONS, WEB_FINDING_SEVERITIES } from '../src/web-types.mjs';
 
 const valid = (over = {}) => ({
   itemId: 'header:hsts',
@@ -117,6 +117,13 @@ test('未知の深刻度を拒否し、改善優先度と混同した値を深�
   assert.throws(() => parseWebFinding(valid({ severity: 'P1' })), TypeError);
   assert.throws(() => parseWebFinding(valid({ severity: undefined })), TypeError);
   assert.throws(() => parseWebFinding(valid({ severity: 3 })), TypeError);
+});
+
+test('深刻度と証拠信頼度は継承プロパティ名を拒否する', () => {
+  for (const key of ['__proto__', 'constructor', 'toString', 'prototype']) {
+    assert.throws(() => parseWebFinding(valid({ severity: key })), TypeError);
+    assert.throws(() => parseWebFinding(valid({ evidenceConfidence: key })), TypeError);
+  }
 });
 
 test('CVSSスコアは 0.0〜10.0 の数値だけを認め、文字列や範囲外を拒否する', () => {
