@@ -22,8 +22,8 @@ jobs:
       - run: npm ci
       - name: Mutation assumes synced .mts/.mjs siblings
         run: npm run check:drift
-      - run: npx stryker run stryker.conf.json
-      - run: node tools/check-mutation-baseline.mjs
+      - run: npm run mutation
+      - run: npm run check:mutation-baseline
       - name: Upload mutation report
         if: always()
         uses: actions/upload-artifact@v4

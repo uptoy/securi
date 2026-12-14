@@ -28,7 +28,9 @@ jobs:
       - run: npm run check:ratchet
       - run: node tools/check-diagnostic-catalog.mjs
       - run: npm run lint
-      - run: npm test
+      # test:coverage runs the full test suite (with drift) under coverage
+      # thresholds, so it replaces `npm test` here instead of running both.
+      - run: npm run test:coverage
   secrets:
     runs-on: ubuntu-latest
     timeout-minutes: 5
