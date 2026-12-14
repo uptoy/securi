@@ -117,9 +117,7 @@ const CSS = `
   .mode-option label { margin: 0; cursor: pointer; }
   .mode-option p { margin: .12rem 0 0; }
   .mode-details { display: grid; gap: .3rem; margin-top: .5rem; font-size: .88rem; line-height: 1.6; color: #354d42; }
-  .mode-option-disabled { background: #f2f4f3; border-style: dashed; color: #5a6b63; }
-  .mode-option-disabled label, .mode-option-disabled input { cursor: not-allowed; }
-  .mode-badge { display: inline-block; margin-left: .3rem; padding: .05rem .4rem; border: 1px solid #93a496; border-radius: 999px; font-size: .72rem; font-weight: 700; color: #435a63; vertical-align: .1rem; }
+  .mode-option:has(input:disabled) { background: #f2f4f3; border-style: dashed; cursor: not-allowed; }
   .hint { color: #435a63; font-size: .9rem; }
   .feedback { color: #702602; background: #fff4e5; border-left: 4px solid #ad5b11; padding: .65rem .9rem; }
   progress { display: block; accent-color: var(--accent); width: 100%; margin: .85rem 0; height: 1.15rem; }
@@ -160,17 +158,16 @@ const CSS = `
   .lp-nav-links { display: flex; gap: 1rem; flex-wrap: wrap; font-size: .88rem; }
   .lp-nav-links a { text-decoration: none; }
   .lp-nav-links a:hover { text-decoration: underline; }
-  .lp-hero { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.28fr); gap: clamp(1rem, 3vw, 2.5rem); align-items: start; padding: clamp(.75rem, 2.5vw, 1.75rem) 0; background: none; border: 0; border-top: 2px solid #1a6047; border-bottom: 1px solid var(--line); border-radius: 0; color: #172a22; }
-  .lp-hero h1 { max-width: 12em; line-break: strict; font-size: clamp(1.5rem, 3.2vw, 2.7rem); font-weight: 760; letter-spacing: -.035em; line-height: 1.25; margin: 0 0 .65rem; }
-  .lp-lead { color: #354d42; font-size: clamp(.9rem, 1.8vw, 1.1rem); max-width: 34em; line-height: 1.7; }
-  .lp-hero-notes { border-top: 1px solid var(--line); margin-top: 1.15rem; padding-top: .65rem; font-size: .9rem; line-height: 1.65; }
+  .lp-hero { display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; width: min(100%, 50rem); margin-inline: auto; padding: clamp(.75rem, 2.5vw, 1.75rem) 0; background: none; border: 0; border-top: 2px solid #1a6047; border-bottom: 1px solid var(--line); border-radius: 0; color: #172a22; }
+  .lp-hero h1 { line-break: strict; text-wrap: balance; font-size: clamp(1.5rem, 3.2vw, 2.7rem); font-weight: 760; letter-spacing: -.035em; line-height: 1.25; margin: 0 0 .65rem; }
+  .lp-lead { color: #354d42; font-size: clamp(.9rem, 1.8vw, 1.1rem); line-height: 1.6; }
+  .lp-hero > div { text-align: center; }
   .landing #diagnosis { margin: 0; color: #172a22; background: #fff; border: 1px solid #bccbc0; border-radius: .25rem; padding: clamp(.75rem, 2.5vw, 1.6rem); }
   .landing #diagnosis form { margin-top: .9rem; }
   .landing #target-url { font-size: 1rem; min-height: 2.75rem; }
   .landing #diagnosis .hint { color: #426054; }
   .landing .mode-field { margin: 1rem 0; }
   .landing .mode-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .landing .mode-option-disabled { grid-column: 1 / -1; }
   .landing .mode-option { margin: 0; min-height: 44px; padding: .8rem .9rem; font-weight: 400; cursor: pointer; border-radius: .2rem; }
   .landing .mode-option:has(input:checked) { background: #e6f3ec; box-shadow: inset 0 0 0 2px var(--accent); }
   .landing .mode-option:has(input:focus-visible) { outline: 3px solid #2677b8; outline-offset: 3px; }
@@ -185,8 +182,9 @@ const CSS = `
   .lp-skip { position: absolute; top: .5rem; left: 1rem; z-index: 1; padding: .55rem; background: #fff; }
   .lp-skip:not(:focus) { width: 1px; height: 1px; padding: 0; clip-path: inset(50%); overflow: hidden; }
   .lp-submit { min-height: 3rem; width: 100%; }
-  .landing form:has(.lp-consent input:not(:checked)) .lp-submit { background: #e3e9e2; border-color: #93a496; color: #263c31; }
-  .lp-result-note { color: #426054; font-size: .88rem; line-height: 1.6; margin-top: .65rem; }
+  .lp-mode-details { font-size: .9rem; }
+  .lp-mode-details h3 { margin: .55rem 0 .25rem; }
+  .lp-table-scroll { overflow-x: auto; }
   .lp-access-note { display: flex; flex-wrap: wrap; column-gap: .8rem; }
   .lp-outcome { margin-top: 1rem; font-size: .9rem; }
   .lp-secondary { margin-top: .65rem; background: transparent; color: var(--accent); }
@@ -209,10 +207,6 @@ const CSS = `
   .audit-stage li { color: #435a63; padding-block: .15rem; }
   .audit-stage li[aria-current="step"] { color: var(--accent); font-weight: 750; }
   summary { display: list-item; cursor: pointer; color: var(--accent); font-weight: 700; padding: .55rem 0; }
-  @media (max-width: 51rem) {
-    .lp-hero { display: flex; flex-direction: column; }
-    .lp-hero > #diagnosis { order: -1; }
-  }
   @media (max-width: 39rem) {
     .row, .mode-options, .categories, .lp-grid { grid-template-columns: minmax(0, 1fr); }
     .retry-form, .retry-form button { width: 100%; }
@@ -221,15 +215,14 @@ const CSS = `
     .lp-hero { padding: .65rem 0; gap: .45rem; }
     .lp-hero h1 { font-size: clamp(1.2rem, 5.15vw, 1.65rem); margin-bottom: .4rem; }
     .lp-lead { font-size: .875rem; line-height: 1.5; margin-block: 0; }
-    .lp-hero-notes { display: none; }
     .landing #diagnosis { padding: .75rem; }
     .landing #diagnosis form { margin-top: .45rem; }
     .landing .mode-field { margin: .5rem 0; }
-    .landing .mode-options { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+    .landing .mode-options { gap: .5rem; }
     .landing .mode-option { gap: .4rem; padding: .55rem .6rem; }
     .landing .mode-option .hint { font-size: .85rem; }
     .lp-submit { min-height: 44px; padding-block: .45rem; }
-    .lp-mode-comparison { font-size: .88rem; }
+    .lp-mode-comparison { min-width: 31rem; font-size: .88rem; }
     .lp-mode-comparison th, .lp-mode-comparison td { padding: .5rem .45rem; }
   }
   @media (max-width: 22rem) {
@@ -240,19 +233,17 @@ const CSS = `
     .landing #diagnosis { padding: .5rem; }
     .landing .mode-field legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .landing .mode-field { margin: .3rem 0; }
-    .landing .mode-options { grid-template-columns: 1fr; gap: .25rem; }
+    .landing .mode-options { gap: .35rem; }
     .landing .mode-option { align-items: start; padding: .45rem .5rem; min-height: 44px; }
     .landing .mode-option input { margin: 0; }
     .landing .mode-option > span { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: .2rem; min-width: 0; }
     .landing .mode-option > span > * { min-width: 0; overflow-wrap: anywhere; }
-    .landing .mode-option .mode-badge { justify-self: start; margin-left: 0; }
-    .landing .mode-option .mode-details > * { min-width: 0; overflow-wrap: anywhere; }
     .landing .mode-option .hint { margin: 0; overflow-wrap: anywhere; }
     .lp-nav-links a { display: inline-flex; align-items: center; min-height: 44px; }
     .landing a[href="#mode-comparison"] { display: inline-flex; align-items: center; min-height: 44px; }
   }
   @media (pointer: coarse) {
-    .lp-brand, .lp-nav-links a, .landing a[href="#mode-comparison"], .actions a, .rpt-jump a {
+    .lp-brand, .lp-nav-links a, .landing a[href="#mode-comparison"], .actions a, .rpt-jump a, .recovery-link {
       display: inline-flex; align-items: center; min-height: 44px;
     }
     summary { min-height: 44px; padding-block: .65rem; }
@@ -293,26 +284,30 @@ const MODE_LABELS: Readonly<Record<'simple' | 'detailed', string>> = Object.free
 const HONKAKU_LABEL = '本格診断';
 const HONKAKU_REASON = '許可されたサイトへの能動診断は厳格な所有権確認が必要で、現在は管理者向けLab環境でのみ実施し一般公開フォームからは利用できません。';
 
-function modeChoice(detailedAllowed: boolean, consentEnabled: boolean = false, selectedMode?: string): string {
+function modeChoice(detailedAllowed: boolean, selectedMode?: string): string {
   const detailedChecked = selectedMode === 'detailed' && detailedAllowed;
   return `<fieldset class="mode-field">
       <legend>診断方法</legend>
       <div class="mode-options">
         <label class="mode-option" for="mode-simple">
-          <input id="mode-simple" type="radio" name="mode" value="simple" aria-labelledby="mode-simple-title" aria-describedby="mode-simple-summary mode-simple-details"${detailedChecked ? '' : ' checked'}>
-          <span><strong id="mode-simple-title">${MODE_LABELS.simple}</strong><span id="mode-simple-summary" class="hint">迷ったらこちら。通信などの基本を確認</span><span id="mode-simple-details" class="mode-details"><span>費用：無料</span><span>範囲：トップページの公開設定</span><span>時間：数秒〜1分程度</span><span>権限：自分で管理するか、点検の許可を得たサイトのみ</span><span>上限：トップページのみ（下層ページの巡回なし）</span></span></span>
+          <input id="mode-simple" type="radio" name="mode" value="simple" aria-labelledby="mode-simple-title" aria-describedby="mode-simple-summary"${detailedChecked ? '' : ' checked'}>
+          <span><strong id="mode-simple-title">${MODE_LABELS.simple}</strong><span id="mode-simple-summary" class="hint">トップページの公開設定<br>無料 · 数秒〜1分程度</span></span>
         </label>
         <label class="mode-option" for="mode-detailed">
-          <input id="mode-detailed" type="radio" name="mode" value="detailed" aria-labelledby="mode-detailed-title" aria-describedby="mode-detailed-summary mode-detailed-details"${detailedChecked ? ' checked' : ''}${detailedAllowed ? '' : ' disabled'}>
-          <span><strong id="mode-detailed-title">${MODE_LABELS.detailed}</strong><span id="mode-detailed-summary" class="hint">${detailedAllowed ? '証明書と公開リソースの追加確認（受動）' : '現在の登録先では利用できません。'}</span><span id="mode-detailed-details" class="mode-details"><span>範囲：簡易に加えて、証明書の追加情報と同一サイト内の参照を確認</span><span>巡回：巡回が有効な環境では、同一オリジン内の下層ページの応答ヘッダーを確認する場合があります（上限内・robots遵守。初期設定ではトップページ中心で、確認しない場合もあります）</span><span>時間：簡易より長時間（数十秒かかる場合があります）</span><span>権限：${consentEnabled ? '自社ドメインは登録済みのみ。同意記録がある環境では、自社ドメインの詳細診断にDNS TXT等の所有権の確認記録が必要です。公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。' : '登録済みの自社ドメインに限ります（公開検索が有効な場合は公開ドメインも対象）。公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。'}</span><span>上限：同一オリジンのみ。ログイン後の画面は対象外です</span></span></span>
-        </label>
-        <!-- 本格診断は表示専用です。name と value を持たないため送信されません。 -->
-        <label class="mode-option mode-option-disabled" for="mode-honkaku">
-          <input id="mode-honkaku" type="radio" disabled aria-disabled="true" aria-labelledby="mode-honkaku-title" aria-describedby="mode-honkaku-summary mode-honkaku-details">
-          <span><strong id="mode-honkaku-title">${HONKAKU_LABEL}</strong><span class="mode-badge">利用できません</span><span id="mode-honkaku-summary" class="hint">${HONKAKU_REASON}</span><span id="mode-honkaku-details" class="mode-details"><span>範囲：許可されたサイトへの能動的な検査</span><span>時間：フォームからは実行できません</span><span>利用条件：厳格な所有権確認と事前承認が必要です</span><span>上限：このフォームから選択・送信できません</span></span></span>
+          <input id="mode-detailed" type="radio" name="mode" value="detailed" aria-labelledby="mode-detailed-title" aria-describedby="mode-detailed-summary"${detailedChecked ? ' checked' : ''}${detailedAllowed ? '' : ' disabled'}>
+          <span><strong id="mode-detailed-title">${MODE_LABELS.detailed}</strong><span id="mode-detailed-summary" class="hint">${detailedAllowed ? '証明書・公開リソースも確認<br>簡易より時間がかかります' : '現在の登録先では利用できません。'}</span></span>
         </label>
       </div>
     </fieldset>`;
+}
+
+function modeDetails(consentEnabled: boolean): string {
+  return `<details class="lp-mode-details"><summary>診断方法の違いと利用条件</summary>
+    <h3>簡易診断</h3><div id="mode-simple-details" class="mode-details"><span>範囲：トップページの公開設定</span><span>時間：数秒〜1分程度</span><span>権限：自分で管理するか、点検の許可を得たサイトのみ</span><span>上限：トップページのみ（下層ページの巡回なし）</span></div>
+    <h3>詳細診断</h3><div id="mode-detailed-details" class="mode-details"><span>範囲：簡易に加えて、証明書の追加情報と同一サイト内の参照を確認</span><span>巡回：巡回が有効な環境では、同一オリジン内の下層ページの応答ヘッダーを確認する場合があります（上限内・robots遵守。初期設定ではトップページ中心で、確認しない場合もあります）</span><span>時間：簡易より長時間（数十秒かかる場合があります）</span><span>権限：${consentEnabled ? '自社ドメインは登録済みのみ。同意記録がある環境では、自社ドメインの詳細診断にDNS TXT等の所有権の確認記録が必要です。公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。' : '登録済みの自社ドメインに限ります（公開検索が有効な場合は公開ドメインも対象）。公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。'}</span><span>上限：同一オリジンのみ。ログイン後の画面は対象外です</span></div>
+    <h3 id="mode-honkaku-details">${HONKAKU_LABEL}</h3><p>${HONKAKU_REASON}</p>
+    <a href="#mode-comparison">診断項目の比較表を見る</a>
+  </details>`;
 }
 
 function modeComparison(publicLookup: boolean | undefined): string {
@@ -323,11 +318,12 @@ function modeComparison(publicLookup: boolean | undefined): string {
   <h2 id="mode-comparison-title">${isPublicLookup ? '一般の公開ドメインで確認できる項目' : '診断方法の比較（簡易診断・詳細診断・本格診断）'}</h2>
   <p>まずは簡易で公開設定を確認できます。詳細では、証明書の追加情報と、ページに書かれた画像などの読み込み先を確認します。${isPublicLookup ? '外部サイトのファイル本体は取得しません。同一サイト内のファイルは詳細診断で上限の範囲で取得します。' : ''}ソフトウェアの手がかりは両方で確認します。本格診断（能動診断）は厳格な所有権確認が必要で、このフォームからは利用できません。</p>
   ${isPublicLookup ? '<p class="hint">実測例（example.com、2026年12月13日）では簡易24項目、詳細51項目。項目数はサイトの応答によって変わります。</p>' : ''}
-  <table class="lp-mode-comparison" aria-labelledby="mode-comparison-title" aria-describedby="mode-comparison-note">
+  <details><summary>項目ごとの違いを表示</summary>
+  <div class="lp-table-scroll" role="region" aria-label="診断項目の比較表" tabindex="0"><table class="lp-mode-comparison" aria-labelledby="mode-comparison-title" aria-describedby="mode-comparison-note">
     <thead><tr><th scope="col">診断項目</th><th scope="col">簡易診断</th><th scope="col">詳細診断</th><th scope="col">本格診断</th></tr></thead>
     <tbody>${rows.map(([label, simple, detailed]) => `<tr><th scope="row">${escapeHtml(label)}</th><td>${escapeHtml(simple)}</td><td>${escapeHtml(detailed)}</td><td>利用できません</td></tr>`).join('')}</tbody>
-  </table>
-  <p id="mode-comparison-note" class="hint">${escapeHtml(note)}</p>
+  </table></div>
+  <p id="mode-comparison-note" class="hint">${escapeHtml(note)}</p></details>
   <details><summary>表の用語を日常の言葉で読む</summary>
     <dl>
       <dt>OCSP・CRL</dt><dd>サイトの証明書が取り消されていないか確認するための情報です。</dd>
@@ -359,11 +355,11 @@ function targetForm(allowedHosts: readonly string[] | null | undefined, csrfToke
       placeholder="${publicLookup ? '例：example.com' : 'https://' + (hosts[0] ?? '') + '/'}"${(preserved?.url ?? '') !== '' ? ` value="${escapeHtml(preserved?.url)}"` : !publicChecks && !publicLookup && hosts.length === 1 ? ` value="https://${hosts[0] ?? ''}/"` : ''}${publicChecks || publicLookup ? '' : ' list="registered-urls"'}>
     ${publicChecks || publicLookup ? '' : `<datalist id="registered-urls">${hosts.map(host => `<option value="https://${host}/"></option>`).join('')}</datalist>
     <p id="registered-hosts" class="hint">登録済み　${hosts.join('、')}</p>`}
-    ${publicChecks ? `<p id="diagnosis-estimate" class="hint">${DURATION_ESTIMATE} ${HONKAKU_REASON}</p>` : modeChoice(publicLookup || hosts.includes(getOwnHost()), consentEnabled, preserved?.mode)}
+    ${publicChecks ? `<p id="diagnosis-estimate" class="hint">${DURATION_ESTIMATE} ${HONKAKU_REASON}</p>` : modeChoice(publicLookup || hosts.includes(getOwnHost()), preserved?.mode)}
     <label class="lp-consent"><input type="checkbox" name="consent" value="1" required><span>必須　自分で管理するか、点検の許可を得たサイトです。</span></label>
-    <details class="lp-consent-details"><summary>同意と診断範囲について</summary><p class="lp-consent-reason">${consentEnabled ? '診断は公開情報の確認のみです。簡易診断と公開ドメインの詳細診断は、このチェックで開始できます。確認できない項目は未確認と表示します。自社ドメインの詳細診断には、DNS TXTなどによる所有権の確認記録が必要です。DNSで所有権を確認する場合は、実行時にDNS TXTで確認します。' : '診断は公開情報の確認のみです。このチェックは、対象サイトを管理しているか点検の許可を得ていることの申告です。'}</p></details>
     <button class="lp-submit" type="submit">診断を開始する</button>
-    ${!publicChecks ? `<p class="lp-result-note">${publicLookup ? 'アドレスは https:// を省略できます。簡易診断はトップページのみを確認します。詳細診断では、許可範囲と上限の範囲内で同一オリジンの下層ページを確認する場合があります（最大6〜10ページ・robots遵守。初期設定ではトップページ中心で、確認しない場合もあります）。 ' : ''}<a href="#mode-comparison">診断項目の違いを見る</a></p>` : ''}
+    <details class="lp-consent-details"><summary>同意と診断範囲について</summary><p class="lp-consent-reason">${consentEnabled ? '診断は公開情報の確認のみです。簡易診断と公開ドメインの詳細診断は、このチェックで開始できます。確認できない項目は未確認と表示します。自社ドメインの詳細診断には、DNS TXTなどによる所有権の確認記録が必要です。DNSで所有権を確認する場合は、実行時にDNS TXTで確認します。' : '診断は公開情報の確認のみです。このチェックは、対象サイトを管理しているか点検の許可を得ていることの申告です。'}</p></details>
+    ${publicChecks ? '' : modeDetails(consentEnabled)}
     ${publicChecks ? '<button class="lp-secondary" type="submit" name="mode" value="challenge">DNSで所有権を確認する</button>' : ''}
   </form>
 </section>`;
@@ -422,7 +418,7 @@ function statusMessage(job: AuditJobLike, jobPath: string): string {
   <p class="feedback" role="alert">${escapeHtml(job.error ?? 'サイトから応答を確認できませんでした。')}</p>
   ${connectionIssue ? `<h3>点検し直す前に確認すること</h3>
   <ol><li>サイトのアドレスに入力間違いがないか。</li><li>ブラウザーで、そのサイトのトップページを開けるか。</li><li>社内ネットワークやログインを必要とするページになっていないか。</li></ol>` : ''}
-  <p><a href="/#diagnosis">アドレスを入力し直す</a></p></section>`;
+  <p><a class="recovery-link" href="/#diagnosis">アドレスを入力し直す</a></p></section>`;
   }
   const phaseStep: readonly [string, number] | undefined = job.phase !== undefined && Object.hasOwn(PHASES, job.phase) ? PHASES[job.phase] : undefined;
   const step: readonly [string, number] = phaseStep ?? ['診断の実行枠を確認しています。', 0];
@@ -463,7 +459,7 @@ function challengeSection(challenge: ChallengeLike, csrfToken: string | undefine
     <input type="hidden" name="url" value="${escapeHtml(challenge.target)}">
     <button type="submit" name="mode" value="verified">DNSを確認して診断する</button>
   </form>
-  <p><a href="/">別のURLを入力する</a></p>
+  <p><a class="recovery-link" href="/">別のURLを入力する</a></p>
 </section>`;
 }
 
@@ -476,10 +472,10 @@ function retryForm(target: string, mode: string | null | undefined, csrfToken: s
     </form>`;
 }
 
-function toolbar(job: AuditJobLike, jobPath: string, csrfToken: string | undefined, completed: boolean): string {
+function toolbar(job: AuditJobLike, jobPath: string, csrfToken: string | undefined, completed: boolean, location = '診断ページ'): string {
   const canRetry = completed || job.state === 'failed';
   return `<div class="toolbar${completed ? ' toolbar-completed' : ''}">
-    <nav class="actions" aria-label="診断ページ">
+    <nav class="actions" aria-label="${location}">
       ${completed ? `<a class="download-report" href="${jobPath}/report.pdf" download>PDF をダウンロード</a>` : ''}
       <a href="/">新しい診断</a>
     </nav>
@@ -554,8 +550,7 @@ ${error !== undefined && error !== '' ? `<p class="feedback" role="alert">${esca
 <header class="lp-hero">
   <div>
     <h1>自社サイトのセキュリティ設定を点検</h1>
-    <p class="lp-lead">ホームページのアドレスから公開設定を確認します。直したい箇所と改善方法を画面で確認し、制作会社にはPDFで伝えられます。</p>
-    ${internal ? '<div class="lp-hero-notes"><p>サイト公開後やリニューアル後の確認に使えます。</p><a href="#sample">実際の結果に基づく見本を見る</a></div>' : ''}
+    <p class="lp-lead">公開設定の改善点が分かります。結果はPDFで制作会社と共有できます。</p>
   </div>
   ${targetForm(allowedHosts, csrfToken, allowPublicChecks, allowPublicLookup, consentEnabled, preserved)}
 </header>
@@ -600,7 +595,8 @@ ${landingDetails(internal, allowPublicChecks, allowPublicLookup)}`, false, true)
   ${model ? `<details><summary>診断条件と評価基準</summary><p><span class="rpt-badge">${escapeHtml(model.audienceLabel)}</span></p>${renderMetaList(model.meta)}<p class="hint">${escapeHtml(model.intro)}</p></details>` : ''}
 </header>`;
   let body: string;
-  if (model) body = renderReportSections(model, { collapsible: true });
+  if (model && completed) body = `${renderReportSections(model, { collapsible: true })}
+    <footer>${toolbar(job, jobPath, csrfToken, completed, '結果末尾の操作')}</footer>`;
   else if (job) body = statusMessage(job, jobPath);
   else if (challenge) body = challengeSection(challenge, csrfToken);
   else body = '';

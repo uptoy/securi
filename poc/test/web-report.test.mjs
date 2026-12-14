@@ -803,6 +803,18 @@ test('HTML レポートでは未確認・対象外の詳細を折りたたみ、
   assert.ok(pdf.indexOf('未確認・対象外・診断範囲外') > pdf.indexOf('診断所見（判定根拠別）'));
 });
 
+test('結果画面は優先する改善を先に示し、技術項目への移動先を折りたたみの内側に置く', () => {
+  const screen = renderReportSections(buildAuditReportModel(full), { collapsible: true });
+  assert.ok(screen.startsWith('<section aria-labelledby="rpt-summary">'));
+  assert.ok(screen.indexOf('id="rpt-actions"') < screen.indexOf('id="rpt-risk"'));
+  for (const id of ['risk', 'confirmed', 'categories', 'items', 'findings', 'products', 'advisories', 'gaps', 'scope', 'method']) {
+    const details = `<details class="fold-section"><summary id="rpt-${id}">`;
+    assert.ok(screen.includes(details), `初期状態で閉じていない技術項目: ${id}`);
+    assert.ok(screen.includes(`</summary><div id="rpt-${id}-content">`), `折りたたみの内側に移動先がない: ${id}`);
+    if (id !== 'items') assert.ok(screen.includes(`href="#rpt-${id}-content"`), `移動リンクがない: ${id}`);
+  }
+});
+
 test('検出した製品・版、CVE 候補、KEV（内部用のみ）、EOL、未確認・範囲外の一覧を示す', () => {
   const model = buildAuditReportModel(full);
   assert.deepEqual(model.products.map((row) => [row.kind, row.name, row.version]), [

@@ -1,6 +1,6 @@
 // Three-tier form display (poc/src/web-ui.mjs) + server allowlist proof.
 // The form presents 簡易診断 / 詳細診断 as selectable radios and 本格診断 as a
-// disabled, display-only option that carries no submittable mode value.
+// display-only note in an optional disclosure.
 // Detailed crawl copy must stay conditional (only when crawl is enabled).
 // Run: SECURI_OWN_HOST=example.test node --test test/web-ui-three-tier.test.mjs
 import { getOwnHost, getOwnTarget } from '../src/own-host.mjs';
@@ -25,7 +25,7 @@ function modeValues(form) {
     .map(([tag]) => tag.match(/value="([^"]*)"/)?.[1]);
 }
 
-test('form presents 3 tiers: selectable simple/detailed, disabled honkaku with no honkaku mode value', () => {
+test('form presents 3 tiers: selectable simple/detailed, honkaku explanation after submit with no mode control', () => {
   const html = renderAuditPage({
     allowedHosts: [getOwnHost()], csrfToken: 'test-csrf', audience: 'internal',
   });
@@ -33,9 +33,8 @@ test('form presents 3 tiers: selectable simple/detailed, disabled honkaku with n
   for (const label of ['簡易診断', '詳細診断', '本格診断']) {
     assert.ok(form.includes(label), `form shows ${label}`);
   }
-  // Honkaku: disabled attribute present, and no submittable honkaku value.
-  assert.match(form, /<input[^>]*id="mode-honkaku"[^>]*\bdisabled\b[^>]*>/);
-  assert.doesNotMatch(form, /<input[^>]*id="mode-honkaku"[^>]*name="mode"/);
+  assert.match(form, /<button class="lp-submit"[^>]*>[^<]+<\/button>[\s\S]*<details class="lp-mode-details">/);
+  assert.doesNotMatch(form, /<input[^>]*id="mode-honkaku"/);
   assert.doesNotMatch(form, /value="(honkaku|full|active)"/i);
   assert.deepEqual(modeValues(form), ['simple', 'detailed']);
   assert.match(form, /<input[^>]*id="mode-simple"[^>]*value="simple"[^>]*checked/);
@@ -49,7 +48,7 @@ test('form presents 3 tiers: selectable simple/detailed, disabled honkaku with n
   assert.doesNotMatch(form, /詳細診断では同一サイト内の下層ページの応答ヘッダーも確認します/);
 });
 
-test('detailed stays disabled without own-host registration; honkaku stays disabled', () => {
+test('detailed stays disabled without own-host registration; honkaku remains an information-only note', () => {
   const html = renderAuditPage({
     allowedHosts: ['other.example'], csrfToken: 'test-csrf', audience: 'internal',
   });
@@ -58,7 +57,7 @@ test('detailed stays disabled without own-host registration; honkaku stays disab
     assert.ok(form.includes(label), `form shows ${label}`);
   }
   assert.match(form, /<input[^>]*id="mode-detailed"[^>]*\bdisabled\b[^>]*>/);
-  assert.match(form, /<input[^>]*id="mode-honkaku"[^>]*\bdisabled\b[^>]*>/);
+  assert.doesNotMatch(form, /<input[^>]*id="mode-honkaku"/);
   assert.deepEqual(modeValues(form), ['simple', 'detailed']);
   assert.doesNotMatch(form, /value="honkaku"/i);
 });
@@ -172,7 +171,7 @@ test('routes pass consentStore presence to the landing copy', async () => {
 
 // Z3 price copy: only BASIC (simple) is confirmed free. The shared submit
 // button and the H1 must not claim 無料 for DETAIL, the FAQ must scope the
-// free claim to 簡易診断, and only the BASIC card carries a price row.
+// free claim to 簡易診断, and only the BASIC card carries a price.
 const PRICE_FAQ = '簡易診断の利用料は無料です。詳細診断の利用料は未定です。';
 
 function detailsRegion(html, fromId, toId) {
@@ -193,16 +192,16 @@ test('price copy: neutral button, unqualified-free H1 removed, FAQ scoped to sim
   assert.ok(!html.includes('無料で点検する'), 'no free submit label for any mode');
   assert.ok(html.includes(PRICE_FAQ), 'FAQ scopes free to simple and marks detailed undecided');
   assert.ok(!html.includes('<p>利用料は無料です。'), 'no blanket free claim in FAQ');
-  // Only two 無料 hits remain: BASIC card row + scoped FAQ sentence.
+  // Only two 無料 hits remain: BASIC card label + scoped FAQ sentence.
   assert.equal([...html.matchAll(/無料/g)].length, 2, '無料 only in BASIC-scoped contexts');
 });
 
-test('price copy: only the BASIC card has a 費用：無料 row', () => {
+test('price copy: only the BASIC card shows a free price', () => {
   const html = renderAuditPage({
     allowedHosts: [getOwnHost()], csrfToken: 'test-csrf', audience: 'internal',
   });
-  const simple = detailsRegion(html, 'mode-simple-details', 'mode-detailed-details');
-  assert.ok(simple.includes('<span>費用：無料</span>'), 'BASIC card states 費用：無料');
+  const simple = detailsRegion(html, 'mode-simple-summary', 'mode-detailed');
+  assert.match(simple, /無料 · 数秒〜1分程度/);
   const detailed = detailsRegion(html, 'mode-detailed-details', 'mode-honkaku-details');
   assert.ok(!detailed.includes('費用：無料'), 'DETAIL card has no free row');
   assert.ok(!detailed.includes('費用：'), 'DETAIL card has no price row at all');

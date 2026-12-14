@@ -216,6 +216,15 @@ export const AUDIT_SUMMARY_CSS: string = `
   .rpt-action-list { list-style: none; padding: 0; margin: .7rem 0 0; display: grid; gap: .6rem }
   .rpt-action-list li { padding: .75rem .95rem; border: 1px solid #d4e1df; border-left: 4px solid var(--tone, #2a526d);
     border-radius: .5rem; overflow-wrap: anywhere }
+  .rpt-view-picker { display: flex; flex-wrap: wrap; gap: .4rem .7rem; border: 0; padding: 0; margin: 0 0 .6rem }
+  .rpt-view-picker legend { font-weight: 700; margin-bottom: .3rem }
+  .rpt-view-picker label { display: inline-flex; align-items: center; gap: .3rem; min-height: 44px; margin: 0; padding: .3rem .55rem; border: 1px solid #d4e1df; border-radius: .45rem; cursor: pointer }
+  .rpt-view-picker input { width: auto; margin: 0; accent-color: #145c48 }
+  .rpt-view-picker label:has(:checked) { border-color: #145c48; background: #e6f3ec }
+  .rpt-actions:has(#rpt-view-web:checked) :is(.rpt-executive, .rpt-technical),
+  .rpt-actions:has(#rpt-view-tech:checked) :is(.rpt-executive, .rpt-web),
+  .rpt-actions:has(#rpt-view-executive:checked) :is(.rpt-web, .rpt-technical) { display: none }
+  .rpt-request-text { width: 100%; min-height: 7rem; padding: .55rem; border: 1px solid #657f83; border-radius: .35rem; font: inherit; resize: vertical }
   .rpt-action-list li p { margin: .35rem 0 }
   .rpt-action-list a { color: #155747; font-weight: 700 }
   .rpt-grade-row { display: flex; flex-wrap: wrap; gap: .9rem 1.2rem; align-items: center }
@@ -226,6 +235,10 @@ export const AUDIT_SUMMARY_CSS: string = `
   .rpt-headline { margin: 0; font-size: 1.2rem; font-weight: 700 }
   .rpt-reasons { margin: .35rem 0; padding-left: 1.2rem }
   .rpt-badge { display: inline-block; padding: .1rem .45rem; border-radius: .3rem; background: #e6eef0; color: #24343b; font-size: .82rem; font-weight: 700 }
+  .rpt-summary-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .45rem; margin: 0 }
+  .rpt-summary-cards > div { min-width: 0; border: 1px solid #d4e1df; border-top: 3px solid var(--tone); border-radius: .45rem; padding: .45rem .55rem }
+  .rpt-summary-cards dt { font-weight: 700; font-size: .83rem }
+  .rpt-summary-cards dd { margin: .2rem 0 0; color: var(--tone) }
   .rpt-numbers, .rpt-cards { display: grid; gap: .45rem; margin: .65rem 0 }
   .rpt-numbers { grid-template-columns: repeat(auto-fit, minmax(min(100%, 5.6rem), 1fr)) }
   .rpt-cards { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr)) }
@@ -426,11 +439,9 @@ function overviewSection(view: SummaryView, model: OverviewModelLike | undefined
 </section>`;
 }
 
-function categoriesSection(view: SummaryView, anchors: ReadonlyMap<string, string | undefined> = new Map<string, string | undefined>()): string {
+function categoriesSection(view: SummaryView, anchors: ReadonlyMap<string, string | undefined> = new Map<string, string | undefined>(), collapsible = false): string {
   const radar = htmlRadar(view.radar);
-  return `<section aria-labelledby="rpt-categories">
-  <h2 id="rpt-categories">分野別等級</h2>
-  <div${radar ? ' class="audit-breakdown"' : ''}>${radar ? `<figure class="rpt-radar-figure">${radar}
+  const inner = `<div${radar ? ' class="audit-breakdown"' : ''}>${radar ? `<figure class="rpt-radar-figure">${radar}
     <figcaption>番号は分野の一覧に対応します。</figcaption></figure>` : ''}
   <ol class="audit-categories">${view.categories.map((category) => `<li>
     <div class="rpt-category-header"><strong><span class="rpt-axis">${String(category.index)}</span>${escapeHtml(category.label)}</strong> ${escapeHtml(category.text)}</div>
@@ -438,29 +449,42 @@ function categoriesSection(view: SummaryView, anchors: ReadonlyMap<string, strin
     ${category.contributors.length ? `<span class="rpt-trace">採点に使った証跡：${category.contributors
       .map((id) => anchorLink(anchors.get(id), id)).join('、')}</span>` : ''}
   </li>`).join('')}</ol></div>
-  ${view.unscoredLine ? `<p>${escapeHtml(view.unscoredLine)}</p>` : ''}
-</section>`;
+  ${view.unscoredLine ? `<p>${escapeHtml(view.unscoredLine)}</p>` : ''}`;
+  return foldSection('rpt-categories', '分野別等級', inner, collapsible);
 }
 
-function prioritySection(model: ReportModel, findingsTarget = '#rpt-findings'): string {
+function prioritySection(model: ReportModel, findingsTarget = '#rpt-findings', gapsTarget = '#rpt-gaps', interactive = false): string {
   const actions = model.executive.actions;
-  return `<section aria-labelledby="rpt-actions">
-  <h2 id="rpt-actions">優先する改善</h2>
+  const picker = interactive && actions.length ? `<fieldset class="rpt-view-picker">
+    <legend>優先項目の表示</legend>
+    <label><input id="rpt-view-executive" type="radio" name="rpt-view" checked>経営者向け</label>
+    <label><input id="rpt-view-web" type="radio" name="rpt-view">Web担当者向け</label>
+    <label><input id="rpt-view-tech" type="radio" name="rpt-view">技術者向け</label>
+  </fieldset>` : '';
+  return `<section class="rpt-actions" aria-labelledby="rpt-actions">
+  <h2 id="rpt-actions">優先する改善${interactive && actions.length ? `（${String(actions.length)}項目）` : ''}</h2>
+  ${picker}
   ${actions.length ? `<ol class="rpt-action-list">${actions.map((finding) => {
     const rank = model.riskCards.find((card) => card.key === finding.priority);
     return `<li class="tone-${escapeHtml(finding.priority)}">
       <span class="rpt-badge">${escapeHtml(finding.priority)} ${escapeHtml(rank?.label)}</span>
       <strong>${escapeHtml(finding.title)}</strong>
-      ${finding.impact !== '' ? `<p><strong>想定される事業上の影響</strong> ${escapeHtml(finding.impact)}</p>` : ''}
+      ${interactive ? `<p><span class="rpt-badge">${escapeHtml(finding.statusLabel)}</span></p>` : ''}
+      ${finding.impact !== '' ? `<p${interactive ? ' class="rpt-executive"' : ''}><strong>想定される事業上の影響</strong> ${escapeHtml(finding.impact)}</p>` : ''}
+      ${interactive && finding.summary ? `<p class="rpt-web">${escapeHtml(finding.summary)}</p>` : ''}
+      ${interactive ? `<p class="rpt-technical">判定根拠や参照資料は所見の詳細で確認できます。</p>` : ''}
       <p>${escapeHtml(finding.recommendation || '担当者が判定根拠を確認し、必要な対応を決めてください。')}</p>
+      ${interactive && finding.recommendation ? `<details class="rpt-executive"><summary>制作会社への依頼文</summary>
+        <textarea class="rpt-request-text" readonly aria-label="制作会社への依頼文（${escapeHtml(finding.title)}）">${escapeHtml(`今回のWebサイト診断で「${finding.title}」の確認が推奨されました。公開設定の状況と、既存機能への影響をご確認いただけますか。\n推奨対応：${finding.recommendation}`)}</textarea>
+      </details>` : ''}
       ${anchorLink(finding.anchor, 'この所見の詳細')}
     </li>`;
   }).join('')}</ol><p><a href="${findingsTarget}">すべての所見を見る</a></p>` :
-    '<p>今回確認できた範囲で、改善優先度が付いた所見はありません。</p><p><a href="#rpt-gaps">未確認・対象外の項目を確認する</a></p>'}
+    `<p>今回確認できた範囲で、改善優先度が付いた所見はありません。</p><p><a href="${gapsTarget}">未確認・対象外の項目を確認する</a></p>`}
   </section>`;
 }
 
-function riskSection(model: ReportModel): string {
+function riskSection(model: ReportModel, collapsible = false): string {
   const countByStatus: Record<string, number> = Object.fromEntries(model.statusCards.map((card): [string, number] => [card.key, card.count]));
   const coverage: (readonly [string, number])[] = [
     ['判定済み', (countByStatus['observed'] ?? 0) + (countByStatus['missing'] ?? 0) + (countByStatus['review'] ?? 0)],
@@ -471,48 +495,40 @@ function riskSection(model: ReportModel): string {
   const cards = (list: readonly RiskCardDisplayLike[], withDescription: boolean): string => `<dl class="rpt-cards">${list.map((card) => `<div class="tone-${escapeHtml(card.key)}">
     <dt>${escapeHtml(card.key.startsWith('P') ? `${card.key} ${card.label}` : card.label)}</dt>
     <dd><span class="rpt-n">${String(card.count)}</span> 件${withDescription ? `<small>${escapeHtml(card.description)}</small>` : ''}</dd></div>`).join('')}</dl>`;
-  return `<section aria-labelledby="rpt-risk">
-  <h2 id="rpt-risk">判定の内訳</h2>
-  <h3>改善優先度</h3>${cards(model.riskCards, true)}
+  const inner = `<h3>改善優先度</h3>${cards(model.riskCards, true)}
   <h3>判定の内訳</h3>
   <dl class="rpt-coverage">${coverage.map(([label, count]) =>
     `<div><dt>${label}</dt><dd><span class="rpt-n">${String(count)}</span> 項目</dd></div>`).join('')}</dl>
   <p>${escapeHtml(model.coverageLine)}</p>
   ${notRunHtml(model)}
-  ${cards(model.statusCards, false)}
-</section>`;
+  ${cards(model.statusCards, false)}`;
+  return foldSection('rpt-risk', '判定の内訳', inner, collapsible);
 }
 
-function itemScoresSection(model: ReportModel): string {
-  return `<section aria-labelledby="rpt-items">
-  <h2 id="rpt-items">項目別判定</h2>
-  ${model.itemScores.map((group) => `<h3>${escapeHtml(group.label)}</h3>
+function itemScoresSection(model: ReportModel, collapsible = false): string {
+  const inner = model.itemScores.map((group) => `<h3>${escapeHtml(group.label)}</h3>
   <ul class="rpt-bars">${group.rows.filter((row) => row.points !== null).map((row) => `<li>
     <span>${anchorLink(row.anchor, row.title)} <span class="rpt-trace">${escapeHtml(row.id)}</span></span>
     <meter min="0" max="100" value="${String(row.points)}" aria-label="${escapeHtml(row.title)} ${String(row.points)}点"></meter>
     <span>${escapeHtml(`${String(row.points)} 点（${row.status}）`)}</span>
-  </li>`).join('')}${group.absent ? `<li><span>所見なし ${String(group.absent)} 項目</span><span></span><span>未確認（採点から除外）</span></li>` : ''}</ul>`).join('')}
-</section>`;
+  </li>`).join('')}${group.absent ? `<li><span>所見なし ${String(group.absent)} 項目</span><span></span><span>未確認（採点から除外）</span></li>` : ''}</ul>`).join('');
+  return foldSection('rpt-items', '項目別判定', inner, collapsible);
 }
 
-function productsSection(model: ReportModel): string {
-  return `<section aria-labelledby="rpt-products">
-  <h2 id="rpt-products">検出した製品・版</h2>
-  <p>公開 HTML から読み取った手がかりです。稼働中の構成と版は管理側で確認してください。</p>
+function productsSection(model: ReportModel, collapsible = false): string {
+  const inner = `<p>公開 HTML から読み取った手がかりです。稼働中の構成と版は管理側で確認してください。</p>
   ${model.products.length ? table(['種別', '名称', '版', '確度', '根拠', '証跡'], model.products.map((row) => [
     escapeHtml(row.kind), escapeHtml(row.name), escapeHtml(row.version), escapeHtml(row.confidence), escapeHtml(row.basis),
     anchorLink(row.anchor, row.id),
-  ])) : '<p>製品・版の手がかりは確認できませんでした（製品が無いことを確認したものではありません）。</p>'}
-</section>`;
+  ])) : '<p>製品・版の手がかりは確認できませんでした（製品が無いことを確認したものではありません）。</p>'}`;
+  return foldSection('rpt-products', '検出した製品・版', inner, collapsible);
 }
 
-function advisoriesSection(model: ReportModel): string {
+function advisoriesSection(model: ReportModel, collapsible = false): string {
   const { rows, eol, summaries, truncated } = model.advisories;
   const internal = model.audience === 'internal';
   const headers = ['製品', '版', 'CVE', ...(internal ? ['CISA KEV（内部用）'] : [])];
-  return `<section aria-labelledby="rpt-advisories">
-  <h2 id="rpt-advisories">既知の脆弱性情報・サポート終了の照合</h2>
-  <p>公開 HTML から推定した版を照合データと比べた候補です。実際に配布しているファイル、パッチの適用、影響の有無は未確認です。</p>
+  const inner = `<p>公開 HTML から推定した版を照合データと比べた候補です。実際に配布しているファイル、パッチの適用、影響の有無は未確認です。</p>
   ${definitionList(summaries.map((row) => [`${row.title}（${row.status}）`, row.value]))}
   <h3>CVE 候補（${String(rows.length)}件）</h3>
   ${rows.length ? table(headers, rows.map((row) => [
@@ -522,8 +538,8 @@ function advisoriesSection(model: ReportModel): string {
   <h3>サポート終了（EOL）の照合（${String(eol.length)}件）</h3>
   ${eol.length ? table(['製品', '版', 'サポートの状態'], eol.map((row) => [
     escapeHtml(row.product), escapeHtml(row.version), escapeHtml(row.state),
-  ])) : '<p>照合できた製品・版はありません（未確認）。</p>'}
-</section>`;
+  ])) : '<p>照合できた製品・版はありません（未確認）。</p>'}`;
+  return foldSection('rpt-advisories', '既知の脆弱性情報・サポート終了の照合', inner, collapsible);
 }
 
 function findingMarkup(finding: FindingView, collapsible: boolean): string {
@@ -542,16 +558,14 @@ function findingMarkup(finding: FindingView, collapsible: boolean): string {
 }
 
 function findingListSection(findings: readonly FindingView[], collapsible: boolean, { id, title, note }: { id: string; title: string; note?: string }): string {
-  return `<section aria-labelledby="${id}">
-  <h2 id="${id}">${title}</h2>
-  ${note !== undefined && note !== '' ? `<p>${escapeHtml(note)}</p>` : ''}
-  ${findings.map((finding) => findingMarkup(finding, collapsible)).join('')}
-</section>`;
+  const inner = `${note !== undefined && note !== '' ? `<p>${escapeHtml(note)}</p>` : ''}
+  ${findings.map((finding) => findingMarkup(finding, collapsible)).join('')}`;
+  return foldSection(id, title, inner, collapsible);
 }
 
 function foldSection(id: string, title: string, inner: string, collapsible: boolean): string {
   return collapsible
-    ? `<section aria-labelledby="${id}"><details class="fold-section"><summary id="${id}">${escapeHtml(title)}</summary>${inner}</details></section>`
+    ? `<section aria-labelledby="${id}"><details class="fold-section"><summary id="${id}">${escapeHtml(title)}</summary><div id="${id}-content">${inner}</div></details></section>`
     : `<section aria-labelledby="${id}"><h2 id="${id}">${escapeHtml(title)}</h2>${inner}</section>`;
 }
 
@@ -620,33 +634,41 @@ export function renderReportSections(model: ReportModel, { collapsible = false }
   const head = model.summary && (model.showScores || model.publicLookup)
     ? overviewSection(model.summary, model, collapsible)
     : `<p class="rpt-disclaimer">${escapeHtml(model.disclaimer)}</p>${model.vulnerabilityLine ? `<p>${escapeHtml(model.vulnerabilityLine)}</p>` : ''}${projectionLine ? `<p>${escapeHtml(projectionLine)}</p>` : ''}`;
+  // Native fragment navigation reveals ancestor details when their hidden content is the target.
+  const target = (id: string): string => `#${id}${collapsible ? '-content' : ''}`;
   const nav = '<nav class="rpt-jump" aria-label="結果ページ内の移動">'
-    + '<a href="#rpt-actions">優先する改善</a><a href="#rpt-risk">判定の内訳</a>'
-    + (confirmed.length ? '<a href="#rpt-confirmed">確認できた設定</a>' : '')
-    + (model.showScores ? '<a href="#rpt-categories">分野別等級</a>' : '')
-    + (common.residual.length ? '<a href="#rpt-findings">診断所見</a>' : '')
-    + (detailed && additionalFindings.length ? '<a href="#rpt-additional">追加診断</a>' : '')
-    + '<a href="#rpt-products">検出したソフトウェア</a><a href="#rpt-advisories">脆弱性情報</a>'
-    + '<a href="#rpt-gaps">未確認・対象外</a><a href="#rpt-scope">診断範囲</a><a href="#rpt-method">評価基準</a></nav>';
+    + `<a href="#rpt-actions">優先する改善</a><a href="${target('rpt-risk')}">判定の内訳</a>`
+    + (confirmed.length ? `<a href="${target('rpt-confirmed')}">確認できた設定</a>` : '')
+    + (model.showScores && model.summary ? `<a href="${target('rpt-categories')}">分野別等級</a>` : '')
+    + (common.residual.length ? `<a href="${target('rpt-findings')}">診断所見</a>` : '')
+    + (detailed && additionalFindings.length ? `<a href="${target('rpt-additional')}">追加診断</a>` : '')
+    + `<a href="${target('rpt-products')}">検出したソフトウェア</a><a href="${target('rpt-advisories')}">脆弱性情報</a>`
+    + `<a href="${target('rpt-gaps')}">未確認・対象外</a><a href="${target('rpt-scope')}">診断範囲</a><a href="${target('rpt-method')}">評価基準</a></nav>`;
+  const priority = prioritySection(model, target(common.residual.length ? 'rpt-findings'
+    : (detailed && additionalFindings.length ? 'rpt-additional' : 'rpt-confirmed')), target('rpt-gaps'), collapsible);
+  const dashboard = `<section aria-labelledby="rpt-summary">
+    <h2 id="rpt-summary">改善項目の概要</h2>
+    <dl class="rpt-summary-cards">${model.riskCards.map((card) => `<div class="tone-${escapeHtml(card.key)}">
+      <dt>${escapeHtml(card.label)}</dt><dd><span class="rpt-n">${String(card.count)}</span> 件</dd>
+    </div>`).join('')}</dl>
+    <p><a href="${target('rpt-gaps')}">未確認・対象外を確認する</a></p>
+  </section>`;
   return [
-    head,
-    nav,
-    prioritySection(model, common.residual.length ? '#rpt-findings'
-      : (detailed && additionalFindings.length ? '#rpt-additional' : '#rpt-confirmed')),
-    riskSection(model),
+    ...(collapsible ? [dashboard, priority, head, nav] : [head, nav, priority]),
+    riskSection(model, collapsible),
     ...(confirmed.length ? [findingListSection(confirmed, collapsible, {
       id: 'rpt-confirmed', title: '確認できた設定',
       note: '設定を確認できた項目です。安全であることを保証するものではありません。',
     })] : []),
-    ...(model.showScores && model.summary ? [categoriesSection(model.summary, anchors), itemScoresSection(model)] : []),
+    ...(model.showScores && model.summary ? [categoriesSection(model.summary, anchors, collapsible), itemScoresSection(model, collapsible)] : []),
     ...(common.residual.length ? [findingListSection(common.residual, collapsible, {
       id: 'rpt-findings', title: '診断所見',
     })] : []),
     ...(detailed && additionalFindings.length ? [findingListSection(additionalFindings, collapsible, {
       id: 'rpt-additional', title: '詳細モードの追加診断',
     })] : []),
-    productsSection(model),
-    advisoriesSection(model),
+    productsSection(model, collapsible),
+    advisoriesSection(model, collapsible),
     gapsSection(gaps, collapsible),
     scopeSection(model, collapsible),
     methodSection(model, collapsible),
