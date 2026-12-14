@@ -204,6 +204,21 @@ function mappedProductId(productId: string): string {
   return PRODUCT_ID_MAP[productId] ?? productId;
 }
 
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * unknown 境界で配列プロパティの有無を判定する。型付きの CmsDetectResult への
+ * 直接判定は lint 上不要条件になるため、unknown 別名で実行時の不正形を
+ * fail-closed に落とす（appendBridgedBasis の配列判定と同じ作法）。
+ */
+function hasArrayProperty(value: unknown, key: string): boolean {
+  if (!isRecord(value)) return false;
+  const prop: unknown = value[key];
+  return Array.isArray(prop);
+}
+
 function mapBasisCode(item: EvidenceItem, productId: string): string {
   if (item.code === 'asset-path') {
     // 同一オリジンでも hint の資産パスは汎用パスとして扱う（generic-asset-path と同義）。
@@ -225,7 +240,7 @@ function mapBasis(item: EvidenceItem, productId: string): WebSignalsBasis {
 /** 製品ごとの矛盾理由（変換前の productId と写像後の product の両方で引ける）。 */
 function conflictReasonByProduct(result: CmsDetectResult): Map<string, ConflictReason> {
   const byProduct = new Map<string, ConflictReason>();
-  const conflicts = Array.isArray(result?.conflicts) ? result.conflicts : [];
+  const conflicts = hasArrayProperty(result, 'conflicts') ? result.conflicts : [];
   for (const conflict of conflicts) {
     for (const productId of conflict.productIds) {
       if (!byProduct.has(productId)) byProduct.set(productId, conflict.reason);
@@ -240,8 +255,9 @@ function resolveVersion(
   component: DetectedComponent,
   conflictReason: ConflictReason | undefined,
 ): { version: string | null; versionBasis: WebSignalsVersionBasis } {
-  if (component.versionStatus === 'declared' && component.version) {
-    return { version: component.version, versionBasis: 'declared' };
+  const rawVersion: unknown = component.version;
+  if (component.versionStatus === 'declared' && typeof rawVersion === 'string' && rawVersion !== '') {
+    return { version: rawVersion, versionBasis: 'declared' };
   }
   if (component.versionStatus === 'unparsed') {
     return { version: null, versionBasis: 'unparsed' };
@@ -267,10 +283,11 @@ function convertComponent(
     seenCodes.add(mapped.code);
     basis.push(mapped);
   }
+  const rawName: unknown = component.name;
   return {
     kind: component.kind,
     product: mappedProductId(component.productId),
-    name: component.name ?? component.productId,
+    name: rawName === null || rawName === undefined ? component.productId : component.name,
     version,
     versionBasis,
     confidence: component.confidence,
@@ -289,7 +306,7 @@ function convertComponent(
  * 矛盾に含まれる製品は版を確定せず versionBasis を conflict にする。
  */
 export function convertCmsComponents(result: CmsDetectResult): BridgedDetection[] {
-  if (!result || typeof result !== 'object' || !Array.isArray(result.components)) return [];
+  if (!hasArrayProperty(result, 'components')) return [];
   const reasons = conflictReasonByProduct(result);
   return result.components.map(component => convertComponent(component, reasons));
 }
@@ -312,7 +329,7 @@ function sanitizeConflict(
 }
 
 function sanitizeConflicts(result: CmsDetectResult): BridgedConflict[] {
-  if (!result || typeof result !== 'object' || !Array.isArray(result.conflicts)) return [];
+  if (!hasArrayProperty(result, 'conflicts')) return [];
   const nameBySourceId = new Map<string, string>();
   const components = Array.isArray(result.components) ? result.components : [];
   for (const component of components) nameBySourceId.set(component.productId, component.name);
@@ -323,10 +340,11 @@ function versionText(
   detection: WebSignalsDetection,
   conflictReason: ConflictReason | undefined,
 ): string {
-  if (detection.versionBasis === 'declared' && detection.version) {
+  const rawVersion: unknown = detection.version;
+  if (detection.versionBasis === 'declared' && typeof rawVersion === 'string' && rawVersion !== '') {
     return detection.confidence === 'low'
-      ? `宣言された版候補 ${detection.version}`
-      : `宣言された版 ${detection.version}`;
+      ? `宣言された版候補 ${rawVersion}`
+      : `宣言された版 ${rawVersion}`;
   }
   if (detection.versionBasis === 'conflict') {
     return conflictReason === 'competing-cms'
@@ -409,8 +427,9 @@ export function convertCmsResultToWebCheck(
   options: CmsBridgeOptions = {},
 ): CmsBridgeWebCheck {
   const convertedAll = convertCmsComponents(result);
-  const converted = options.kinds
-    ? convertedAll.filter(detection => options.kinds?.includes(detection.kind))
+  const rawKinds: unknown = options.kinds;
+  const converted = Array.isArray(rawKinds)
+    ? convertedAll.filter(detection => (options.kinds ?? []).includes(detection.kind))
     : convertedAll;
   const { detections, duplicates } = appendBridgedBasis(options.existingDetections ?? [], converted);
   const conflicts = sanitizeConflicts(result);
