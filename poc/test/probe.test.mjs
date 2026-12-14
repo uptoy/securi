@@ -1,9 +1,10 @@
+import { getOwnHost, getOwnTarget } from '../src/own-host.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import tls from 'node:tls';
 import { spawnSync } from 'node:child_process';
-import { EventEmitter } from 'node:events';
+import { EventEmitter, getEventListeners } from 'node:events';
 import { Readable } from 'node:stream';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -277,16 +278,57 @@ test('probeCert: 検証に失敗した（信頼されない）証明書は、期
 
 test('legacy DNS timeout preserves unconfirmed results when cancellation does not settle a lookup', async () => {
   const pending = () => new Promise(() => {});
-  const result = await probeDns('aigent-ace.com', {
+  const result = await probeDns(getOwnHost(), {
     log: [], timeoutMs: 5,
     resolver: { resolveTxt: pending, resolveMx: pending, resolveCaa: pending, cancel() {} },
   });
   assert.deepEqual(result, { spf: null, dmarc: null, mx: null, caa: null, dkim: [] });
 });
 
+// 応答が無い（undefined・null）照会は、例外にせず未確認（null）として error で記録する（従来どおり）。
+test('probeDns: 応答が無い記録照会は未確認として null を返し、error として記録する', async () => {
+  const missing = async () => undefined;
+  const log = [];
+  const result = await probeDns(getOwnHost(), {
+    log,
+    resolver: { resolveTxt: missing, resolveMx: missing, resolveCaa: missing, cancel() {} },
+  });
+  assert.deepEqual(result, { spf: null, dmarc: null, mx: null, caa: null, dkim: [] });
+  assert.deepEqual(
+    log.map((entry) => [entry.method, entry.status, entry.bytes]),
+    [
+      ['resolveTxt', 'error', 0],
+      ['resolveTxt', 'error', 0],
+      ['resolveMx', 'error', 0],
+      ['resolveCaa', 'error', 0],
+    ],
+  );
+
+  const nullLog = [];
+  const nullResult = await probeDns(getOwnHost(), {
+    log: nullLog,
+    resolver: {
+      resolveTxt: async () => null,
+      resolveMx: async () => [],
+      resolveCaa: async () => [],
+      cancel() {},
+    },
+  });
+  assert.deepEqual(nullResult, { spf: null, dmarc: null, mx: [], caa: [], dkim: [] });
+  assert.deepEqual(
+    nullLog.map((entry) => [entry.method, entry.status, entry.bytes]),
+    [
+      ['resolveTxt', 'error', 0],
+      ['resolveTxt', 'error', 0],
+      ['resolveMx', 'ok', 0],
+      ['resolveCaa', 'ok', 0],
+    ],
+  );
+});
+
 test('HTTP log output keeps the route but never includes the query or fragment', () => {
-  const recorded = logEntry('http', 'GET', 'https://aigent-ace.com/check?fixture=value#fragment', 200, 0, performance.now());
-  assert.equal(recorded.target, 'https://aigent-ace.com/check');
+  const recorded = logEntry('http', 'GET', 'https://example.test/check?fixture=value#fragment', 200, 0, performance.now());
+  assert.equal(recorded.target, 'https://example.test/check');
 });
 
 // ---- DNS ピンニング ----
@@ -336,7 +378,7 @@ function fakeTlsConnect(captured) {
 test('fetchPage: A 記録が非公開アドレスだけなら接続せず拒否する', { timeout: 10000 }, async () => {
   const { calls, request } = fakeTransport([{ status: 200, body: '<p>x</p>' }]);
   await assert.rejects(
-    fetchPage('https://aigent-ace.com/', { log: [], resolver: fakeResolver(['10.0.0.1']), httpsRequest: request }),
+    fetchPage(getOwnTarget(), { log: [], resolver: fakeResolver(['10.0.0.1']), httpsRequest: request }),
     /公開 IPv4/,
   );
   assert.equal(calls.length, 0, '非公開アドレスへ要求が出ている');
@@ -345,7 +387,7 @@ test('fetchPage: A 記録が非公開アドレスだけなら接続せず拒否�
 test('fetchPage: A 記録に公開と非公開が混ざれば接続せず拒否する', { timeout: 10000 }, async () => {
   const { calls, request } = fakeTransport([{ status: 200, body: '<p>x</p>' }]);
   await assert.rejects(
-    fetchPage('https://aigent-ace.com/', { log: [], resolver: fakeResolver(['93.184.216.34', '192.168.0.1']), httpsRequest: request }),
+    fetchPage(getOwnTarget(), { log: [], resolver: fakeResolver(['93.184.216.34', '192.168.0.1']), httpsRequest: request }),
     /公開 IPv4/,
   );
   assert.equal(calls.length, 0, '混在アドレスで要求が出ている');
@@ -357,17 +399,17 @@ test('fetchPage: 検証したアドレスへ固定して接続し、転送でも
     { status: 200, body: '<p>pinned</p>' },
   ]);
   const resolver = fakeResolver(['93.184.216.34']);
-  const page = await fetchPage('https://aigent-ace.com/a', { log: [], resolver, httpsRequest: request });
+  const page = await fetchPage('https://example.test/a', { log: [], resolver, httpsRequest: request });
   assert.equal(page.body, '<p>pinned</p>');
-  assert.equal(page.finalUrl, 'https://aigent-ace.com/next');
-  assert.deepEqual(resolver.calls, ['aigent-ace.com']);
+  assert.equal(page.finalUrl, 'https://example.test/next');
+  assert.deepEqual(resolver.calls, [getOwnHost()]);
   assert.equal(calls.length, 2);
   assert.equal(calls[0].path, '/a');
   assert.equal(calls[1].path, '/next');
   for (const options of calls) {
     assert.equal(options.hostname, '93.184.216.34');
-    assert.equal(options.servername, 'aigent-ace.com');
-    assert.equal(options.headers.host, 'aigent-ace.com');
+    assert.equal(options.servername, getOwnHost());
+    assert.equal(options.headers.host, getOwnHost());
     assert.equal(options.rejectUnauthorized, true);
     assert.equal(typeof options.checkServerIdentity, 'function');
   }
@@ -377,7 +419,7 @@ test('fetchPage: 名前解決が期限内に終わらなければ接続せず拒
   const { calls, request } = fakeTransport([{ status: 200, body: '<p>x</p>' }]);
   const resolver = { cancel() {}, resolve4: () => new Promise(() => {}) };
   await assert.rejects(
-    fetchPage('https://aigent-ace.com/', { log: [], resolver, dnsTimeoutMs: 20, httpsRequest: request }),
+    fetchPage(getOwnTarget(), { log: [], resolver, dnsTimeoutMs: 20, httpsRequest: request }),
     /名前解決/,
   );
   assert.equal(calls.length, 0, '解決前に要求が出ている');
@@ -404,24 +446,24 @@ test('fetchPage: 検証環境の localhost は loopback へ固定し、公開ア
 test('probeHttpRedirect: 非公開アドレスなら接続せず拒否し、公開アドレスなら固定して転送先を返す', { timeout: 10000 }, async () => {
   const rejected = fakeTransport([{ status: 301, headers: { location: '/next' } }]);
   await assert.rejects(
-    probeHttpRedirect('http://aigent-ace.com/', { log: [], resolver: fakeResolver(['169.254.169.254']), httpRequest: rejected.request }),
+    probeHttpRedirect('http://example.test/', { log: [], resolver: fakeResolver(['169.254.169.254']), httpRequest: rejected.request }),
     /公開 IPv4/,
   );
   assert.equal(rejected.calls.length, 0, '非公開アドレスへ要求が出ている');
   const ok = fakeTransport([{ status: 301, headers: { location: '/next' } }]);
-  const result = await probeHttpRedirect('http://aigent-ace.com/', {
+  const result = await probeHttpRedirect('http://example.test/', {
     log: [], resolver: fakeResolver(['93.184.216.34']), httpRequest: ok.request,
   });
   assert.equal(result.status, 301);
-  assert.equal(result.location, 'http://aigent-ace.com/next');
+  assert.equal(result.location, 'http://example.test/next');
   assert.equal(ok.calls[0].hostname, '93.184.216.34');
-  assert.equal(ok.calls[0].headers.host, 'aigent-ace.com');
+  assert.equal(ok.calls[0].headers.host, getOwnHost());
 });
 
 test('probeCert: 非公開アドレスなら接続せず拒否する', { timeout: 10000 }, async () => {
   const captured = [];
   await assert.rejects(
-    probeCert('aigent-ace.com', { log: [], resolver: fakeResolver(['127.0.0.1']), tlsConnect: fakeTlsConnect(captured) }),
+    probeCert(getOwnHost(), { log: [], resolver: fakeResolver(['127.0.0.1']), tlsConnect: fakeTlsConnect(captured) }),
     /公開 IPv4/,
   );
   assert.equal(captured.length, 0, '非公開アドレスへ接続している');
@@ -429,14 +471,14 @@ test('probeCert: 非公開アドレスなら接続せず拒否する', { timeout
 
 test('probeCert: 検証したアドレスへ固定し、元のホスト名で証明書を確かめる', { timeout: 10000 }, async () => {
   const captured = [];
-  const cert = await probeCert('aigent-ace.com', {
+  const cert = await probeCert(getOwnHost(), {
     log: [], resolver: fakeResolver(['93.184.216.34']), tlsConnect: fakeTlsConnect(captured),
   });
   assert.equal(cert.authorized, true);
   assert.equal(cert.error, null);
   assert.equal(captured.length, 1);
   assert.equal(captured[0].host, '93.184.216.34');
-  assert.equal(captured[0].servername, 'aigent-ace.com');
+  assert.equal(captured[0].servername, getOwnHost());
   assert.equal(captured[0].rejectUnauthorized, true);
   assert.equal(typeof captured[0].checkServerIdentity, 'function');
 });
@@ -446,10 +488,278 @@ test('fetchScripts: 非公開アドレスなら取得せず拒否する', { time
   t.after(() => rm(dir, { recursive: true, force: true }));
   const { calls, request } = fakeTransport([{ status: 200, body: 'var x=1;' }]);
   await assert.rejects(
-    fetchScripts(['https://aigent-ace.com/x.js'], {
+    fetchScripts(['https://example.test/x.js'], {
       outDir: join(dir, 'js'), log: [], resolver: fakeResolver(['10.1.2.3']), httpsRequest: request,
     }),
     /公開 IPv4/,
   );
   assert.equal(calls.length, 0, '非公開アドレスへ要求が出ている');
+});
+
+// ---- 外部信号（同意喪失など）による途中中断 ----
+
+test('fetchScripts: signal が途中で中断すると残りの URL を取得しない', { timeout: 10000 }, async (t) => {
+  const dir = await makeTmp('scripts-abort-');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const controller = new AbortController();
+  const srv = await startServer((req, res) => {
+    if (req.url === '/b.js') controller.abort();
+    res.writeHead(200, { 'content-type': 'text/javascript' });
+    res.end('var x=1;');
+  });
+  t.after(() => srv.close());
+  const urls = ['/a.js', '/b.js', '/c.js', '/d.js'].map((path) => `${srv.base}${path}`);
+  await assert.rejects(
+    fetchScripts(urls, { outDir: join(dir, 'js'), log: [], allowKinds: LAB, signal: controller.signal }),
+    (err) => err.name === 'AbortError',
+  );
+  assert.deepEqual(srv.hits, ['/a.js', '/b.js'], '中断後に残りの URL を取得している');
+});
+
+test('fetchScripts: assertConsent が途中で投げると残りの URL を取得しない', { timeout: 10000 }, async (t) => {
+  const dir = await makeTmp('scripts-consent-');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const srv = await startServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/javascript' });
+    res.end('var x=1;');
+  });
+  t.after(() => srv.close());
+  let checks = 0;
+  const assertConsent = () => {
+    checks += 1;
+    if (checks === 3) throw new Error('revoked-marker');
+  };
+  const urls = ['/a.js', '/b.js', '/c.js', '/d.js'].map((path) => `${srv.base}${path}`);
+  await assert.rejects(
+    fetchScripts(urls, { outDir: join(dir, 'js'), log: [], allowKinds: LAB, assertConsent }),
+    /revoked-marker/,
+  );
+  assert.deepEqual(srv.hits, ['/a.js', '/b.js'], '再検証の失敗後に残りの URL を取得している');
+});
+
+test('fetchPage: 中断済みの signal では要求せずに拒否する', { timeout: 10000 }, async (t) => {
+  const srv = await startServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<p>never</p>');
+  });
+  t.after(() => srv.close());
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    fetchPage(`${srv.base}/`, { log: [], allowKinds: LAB, signal: controller.signal }),
+    (err) => err.name === 'AbortError',
+  );
+  assert.deepEqual(srv.hits, [], '中断済みなのに要求が出ている');
+});
+
+test('probeDns: 中断済みの signal では問い合わせずに拒否する', { timeout: 10000 }, async () => {
+  const calls = [];
+  const resolver = {
+    cancel() {},
+    resolveTxt: async (name) => { calls.push(name); return []; },
+    resolveMx: async (name) => { calls.push(name); return []; },
+    resolveCaa: async (name) => { calls.push(name); return []; },
+  };
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(
+    probeDns(getOwnHost(), { log: [], resolver, signal: controller.signal }),
+    (err) => err.name === 'AbortError',
+  );
+  assert.deepEqual(calls, [], '中断済みなのに問い合わせが出ている');
+});
+
+// ---- DNS 中断時の cancel と probeCert の接続前の再確認（AG2）----
+
+test('probeCert: DNS の途中で中断したら resolver.cancel() を呼び、TLS には接続しない', { timeout: 10000 }, async () => {
+  const controller = new AbortController();
+  let cancelCalls = 0;
+  const resolver = {
+    cancel() { cancelCalls += 1; },
+    resolve4: () => new Promise(() => {}),
+  };
+  const captured = [];
+  const promise = probeCert(getOwnHost(), { log: [], resolver, tlsConnect: fakeTlsConnect(captured), signal: controller.signal });
+  controller.abort();
+  await assert.rejects(promise, (err) => err.name === 'AbortError');
+  assert.equal(cancelCalls, 1, '中断時に cancel が 1 回呼ばれていない');
+  assert.equal(captured.length, 0, '中断後に TLS 接続をしている');
+});
+
+test('probeDns: DNS の途中で中断したら resolver.cancel() を呼ぶ', { timeout: 10000 }, async () => {
+  const controller = new AbortController();
+  let cancelCalls = 0;
+  const pending = () => new Promise(() => {});
+  const resolver = {
+    cancel() { cancelCalls += 1; },
+    resolveTxt: pending,
+    resolveMx: pending,
+    resolveCaa: pending,
+  };
+  const promise = probeDns(getOwnHost(), { log: [], resolver, signal: controller.signal });
+  controller.abort();
+  await assert.rejects(promise, (err) => err.name === 'AbortError');
+  assert.equal(cancelCalls, 1, '中断時に cancel が 1 回呼ばれていない');
+});
+
+test('probeCert: resolver の中で中断されても（アドレスが返っても）tlsConnect は呼ばれない', { timeout: 10000 }, async () => {
+  const controller = new AbortController();
+  const resolver = {
+    cancel() {},
+    resolve4: async () => {
+      controller.abort();
+      return ['93.184.216.34'];
+    },
+  };
+  const captured = [];
+  await assert.rejects(
+    probeCert(getOwnHost(), { log: [], resolver, tlsConnect: fakeTlsConnect(captured), signal: controller.signal }),
+    (err) => err.name === 'AbortError',
+  );
+  assert.equal(captured.length, 0, '中断後に TLS 接続をしている');
+});
+
+test('probeCert: 中断済みの signal では DNS も TLS も出ない', { timeout: 10000 }, async () => {
+  const controller = new AbortController();
+  controller.abort();
+  let resolveCalls = 0;
+  const resolver = {
+    cancel() {},
+    resolve4: async () => { resolveCalls += 1; return ['93.184.216.34']; },
+  };
+  const captured = [];
+  await assert.rejects(
+    probeCert(getOwnHost(), { log: [], resolver, tlsConnect: fakeTlsConnect(captured), signal: controller.signal }),
+    (err) => err.name === 'AbortError',
+  );
+  assert.equal(resolveCalls, 0, '中断済みなのに名前解決をしている');
+  assert.equal(captured.length, 0, '中断済みなのに TLS 接続をしている');
+});
+
+test('probeCert: tlsConnect のあいだに中断されたら、登録直後にソケットを破棄する', { timeout: 10000 }, async () => {
+  const controller = new AbortController();
+  let destroyCalls = 0;
+  const tlsConnect = (options, _callback) => {
+    controller.abort();
+    captured.push(options);
+    const socket = new EventEmitter();
+    socket.authorized = true;
+    socket.authorizationError = null;
+    socket.getPeerCertificate = () => ({ valid_to: '2030-01-01T00:00:00Z' });
+    socket.end = () => {};
+    socket.destroy = (err) => {
+      destroyCalls += 1;
+      queueMicrotask(() => socket.emit('error', err ?? new Error('aborted')));
+    };
+    return socket;
+  };
+  const captured = [];
+  const cert = await probeCert(getOwnHost(), {
+    log: [], resolver: fakeResolver(['93.184.216.34']), tlsConnect, signal: controller.signal,
+  });
+  assert.equal(captured.length, 1);
+  assert.ok(destroyCalls >= 1, '中断済みのソケットが破棄されていない');
+  assert.equal(cert.authorized, false);
+});
+
+// ---- probeCert の中断した滞留対策（AK31）----
+// abort(null) では理由が無く、無言の破棄では close しか来ない。どちらでも settle すること。
+
+// 無言で close だけを出すソケット（error は出さない）。
+function silentSocket(destroyCalls) {
+  const socket = new EventEmitter();
+  socket.authorized = true;
+  socket.authorizationError = null;
+  socket.getPeerCertificate = () => ({ valid_to: '2030-01-01T00:00:00Z' });
+  socket.end = () => {};
+  socket.destroy = () => { destroyCalls.count += 1; socket.emit('close'); };
+  return socket;
+}
+
+test('probeCert: tlsConnect のあいだに abort(null) されても AbortError として settle し、リスナーが残らない', { timeout: 10000 }, async () => {
+  const controller = new AbortController();
+  const destroyCalls = { count: 0 };
+  const tlsConnect = (_options, _callback) => {
+    controller.abort(null);
+    return silentSocket(destroyCalls);
+  };
+  const log = [];
+  const cert = await probeCert(getOwnHost(), {
+    log, resolver: fakeResolver(['93.184.216.34']), tlsConnect, signal: controller.signal,
+  });
+  assert.equal(cert.authorized, false);
+  assert.equal(cert.validTo, null);
+  assert.equal(cert.error, 'AbortError');
+  assert.ok(destroyCalls.count >= 1, '中断済みのソケットが破棄されていない');
+  assert.equal(getEventListeners(controller.signal, 'abort').length, 0, 'abort リスナーが残っている');
+  assert.equal(log.at(-1).kind, 'tls');
+  assert.equal(log.at(-1).status, 'AbortError');
+});
+
+test('probeCert: 接続中に abort(null) されても AbortError として settle し、リスナーが残らない', { timeout: 10000 }, async () => {
+  const controller = new AbortController();
+  const destroyCalls = { count: 0 };
+  let notifyConnected;
+  const connected = new Promise((resolve) => { notifyConnected = resolve; });
+  const tlsConnect = (_options, _callback) => {
+    notifyConnected();
+    return silentSocket(destroyCalls);
+  };
+  const log = [];
+  const promise = probeCert(getOwnHost(), {
+    log, resolver: fakeResolver(['93.184.216.34']), tlsConnect, signal: controller.signal,
+  });
+  await connected;
+  assert.equal(getEventListeners(controller.signal, 'abort').length, 1, '接続中はリスナーが 1 件ある');
+  controller.abort(null);
+  const cert = await promise;
+  assert.equal(cert.authorized, false);
+  assert.equal(cert.validTo, null);
+  assert.equal(cert.error, 'AbortError');
+  assert.ok(destroyCalls.count >= 1, '中断したソケットが破棄されていない');
+  assert.equal(getEventListeners(controller.signal, 'abort').length, 0, 'abort リスナーが残っている');
+  assert.equal(log.at(-1).status, 'AbortError');
+});
+
+test('probeCert: ソケットが error なしに close したら settle する', { timeout: 10000 }, async () => {
+  let socketRef;
+  let notifyConnected;
+  const connected = new Promise((resolve) => { notifyConnected = resolve; });
+  const tlsConnect = (_options, _callback) => {
+    socketRef = silentSocket({ count: 0 });
+    notifyConnected();
+    return socketRef;
+  };
+  const log = [];
+  const promise = probeCert(getOwnHost(), {
+    log, resolver: fakeResolver(['93.184.216.34']), tlsConnect,
+  });
+  await connected;
+  socketRef.emit('close');
+  const cert = await promise;
+  assert.equal(cert.authorized, false);
+  assert.equal(cert.validTo, null);
+  assert.equal(cert.error, 'closed');
+  assert.equal(log.at(-1).status, 'closed');
+});
+
+test('probeCert: resolver の中で abort(null) されても DNS ログは ok ではなく aborted になり、TLS には接続しない', { timeout: 10000 }, async () => {
+  const controller = new AbortController();
+  const resolver = {
+    cancel() {},
+    resolve4: async () => {
+      controller.abort(null);
+      return ['93.184.216.34'];
+    },
+  };
+  const captured = [];
+  const log = [];
+  await assert.rejects(
+    probeCert(getOwnHost(), { log, resolver, tlsConnect: fakeTlsConnect(captured), signal: controller.signal }),
+    (err) => err.name === 'AbortError',
+  );
+  assert.equal(captured.length, 0, '中断後に TLS 接続をしている');
+  const dnsLog = log.find((entry) => entry.kind === 'dns');
+  assert.equal(dnsLog.status, 'aborted', 'DNS ログが中断として記録されていない');
+  assert.equal(getEventListeners(controller.signal, 'abort').length, 0, 'abort リスナーが残っている');
 });

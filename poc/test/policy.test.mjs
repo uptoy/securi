@@ -1,3 +1,4 @@
+import { getOwnTarget } from '../src/own-host.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -9,8 +10,8 @@ import {
 import * as policy from '../src/policy.mjs';
 
 test('自社ドメインは own と判定する（www を含む）', () => {
-  assert.equal(classifyTarget('https://aigent-ace.com/').kind, 'own');
-  assert.equal(classifyTarget('https://www.aigent-ace.com/').kind, 'own');
+  assert.equal(classifyTarget(getOwnTarget()).kind, 'own');
+  assert.equal(classifyTarget('https://www.example.test/').kind, 'own');
 });
 
 test('検証環境（loopback）は lab と判定する', () => {
@@ -25,23 +26,23 @@ test('第三者ドメインは refused と判定し、理由を返す', () => {
 });
 
 test('似た名前、LAN の IP、解釈できない入力、http 以外の scheme は拒否する', () => {
-  assert.equal(classifyTarget('https://aigent-ace.com.evil.example/').kind, 'refused');
-  assert.equal(classifyTarget('https://xaigent-ace.com/').kind, 'refused');
+  assert.equal(classifyTarget('https://example.test.evil.example/').kind, 'refused');
+  assert.equal(classifyTarget('https://xexample.test/').kind, 'refused');
   assert.equal(classifyTarget('http://192.168.1.10:3000/').kind, 'refused');
   assert.equal(classifyTarget('not a url').kind, 'refused');
-  assert.equal(classifyTarget('ftp://aigent-ace.com/').kind, 'refused');
+  assert.equal(classifyTarget('ftp://example.test/').kind, 'refused');
 });
 
 test('能動的な detail は自社ドメインに対して拒否する（本番は別途承認）', () => {
   assert.throws(
-    () => assertModeAllowed('detail', classifyTarget('https://aigent-ace.com/')),
+    () => assertModeAllowed('detail', classifyTarget(getOwnTarget())),
     /能動的/,
   );
 });
 
 test('simple と tls は自社だけ許可し、検証環境と第三者は拒否する', () => {
-  assert.doesNotThrow(() => assertModeAllowed('simple', classifyTarget('https://aigent-ace.com/')));
-  assert.doesNotThrow(() => assertModeAllowed('tls', classifyTarget('https://aigent-ace.com/')));
+  assert.doesNotThrow(() => assertModeAllowed('simple', classifyTarget(getOwnTarget())));
+  assert.doesNotThrow(() => assertModeAllowed('tls', classifyTarget(getOwnTarget())));
   assert.throws(() => assertModeAllowed('simple', classifyTarget('http://127.0.0.1:3000/')));
   assert.throws(() => assertModeAllowed('tls', classifyTarget('https://example.com/')));
 });
@@ -52,7 +53,7 @@ test('detail は検証環境（loopback）だけ許可する', () => {
 });
 
 test('未知のモードと refused の対象は拒否する', () => {
-  assert.throws(() => assertModeAllowed('unknown', classifyTarget('https://aigent-ace.com/')));
+  assert.throws(() => assertModeAllowed('unknown', classifyTarget(getOwnTarget())));
   assert.throws(() => assertModeAllowed('simple', classifyTarget('https://example.com/')), /拒否/);
 });
 
@@ -72,14 +73,14 @@ test('禁止語の一覧に規定の語が含まれる', () => {
 });
 
 test('ホスト名は大文字小文字を区別せず判定する（自社の大文字表記は own、第三者は refused）', () => {
-  assert.equal(classifyTarget('https://AIGENT-ACE.COM/').kind, 'own');
-  assert.equal(classifyTarget('https://Www.Aigent-Ace.Com/').kind, 'own');
+  assert.equal(classifyTarget('https://EXAMPLE.TEST/').kind, 'own');
+  assert.equal(classifyTarget('https://Www.Example.Test/').kind, 'own');
   assert.equal(classifyTarget('https://EXAMPLE.com/').kind, 'refused');
   assert.equal(classifyTarget('HTTP://LOCALHOST:3000/').kind, 'lab');
 });
 
 test('末尾にドットが付いたホスト名は拒否する（FQDN の別表記として扱わない）', () => {
-  assert.equal(classifyTarget('https://aigent-ace.com./').kind, 'refused');
+  assert.equal(classifyTarget('https://example.test./').kind, 'refused');
   assert.equal(classifyTarget('http://localhost./').kind, 'refused');
 });
 
@@ -89,20 +90,20 @@ test('IPv6 の loopback（[::1]、IPv4 射影の 127.0.0.1）は検証環境と�
 });
 
 test('認証情報（ユーザー名・パスワード）を含む URL は、ホストが正しくても拒否し、値を結果に残さない', () => {
-  const withPassword = classifyTarget('https://user:secret@aigent-ace.com/');
+  const withPassword = classifyTarget('https://user:secret@example.test/');
   assert.equal(withPassword.kind, 'refused');
   assert.match(withPassword.reason, /認証情報/);
   assert.doesNotMatch(JSON.stringify(withPassword), /secret/);
-  assert.equal(classifyTarget('https://user@aigent-ace.com/').kind, 'refused');
+  assert.equal(classifyTarget('https://user@example.test/').kind, 'refused');
   assert.equal(classifyTarget('http://user@127.0.0.1:3000/').kind, 'refused');
 });
 
 test('自社は既定のポート（http:80、https:443）だけを扱い、別のポートは拒否する', () => {
-  assert.equal(classifyTarget('https://aigent-ace.com:443/').kind, 'own');
-  assert.equal(classifyTarget('http://aigent-ace.com:80/').kind, 'own');
-  assert.equal(classifyTarget('https://aigent-ace.com:8443/').kind, 'refused');
-  assert.equal(classifyTarget('https://aigent-ace.com:80/').kind, 'refused');
-  assert.match(classifyTarget('https://aigent-ace.com:8443/').reason, /既定のポート/);
+  assert.equal(classifyTarget('https://example.test:443/').kind, 'own');
+  assert.equal(classifyTarget('http://example.test:80/').kind, 'own');
+  assert.equal(classifyTarget('https://example.test:8443/').kind, 'refused');
+  assert.equal(classifyTarget('https://example.test:80/').kind, 'refused');
+  assert.match(classifyTarget('https://example.test:8443/').reason, /既定のポート/);
 });
 
 test('loopback の分類（lab）はポートを限定しない。能動的診断の可否は assertModeAllowed で別に絞る', () => {
@@ -133,7 +134,7 @@ test('キリル文字などで自社名を装ったホストは拒否する', ()
 });
 
 test('redactUrl は認証情報を取り除いて表示用の URL を返し、解釈できない入力は内容を出さない', () => {
-  assert.equal(policy.redactUrl('https://user:secret@aigent-ace.com/x?y=1'), 'https://aigent-ace.com/x');
+  assert.equal(policy.redactUrl('https://user:secret@example.test/x?y=1'), 'https://example.test/x');
   assert.doesNotMatch(policy.redactUrl('https://user:secret@bad host/'), /secret/);
 });
 

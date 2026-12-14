@@ -63,6 +63,9 @@ function makeRecordWatch(overrides = {}, time = createFakeTime(VALID_MS)) {
   const watch = createConsentWatch({
     record: validRecord,
     host: 'example.com',
+    // validRecord は passive-check のみ許可する。未指定は AL11-F2 で
+    // 拒否されるため、既定チェックの正常系は種別を明示する。
+    diagnosisKind: 'passive-check',
     intervalMs: 1_000,
     nowFn: time.nowFn,
     setTimeoutFn: time.setTimeoutFn,
@@ -144,6 +147,7 @@ describe('valid run', () => {
     const watch = createConsentWatch({
       record: async () => current,
       host: 'example.com',
+      diagnosisKind: 'passive-check',
       intervalMs: 1_000,
       nowFn: time.nowFn,
       setTimeoutFn: time.setTimeoutFn,
@@ -167,6 +171,7 @@ describe('mid-run revocation and expiry', () => {
     const watch = createConsentWatch({
       record: () => current,
       host: 'example.com',
+      diagnosisKind: 'passive-check',
       intervalMs: 1_000,
       nowFn: time.nowFn,
       setTimeoutFn: time.setTimeoutFn,
@@ -249,6 +254,27 @@ describe('garbage fails closed', () => {
     const first = await watch.start();
     assert.equal(first.reason, 'invalid-record');
     assert.equal(watch.signal.aborted, true);
+  });
+
+  test('async record getter rejecting on recheck fails closed mid-run as check-error (AL06)', async () => {
+    const boom = new Error('ledger read failed');
+    let calls = 0;
+    const { time, watch } = makeRecordWatch({
+      record: async () => {
+        calls += 1;
+        if (calls > 1) throw boom;
+        return validRecord;
+      },
+    });
+    const first = await watch.start();
+    assert.equal(first.ok, true);
+    await time.advance(1_000);
+    assert.equal(watch.lastResult.ok, false);
+    assert.equal(watch.lastResult.reason, 'check-error');
+    assert.equal(watch.lastResult.cause, boom);
+    assert.equal(watch.signal.aborted, true);
+    assert.equal(watch.signal.reason.code, 'CONSENT_CHECK_FAILED');
+    assert.equal(time.pendingCount(), 0);
   });
 
   test('throwing record getter fails closed as check-error with cause', async () => {
@@ -367,6 +393,7 @@ describe('stop, external signal, and combinedSignal', () => {
     const watch = createConsentWatch({
       record: () => current,
       host: 'example.com',
+      diagnosisKind: 'passive-check',
       intervalMs: 1_000,
       nowFn: time.nowFn,
       setTimeoutFn: time.setTimeoutFn,
@@ -394,6 +421,55 @@ describe('stop, external signal, and combinedSignal', () => {
     watch2.stop();
 
     assert.throws(() => watch2.combinedSignal({}), TypeError);
+  });
+
+  test('combinedSignal works without AbortSignal.any (manual fallback, L8)', async () => {
+    const original = AbortSignal.any;
+    AbortSignal.any = undefined;
+    try {
+      let current = validRecord;
+      const time = createFakeTime(VALID_MS);
+      const watch = createConsentWatch({
+        record: () => current,
+        host: 'example.com',
+        diagnosisKind: 'passive-check',
+        intervalMs: 1_000,
+        nowFn: time.nowFn,
+        setTimeoutFn: time.setTimeoutFn,
+        clearTimeoutFn: time.clearTimeoutFn,
+      });
+      await watch.start();
+      const extra = new AbortController();
+      const combined = watch.combinedSignal(extra.signal);
+      assert.equal(combined.aborted, false);
+
+      // Extra-signal abort propagates through the manual combiner.
+      const reason = new Error('stage cancelled without any()');
+      extra.abort(reason);
+      assert.equal(combined.aborted, true);
+      assert.equal(combined.reason, reason);
+      watch.stop();
+
+      // Consent-loss abort also propagates, preserving the watch reason.
+      const watch2 = createConsentWatch({
+        record: () => current,
+        host: 'example.com',
+        diagnosisKind: 'passive-check',
+        intervalMs: 1_000,
+        nowFn: time.nowFn,
+        setTimeoutFn: time.setTimeoutFn,
+        clearTimeoutFn: time.clearTimeoutFn,
+      });
+      await watch2.start();
+      const combined2 = watch2.combinedSignal(new AbortController().signal);
+      current = revokeConsent(validRecord, { revokedAt: '2026-03-02T00:00:00.000Z' });
+      await time.advance(1_000);
+      assert.equal(watch2.signal.aborted, true);
+      assert.equal(combined2.aborted, true);
+      assert.equal(combined2.reason, watch2.signal.reason);
+    } finally {
+      AbortSignal.any = original;
+    }
   });
 });
 
@@ -435,7 +511,9 @@ describe('assertValid staleness gate', () => {
 
 describe('createRecordConsentCheck (web-consent adapter)', () => {
   test('valid record passes at VALID_MS and fails as expired at expiresAt', async () => {
-    const check = createRecordConsentCheck({ record: validRecord, host: 'example.com' });
+    const check = createRecordConsentCheck({
+      record: validRecord, host: 'example.com', diagnosisKind: 'passive-check',
+    });
     assert.deepEqual(await check({ nowMs: VALID_MS, attempt: 1, host: 'example.com' }), {
       ok: true,
       reason: 'valid',
@@ -465,5 +543,69 @@ describe('createRecordConsentCheck (web-consent adapter)', () => {
       () => createRecordConsentCheck({ record: validRecord, host: '' }),
       TypeError,
     );
+  });
+});
+
+describe('unspecified diagnosisKind fails closed (AL11-F2)', () => {
+  const activeOnlyRecord = createConsentRecord({
+    id: 'consent-active-only',
+    targetHosts: [{ host: 'example.com', includeSubdomains: false }],
+    excludedHosts: [],
+    consentedAt: '2026-01-01T00:00:00.000Z',
+    expiresAt: '2026-07-01T00:00:00.000Z',
+    consenterKind: 'site-owner',
+    consenterId: 'owner-1',
+    ownershipVerificationMethod: 'dns-txt',
+    allowedDiagnosisKinds: ['active-check'],
+  });
+
+  test('watch without diagnosisKind denies passive-only and active-only records', async () => {
+    for (const record of [validRecord, activeOnlyRecord]) {
+      const time = createFakeTime(VALID_MS);
+      const watch = createConsentWatch({
+        record,
+        host: 'example.com',
+        intervalMs: 1_000,
+        nowFn: time.nowFn,
+        setTimeoutFn: time.setTimeoutFn,
+        clearTimeoutFn: time.clearTimeoutFn,
+      });
+      const first = await watch.start();
+      assert.equal(first.ok, false);
+      assert.equal(first.reason, 'diagnosis-kind-not-allowed');
+      assert.equal(watch.signal.aborted, true);
+      assert.equal(watch.signal.reason.code, 'CONSENT_LOST');
+      assert.equal(watch.signal.reason.reason, 'diagnosis-kind-not-allowed');
+      watch.stop();
+    }
+  });
+
+  test('adapter without diagnosisKind denies, and base reasons keep priority', async () => {
+    const check = createRecordConsentCheck({ record: validRecord, host: 'example.com' });
+    assert.deepEqual(await check({ nowMs: VALID_MS, attempt: 1, host: 'example.com' }), {
+      ok: false,
+      reason: 'diagnosis-kind-not-allowed',
+    });
+    const revoked = revokeConsent(validRecord, { revokedAt: '2026-02-01T00:00:00.000Z' });
+    const revokedCheck = createRecordConsentCheck({ record: revoked, host: 'example.com' });
+    assert.deepEqual(await revokedCheck({ nowMs: VALID_MS, attempt: 1, host: 'example.com' }), {
+      ok: false,
+      reason: 'revoked',
+    });
+  });
+
+  test('custom checkConsentFn without diagnosisKind still follows the injected check', async () => {
+    const time = createFakeTime(VALID_MS);
+    const watch = createConsentWatch({
+      host: 'example.com',
+      checkConsentFn: () => true,
+      intervalMs: 1_000,
+      nowFn: time.nowFn,
+      setTimeoutFn: time.setTimeoutFn,
+      clearTimeoutFn: time.clearTimeoutFn,
+    });
+    const first = await watch.start();
+    assert.equal(first.ok, true);
+    watch.stop();
   });
 });

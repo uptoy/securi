@@ -51,23 +51,27 @@ test('near-miss and unreadable generators are not identified or not versioned', 
   assert.doesNotMatch(JSON.stringify(cmsFor('<meta name="generator" content="Hugo 0.121.1+extended">')), /extended|0\.121/);
 });
 
-test('product headers and X-Generator are declarations; X-Generator versions follow the same rule', () => {
+test('a single product header is structural, not a high-confidence declaration; X-Generator versions follow the declaration rule', () => {
   const cases = [
-    [{ 'x-generator': 'Drupal 10 (https://www.drupal.org)' }, 'drupal', ['xGenerator'], '10'],
-    [{ 'x-drupal-cache': 'HIT' }, 'drupal', ['productHeader'], null],
-    [{ 'x-shopify-stage': 'production' }, 'shopify', ['productHeader'], null],
-    [{ 'x-wix-request-id': 'value' }, 'wix', ['productHeader'], null],
-    [{ 'x-jimdo-instance': 'value' }, 'jimdo', ['productHeader'], null],
-    [{ 'x-ghost-cache-status': 'HIT' }, 'ghost', ['productHeader'], null],
-    [{ server: 'Squarespace' }, 'squarespace', ['serverToken'], null],
-    [{ 'x-powered-by': 'Next.js' }, 'nextjs', ['poweredBy'], null],
-    [{ 'x-nextjs-cache': 'HIT' }, 'nextjs', ['productHeader'], null],
-    [{ 'x-powered-by': 'HubSpot' }, 'hubspot-cms', ['poweredBy'], null],
+    [{ 'x-generator': 'Drupal 10 (https://www.drupal.org)' }, 'drupal', ['xGenerator'], '10', 'high'],
+    [{ 'x-drupal-cache': 'HIT' }, 'drupal', ['productHeader'], null, 'medium'],
+    [{ 'x-shopify-stage': 'production' }, 'shopify', ['productHeader'], null, 'medium'],
+    [{ 'x-wix-request-id': 'value' }, 'wix', ['productHeader'], null, 'medium'],
+    [{ 'x-jimdo-instance': 'value' }, 'jimdo', ['productHeader'], null, 'medium'],
+    [{ 'x-ghost-cache-status': 'HIT' }, 'ghost', ['productHeader'], null, 'medium'],
+    [{ server: 'Squarespace' }, 'squarespace', ['serverToken'], null, 'high'],
+    [{ 'x-powered-by': 'Next.js' }, 'nextjs', ['poweredBy'], null, 'high'],
+    [{ 'x-nextjs-cache': 'HIT' }, 'nextjs', ['productHeader'], null, 'medium'],
+    [{ 'x-powered-by': 'HubSpot' }, 'hubspot-cms', ['poweredBy'], null, 'high'],
   ];
-  for (const [headers, product, basis, version] of cases) {
+  for (const [headers, product, basis, version, confidence] of cases) {
     const check = cmsFor('<p>page</p>', headers);
     assert.deepEqual(check.detections.map(item => [item.product, codes(item), item.version, item.confidence]),
-      [[product, basis, version, 'high']], JSON.stringify(headers));
+      [[product, basis, version, confidence]], JSON.stringify(headers));
+  }
+  // A single spoofable product header must not yield high confidence alone.
+  for (const headers of [{ 'x-drupal-cache': 'HIT' }, { 'x-shopify-stage': 'production' }]) {
+    assert.notEqual(cmsFor('<p>page</p>', headers).detections[0].confidence, 'high', JSON.stringify(headers));
   }
   assert.doesNotMatch(JSON.stringify(cmsFor('<p>page</p>', { 'x-generator': 'Drupal 10 (https://www.drupal.org)' })), /drupal\.org/);
 });
@@ -103,6 +107,34 @@ test('product paths count only on the same origin; markers and paths together ra
     <div data-next="__next"></div><span class="__nuxt"></span>
   `);
   assert.deepEqual(crossOrigin.detections, []);
+});
+
+test('generic-only paths are low hints alone; corroborated cases keep their confidence', () => {
+  const genericOnly = [
+    ['<script src="/media/system/js/core.min.js"></script>', 'joomla'],
+    ['<link rel="stylesheet" href="/components/com_content/x.css">', 'joomla'],
+    ['<img src="/sites/default/files/logo.png">', 'drupal'],
+    ['<script src="/sites/all/files/app.js"></script>', 'drupal'],
+  ];
+  for (const [html, product] of genericOnly) {
+    assert.deepEqual(cmsFor(html).detections.map(item => [item.product, item.confidence, codes(item)]),
+      [[product, 'low', ['genericPath']]], html);
+  }
+  // Generic path corroborated by a declaration, a specific path, or a product header.
+  const corroborated = [
+    ['<meta name="generator" content="Drupal 10"><img src="/sites/default/files/logo.png">', undefined, 'drupal', 'high'],
+    ['<meta name="generator" content="Joomla! - Open Source Content Management"><script src="/media/system/js/core.min.js"></script>', undefined, 'joomla', 'high'],
+    ['<img src="/sites/default/files/logo.png"><script src="/core/misc/drupal.js"></script>', undefined, 'drupal', 'medium'],
+    ['<script src="/media/jui/js/jquery.min.js"></script><link rel="stylesheet" href="/components/com_content/x.css">', undefined, 'joomla', 'medium'],
+    ['<img src="/sites/default/files/logo.png">', { 'x-drupal-cache': 'HIT' }, 'drupal', 'high'],
+  ];
+  for (const [html, headers, product, confidence] of corroborated) {
+    assert.deepEqual(cmsFor(html, headers).detections.map(item => [item.product, item.confidence]),
+      [[product, confidence]], html);
+  }
+  // Generic path + specific path share the path group: no independence bonus beyond structural.
+  assert.deepEqual(codes(cmsFor(genericOnly[2][0] + '<script src="/core/misc/drupal.js"></script>').detections[0]),
+    ['path', 'genericPath']);
 });
 
 test('Angular declares its version in ng-version; unreadable values are not versioned', () => {

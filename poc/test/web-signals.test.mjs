@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { inspectPublicHtml } from '../src/web-signals.mjs';
+import { inspectErrorResponse, inspectPublicHtml } from '../src/web-signals.mjs';
 import { inspectResourceLoading } from '../src/web-dynamic.mjs';
 
 const target = 'https://site.example/';
@@ -145,12 +145,49 @@ test('reports missing and oversized HTML as unverified', () => {
 });
 
 test('the same check ids come out whether or not HTML and headers are available', () => {
+  // Production PAGE_SIGNAL_SPECS (web-signals.mjs) is the source of truth.
+  // 'inline-script-secrets' was added by W4-53; the W4-57 error-response row
+  // ('debug-error-disclosure', inspectErrorResponse) is conditional and is
+  // appended by web-audit, so it intentionally stays out of this list.
   const ids = ['cms', 'wp-themes', 'wp-plugins', 'js-inventory', 'external-scripts', 'mixed-content',
     'inline-event-handlers', 'inline-scripts', 'target-blank-noopener', 'img-alt', 'img-size',
     'password-autocomplete', 'meta-description', 'meta-viewport', 'html-lang', 'document-charset',
-    'server-software', 'cve-correlation'];
+    'inline-script-secrets', 'server-software', 'cve-correlation'];
   for (const [html, headers] of [[null, undefined], ['<p>x</p>', undefined], [null, { server: 'nginx' }], ['<p>x</p>', {}]]) {
     assert.deepEqual(inspectPublicHtml(html, { target, headers }).map(check => check.id), ids);
+  }
+});
+
+test('inline script secret candidates are masked and candidate-only', () => {
+  const canary = 'inlineCanarySecret99';
+  const flagged = checksFor(`<script>const apiKey = "${canary}";</script>`)['inline-script-secrets'];
+  assert.equal(flagged.status, 'review');
+  assert.equal(flagged.candidateOnly, true);
+  assert.equal(flagged.confirmedVulnerability, false);
+  assert.equal(flagged.scoreable, false);
+  assert.equal(flagged.detections.length, 1);
+  assert.equal(flagged.detections[0].kind, 'secret-assignment');
+  assert.equal(flagged.detections[0].scriptIndex, 1);
+  assert.match(flagged.detections[0].maskedValue, /^\*+\[len=\d+\]$/);
+  assert.doesNotMatch(JSON.stringify(flagged), new RegExp(canary));
+  const clean = checksFor('<script>console.log("hello");</script>')['inline-script-secrets'];
+  assert.equal(clean.status, 'observed');
+  assert.deepEqual(clean.detections, []);
+  assert.equal(clean.metrics.candidates, 0);
+});
+
+test('inline secret scan skips inert, src-bearing, and template scripts', () => {
+  const canary = 'inlineCanarySecret99';
+  for (const html of [
+    `<script type="application/json">{"apiKey":"${canary}"}</script>`,
+    `<script src="/app.js">const apiKey = "${canary}";</script>`,
+    `<template><script>const apiKey = "${canary}";</script></template>`,
+    '<p>no scripts</p>',
+  ]) {
+    const check = checksFor(html)['inline-script-secrets'];
+    assert.equal(check.status, 'not-applicable', html);
+    assert.deepEqual(check.detections, []);
+    assert.doesNotMatch(JSON.stringify(check), new RegExp(canary));
   }
 });
 
@@ -229,6 +266,117 @@ test('WordPress generator disagreement between markup and response headers leave
   assert.equal(wordpress.version, null);
   assert.equal(wordpress.versionBasis, 'conflict');
   assert.deepEqual(wordpress.basis.map(({ code }) => code), ['generator', 'xGenerator']);
+});
+
+test('competing CMS declarations downgrade both platforms and keep a competing-cms record', () => {
+  const cms = checksFor(`
+    <meta name="generator" content="WordPress 6.8.1">
+    <meta name="generator" content="Drupal 10.2.0">
+    <script src="/wp-content/plugins/shared/app.js"></script>
+    <script src="/sites/default/files/app.js"></script>
+  `).cms;
+  assert.equal(cms.status, 'unverified');
+  const byProduct = Object.fromEntries(cms.detections.map(item => [item.product, item]));
+  for (const product of ['wordpress', 'drupal']) {
+    assert.equal(byProduct[product].confidence, 'medium', product);
+    assert.equal(byProduct[product].version, null, product);
+    assert.equal(byProduct[product].versionBasis, 'conflict', product);
+    assert.equal(byProduct[product].conflictReason, 'competing-cms', product);
+  }
+  assert.deepEqual(cms.conflicts, [{
+    productIds: ['drupal', 'wordpress'], reason: 'competing-cms',
+    detail: '複数のCMS製品を示す手がかりがあるため、該当製品は未確認です: Drupal、WordPress',
+  }]);
+  assert.match(cms.observedValue, /版未確認（複数のCMS候補のため未確認）/);
+  assert.match(cms.evidence, /矛盾（複数のCMS候補の競合）.+未確認として残します/);
+  assert.doesNotMatch(JSON.stringify(cms), /6\.8\.1|10\.2\.0/);
+});
+
+test('spoofed double-header claims (meta WordPress, X-Generator Drupal) compete like synthetic HTML', () => {
+  const cms = inspectPublicHtml('<meta name="generator" content="WordPress 6.7.2">', {
+    target, headers: { 'x-generator': 'Drupal 10.2.0' },
+  }).find(check => check.id === 'cms');
+  assert.equal(cms.status, 'unverified');
+  assert.deepEqual(cms.detections.map(item => [item.product, item.confidence, item.version, item.versionBasis]),
+    [['wordpress', 'medium', null, 'conflict'], ['drupal', 'medium', null, 'conflict']]);
+  assert.deepEqual(cms.conflicts.map(({ productIds, reason }) => ({ productIds, reason })),
+    [{ productIds: ['drupal', 'wordpress'], reason: 'competing-cms' }]);
+  assert.doesNotMatch(JSON.stringify(cms), /6\.7\.2|10\.2\.0/);
+});
+
+test('version conflicts drop confidence one level (double-header and declared-vs-asset)', () => {
+  // Same CMS claimed twice with different versions via meta + X-Generator.
+  const cms = inspectPublicHtml('<meta name="generator" content="WordPress 6.7.2">', {
+    target, headers: { 'x-generator': 'WordPress 6.8.1' },
+  }).find(check => check.id === 'cms');
+  const [wordpress] = cms.detections;
+  assert.equal(wordpress.confidence, 'medium');
+  assert.equal(wordpress.version, null);
+  assert.equal(wordpress.versionBasis, 'conflict');
+  assert.equal(cms.status, 'unverified');
+  assert.deepEqual(cms.conflicts, [{
+    productIds: ['wordpress'], reason: 'version-conflict',
+    detail: 'WordPress の宣言版が複数あるため、版は未確認です。',
+  }]);
+  // Declared plugin version disagreeing with the asset ver also drops one level.
+  const plugin = checksFor(`
+    <meta name="generator" content="Elementor 3.25.10">
+    <script src="/wp-content/plugins/elementor/assets/js/frontend.min.js?ver=3.24.0"></script>
+  `)['wp-plugins'].detections.find(item => item.product === 'elementor');
+  assert.deepEqual([plugin.version, plugin.versionBasis, plugin.confidence], [null, 'conflict', 'medium']);
+  // An unparsed single declaration keeps its confidence (detector parity).
+  const unparsed = checksFor('<meta name="generator" content="WordPress 6.x">').cms.detections[0];
+  assert.deepEqual([unparsed.version, unparsed.versionBasis, unparsed.confidence], [null, 'unparsed', 'high']);
+});
+
+test('single-CMS normal cases stay byte-identical in status, version and confidence', () => {
+  const cms = checksFor(`
+    <meta name="generator" content="WordPress 6.8.1">
+    <script src="/wp-includes/js/jquery/jquery.min.js"></script>
+  `).cms;
+  assert.equal(cms.status, 'observed');
+  assert.equal(cms.conflicts, undefined);
+  assert.deepEqual(cms.detections.map(item => [item.product, item.version, item.versionBasis, item.confidence]),
+    [['wordpress', '6.8.1', 'declared', 'high']]);
+  assert.match(cms.observedValue, /WordPress（CMS・宣言された版 6\.8\.1・確度 高/);
+  // A framework beside a CMS is not a competing platform.
+  const mixed = checksFor(`
+    <meta name="generator" content="WordPress 6.8.1">
+    <div id="__next"></div><script src="/_next/static/chunks/main.js"></script>
+  `).cms;
+  assert.equal(mixed.status, 'observed');
+  assert.equal(mixed.conflicts, undefined);
+  const byProduct = Object.fromEntries(mixed.detections.map(item => [item.product, item]));
+  assert.deepEqual([byProduct.wordpress.version, byProduct.wordpress.confidence], ['6.8.1', 'high']);
+  assert.equal(byProduct.nextjs.confidence, 'high');
+});
+
+test('a single spoofable product header is not high, a generic path alone is a low hint, corroborated cases stay high', () => {
+  const headerOnly = inspectPublicHtml('<p>page</p>', {
+    target, headers: { 'x-drupal-cache': 'HIT' },
+  }).find(check => check.id === 'cms');
+  assert.deepEqual(headerOnly.detections.map(item => [item.product, item.confidence, item.basis.map(({ code }) => code)]),
+    [['drupal', 'medium', ['productHeader']]]);
+  assert.notEqual(headerOnly.detections[0].confidence, 'high');
+
+  const genericOnly = checksFor('<img src="/sites/default/files/logo.png">').cms;
+  assert.deepEqual(genericOnly.detections.map(item => [item.product, item.confidence, item.basis.map(({ code }) => code)]),
+    [['drupal', 'low', ['genericPath']]]);
+  const joomlaGeneric = checksFor('<script src="/media/system/js/core.min.js"></script>').cms;
+  assert.deepEqual(joomlaGeneric.detections.map(item => [item.product, item.confidence]),
+    [['joomla', 'low']]);
+
+  const corroborated = checksFor(`
+    <meta name="generator" content="Drupal 10">
+    <img src="/sites/default/files/logo.png">
+  `).cms;
+  assert.deepEqual(corroborated.detections.map(item => [item.product, item.version, item.confidence]),
+    [['drupal', '10', 'high']]);
+  const headerCorroborated = inspectPublicHtml('<img src="/sites/default/files/logo.png">', {
+    target, headers: { 'x-drupal-cache': 'HIT' },
+  }).find(check => check.id === 'cms');
+  assert.deepEqual(headerCorroborated.detections.map(item => [item.product, item.confidence]),
+    [['drupal', 'high']]);
 });
 
 test('the expanded profile separates framework and delivery evidence without duplicating products', () => {
@@ -401,6 +549,23 @@ test('inline handler and script counts match the web-dynamic static hints on the
   assert.deepEqual(signals['inline-scripts'].metrics, { inlineScripts: 1, inertScripts: 1 });
 });
 
+test('only known HTML event-handler attributes count; once/online, custom on* and framework attributes do not', () => {
+  const negatives = '<div once="1" online="1" onfoo="x" x-on:click="go()" @click="go()" :src="url"></div>';
+  const negSignals = checksFor(negatives);
+  assert.equal(negSignals['inline-event-handlers'].status, 'observed');
+  assert.deepEqual(negSignals['inline-event-handlers'].metrics, { handlers: 0 });
+  const negDynamic = Object.fromEntries(inspectResourceLoading(negatives, { target }).map(check => [check.id, check]));
+  assert.match(negDynamic['dynamic-loads'].observedValue, /イベント属性 0 件/);
+
+  const positives = '<button onclick="go()">x</button><svg onload="boot()"></svg>'
+    + '<div onbeforeinput="check()" oncontentvisibilityautofocus="show()"></div>';
+  const posSignals = checksFor(positives);
+  assert.equal(posSignals['inline-event-handlers'].status, 'review');
+  assert.deepEqual(posSignals['inline-event-handlers'].metrics, { handlers: 4 });
+  const posDynamic = Object.fromEntries(inspectResourceLoading(positives, { target }).map(check => [check.id, check]));
+  assert.match(posDynamic['dynamic-loads'].observedValue, /イベント属性 4 件/);
+});
+
 test('target _blank without noopener or noreferrer is review; either token clears it', () => {
   const flagged = checksFor(`
     <a href="https://partner.example/" target="_blank">a</a>
@@ -491,6 +656,27 @@ test('charset is missing only when neither an early meta nor the Content-Type he
   assert.equal(checksFor(late)['document-charset'].status, 'missing');
 });
 
+test('charset prescan window is 1024 bytes, not UTF-16 code units', () => {
+  // 'あ' は UTF-8 で 3 バイト。コメントの後ろの meta は文字数では 1024 未満でも
+  // バイト位置が 1024 以上なら prescan の対象外になる。
+  const early = `<!--${'あ'.repeat(300)}--><meta charset="utf-8"><p>x</p>`;
+  // meta の開始バイト位置は 4 + 900 + 3 = 907 < 1024
+  assert.equal(checksFor(early)['document-charset'].status, 'observed');
+  const late = `<!--${'あ'.repeat(400)}--><meta charset="utf-8"><p>x</p>`;
+  // meta の開始バイト位置は 4 + 1200 + 3 = 1207 >= 1024（文字数 407 では対象内に見える）
+  assert.equal(checksFor(late)['document-charset'].status, 'missing');
+});
+
+test('a leading BOM alone satisfies document-charset; a non-leading U+FEFF does not', () => {
+  // W4-50 residual: WHATWG encoding determination treats a leading BOM as the
+  // authoritative charset declaration, ahead of transport header and prescan.
+  const bomOnly = checksFor('\uFEFF<html><head><title>t</title></head><body>x</body></html>')['document-charset'];
+  assert.equal(bomOnly.status, 'observed');
+  assert.match(bomOnly.observedValue, /BOM/);
+  assert.equal(checksFor('<!--c-->\uFEFF<p>x</p>')['document-charset'].status, 'missing');
+  assert.equal(checksFor('<p>x</p>')['document-charset'].status, 'missing');
+});
+
 test('a healthy-style page keeps every new static check observed or not-applicable', () => {
   const healthy = `<!doctype html>
     <html lang="ja"><head>
@@ -510,5 +696,181 @@ test('a healthy-style page keeps every new static check observed or not-applicab
     'img-size', 'password-autocomplete', 'meta-description', 'meta-viewport', 'html-lang', 'document-charset']) {
     assert.ok(['observed', 'not-applicable'].includes(checks[id].status), `${id}: ${checks[id].status}`);
     assert.equal(checks[id].scoreable, false, id);
+  }
+});
+
+const JS_STACK_BODY = 'Error: SECRET_MESSAGE_BOOM\n'
+  + '    at foo (/srv/SECRET_FIXTURE/app.js:12:3)\n'
+  + '    at bar (/srv/SECRET_FIXTURE/app.js:20:5)\n'
+  + '    at main (/srv/SECRET_FIXTURE/server.js:1:1)';
+
+test('error response with a JS stack yields one candidate-only disclosure row without body text', () => {
+  const rows = inspectErrorResponse({ status: 500, headers: {}, body: JS_STACK_BODY });
+  assert.equal(rows.length, 1);
+  const [row] = rows;
+  assert.equal(row.id, 'debug-error-disclosure');
+  assert.equal(row.status, 'review');
+  assert.equal(row.severity, 'high');
+  assert.equal(row.confidence, 'candidate');
+  assert.equal(row.candidateOnly, true);
+  assert.equal(row.confirmedVulnerability, false);
+  assert.equal(row.scoreable, false);
+  assert.match(row.observedValue, /HTTP 500/);
+  assert.match(row.observedValue, /js-stack/);
+  assert.doesNotMatch(JSON.stringify(rows), /SECRET_FIXTURE|SECRET_MESSAGE_BOOM|app\.js/);
+});
+
+test('error response with a Python traceback yields a python-traceback row without body text', () => {
+  const body = 'Traceback (most recent call last):\n'
+    + '  File "/srv/SECRET_FIXTURE/views.py", line 42, in get_user\n'
+    + '    user = load()\nValueError: SECRET_MESSAGE';
+  const rows = inspectErrorResponse({ status: 500, headers: {}, body });
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].observedValue, /python-traceback/);
+  assert.doesNotMatch(JSON.stringify(rows), /SECRET_FIXTURE|SECRET_MESSAGE|views\.py/);
+});
+
+test('plain 500 and plain 404 error bodies yield no disclosure row', () => {
+  assert.deepEqual(inspectErrorResponse({ status: 500, headers: {}, body: 'Internal Server Error' }), []);
+  assert.deepEqual(inspectErrorResponse({ status: 404, headers: {}, body: 'Not Found' }), []);
+});
+
+test('Django technical 404 debug banner yields a disclosure row on 4xx', () => {
+  const body = '<title>Page not found at /</title>\n'
+    + "You're seeing this error because you have DEBUG = True in your Django settings file.\n"
+    + 'Django Version: 4.2.7\nPython Version: 3.12.1';
+  const rows = inspectErrorResponse({ status: 404, headers: {}, body });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].severity, 'high');
+  assert.match(rows[0].observedValue, /debug-banner/);
+});
+
+test('error response detection gates on status and never fires on headers alone', () => {
+  assert.deepEqual(inspectErrorResponse({ status: 200, headers: {}, body: JS_STACK_BODY }), []);
+  assert.deepEqual(inspectErrorResponse({ status: 500, headers: { server: 'nginx/1.24.0' }, body: null }), []);
+  assert.deepEqual(inspectErrorResponse({ status: 302, headers: {}, body: JS_STACK_BODY }), []);
+  assert.deepEqual(inspectErrorResponse(), []);
+});
+
+test('benign prose mentioning errors and stacks yields no row', () => {
+  const body = 'A friendly guide to error handling. Stack your cards neatly, then debug the flow: '
+    + 'at noon we review traceback basics, step by step. A stack of cards is not a stack trace.';
+  assert.deepEqual(inspectErrorResponse({ status: 500, headers: {}, body }), []);
+});
+
+test('weak framework footer yields an info row on 5xx and nothing on 4xx', () => {
+  const body = 'Whitelabel Error Page\n'
+    + 'This application has no explicit mapping for /error, so you are seeing this as a fallback.\n'
+    + 'There was an unexpected error (type=None, status=500).';
+  const rows = inspectErrorResponse({ status: 500, headers: {}, body });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].severity, 'info');
+  assert.equal(rows[0].scoreable, false);
+  assert.match(rows[0].observedValue, /framework-footer/);
+  assert.deepEqual(inspectErrorResponse({ status: 404, headers: {}, body }), []);
+});
+
+test('versioned product headers only annotate the row as a boolean observation', () => {
+  const rows = inspectErrorResponse({ status: 500, headers: { server: 'nginx/1.24.0' }, body: JS_STACK_BODY });
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].observedValue, /版表記のある製品ヘッダーあり/);
+  assert.doesNotMatch(rows[0].observedValue, /1\.24\.0|nginx/);
+});
+
+test('a single JS frame does not fire js-stack (paren and bare patterns count one frame once)', () => {
+  assert.deepEqual(inspectErrorResponse({ status: 500, headers: {}, body: 'Error: boom\n    at foo(/srv/app.js:12:3)' }), []);
+  assert.deepEqual(inspectErrorResponse({ status: 500, headers: {}, body: 'Error: boom\n    at /srv/app.js:12:3' }), []);
+});
+
+test('two distinct JS frames across pattern forms still fire js-stack', () => {
+  const body = 'Error: boom\n    at foo(/srv/SECRET_FIXTURE/a.js:1:1)\n    at /srv/SECRET_FIXTURE/b.js:2:2';
+  const rows = inspectErrorResponse({ status: 500, headers: {}, body });
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].observedValue, /js-stack/);
+  assert.doesNotMatch(JSON.stringify(rows), /SECRET_FIXTURE|a\.js|b\.js/);
+});
+
+test('bare debug-banner tokens in prose or docs yield no disclosure row', () => {
+  const bodies = [
+    '<h1>Whoops!</h1><p>Something went wrong. Read our guide to error handling and recovery.</p>',
+    '<p>When the Werkzeug debugger is enabled it shows a Debugger PIN prompt. See the Flask debugger documentation for details.</p>',
+    '<code>import werkzeug.debugger</code><p>Module reference for the Flask debugger internals.</p>',
+    '<pre>Rails.application.routes.draw do |map|\n  map.root to: "home#index"\nend</pre><p>How routing works in Rails.</p>',
+    '<p>The Symfony\\Exception namespace contains the exception types. A Symfony\\Exception\\RuntimeException is thrown when a route is missing.</p>',
+    '<p>Twig\\Error\\RuntimeError is thrown for template syntax problems. See the Twig error documentation.</p>',
+  ];
+  for (const body of bodies) {
+    assert.deepEqual(inspectErrorResponse({ status: 500, headers: {}, body }), [], body.slice(0, 40));
+  }
+});
+
+test('real debug pages with chrome still fire debug-banner', () => {
+  const bodies = [
+    '<title>Werkzeug Debugger</title>\nTraceback (most recent call last):\n  File "/srv/SECRET_FIXTURE/views.py", line 42, in index\nValueError: SECRET_MESSAGE\n<form>Debugger PIN: <input name="pin"></form>',
+    '<title>Whoops!</title>\nInvalidArgumentException: SECRET_MESSAGE in /srv/SECRET_FIXTURE/app.php:12\nStack trace:\n#0 /srv/SECRET_FIXTURE/vendor/laravel/framework/src/Illuminate/Foundation/Application.php(123): handle()',
+    '<title>NotFoundHttpException</title>\nSymfony\\Component\\HttpKernel\\Exception\\NotFoundHttpException: No route found\nin /srv/SECRET_FIXTURE/src/Controller.php line 42\nStack trace:\n#0 /srv/SECRET_FIXTURE/vendor/symfony/http-kernel/Kernel.php(99): handle()',
+    'NameError in HomeController#index\nundefined local variable SECRET_MESSAGE\n/srv/SECRET_FIXTURE/app/controllers/home_controller.rb:12:in `index\'\nApplication Trace | Framework Trace\nRails.application.routes',
+  ];
+  for (const body of bodies) {
+    const rows = inspectErrorResponse({ status: 500, headers: {}, body });
+    assert.equal(rows.length, 1, body.slice(0, 40));
+    assert.equal(rows[0].severity, 'high');
+    assert.match(rows[0].observedValue, /debug-banner/);
+    assert.doesNotMatch(JSON.stringify(rows), /SECRET_FIXTURE|SECRET_MESSAGE/);
+  }
+});
+
+test('W5-13 FP: a banner token beside one weak chrome signal yields no row', () => {
+  const cases = [
+    [500, '<p>When enabled, the Debugger PIN is shown in the console as a 9 digit code. The Werkzeug debugger requires it to unlock.</p>'],
+    [404, '<p>When enabled, the Debugger PIN is shown in the console as a 9 digit code. The Werkzeug debugger requires it.</p>'],
+    [500, '<p>Rails.application.routes is loaded before a RuntimeError: is raised during boot. See the routing guide.</p>'],
+    [500, '<p>Symfony\\Exception\\RuntimeException: this exception is thrown when a route is missing. See the Symfony exception docs.</p>'],
+    [500, '<p>Twig\\Error\\RuntimeError: thrown for template syntax problems. See the Twig error documentation.</p>'],
+    [500, '<code>from werkzeug.debugger import DebuggedApplication</code><p>Example: ValueError: invalid literal. The Flask debugger catches it.</p>'],
+    [500, '<h1>Whoops!</h1><p>Tip: check app.php:12 in your handler config. A guide to error handling.</p>'],
+    [500, '<h1>Whoops!</h1><p>What is a Stack trace: ? A guide to reading stack traces and frames.</p>'],
+    [500, '<p>Symfony\\Component\\Debug\\Exception\\FatalThrowableError docs. Frames look like foo.php line 42 in a trace.</p>'],
+    [500, "<p>ASP.NET shows 'An unhandled exception occurred during the execution of the current web request' when customErrors is off. Configure it in web.config.</p>"],
+    [500, '<p>In development you might set DEBUG = True in Django settings. Django Version: is shown by django-admin. Python Version: likewise.</p>'],
+    [500, 'NameError in HomeController#index\nundefined local variable\n/srv/app/controllers/home_controller.rb:12:in `index\'\nRails.application.routes'],
+  ];
+  for (const [status, body] of cases) {
+    assert.deepEqual(inspectErrorResponse({ status, headers: {}, body }), [], body.slice(0, 40));
+  }
+});
+
+test('W5-13 FN: spaces in a paren-frame path still count as a distinct JS frame', () => {
+  const body = 'Error: boom SECRET_MESSAGE\n    at foo (/my dir/SECRET_FIXTURE/app.js:12:3)\n    at /srv/SECRET_FIXTURE/b.js:2:2';
+  const rows = inspectErrorResponse({ status: 500, headers: {}, body });
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].observedValue, /js-stack/);
+  assert.doesNotMatch(JSON.stringify(rows), /SECRET_FIXTURE|SECRET_MESSAGE|my dir/);
+});
+
+test('W5-13 FN: frame patterns also run on a literal-newline-unescaped copy (JSON stack bodies)', () => {
+  const body = '{"error":"boom SECRET_MESSAGE","stack":"Error: boom\\n    at foo (/srv/SECRET_FIXTURE/app.js:12:3)\\n    at bar (/srv/SECRET_FIXTURE/app.js:20:5)"}';
+  const rows = inspectErrorResponse({ status: 500, headers: {}, body });
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].observedValue, /js-stack/);
+  assert.doesNotMatch(JSON.stringify(rows), /SECRET_FIXTURE|SECRET_MESSAGE/);
+  const single = '{"stack":"Error: boom\\n    at foo (/srv/app.js:12:3)"}';
+  assert.deepEqual(inspectErrorResponse({ status: 500, headers: {}, body: single }), []);
+});
+
+test('W5-13 real-page controls still fire debug-banner (PIN lock, 404s, Django 500, Rails, ASP.NET)', () => {
+  const cases = [
+    [500, '<title>Werkzeug Debugger</title><h1>Werkzeug Debugger</h1><p>The debugger is protected by a PIN. Enter the PIN to activate the debugger.</p><form method="post"><input type="text" name="pin"></form>'],
+    [404, '<title>Werkzeug Debugger</title>\nTraceback (most recent call last):\n  File "/srv/views.py", line 9, in dispatch\nwerkzeug.exceptions.NotFound: 404 Not Found'],
+    [500, '<title>ValueError at /boom</title>\nYou\'re seeing this error because you have DEBUG = True in your Django settings file.\nTraceback (most recent call last):\n  File "/srv/views.py", line 42, in boom\nValueError: boom\nDjango Version: 4.2.7\nPython Version: 3.12.1'],
+    [404, 'Routing Error\nActionController::RoutingError: No route matches [GET] "/missing"\nApplication Trace\nRails.application.routes'],
+    [500, '<title>Value cannot be null.</title>\nAn unhandled exception occurred during the execution of the current web request. Please check the stack trace for more information about the error. [ArgumentNullException]: Value cannot be null.'],
+    [500, 'An unhandled exception occurred during the execution of the current web request.\nVersion Information: Microsoft .NET Framework Version:4.0.30319; ASP.NET Version:4.8.4110.0'],
+  ];
+  for (const [status, body] of cases) {
+    const rows = inspectErrorResponse({ status, headers: {}, body });
+    assert.equal(rows.length, 1, body.slice(0, 40));
+    assert.equal(rows[0].severity, 'high');
+    assert.match(rows[0].observedValue, /debug-banner/);
   }
 });

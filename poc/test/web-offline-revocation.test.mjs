@@ -1,3 +1,4 @@
+import { getOwnHost } from '../src/own-host.mjs';
 // Web-path offline CRL wiring: PORTFOLIO_OFFLINE_REVOCATION (default off)
 // in portfolio.mjs -> web-audit-routes.mjs -> createWebAudit, reusing the
 // modes.mjs loadOfflineCrlRevocation loader from the diagnose path.
@@ -25,7 +26,7 @@ const opensslCommand = existsSync(TOOLS.openssl3) ? TOOLS.openssl3 : 'openssl';
 const OPENSSL_OK = spawnSync(opensslCommand, ['version'], { encoding: 'utf8' }).status === 0;
 const SKIP_FIXTURES = OPENSSL_OK ? false : 'OpenSSL が無い環境ではオフライン CRL の fixture を生成できません';
 
-const HOST = 'aigent-ace.com';
+const HOST = getOwnHost();
 const TARGET = `https://${HOST}/`;
 const LEAF_SHA256 = 'a'.repeat(64);
 const INTERMEDIATE_SHA256 = 'b'.repeat(64);

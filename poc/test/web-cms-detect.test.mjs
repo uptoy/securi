@@ -75,7 +75,7 @@ test('Drupal: 宣言・ヘッダー・資産・クッキー名の複数証拠で
   assert.equal(drupal.confidence, 'high');
   assert.equal(drupal.version, '10.2.1');
   assert.deepEqual(drupal.versionCandidates, ['10.2.1']);
-  for (const code of ['generator', 'product-header', 'asset-path', 'cookie-name']) {
+  for (const code of ['generator', 'product-header', 'generic-asset-path', 'cookie-name']) {
     assert.ok(codes(drupal).includes(code), code);
   }
   assert.deepEqual(result.conflicts, []);

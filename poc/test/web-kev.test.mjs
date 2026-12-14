@@ -34,7 +34,7 @@ const compareVersion = [{ name: 'jquery', version: '2.9.0' }];
 const snapshot = projectRetireAdvisories({ jquery: { vulnerabilities: [
   { below: '3.0.0', identifiers: { CVE: [listedCandidate, unlistedCandidate] } },
   { atOrAbove: '3.0.0', below: '4.0.0', identifiers: { CVE: [catalogOnly] } },
-] } }, retireSource, retireDigest);
+] } }, retireSource, retireDigest, NOW.toISOString());
 
 test('CISA KEV projection retains only IDs, source catalog version and original SHA-256', () => {
   assert.deepEqual(catalog, { catalogVersion: feed.catalogVersion, sha256, ids: [listedCandidate, catalogOnly] });
@@ -93,7 +93,7 @@ test('KEV intersects all matched CVE IDs even when the advisory display truncate
   ids.push(listedCandidate);
   const manyCandidates = projectRetireAdvisories({ jquery: { vulnerabilities: [
     { below: '3.0.0', identifiers: { CVE: ids } },
-  ] } }, retireSource, retireDigest);
+  ] } }, retireSource, retireDigest, NOW.toISOString());
   const components = [...compareVersion, { name: 'jquery', version: '2.8.0' }];
   const [cve, kev] = inspectAdvisoryChecks(components, manyCandidates, catalog, { now: NOW });
   assert.ok(!cve.observedValue.includes(listedCandidate));
@@ -116,9 +116,10 @@ test('the passive audit reports KEV from the same HTML observation and refuses i
   const today = new Date().toISOString().slice(0, 10).replaceAll('-', '.');
   const freshBytes = encode({ ...feed, catalogVersion: today });
   const freshCatalog = projectKevCatalog(freshBytes, digest(freshBytes));
+  const freshSnapshot = { ...snapshot, publishedAt: new Date().toISOString() };
   const settings = {
     allowedHosts: ['owner.example'],
-    advisories: snapshot,
+    advisories: freshSnapshot,
     async transport(target, { onHtml }) {
       onHtml('<script src="/assets/jquery-2.9.0.min.js"></script>');
       return { target, checks: [] };
@@ -163,7 +164,7 @@ test('the CLI loader verifies the recorded SHA-256 and reports stale catalogs as
 test('a valid KEV catalog still matches CVE-2020-11023', () => {
   const snapshot2020 = projectRetireAdvisories({ jquery: { vulnerabilities: [
     { below: '3.5.0', identifiers: { CVE: ['CVE-2020-11023'] } },
-  ] } }, retireSource, retireDigest);
+  ] } }, retireSource, retireDigest, NOW.toISOString());
   const components2020 = [{ name: 'jquery', version: '3.4.1' }];
   const [, kev] = inspectAdvisoryChecks(components2020, snapshot2020,
     { catalogVersion: '2026.12.11', sha256, ids: ['CVE-2020-11023'] }, { now: NOW });
@@ -174,7 +175,7 @@ test('a valid KEV catalog still matches CVE-2020-11023', () => {
 test('structurally invalid KEV catalogs are unconfirmed downstream while prepare stays fail-closed', () => {
   const snapshot2020 = projectRetireAdvisories({ jquery: { vulnerabilities: [
     { below: '3.5.0', identifiers: { CVE: ['CVE-2020-11023'] } },
-  ] } }, retireSource, retireDigest);
+  ] } }, retireSource, retireDigest, NOW.toISOString());
   const components2020 = [{ name: 'jquery', version: '3.4.1' }];
   const invalidShapes = [
     null,

@@ -1,3 +1,4 @@
+import { getOwnHost, getOwnTarget } from '../src/own-host.mjs';
 // 保存 CRL（オフライン）のロード（modes.mjs）を確かめる。通信はしない。
 // 証明書と CRL は OpenSSL で一時ディレクトリに生成する（鍵はコミットしない）。
 // CRL の期間と JS 側の判定時刻は実時刻からの相対で置く。固定検証器は実時計で CRL の年齢7日以内と
@@ -338,7 +339,7 @@ test('複数証明書の manifest は証明書ごとの結果の配列になり�
   await assert.rejects(loadOfflineCrlRevocation(manifestFor(), { now: new Date('invalid') }), TypeError);
   // 構造が壊れた offlineRevocation は testssl を実行する前に拒否する。
   await assert.rejects(
-    runTls({ target: 'https://aigent-ace.com/', runDir: tmpdir(), offlineRevocation: { host: 'aigent-ace.com' } }),
+    runTls({ target: getOwnTarget(), runDir: tmpdir(), offlineRevocation: { host: getOwnHost() } }),
     TypeError,
   );
 });

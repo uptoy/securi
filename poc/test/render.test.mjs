@@ -1,3 +1,4 @@
+import { getOwnHost, getOwnTarget } from '../src/own-host.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { radarSvg, renderProspectText, renderSimpleReport, renderFindingsReport, esc, DISCLAIMER } from '../src/render.mjs';
@@ -27,7 +28,7 @@ const SAMPLE = {
     'referrer-policy': 'strict-origin-when-cross-origin',
   },
   setCookies: [],
-  httpRedirect: { status: 301, location: 'https://aigent-ace.com/' },
+  httpRedirect: { status: 301, location: getOwnTarget() },
   cert: { validTo: new Date(NOW.getTime() + 80 * 86400000), authorized: true },
   html: { externalScripts: [], mixedContent: [], sameOriginScripts: [] },
   dns: { spf: ['v=spf1 ~all'], dmarc: ['v=DMARC1; p=none'], dkim: [], caa: [] },
@@ -55,7 +56,7 @@ test('レーダーの目盛り：外側が S、内側が D の文字を併記す
 
 test('見込み向けの文章：等級・点数・CVSS を含まず、禁止語もない', () => {
   const evaluation = evaluateSite(SAMPLE);
-  const text = renderProspectText({ target: 'https://aigent-ace.com/', date: '2026-12-12', evaluation });
+  const text = renderProspectText({ target: getOwnTarget(), date: '2026-12-12', evaluation });
   assert.deepEqual(lintProspectText(text), []);
   assert.doesNotMatch(text, /総合|等級|点数|CVSS/);
   assert.match(text, /確認できなかったこと/);
@@ -65,7 +66,7 @@ test('見込み向けの文章：等級・点数・CVSS を含まず、禁止語
 test('内部用の報告書：免責と総合等級を含み、外部のスクリプトを読み込まない', () => {
   const evaluation = evaluateSite(SAMPLE);
   const html = renderSimpleReport({
-    target: 'https://aigent-ace.com/',
+    target: getOwnTarget(),
     runId: 'test-run',
     evaluation,
     findings: [],
@@ -87,14 +88,14 @@ test('HTML のエスケープ：特殊文字を無害化する', () => {
 // ---- 営業向けの報告書（src/sales.mjs）----
 
 const SALES_REQUEST_LOG = [
-  { kind: 'http', method: 'GET', target: 'https://aigent-ace.com/', status: 200 },
-  { kind: 'http', method: 'GET', target: 'http://aigent-ace.com/', status: 301 },
-  { kind: 'http', method: 'GET', target: 'https://aigent-ace.com/wp-content/themes/t/assets/js/a.js?ver=1', status: 200 },
-  { kind: 'dns', method: 'resolveTxt', target: 'aigent-ace.com' },
-  { kind: 'dns', method: 'resolveTxt', target: '_dmarc.aigent-ace.com' },
-  { kind: 'dns', method: 'resolveMx', target: 'aigent-ace.com' },
-  { kind: 'dns', method: 'resolveCaa', target: 'aigent-ace.com' },
-  { kind: 'tls', method: 'CONNECT', target: 'aigent-ace.com:443' },
+  { kind: 'http', method: 'GET', target: getOwnTarget(), status: 200 },
+  { kind: 'http', method: 'GET', target: 'http://example.test/', status: 301 },
+  { kind: 'http', method: 'GET', target: 'https://example.test/wp-content/themes/t/assets/js/a.js?ver=1', status: 200 },
+  { kind: 'dns', method: 'resolveTxt', target: getOwnHost() },
+  { kind: 'dns', method: 'resolveTxt', target: '_dmarc.example.test' },
+  { kind: 'dns', method: 'resolveMx', target: getOwnHost() },
+  { kind: 'dns', method: 'resolveCaa', target: getOwnHost() },
+  { kind: 'tls', method: 'CONNECT', target: 'example.test:443' },
 ];
 
 function salesFixture(evaluation = evaluateSite(SAMPLE)) {
@@ -102,7 +103,7 @@ function salesFixture(evaluation = evaluateSite(SAMPLE)) {
     items: evaluation,
     findings: { findings: [] },
     requestLog: SALES_REQUEST_LOG,
-    target: 'https://aigent-ace.com/',
+    target: getOwnTarget(),
     date: '2026-12-12',
   });
 }
@@ -208,14 +209,14 @@ test('営業向け：Permissions-Policy の同じ指定の重複を、指摘と�
 
 test('営業向け：読み取り以外の操作や、対象外のホストの記録を含む入力は例外にする', () => {
   const evaluation = evaluateSite(SAMPLE);
-  const post = [...SALES_REQUEST_LOG, { kind: 'http', method: 'POST', target: 'https://aigent-ace.com/login', status: 200 }];
+  const post = [...SALES_REQUEST_LOG, { kind: 'http', method: 'POST', target: 'https://example.test/login', status: 200 }];
   assert.throws(
-    () => salesInputFromSimpleRun({ items: evaluation, findings: { findings: [] }, requestLog: post, target: 'https://aigent-ace.com/', date: '2026-12-12' }),
+    () => salesInputFromSimpleRun({ items: evaluation, findings: { findings: [] }, requestLog: post, target: getOwnTarget(), date: '2026-12-12' }),
     /読み取り/,
   );
   const foreign = [...SALES_REQUEST_LOG, { kind: 'http', method: 'GET', target: 'https://example.com/', status: 200 }];
   assert.throws(
-    () => salesInputFromSimpleRun({ items: evaluation, findings: { findings: [] }, requestLog: foreign, target: 'https://aigent-ace.com/', date: '2026-12-12' }),
+    () => salesInputFromSimpleRun({ items: evaluation, findings: { findings: [] }, requestLog: foreign, target: getOwnTarget(), date: '2026-12-12' }),
     /対象外/,
   );
 });
@@ -244,7 +245,7 @@ test('営業向け：免責と、確認できなかったことの節を含む',
 
 test('見込み向けの文章：CSP が A のとき、「限定されています」と言い切らない', () => {
   const evaluation = evaluateSite(SAMPLE);
-  const text = renderProspectText({ target: 'https://aigent-ace.com/', date: '2026-12-12', evaluation });
+  const text = renderProspectText({ target: getOwnTarget(), date: '2026-12-12', evaluation });
   assert.doesNotMatch(text, /読み込むスクリプトの範囲が限定/);
   assert.match(text, /読み込みの許可の範囲（CSP）に、広めの指定があります/);
 });
@@ -252,7 +253,7 @@ test('見込み向けの文章：CSP が A のとき、「限定されていま�
 
 test('内部用の報告書：総合等級の状態・理由・内訳（等級付き・未確認・対象外・参考）と評価規則の版を示す', () => {
   const render = (evaluation) => renderSimpleReport({
-    target: 'https://aigent-ace.com/', runId: 'test-run', evaluation, findings: [], hoReference: { tests: [] }, log: [], timings: [], egress: [],
+    target: getOwnTarget(), runId: 'test-run', evaluation, findings: [], hoReference: { tests: [] }, log: [], timings: [], egress: [],
   });
   const capped = render(evaluateSite(SAMPLE));
   assert.match(capped, /判定の状態：<strong>上限あり（A まで）<\/strong>/);

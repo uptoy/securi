@@ -61,15 +61,15 @@ test('X-Powered-By and version headers add runtimes; platform tokens are left to
   assert.deepEqual(rows(check), [
     ['php', 'runtime', '8.1.29', 'declared', 'high'], ['plesk', 'panel', null, 'none', 'high'],
     ['express', 'runtime', null, 'none', 'high'], ['wp-engine', 'hosting', null, 'none', 'high'],
-    ['aspnet', 'runtime', '4.0.30319', 'declared', 'high'], ['aspnet-mvc', 'runtime', '5.2', 'declared', 'high'],
+    ['aspnet', 'runtime', '4.0.30319', 'declared', 'high'], ['aspnet-mvc', 'runtime', '5.2', 'declared', 'medium'],
   ]);
   assert.doesNotMatch(check.observedValue, /識別できない/);
   assert.doesNotMatch(JSON.stringify(check), /Next\.js/);
 });
 
-test('a product declared with two releases keeps no version', () => {
+test('a product declared with two releases keeps no version and drops confidence one level', () => {
   const check = serverFor({ server: 'PHP/8.1.2', 'x-powered-by': 'PHP/8.1.3' });
-  assert.deepEqual(rows(check), [['php', 'runtime', null, 'conflict', 'high']]);
+  assert.deepEqual(rows(check), [['php', 'runtime', null, 'conflict', 'medium']]);
   assert.doesNotMatch(JSON.stringify(check), /8\.1\.[23]/);
 });
 
@@ -82,11 +82,13 @@ test('product-specific headers identify the delivery path without reading their 
   ];
   for (const [headers, product, kind] of cases) {
     const check = serverFor(headers);
-    assert.deepEqual(rows(check), [[product, kind, null, 'none', 'high']], JSON.stringify(headers));
+    assert.deepEqual(rows(check), [[product, kind, null, 'none', 'medium']], JSON.stringify(headers));
     assert.doesNotMatch(JSON.stringify(check), /opaque|123 456/);
   }
   const cdn = serverFor({ server: 'cloudflare', 'cf-ray': 'x' });
   assert.deepEqual(cdn.detections[0].basis.map(({ code }) => code), ['serverToken', 'productHeader']);
+  // Corroborated by the declared Server token, confidence stays high.
+  assert.equal(cdn.detections[0].confidence, 'high');
   assert.match(cdn.observedValue, /^Cloudflare（配信経路の CDN・プロキシ・/);
   assert.match(cdn.evidence, /配信経路の手がかりで、配信元サーバーの製品ではありません/);
   assert.match(cdn.criterion, /配信元サーバーの製品とはみなしません/);
