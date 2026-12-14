@@ -1,6 +1,6 @@
 # http-observatory
 
-FROM python:3.11
+FROM python:3.11@sha256:540a82a61964e04df689de5f0a278cf15e192b5689df41a252f76b46786c6867
 MAINTAINER https://github.com/mozilla/http-observatory
 
 RUN groupadd --gid 1001 app && \

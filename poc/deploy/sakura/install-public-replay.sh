@@ -1,5 +1,15 @@
 #!/bin/sh
 set -eu
+# Leading --dry-run (before any --modes arguments) prints the plan after the
+# read-only prechecks below and changes nothing (R21-14). Usage:
+#   install-public-replay.sh [--dry-run] [--modes <sha256> [--lease]]
+dry_run=0
+case "${1:-}" in
+  --dry-run) dry_run=1; shift ;;
+  -h|--help)
+    printf '%s\n' 'usage: install-public-replay.sh [--dry-run] [--modes <sha256> [--lease]]' 'default (no --dry-run) installs as root' >&2
+    exit 0 ;;
+esac
 # Own (approved) host for own-vs-public mode determination. No default in
 # code and no real domain in git: set it host-locally in
 # /etc/securi/egress.env (loaded into this shell) to the bare approved
@@ -75,6 +85,27 @@ image=securi-portfolio:sakura-replay
 reference_sha=
 shared_lease=
 state=/home/ubuntu/.local/share/securi
+# Privilege + dry-run precheck (R21-14): this installer writes /etc and
+# /usr/local, so a real run must be root; fail before any mutation rather
+# than halfway through. --dry-run validates the read-only preconditions
+# (staged files, commands) and prints the plan, changing nothing.
+if [ "$dry_run" -eq 0 ] && [ "$(id -u)" -ne 0 ]; then
+  echo 'install-public-replay.sh must run as root (writes /etc/systemd/system and /usr/local/libexec/securi).' >&2; exit 1
+fi
+if [ "$dry_run" -eq 1 ]; then
+  for _required in securi-public-replay.conf securi-replay.service replay-broker.mjs check-replay-candidate.py works-auth.env; do
+    if [ ! -f "$base/$_required" ]; then
+      echo "dry-run precheck failed: missing staged file $_required" >&2; exit 1
+    fi
+  done
+  for _cmd in docker systemctl openssl sha256sum python3; do
+    command -v "$_cmd" >/dev/null 2>&1 || { echo "dry-run precheck failed: command not found: $_cmd" >&2; exit 1; }
+  done
+  if [ "$(id -u)" -ne 0 ]; then printf '%s\n' 'dry-run note: not running as root; a real run requires root'; fi
+  printf '%s\n' 'dry-run: would install the replay broker + public unit, validate a preview container on 127.0.0.1:18790, then recreate the active container on 127.0.0.1:18789 (512m cgroup, NODE_OPTIONS heap cap 384). No changes made.'
+  printf '%s\n' SECURI_PUBLIC_REPLAY_DRY_RUN_READY
+  exit 0
+fi
 # Broker startup gate (replay-broker.mjs prepareSocket): the state dir
 # must be ubuntu-owned 0700 and diagnostic.lock an ubuntu-owned regular
 # file, or the broker exits before binding worker.sock. Admin scripts
@@ -165,6 +196,11 @@ make_app() {
   if [ -n "${SECURI_CONSENT_DIR:-}" ] && [ "$name" = "$active" ]; then
     set -- "$@" --mount "type=bind,src=$SECURI_CONSENT_DIR,dst=/run/securi-consent"
   fi
+  # Heap cap (R16-01): --memory 512m bounds the cgroup, but Node's default
+  # heap ignores it and can OOM-kill mid-diagnosis. Cap old-space at 384
+  # (the Dockerfile.basic image ENV value), leaving 128m of the cgroup for
+  # non-heap memory. The -e after --env-file wins over any NODE_OPTIONS in
+  # works-auth.env, so the app env file cannot raise the heap past the cap.
   # Web-Check bridge stays default-off (DEPLOY-CONSISTENCY M3); the base URL is
   # passed through from the host env (empty unless a loopback URL is set).
   # SECURI_OWN_HOST likewise passes through from the host env (guarded
@@ -178,7 +214,7 @@ make_app() {
     -e "SECURI_OWN_HOST=$SECURI_OWN_HOST" \
     -e PORTFOLIO_REPLAY_SOCKET=1 -e PORTFOLIO_WEB_CHECK=0 \
     -e "PORTFOLIO_WEB_CHECK_BASE_URL=${PORTFOLIO_WEB_CHECK_BASE_URL:-}" \
-    --env-file "$config" "$@" "$image" >/dev/null
+    --env-file "$config" "$@" -e NODE_OPTIONS=--max-old-space-size=384 "$image" >/dev/null
 }
 make_app "$preview" 18790 "$proof/app.env"
 trap 'docker rm -f "$preview" >/dev/null 2>&1 || true' EXIT

@@ -1,7 +1,13 @@
+# PORTFOLIO_BASE must reference the verified portfolio image by digest
+# (R21-04): --build-arg PORTFOLIO_BASE=<image>@sha256:<digest> (for a local
+# build, docker image inspect --format '{{.Id}}' <image>). The guard RUN
+# below fails the build for bare names/tags so the base cannot drift.
 ARG PORTFOLIO_BASE
 FROM ${PORTFOLIO_BASE}
 
+ARG PORTFOLIO_BASE
 USER root
+RUN case "$PORTFOLIO_BASE" in *@sha256:*) ;; *) echo "PORTFOLIO_BASE must be digest-pinned (got: $PORTFOLIO_BASE)" >&2; exit 1 ;; esac
 RUN apt-get update \
     && apt-get install -y --no-install-recommends unbound=1.17.1-2+deb12u4 dns-root-data=2024071801~deb12u1 \
     && mkdir -m 0755 /app/dnssec \

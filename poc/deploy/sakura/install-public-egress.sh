@@ -46,13 +46,16 @@ if [ "$(docker inspect --format '{{.HostConfig.NetworkMode}}' "$active")" != sec
   trap rollback EXIT
   # Web-Check bridge stays default-off (DEPLOY-CONSISTENCY M3); the base URL is
   # passed through from the host env (empty unless a loopback URL is set).
+  # Heap cap (R16-01): NODE_OPTIONS=384 under the 512m cgroup (128m non-heap
+  # headroom, matching Dockerfile.basic), placed after --env-file so
+  # works-auth.env cannot raise it past the cap. See install-public-replay.sh.
   docker run -d --name "$active" --restart unless-stopped --network securi-public \
     --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
     --publish 127.0.0.1:18789:8080 --memory 512m --memory-swap 512m --cpus 1 --pids-limit 128 \
     --cap-drop ALL --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,size=32m \
     --sysctl net.ipv6.conf.all.disable_ipv6=1 -e "SECURI_OWN_HOST=$SECURI_OWN_HOST" -e PORTFOLIO_WEB_CHECK=0 \
     -e "PORTFOLIO_WEB_CHECK_BASE_URL=${PORTFOLIO_WEB_CHECK_BASE_URL:-}" \
-    --env-file "$base/works-auth.env" "$image" >/dev/null
+    --env-file "$base/works-auth.env" -e NODE_OPTIONS=--max-old-space-size=384 "$image" >/dev/null
   for attempt in $(seq 1 20); do
     body=$(curl -fsS --max-time 2 http://127.0.0.1:18789/healthz 2>/dev/null || true)
     [ "$body" != ok ] || break

@@ -34,7 +34,10 @@ test('diagnostic.lock preflight precedes broker start and preview check', () => 
   const lockCreateAt = installer.indexOf('install -m 0600 -o ubuntu -g ubuntu /dev/null "$state/diagnostic.lock"', codeAt);
   const brokerEnableAt = installer.indexOf('enable --now securi-replay.service');
   assert.ok(lockCreateAt > -1 && lockCreateAt < brokerEnableAt);
-  assert.ok(lockCreateAt < installer.indexOf('check-replay-candidate.py'));
+  // Anchor on the execution line after lock creation: the --dry-run
+  // required-files list mentions the filename earlier in the source.
+  const candidateExecAt = installer.indexOf('python3 "$base/check-replay-candidate.py"', lockCreateAt);
+  assert.ok(candidateExecAt > -1 && lockCreateAt < candidateExecAt);
 });
 
 test('install_replay_dropin is called exactly twice, definition excluded', () => {
