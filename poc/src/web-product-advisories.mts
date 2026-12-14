@@ -1,49 +1,18 @@
 // 提供元を特定した製品（CMS・プラグイン・Web サーバー）の CVE 照合データの検証と照合。
 // 実行時動作は従来の web-product-advisories.mjs と同一に保つ。
-// @types/node が無いため、node:crypto（createHash）と node:buffer（Buffer.isBuffer）は
-// 文字列指定子の動的読込で最小型に絞り、未移行の web-advisories.mjs（MAX_DATA_AGE_DAYS）も
-// 同じ作法で読む（いずれも同期 API のため top-level await で初期化時に読む。
-// tls-reference.mts / web-eol.mts と同じ作法）。
+// node:crypto / node:buffer は @types/node の静的 import で受ける。
+// web-advisories.mjs（MAX_DATA_AGE_DAYS）も同じ型付きモジュールから静的に取り込む
+// （web-eol.mts と同じ作法）。
+import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
+
+import { MAX_DATA_AGE_DAYS } from './web-advisories.mjs';
 import { isRecord } from './web-types.mjs';
 import { isFreshSnapshot } from './web-data-freshness.mjs';
 
-interface HashLike {
-  update(data: Uint8Array): HashLike;
-  digest(encoding: string): string;
+function isUnknownArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
 }
-type CreateHashFn = (algorithm: string) => HashLike;
-
-/** バイト列（実行時は node:buffer の Buffer。toString('utf8') が utf8 として働く）。 */
-type BufferBytes = Uint8Array & { toString(encoding: string): string };
-type BufferIsBufferFn = (value: unknown) => boolean;
-
-const cryptoSpecifier: string = 'node:crypto';
-const cryptoModule: unknown = await import(cryptoSpecifier);
-const createHashValue: unknown = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (typeof createHashValue !== 'function') {
-  throw new TypeError('node:crypto の createHash を取得できませんでした');
-}
-const createHash: CreateHashFn = createHashValue as CreateHashFn;
-
-const bufferSpecifier: string = 'node:buffer';
-const bufferModule: unknown = await import(bufferSpecifier);
-const bufferValue: unknown = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (typeof bufferValue !== 'function') {
-  throw new TypeError('node:buffer の Buffer を取得できませんでした');
-}
-const bufferIsBufferValue: unknown = (bufferValue as unknown as { isBuffer: unknown })['isBuffer'];
-if (typeof bufferIsBufferValue !== 'function') {
-  throw new TypeError('node:buffer の Buffer.isBuffer を取得できませんでした');
-}
-const bufferIsBuffer: BufferIsBufferFn = bufferIsBufferValue as BufferIsBufferFn;
-
-const advisoriesSpecifier: string = './web-advisories.mjs';
-const advisoriesModule: unknown = await import(advisoriesSpecifier);
-const maxDataAgeDaysValue: unknown = isRecord(advisoriesModule) ? advisoriesModule['MAX_DATA_AGE_DAYS'] : undefined;
-if (typeof maxDataAgeDaysValue !== 'number') {
-  throw new TypeError('./web-advisories.mjs の MAX_DATA_AGE_DAYS を取得できませんでした');
-}
-const MAX_DATA_AGE_DAYS: number = maxDataAgeDaysValue;
 
 /** 製品1件の固定的な照合先情報。検出IDと提供元は正確な一致でのみ使う。 */
 interface ProductIdentity {
@@ -119,48 +88,6 @@ export interface ProductAdvisoryResult extends ProductAdvisoryBase {
   readonly sourceUrl?: string[] | undefined;
 }
 
-/** JSON から読んだ生の範囲。検証前なので型は付けず、値域は実行時に絞る。 */
-interface RangeView {
-  readonly from?: unknown;
-  readonly through?: unknown;
-  readonly fixed?: unknown;
-}
-
-interface RecordView {
-  readonly kind?: unknown;
-  readonly vendor?: unknown;
-  readonly product?: unknown;
-  readonly cve?: unknown;
-  readonly sourceUrl?: unknown;
-  readonly sourceSha256?: unknown;
-  readonly ranges?: unknown;
-}
-
-interface SnapshotDocumentView {
-  readonly format?: unknown;
-  readonly reviewedAt?: unknown;
-  readonly records?: unknown;
-}
-
-/** signals の各検査項目の生の形（未検証）。 */
-interface SignalCheckView {
-  readonly id?: unknown;
-  readonly detections?: unknown;
-}
-
-interface DetectionView {
-  readonly kind?: unknown;
-  readonly product?: unknown;
-  readonly version?: unknown;
-  readonly versionBasis?: unknown;
-  readonly confidence?: unknown;
-  readonly basis?: unknown;
-}
-
-interface BasisView {
-  readonly code?: unknown;
-}
-
 const MAX_BYTES = 256 * 1024;
 const MAX_RECORDS = 500;
 const MAX_RANGES = 20;
@@ -197,7 +124,15 @@ const PRODUCTS: ReadonlyMap<string, ProductIdentity> = new Map<string, ProductId
     upstream: { 'httpd.apache.org': ['/security/'] },
   }],
 ]);
-const verified = new WeakMap<object, Map<string, PreparedRecord[]>>();
+const verified = new WeakMap<ProductAdvisorySnapshot, Map<string, PreparedRecord[]>>();
+
+function isProductAdvisorySnapshot(value: unknown): value is ProductAdvisorySnapshot {
+  if (!isRecord(value)) return false;
+  return typeof value['format'] === 'string'
+    && typeof value['reviewedAt'] === 'string'
+    && typeof value['sha256'] === 'string'
+    && typeof value['records'] === 'number';
+}
 
 const BASE: ProductAdvisoryBase = Object.freeze({
   id: 'product-cve-correlation', category: 'cve', title: 'CMS・プラグイン・Web サーバーの CVE 照合',
@@ -221,19 +156,23 @@ function validVersion(value: unknown): value is string {
   return typeof value === 'string' && VERSION.test(value);
 }
 
-function trustedSource(value: unknown, upstream: Readonly<Record<string, readonly string[]>>): boolean {
-  const url = typeof value === 'string' && value.length <= 256 ? URL.parse(value) : null;
-  if (!url || url.protocol !== 'https:' || url.username || url.password || url.port || url.search
-      || /[\s%\\]/.test(value as string) || !Object.hasOwn(upstream, url.hostname)) return false;
+function trustedSource(value: unknown, upstream: Readonly<Record<string, readonly string[]>>): value is string {
+  if (typeof value !== 'string' || value.length > 256) return false;
+  const url = URL.parse(value);
+  if (url === null || url.protocol !== 'https:' || url.username || url.password || url.port || url.search
+      || /[\s%\\]/.test(value) || !Object.hasOwn(upstream, url.hostname)) return false;
   const paths = upstream[url.hostname];
   return paths !== undefined
     && paths.some((path) => path.endsWith('/') ? url.pathname.startsWith(path) : url.pathname === path);
 }
 
 function prepareRange(range: unknown): PreparedRange {
-  const { from, through, fixed } = (range ?? {}) as RangeView;
+  if (!isRecord(range)) throw new Error('Invalid product advisory range.');
+  const from: unknown = range['from'];
+  const through: unknown = range['through'];
+  const fixed: unknown = range['fixed'];
   const inclusive = through !== undefined;
-  const upper = inclusive ? through : fixed;
+  const upper: unknown = inclusive ? through : fixed;
   if (!validVersion(from) || !validVersion(upper) || (inclusive && fixed !== undefined)
       || compareVersion(from, upper) > (inclusive ? 0 : -1)) {
     throw new Error('Invalid product advisory range.');
@@ -251,71 +190,100 @@ function utcTime(value: unknown): number {
 // The independently recorded digest validates the curated bytes. Each source digest is provenance
 // from the curator's archived vendor advisory, not something inferred from the target's response.
 export function prepareProductAdvisories(content: unknown, expectedSha256: unknown): ProductAdvisorySnapshot {
-  if (!bufferIsBuffer(content) || !(content as BufferBytes).length || (content as BufferBytes).length > MAX_BYTES
-      || typeof expectedSha256 !== 'string' || !SHA256.test(expectedSha256)
-      || createHash('sha256').update(content as BufferBytes).digest('hex') !== expectedSha256) {
+  if (!Buffer.isBuffer(content)) {
     throw new Error('Curated product advisory SHA-256 or size is invalid.');
   }
-  const bytes = content as BufferBytes;
-  const { format, reviewedAt, records } = (JSON.parse(bytes.toString('utf8')) ?? {}) as SnapshotDocumentView;
-  if (format !== FORMAT || !Number.isFinite(utcTime(reviewedAt)) || !Array.isArray(records)
-      || !records.length || records.length > MAX_RECORDS) {
+  if (content.length === 0 || content.length > MAX_BYTES
+      || typeof expectedSha256 !== 'string' || !SHA256.test(expectedSha256)
+      || createHash('sha256').update(content).digest('hex') !== expectedSha256) {
+    throw new Error('Curated product advisory SHA-256 or size is invalid.');
+  }
+  const parsed: unknown = JSON.parse(content.toString('utf8'));
+  const parsedRecord = isRecord(parsed) ? parsed : null;
+  const format: unknown = parsedRecord?.['format'];
+  const reviewedAt: unknown = parsedRecord?.['reviewedAt'];
+  const records: unknown = parsedRecord?.['records'];
+  if (format !== FORMAT || typeof reviewedAt !== 'string' || !Number.isFinite(utcTime(reviewedAt))
+      || !isUnknownArray(records) || records.length === 0 || records.length > MAX_RECORDS) {
     throw new Error('Invalid curated product advisory snapshot.');
   }
   const entries = new Map<string, PreparedRecord[]>();
   const seen = new Set<string>();
-  for (const record of records as unknown[]) {
-    const { kind, vendor, product, cve, sourceUrl, sourceSha256, ranges } = (record ?? {}) as RecordView;
+  for (const record of records) {
+    if (!isRecord(record)) throw new Error('Invalid product advisory identity.');
+    const kind: unknown = record['kind'];
+    const vendor: unknown = record['vendor'];
+    const product: unknown = record['product'];
+    const cve: unknown = record['cve'];
+    const sourceUrl: unknown = record['sourceUrl'];
+    const sourceSha256: unknown = record['sourceSha256'];
+    const ranges: unknown = record['ranges'];
     if (typeof kind !== 'string' || typeof product !== 'string') throw new Error('Invalid product advisory identity.');
     const key = `${kind}:${product}`;
     const identity = PRODUCTS.get(key);
-    if (!identity || vendor !== identity.vendor || typeof cve !== 'string' || !CVE.test(cve)
+    if (identity === undefined || vendor !== identity.vendor || typeof cve !== 'string' || !CVE.test(cve)
         || typeof sourceSha256 !== 'string' || !SHA256.test(sourceSha256) || !trustedSource(sourceUrl, identity.upstream)
-        || !Array.isArray(ranges) || !ranges.length || ranges.length > MAX_RANGES || seen.has(`${key}:${cve}`)) {
+        || !isUnknownArray(ranges) || ranges.length === 0 || ranges.length > MAX_RANGES || seen.has(`${key}:${cve}`)) {
       throw new Error('Invalid curated product advisory record.');
     }
     seen.add(`${key}:${cve}`);
     let list = entries.get(key);
-    if (!list) {
+    if (list === undefined) {
       list = [];
       entries.set(key, list);
     }
     list.push({
-      kind, vendor: vendor, product, cve, sourceUrl: sourceUrl as string,
-      sourceSha256: sourceSha256, ranges: (ranges as unknown[]).map(prepareRange),
+      kind, vendor, product, cve, sourceUrl,
+      sourceSha256, ranges: ranges.map(prepareRange),
     });
   }
-  const snapshot: ProductAdvisorySnapshot = Object.freeze({ format: format, reviewedAt: reviewedAt as string, sha256: expectedSha256, records: records.length });
+  const snapshot: ProductAdvisorySnapshot = Object.freeze({ format, reviewedAt, sha256: expectedSha256, records: records.length });
   verified.set(snapshot, entries);
   return snapshot;
+}
+
+function basisDeclaresProduct(basis: unknown, declaration: readonly string[]): boolean {
+  if (!isRecord(basis)) return false;
+  const code: unknown = basis['code'];
+  return typeof code === 'string' && declaration.includes(code);
 }
 
 function eligibleVersions(signals: unknown): Map<string, string> {
   const values = new Map<string, string>();
   const contested = new Set<string>();
-  for (const check of (Array.isArray(signals) ? signals : []) as unknown[]) {
-    const checkView = (check ?? {}) as SignalCheckView;
-    if (!Array.isArray(checkView.detections)) continue;
-    for (const item of checkView.detections as unknown[]) {
-      const detection = (item ?? {}) as DetectionView;
-      if (typeof detection.kind !== 'string' || typeof detection.product !== 'string') continue;
-      const key = `${detection.kind}:${detection.product}`;
+  const signalList: readonly unknown[] = isUnknownArray(signals) ? signals : [];
+  for (const check of signalList) {
+    if (!isRecord(check)) continue;
+    const checkId: unknown = check['id'];
+    const detections: unknown = check['detections'];
+    if (!isUnknownArray(detections)) continue;
+    for (const item of detections) {
+      if (!isRecord(item)) continue;
+      const kind: unknown = item['kind'];
+      const product: unknown = item['product'];
+      if (typeof kind !== 'string' || typeof product !== 'string') continue;
+      const key = `${kind}:${product}`;
       const identity = PRODUCTS.get(key);
-      if (!identity || checkView.id !== identity.signal) continue;
+      if (identity === undefined || checkId !== identity.signal) continue;
       // Allow-list (PG-12): only medium/high-confidence detections supply a
       // version. Low, missing, or any other confidence value is skipped
       // fail-closed; producers must stamp an explicit confidence.
-      if (detection.confidence !== 'medium' && detection.confidence !== 'high') continue;
-      if (detection.versionBasis === 'conflict' || detection.versionBasis === 'unparsed') contested.add(key);
-      if (!['declared', 'declared-and-asset'].includes(detection.versionBasis as string)
-          || !Array.isArray(detection.basis)
-          || !(detection.basis as unknown[]).some((basis) => identity.declaration.includes(((basis ?? {}) as BasisView).code as string))) continue;
-      if (!validVersion(detection.version)
-          || (values.has(key) && compareVersion(values.get(key) as string, detection.version) !== 0)) {
+      const confidence: unknown = item['confidence'];
+      if (confidence !== 'medium' && confidence !== 'high') continue;
+      const versionBasis: unknown = item['versionBasis'];
+      if (versionBasis === 'conflict' || versionBasis === 'unparsed') contested.add(key);
+      const basis: unknown = item['basis'];
+      if ((versionBasis !== 'declared' && versionBasis !== 'declared-and-asset')
+          || !isUnknownArray(basis)
+          || !basis.some((entry) => basisDeclaresProduct(entry, identity.declaration))) continue;
+      const versionValue: unknown = item['version'];
+      const existingVersion = values.get(key);
+      if (!validVersion(versionValue)
+          || (existingVersion !== undefined && compareVersion(existingVersion, versionValue) !== 0)) {
         contested.add(key);
         continue;
       }
-      values.set(key, detection.version);
+      values.set(key, versionValue);
     }
   }
   for (const key of contested) values.delete(key);
@@ -326,15 +294,20 @@ function eligibleVersions(signals: unknown): Map<string, string> {
 // Lets the report tell a detected product without data apart from a checked-clean product (R14-06).
 function detectedProducts(signals: unknown): Map<string, string> {
   const names = new Map<string, string>();
-  for (const check of (Array.isArray(signals) ? signals : []) as unknown[]) {
-    const checkView = (check ?? {}) as SignalCheckView;
-    if (!Array.isArray(checkView.detections)) continue;
-    for (const item of checkView.detections as unknown[]) {
-      const detection = (item ?? {}) as DetectionView;
-      if (typeof detection.kind !== 'string' || typeof detection.product !== 'string') continue;
-      const key = `${detection.kind}:${detection.product}`;
+  const signalList: readonly unknown[] = isUnknownArray(signals) ? signals : [];
+  for (const check of signalList) {
+    if (!isRecord(check)) continue;
+    const checkId: unknown = check['id'];
+    const detections: unknown = check['detections'];
+    if (!isUnknownArray(detections)) continue;
+    for (const item of detections) {
+      if (!isRecord(item)) continue;
+      const kind: unknown = item['kind'];
+      const product: unknown = item['product'];
+      if (typeof kind !== 'string' || typeof product !== 'string') continue;
+      const key = `${kind}:${product}`;
       const identity = PRODUCTS.get(key);
-      if (!identity || checkView.id !== identity.signal) continue;
+      if (identity === undefined || checkId !== identity.signal) continue;
       names.set(key, identity.name);
     }
   }
@@ -361,16 +334,15 @@ export function inspectProductAdvisories(
   snapshot: unknown,
   { now = new Date() }: { readonly now?: Date } = {},
 ): ProductAdvisoryResult {
-  const entries = snapshot !== null && typeof snapshot === 'object'
-    ? verified.get(snapshot) : undefined;
-  if (!entries) return buildUnverifiedProductAdvisoryCheck();
-  const verifiedSnapshot = snapshot as ProductAdvisorySnapshot;
-  const source = `提供元の案内に基づくローカル照合データ ／ 確認日時 ${verifiedSnapshot.reviewedAt} ／ SHA-256 ${verifiedSnapshot.sha256}`;
+  if (!isProductAdvisorySnapshot(snapshot)) return buildUnverifiedProductAdvisoryCheck();
+  const entries = verified.get(snapshot);
+  if (entries === undefined) return buildUnverifiedProductAdvisoryCheck();
+  const source = `提供元の案内に基づくローカル照合データ ／ 確認日時 ${snapshot.reviewedAt} ／ SHA-256 ${snapshot.sha256}`;
   // Freshness goes through the shared web-data-freshness module (R14-04).
   const nowValue: Date | number = now instanceof Date ? now : NaN;
-  if (!isFreshSnapshot('product-advisories', verifiedSnapshot.sha256, verifiedSnapshot.reviewedAt, nowValue, MAX_AGE_MS)) {
+  if (!isFreshSnapshot('product-advisories', snapshot.sha256, snapshot.reviewedAt, nowValue, MAX_AGE_MS)) {
     return { ...BASE, source, status: 'unverified', candidates: [],
-      evidence: `照合データの確認日は ${MAX_DATA_AGE_DAYS} 日以内の範囲外です。`, observedValue: '未照合' };
+      evidence: `照合データの確認日は ${String(MAX_DATA_AGE_DAYS)} 日以内の範囲外です。`, observedValue: '未照合' };
   }
 
   const candidates: ProductCandidate[] = [];
@@ -386,27 +358,37 @@ export function inspectProductAdvisories(
       const matchedRanges = ranges.filter((range) => matchesRange(version, range));
       if (!matchedRanges.length) continue;
       const fixedVersions = [...new Set(matchedRanges.filter(({ inclusive }) => !inclusive).map(({ upper }) => upper))];
-      candidates.push({ ...record, component: (PRODUCTS.get(key) as ProductIdentity).name, version,
+      const identity = PRODUCTS.get(key);
+      if (identity === undefined) continue;
+      candidates.push({ ...record, component: identity.name, version,
         basis: 'candidate', basisLabel: '公開宣言の版から推定', fixedVersions });
     }
   }
   const fixes = candidates.filter(({ fixedVersions }) => fixedVersions.length)
     .map(({ cve, fixedVersions }) => `${cve}：${fixedVersions.join('、')}`);
   const observedFixes = fixes.length ? ` ／ 提供元が明記した修正版 ${fixes.slice(0, 5).join('、')}`
-    + (fixes.length > 5 ? `（全${fixes.length}件中5件表示）` : '') : '';
+    + (fixes.length > 5 ? `（全${String(fixes.length)}件中5件表示）` : '') : '';
   // Detected products that could not be matched stay visible instead of collapsing into the same unverified (R14-06).
   const detected = detectedProducts(signals);
-  const noData = [...eligible.keys()].filter((key: string) => !eligibleCovered.has(key)).map((key: string) => (PRODUCTS.get(key) as ProductIdentity).name);
-  const ineligible = [...detected.entries()].filter(([key]: [string, string]) => !eligible.has(key)).map(([, name]: [string, string]) => name);
+  const noData: string[] = [];
+  for (const key of eligible.keys()) {
+    if (eligibleCovered.has(key)) continue;
+    const identity = PRODUCTS.get(key);
+    if (identity !== undefined) noData.push(identity.name);
+  }
+  const ineligible: string[] = [];
+  for (const [key, name] of detected) {
+    if (!eligible.has(key)) ineligible.push(name);
+  }
   const gapNotes = [
-    ...(noData.length ? [`データなしの検出製品 ${noData.length}件：${noData.join('、')}`] : []),
-    ...(ineligible.length ? [`照合対象外の検出製品 ${ineligible.length}件：${ineligible.join('、')}（未確認）`] : []),
+    ...(noData.length ? [`データなしの検出製品 ${String(noData.length)}件：${noData.join('、')}`] : []),
+    ...(ineligible.length ? [`照合対象外の検出製品 ${String(ineligible.length)}件：${ineligible.join('、')}（未確認）`] : []),
   ].join(' ／ ');
   return {
     ...BASE, source, status: candidates.length ? 'review' : 'unverified', candidates,
     sourceUrl: candidates.length ? [...new Set(candidates.map(({ sourceUrl }) => sourceUrl))].slice(0, 10) : undefined,
-    observedValue: (candidates.length ? `公開宣言の版に一致する CVE 候補 ${candidates.length} 件${observedFixes}`
-      : `公開宣言の版を照合した製品 ${covered} 件、該当する候補 0 件`) + (gapNotes ? ` ／ ${gapNotes}` : ''),
+    observedValue: (candidates.length ? `公開宣言の版に一致する CVE 候補 ${String(candidates.length)} 件${observedFixes}`
+      : `公開宣言の版を照合した製品 ${String(covered)} 件、該当する候補 0 件`) + (gapNotes ? ` ／ ${gapNotes}` : ''),
     evidence: '公開宣言は実際の導入版を証明しません。設定、修正のバックポート、配信経路と配信元の差異、対象への影響、悪用の有無は未確認です。'
       + '修正版は提供元の情報に明記された場合に表示します。CVSS 深刻度はこの照合データの対象外です。',
   };
