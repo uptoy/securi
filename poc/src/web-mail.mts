@@ -2,17 +2,14 @@
 // 実行時動作は従来の web-mail.mjs と同一に保つ。
 // node:crypto（createPublicKey）/ node:dns/promises（Resolver）/ node:net
 // （isIP）/ node:buffer（Buffer.from）は @types/node の静的 import で受ける。
-// 未移行の evaluate.mjs（evaluateSpf / UNCONFIRMED）は従来どおり文字列指定子の
-// 動的読込で最小型に絞り、同期API の reportSpf から使う（初期化時に top-level
-// await で読む）。移行済みの web-dns.mjs は実行時 import のまま使う
-// （classifyDnsError）。
+// 移行済みの web-dns.mjs は実行時 import のまま使う（classifyDnsError）。
 import { Buffer } from 'node:buffer';
 import { createPublicKey } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
 import { isIP } from 'node:net';
 
+import { UNCONFIRMED, evaluateSpf } from './evaluate.mjs';
 import { classifyDnsError } from './web-dns.mjs';
-import { isRecord } from './web-types.mjs';
 import type { WebCheck } from './web-types.mjs';
 
 /** Resolver の注入点の形。注入される検証用フェイクもこの形で受ける。 */
@@ -21,32 +18,7 @@ interface MailResolverLike {
   cancel?: () => void;
 }
 
-/** evaluateSpf（evaluate.mjs）の戻り値の最小形。 */
-interface SpfEvaluationLike {
-  readonly grade: string;
-  readonly status: string;
-}
-type EvaluateSpfFn = (records: readonly string[] | null, options: {
-  readonly dmarcPolicy?: string | undefined;
-  readonly dmarcUnconfirmed?: boolean;
-}) => SpfEvaluationLike;
 
-function isEvaluateSpfFn(value: unknown): value is EvaluateSpfFn {
-  return typeof value === 'function';
-}
-
-const evaluateSpecifier: string = './evaluate.mjs';
-const evaluateModule: unknown = await import(evaluateSpecifier);
-const evaluateSpfValue: unknown = isRecord(evaluateModule) ? evaluateModule['evaluateSpf'] : undefined;
-if (!isEvaluateSpfFn(evaluateSpfValue)) {
-  throw new TypeError('./evaluate.mjs の evaluateSpf を取得できませんでした');
-}
-const evaluateSpf: EvaluateSpfFn = evaluateSpfValue;
-const unconfirmedValue: unknown = isRecord(evaluateModule) ? evaluateModule['UNCONFIRMED'] : undefined;
-if (typeof unconfirmedValue !== 'string') {
-  throw new TypeError('./evaluate.mjs の UNCONFIRMED を取得できませんでした');
-}
-const UNCONFIRMED: string = unconfirmedValue;
 
 /** 判定結果の欄（report* が作り、row が検査結果1件へ並べる）。 */
 type MailResultFields = {
@@ -391,7 +363,7 @@ function reportSpf(records: readonly string[] | null, dmarc: SpfDmarcView): Mail
     status: 'review', priority: 'P2', observedValue, evidence: 'すべての送信元を許可する指定です。' + evidence,
   };
   const evaluation = evaluateSpf(matches, {
-    dmarcPolicy: dmarc.policy === undefined ? undefined : POLICIES[dmarc.policy],
+    dmarcPolicy: dmarc.policy === undefined ? null : POLICIES[dmarc.policy] ?? null,
     dmarcUnconfirmed: dmarc.status === 'unverified',
   });
   return {

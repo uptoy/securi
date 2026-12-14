@@ -1,9 +1,8 @@
 // Carpathian の脅威フィード（マニフェストと IP 一覧）を定期取得し、検証済みスナップショットを供給する。
 // 実行時動作は従来の web-carpathian-feed.mjs と同一に保つ。
-// @types/node が無いため、node:crypto / node:buffer は文字列指定子の動的読込で最小型に絞り、
-// 未移行の web-reputation.mjs（prepareCarpathianSnapshot / validateReputationSnapshot）は
-// 実行時 import のまま最小の局所型へ絞る（carpathian-projection.mts / web-feodo-cache.mts と同じ作法）。
+// @types/node が無いため、node:crypto / node:buffer は文字列指定子の動的読込で最小型に絞る。
 import { MAX_LIST_BYTES, MAX_MANIFEST_BYTES, projectCarpathian } from './carpathian-projection.mjs';
+import { prepareCarpathianSnapshot, validateReputationSnapshot } from './web-reputation.mjs';
 import { isRecord } from './web-types.mjs';
 
 interface HashLike {
@@ -25,8 +24,6 @@ export interface CarpathianSnapshotView {
   readonly originSha256: string;
   readonly entries: number;
 }
-type PrepareCarpathianSnapshotFn = (data: Uint8Array, expectedDigest: string) => CarpathianSnapshotView;
-type ValidateReputationSnapshotFn = (snapshot: unknown, provider: string) => void;
 
 interface FetchReaderLike {
   read(): Promise<
@@ -72,14 +69,6 @@ function isBufferConcatFn(value: unknown): value is BufferConcatFn {
 }
 
 function isBufferFromFn(value: unknown): value is BufferFromFn {
-  return typeof value === 'function';
-}
-
-function isPrepareCarpathianSnapshotFn(value: unknown): value is PrepareCarpathianSnapshotFn {
-  return typeof value === 'function';
-}
-
-function isValidateReputationSnapshotFn(value: unknown): value is ValidateReputationSnapshotFn {
   return typeof value === 'function';
 }
 
@@ -139,19 +128,6 @@ if (!isBufferFromFn(bufferFromValue)) {
   throw new TypeError('node:buffer の Buffer.from を取得できませんでした');
 }
 const bufferFrom: BufferFromFn = bufferFromValue;
-
-const reputationSpecifier: string = './web-reputation.mjs';
-const reputationModule: unknown = await import(reputationSpecifier);
-const prepareCarpathianSnapshotValue: unknown = isRecord(reputationModule) ? reputationModule['prepareCarpathianSnapshot'] : undefined;
-if (!isPrepareCarpathianSnapshotFn(prepareCarpathianSnapshotValue)) {
-  throw new TypeError('./web-reputation.mjs の prepareCarpathianSnapshot を取得できませんでした');
-}
-const prepareCarpathianSnapshot: PrepareCarpathianSnapshotFn = prepareCarpathianSnapshotValue;
-const validateReputationSnapshotValue: unknown = isRecord(reputationModule) ? reputationModule['validateReputationSnapshot'] : undefined;
-if (!isValidateReputationSnapshotFn(validateReputationSnapshotValue)) {
-  throw new TypeError('./web-reputation.mjs の validateReputationSnapshot を取得できませんでした');
-}
-const validateReputationSnapshot: ValidateReputationSnapshotFn = validateReputationSnapshotValue;
 
 const origin = 'https://api.carpathian.ai/public/threat-intel/';
 const refreshInterval = 50 * 60_000;

@@ -279,6 +279,11 @@ const SHA256 = /^[a-f0-9]{64}$/;
 
 // v1 gates asset fetching on the explicit detailed mode only. Tier1 is the
 // public detailed budget; Tier2 is the own-host detailed budget.
+// Tier2 is also the budget seen by the PORTFOLIO_AUDIT_OWN_SCRIPTS path
+// (inspectOwnScripts requires detailed + ownPage, i.e. !publicOnly), so
+// its profile is 8 scripts/stylesheets, 128 KiB per file, 2 MiB total and
+// 8 s -- poc/DESIGN.md:19 still describes only the Tier1-sized profile
+// (4 / 128 KiB / 3 s) and is stale on this point (D21-07; docs fix).
 export function assetBudgetForMode(auditMode: string | undefined, publicOnly: boolean): AssetBudget {
   if (auditMode !== 'detailed') {
     return { maxScripts: 0, maxStylesheets: 0, maxAssetBytes: 0, maxTotalBytes: 0, timeoutMs: 0 };

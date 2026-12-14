@@ -8,8 +8,7 @@
 // @types/node が無いため、node:crypto / node:fs/promises / node:path は
 // 文字列指定子の動的読込で最小型に絞る（parseKev / kevCatalogStatus は同期 API のため
 // top-level await で初期化時に読む。web-feodo-cache.mts と同じ作法）。
-// 未移行の web-advisories.mjs（isKevCatalogFresh / MAX_DATA_AGE_DAYS）も
-// 文字列指定子の動的読込で最小型に絞る（web-eol.mts と同じ作法）。
+import { MAX_DATA_AGE_DAYS, isKevCatalogFresh } from './web-advisories.mjs';
 import { isRecord } from './web-types.mjs';
 /** node:crypto の createHash（関数であるもの）を判定する型述語。 */
 function isCreateHashFn(value) {
@@ -41,10 +40,6 @@ function isWriteFileFn(value) {
 }
 /** node:path の dirname（関数であるもの）を判定する型述語。 */
 function isDirnameFn(value) {
-    return typeof value === 'function';
-}
-/** web-advisories の isKevCatalogFresh（関数であるもの）を判定する型述語。 */
-function isKevCatalogFreshFn(value) {
     return typeof value === 'function';
 }
 const cryptoSpecifier = 'node:crypto';
@@ -93,18 +88,6 @@ if (!isDirnameFn(dirnameValue)) {
     throw new TypeError('node:path の dirname を取得できませんでした');
 }
 const dirname = dirnameValue;
-const advisoriesSpecifier = './web-advisories.mjs';
-const advisoriesModule = await import(advisoriesSpecifier);
-const isKevCatalogFreshValue = isRecord(advisoriesModule) ? advisoriesModule['isKevCatalogFresh'] : undefined;
-if (!isKevCatalogFreshFn(isKevCatalogFreshValue)) {
-    throw new TypeError('./web-advisories.mjs の isKevCatalogFresh を取得できませんでした');
-}
-const isKevCatalogFresh = isKevCatalogFreshValue;
-const maxDataAgeDaysValue = isRecord(advisoriesModule) ? advisoriesModule['MAX_DATA_AGE_DAYS'] : undefined;
-if (typeof maxDataAgeDaysValue !== 'number') {
-    throw new TypeError('./web-advisories.mjs の MAX_DATA_AGE_DAYS を取得できませんでした');
-}
-const MAX_DATA_AGE_DAYS = maxDataAgeDaysValue;
 export const KEV_FEED_URL = 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json';
 export const KEV_MAX_AGE_DAYS = MAX_DATA_AGE_DAYS;
 const CVE_PATTERN = /^CVE-\d{4}-\d{4,}$/;

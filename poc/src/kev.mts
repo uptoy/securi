@@ -8,8 +8,7 @@
 // @types/node が無いため、node:crypto / node:fs/promises / node:path は
 // 文字列指定子の動的読込で最小型に絞る（parseKev / kevCatalogStatus は同期 API のため
 // top-level await で初期化時に読む。web-feodo-cache.mts と同じ作法）。
-// 未移行の web-advisories.mjs（isKevCatalogFresh / MAX_DATA_AGE_DAYS）も
-// 文字列指定子の動的読込で最小型に絞る（web-eol.mts と同じ作法）。
+import { MAX_DATA_AGE_DAYS, isKevCatalogFresh } from './web-advisories.mjs';
 import { isRecord } from './web-types.mjs';
 
 /** バイト列（実行時は node:buffer の Buffer。toString('utf8') が utf8 として働く）。 */
@@ -28,7 +27,6 @@ type RmFn = (path: string, options: { readonly force: boolean }) => Promise<void
 type WriteFileTextFn = (path: string, data: string,
   options: { readonly flag: string; readonly mode: number }) => Promise<void>;
 type DirnameFn = (path: string) => string;
-type IsKevCatalogFreshFn = (catalogVersion: unknown, now: Date, maxAgeDays: number) => boolean;
 
 /** node:crypto の createHash（関数であるもの）を判定する型述語。 */
 function isCreateHashFn(value: unknown): value is CreateHashFn {
@@ -67,11 +65,6 @@ function isWriteFileFn(value: unknown): value is WriteFileTextFn {
 
 /** node:path の dirname（関数であるもの）を判定する型述語。 */
 function isDirnameFn(value: unknown): value is DirnameFn {
-  return typeof value === 'function';
-}
-
-/** web-advisories の isKevCatalogFresh（関数であるもの）を判定する型述語。 */
-function isKevCatalogFreshFn(value: unknown): value is IsKevCatalogFreshFn {
   return typeof value === 'function';
 }
 
@@ -124,18 +117,7 @@ if (!isDirnameFn(dirnameValue)) {
 }
 const dirname: DirnameFn = dirnameValue;
 
-const advisoriesSpecifier: string = './web-advisories.mjs';
-const advisoriesModule: unknown = await import(advisoriesSpecifier);
-const isKevCatalogFreshValue: unknown = isRecord(advisoriesModule) ? advisoriesModule['isKevCatalogFresh'] : undefined;
-if (!isKevCatalogFreshFn(isKevCatalogFreshValue)) {
-  throw new TypeError('./web-advisories.mjs の isKevCatalogFresh を取得できませんでした');
-}
-const isKevCatalogFresh: IsKevCatalogFreshFn = isKevCatalogFreshValue;
-const maxDataAgeDaysValue: unknown = isRecord(advisoriesModule) ? advisoriesModule['MAX_DATA_AGE_DAYS'] : undefined;
-if (typeof maxDataAgeDaysValue !== 'number') {
-  throw new TypeError('./web-advisories.mjs の MAX_DATA_AGE_DAYS を取得できませんでした');
-}
-const MAX_DATA_AGE_DAYS: number = maxDataAgeDaysValue;
+
 
 export const KEV_FEED_URL = 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json';
 export const KEV_MAX_AGE_DAYS = MAX_DATA_AGE_DAYS;

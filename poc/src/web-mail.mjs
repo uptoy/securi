@@ -2,31 +2,13 @@
 // 実行時動作は従来の web-mail.mjs と同一に保つ。
 // node:crypto（createPublicKey）/ node:dns/promises（Resolver）/ node:net
 // （isIP）/ node:buffer（Buffer.from）は @types/node の静的 import で受ける。
-// 未移行の evaluate.mjs（evaluateSpf / UNCONFIRMED）は従来どおり文字列指定子の
-// 動的読込で最小型に絞り、同期API の reportSpf から使う（初期化時に top-level
-// await で読む）。移行済みの web-dns.mjs は実行時 import のまま使う
-// （classifyDnsError）。
+// 移行済みの web-dns.mjs は実行時 import のまま使う（classifyDnsError）。
 import { Buffer } from 'node:buffer';
 import { createPublicKey } from 'node:crypto';
 import { Resolver } from 'node:dns/promises';
 import { isIP } from 'node:net';
+import { UNCONFIRMED, evaluateSpf } from './evaluate.mjs';
 import { classifyDnsError } from './web-dns.mjs';
-import { isRecord } from './web-types.mjs';
-function isEvaluateSpfFn(value) {
-    return typeof value === 'function';
-}
-const evaluateSpecifier = './evaluate.mjs';
-const evaluateModule = await import(evaluateSpecifier);
-const evaluateSpfValue = isRecord(evaluateModule) ? evaluateModule['evaluateSpf'] : undefined;
-if (!isEvaluateSpfFn(evaluateSpfValue)) {
-    throw new TypeError('./evaluate.mjs の evaluateSpf を取得できませんでした');
-}
-const evaluateSpf = evaluateSpfValue;
-const unconfirmedValue = isRecord(evaluateModule) ? evaluateModule['UNCONFIRMED'] : undefined;
-if (typeof unconfirmedValue !== 'string') {
-    throw new TypeError('./evaluate.mjs の UNCONFIRMED を取得できませんでした');
-}
-const UNCONFIRMED = unconfirmedValue;
 const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 // RFC 7208 §4.5：版の節は先頭の "v=spf1" で、空白か末尾で終わる（大文字小文字は区別しない）。
 const SPF = /^v=spf1(?: |$)/i;
@@ -320,7 +302,7 @@ function reportSpf(records, dmarc) {
             status: 'review', priority: 'P2', observedValue, evidence: 'すべての送信元を許可する指定です。' + evidence,
         };
     const evaluation = evaluateSpf(matches, {
-        dmarcPolicy: dmarc.policy === undefined ? undefined : POLICIES[dmarc.policy],
+        dmarcPolicy: dmarc.policy === undefined ? null : POLICIES[dmarc.policy] ?? null,
         dmarcUnconfirmed: dmarc.status === 'unverified',
     });
     return {

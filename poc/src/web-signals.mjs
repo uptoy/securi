@@ -1,29 +1,12 @@
 // 公開 HTML と応答ヘッダーから CMS・フレームワーク・サーバー製品の手がかりと版候補を集め、
 // 静的なページ属性（インラインスクリプト・画像の代替テキスト等）の項目を出す。
 // 実行時動作は従来の web-signals.mjs と同一に保つ。
-// @types/node が無いため、node:buffer（Buffer.byteLength）は文字列指定子の動的読込で
-// 最小型に絞る（同期 API のため top-level await で初期化時に読む。web-dynamic.mts と同じ作法）。
+import { Buffer } from 'node:buffer';
 import { scanHtml } from './html.mjs';
 import { findPossibleSecrets } from './web-js-analysis.mjs';
 import { isRecord } from './web-types.mjs';
-import { EVIDENCE, KIND_LABEL, LINK_RELS, META_MARKERS, PLATFORMS, PLUGIN_GENERATORS, PLUGIN_MARKERS, POWERED_BY, ROOT_IDS, SERVER_HEADERS, SERVER_PRODUCTS, SERVER_TOKENS, VERSION_HEADERS, VERSIONLESS_PRODUCTS, } from './detect/fingerprints.mjs';
-function isFunctionRecord(value) {
-    return typeof value === 'function';
-}
-function isBufferByteLengthFn(value) {
-    return typeof value === 'function';
-}
-const bufferSpecifier = 'node:buffer';
-const bufferModule = await import(bufferSpecifier);
-const bufferValue = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (!isFunctionRecord(bufferValue)) {
-    throw new TypeError('node:buffer の Buffer を取得できませんでした');
-}
-const bufferByteLengthValue = bufferValue['byteLength'];
-if (!isBufferByteLengthFn(bufferByteLengthValue)) {
-    throw new TypeError('node:buffer の Buffer.byteLength を取得できませんでした');
-}
-const bufferByteLength = bufferByteLengthValue;
+import { EVIDENCE, KIND_LABEL, LINK_RELS, META_MARKERS, PLATFORMS, PLUGIN_GENERATORS, PLUGIN_MARKERS, POWERED_BY, ROOT_IDS, SERVER_HEADERS, SERVER_PRODUCTS, SERVER_TOKENS, VERSION_HEADERS, VERSIONLESS_PRODUCTS, detectionConfidenceLevel, downgradeDetectionLevel, } from './detect/fingerprints.mjs';
+const bufferByteLength = (data, encoding) => Buffer.byteLength(data, encoding);
 const MAX_HTML = 512 * 1024;
 const MAX_PLUGIN_HINTS = 24;
 const MAX_THEME_HINTS = 8;
@@ -548,10 +531,11 @@ function detection({ kind, product, name = null, evidence, ...versions }) {
     const level = Math.max(...entries.map(([, strength]) => STRENGTH[strength]));
     const independent = new Set(entries.map(([, , group]) => group)).size > 1;
     const resolved = resolveVersion(versions);
-    // Mirror web-cms-detect finalize(): a version conflict (declared != asset or
+    // Shared with web-cms-detect finalize() (detect/fingerprints
+    // detectionConfidenceLevel): a version conflict (declared != asset or
     // >1 distinct value, already nulled by resolveVersion) drops confidence one
     // level. Single unparsed/core-default values keep their confidence.
-    const confidenceLevel = Math.max(0, Math.min(2, level + (independent ? 1 : 0)) - (resolved.versionBasis === 'conflict' ? 1 : 0));
+    const confidenceLevel = detectionConfidenceLevel(level, independent, resolved.versionBasis === 'conflict');
     return {
         kind, product, name, ...resolved,
         confidence: CONFIDENCE[confidenceLevel] ?? 'low',
@@ -584,9 +568,9 @@ function byConfidence(items) {
     return [...items].sort((left, right) => CONFIDENCE.indexOf(right.confidence) - CONFIDENCE.indexOf(left.confidence));
 }
 function downgradeConfidence(confidence) {
-    return CONFIDENCE[Math.max(0, CONFIDENCE.indexOf(confidence) - 1)] ?? 'low';
+    return CONFIDENCE[downgradeDetectionLevel(CONFIDENCE.indexOf(confidence))] ?? 'low';
 }
-// Mirror web-cms-detect competing-CMS handling on the live path: when >=2
+// Same competing-platform rule as web-cms-detect, on the live path: when >=2
 // distinct exclusive platforms (cms/site-builder/ec, cf. EXCLUSIVE_KINDS) are
 // each at medium+ confidence, neither is confirmed — confidence drops one
 // level, the version is nulled (basis conflict), and a competing-cms record

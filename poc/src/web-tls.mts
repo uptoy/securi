@@ -6,73 +6,20 @@
 // TLS モードの PDF は、CLI 報告書の HTML に描いた同じ判定を使う。
 // 状態は observed（確認済み）・review（要確認）・unverified（未確認）。結果の項目がない・走査が未完了の場合は、
 // 「問題なし」と判定しない。採点への組み込みは主担当の判断のため、全チェックを scoreable: false にする。
-// 実行時動作は従来の web-tls.mjs と同一に保つ。未移行の evaluate.mjs（evaluateCert）と
-// 移行中の web-tls-checks.mjs（REVOCATION_RESULTS / TLS_DETAIL_IDS / toTlsCheck /
-// unverifiedTlsChecks）は文字列指定子の動的読込で最小型に絞る（同期APIのため
-// top-level await で初期化時に読む。render.mts と同じ作法）。移行済みの
-// normalize/testssl.mjs は実行時 import のまま使う。
+// 実行時動作は従来の web-tls.mjs と同一に保つ。
 import { testsslScanStatus } from './normalize/testssl.mjs';
 import type { TestsslScanState } from './normalize/testssl.mjs';
+import { evaluateCert } from './evaluate.mjs';
+import {
+  REVOCATION_RESULTS, TLS_DETAIL_IDS as TLS_DETAIL_IDS_FROM_CHECKS, toTlsCheck, unverifiedTlsChecks,
+} from './web-tls-checks.mjs';
+import type { TlsCheckItemInput, TlsDetailId } from './web-tls-checks.mjs';
 import { isRecord } from './web-types.mjs';
 import type { WebCheck } from './web-types.mjs';
 
-/** evaluateCert（evaluate.mjs）の最小形。期限の閾値判定だけに使う。 */
-interface EvaluateCertResultLike {
-  readonly grade: string;
-}
-type EvaluateCertFn = (cert: { readonly validTo: Date }, now: Date) => EvaluateCertResultLike;
+export const TLS_DETAIL_IDS: readonly TlsDetailId[] = TLS_DETAIL_IDS_FROM_CHECKS;
 
-const evaluateSpecifier: string = './evaluate.mjs';
-const evaluateModule: unknown = await import(evaluateSpecifier);
-const evaluateCertValue: unknown = isRecord(evaluateModule) ? evaluateModule['evaluateCert'] : undefined;
-if (typeof evaluateCertValue !== 'function') {
-  throw new TypeError('./evaluate.mjs の evaluateCert を取得できませんでした');
-}
-const evaluateCert: EvaluateCertFn = (cert, now) => {
-  const result: unknown = Reflect.apply(evaluateCertValue, undefined, [cert, now]);
-  if (!isRecord(result)) {
-    throw new TypeError('./evaluate.mjs の evaluateCert の戻り値を取得できませんでした');
-  }
-  const grade: unknown = result['grade'];
-  if (typeof grade !== 'string') {
-    throw new TypeError('./evaluate.mjs の evaluateCert の戻り値を取得できませんでした');
-  }
-  return { grade };
-};
-
-/** toTlsCheck が読む判定項目（web-tls-checks.mjs）の最小形。 */
-interface TlsCheckItemLike {
-  readonly status: string;
-  readonly priority?: string | undefined;
-  readonly observed: string;
-  readonly evidence: readonly string[];
-  readonly result?: string | undefined;
-  readonly revocationDowngraded?: boolean;
-}
-type ToTlsCheckFn = (id: string, item: TlsCheckItemLike, source: string) => WebCheck;
-type UnverifiedTlsChecksFn = (reason: string, options: { readonly source: string }) => WebCheck[];
-
-const webTlsChecksSpecifier: string = './web-tls-checks.mjs';
-const webTlsChecksModule: unknown = await import(webTlsChecksSpecifier);
-const revocationResultsValue: unknown = isRecord(webTlsChecksModule) ? webTlsChecksModule['REVOCATION_RESULTS'] : undefined;
-if (!isRecord(revocationResultsValue)) {
-  throw new TypeError('./web-tls-checks.mjs の REVOCATION_RESULTS を取得できませんでした');
-}
-const revocationResultsBuilt: Record<string, string> = {};
-for (const key of ['revoked', 'no-revocation-info', 'check-failed', 'not-checked', 'not-revoked']) {
-  const value: unknown = revocationResultsValue[key];
-  if (typeof value !== 'string') {
-    throw new TypeError(`./web-tls-checks.mjs の REVOCATION_RESULTS.${key} を取得できませんでした`);
-  }
-  revocationResultsBuilt[key] = value;
-}
-const REVOCATION_RESULTS: Readonly<Record<string, string>> = Object.freeze(revocationResultsBuilt);
-
-const tlsDetailIdsValue: unknown = isRecord(webTlsChecksModule) ? webTlsChecksModule['TLS_DETAIL_IDS'] : undefined;
-if (!Array.isArray(tlsDetailIdsValue) || !tlsDetailIdsValue.every((value: unknown): value is string => typeof value === 'string')) {
-  throw new TypeError('./web-tls-checks.mjs の TLS_DETAIL_IDS を取得できませんでした');
-}
-export const TLS_DETAIL_IDS: readonly string[] = tlsDetailIdsValue;
+const REVOCATION_RESULTS_BY_KEY: Readonly<Record<string, string>> = REVOCATION_RESULTS;
 
 /** toTlsCheck の戻り値が WebCheck の形か（id は文字列必須。任意欄は宣言どおりの型のときだけ通す）。 */
 function isWebCheckLike(value: unknown): value is WebCheck {
@@ -86,29 +33,42 @@ function isWebCheckLike(value: unknown): value is WebCheck {
     && (scoreable === undefined || typeof scoreable === 'boolean');
 }
 
-const toTlsCheckValue: unknown = isRecord(webTlsChecksModule) ? webTlsChecksModule['toTlsCheck'] : undefined;
-if (typeof toTlsCheckValue !== 'function') {
-  throw new TypeError('./web-tls-checks.mjs の toTlsCheck を取得できませんでした');
-}
-const toTlsCheck: ToTlsCheckFn = (id, item, source) => {
-  const result: unknown = Reflect.apply(toTlsCheckValue, undefined, [id, item, source]);
-  if (!isWebCheckLike(result)) {
+function requireWebCheck(value: unknown): WebCheck {
+  if (!isWebCheckLike(value)) {
     throw new TypeError('./web-tls-checks.mjs の toTlsCheck の戻り値を取得できませんでした');
   }
-  return result;
-};
-
-const unverifiedTlsChecksValue: unknown = isRecord(webTlsChecksModule) ? webTlsChecksModule['unverifiedTlsChecks'] : undefined;
-if (typeof unverifiedTlsChecksValue !== 'function') {
-  throw new TypeError('./web-tls-checks.mjs の unverifiedTlsChecks を取得できませんでした');
+  return value;
 }
-const unverifiedTlsChecks: UnverifiedTlsChecksFn = (reason, options) => {
-  const result: unknown = Reflect.apply(unverifiedTlsChecksValue, undefined, [reason, options]);
-  if (!Array.isArray(result) || !result.every((value: unknown): value is WebCheck => isWebCheckLike(value))) {
+
+function requireWebCheckList(values: readonly unknown[]): WebCheck[] {
+  const checks = values.filter(isWebCheckLike);
+  if (checks.length !== values.length) {
     throw new TypeError('./web-tls-checks.mjs の unverifiedTlsChecks の戻り値を取得できませんでした');
   }
-  return result;
-};
+  return checks;
+}
+
+/** TlsVerdict が TlsCheckItemInput の形か（result は文字列のときだけ通す）。 */
+function isTlsCheckItemLike(value: unknown): value is TlsCheckItemInput {
+  if (!isRecord(value)) return false;
+  const priority: unknown = value['priority'];
+  const result: unknown = value['result'];
+  const revocationDowngraded: unknown = value['revocationDowngraded'];
+  const evidence: unknown = value['evidence'];
+  return typeof value['status'] === 'string'
+    && typeof value['observed'] === 'string'
+    && Array.isArray(evidence) && evidence.every((entry: unknown): boolean => typeof entry === 'string')
+    && (priority === undefined || typeof priority === 'string')
+    && (result === undefined || typeof result === 'string')
+    && (revocationDowngraded === undefined || typeof revocationDowngraded === 'boolean');
+}
+
+function requireTlsCheckItem(value: unknown): TlsCheckItemInput {
+  if (!isTlsCheckItemLike(value)) {
+    throw new TypeError('./web-tls-checks.mjs の toTlsCheck の入力が不正です');
+  }
+  return value;
+}
 
 const DAY_MS = 86_400_000;
 // 保存済みの結果を後で使う場合の鮮度の上限。証明書の更新や設定の変更を取り逃がさないため、7 日を超えた結果で「問題なし」と判定しない。
@@ -884,7 +844,7 @@ function revocationVerdict(fields: ReadonlyMap<string, readonly TestsslEntry[]>,
       : offlineGoodApplies ? 'not-revoked' : result;
   const errors = byOutcome('error').map((r) => `${r.method} の照会に失敗しました（${r.entry.finding.trim() || '理由なし'}）。`);
   const notRevokedMethods = [...new Set(byOutcome('not-revoked').map((r) => r.method))];
-  const headlineLabel: string = mergedResult === 'not-revoked' ? '失効なし（確認済み・リーフのみ）' : REVOCATION_RESULTS[mergedResult] ?? mergedResult;
+  const headlineLabel: string = mergedResult === 'not-revoked' ? '失効なし（確認済み・リーフのみ）' : REVOCATION_RESULTS_BY_KEY[mergedResult] ?? mergedResult;
   const offlineApplied = offlineGoodApplies && result !== 'revoked';
   const staplingLabels: Readonly<Record<StaplingState, string>> =
     Object.freeze({ offered: 'あり', 'not-offered': 'なし', error: '応答に問題あり', unknown: '未確認' });
@@ -1107,14 +1067,14 @@ export function tlsDetailChecks(assessment: TestsslAssessment | null | undefined
   const source = `${version} の JSON 出力（--jsonfile）`;
   if (!assessment || assessment.blocker !== null) {
     const reason: string = assessment?.blocker ?? 'testssl の判定結果がありません。';
-    return unverifiedTlsChecks(reason, { source });
+    return requireWebCheckList(unverifiedTlsChecks(reason, { source }));
   }
   return TLS_DETAIL_IDS.map((id) => {
     const merged = combine(assessment.endpoints.map((endpoint) => ({
       label: endpoint.label,
       verdict: endpoint.verdicts[id] ?? verdict('unverified', '判定結果なし', { evidence: ['testssl の結果に項目がありません。'] }),
     })));
-    return toTlsCheck(id, failClosed(merged, assessment.reasons), source);
+    return requireWebCheck(toTlsCheck(id, requireTlsCheckItem(failClosed(merged, assessment.reasons)), source));
   });
 }
 

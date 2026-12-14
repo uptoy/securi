@@ -208,3 +208,34 @@ export const RESPONSE_HEADER_NAMES: readonly string[] = Object.freeze([...new Se
   ...PLATFORMS.flatMap(rule => rule.headers ?? []),
   ...SERVER_HEADERS.map(([name]) => name), ...VERSION_HEADERS.map(([name]) => name),
 ])]);
+
+/** Confidence levels shared by web-signals and web-cms-detect: 0 low, 1 medium, 2 high. */
+export type DetectionConfidenceLevel = 0 | 1 | 2;
+
+/**
+ * Combined confidence level for one detection (shared by web-signals
+ * detection() and web-cms-detect finalize()): the strongest evidence rank,
+ * plus one when independent evidence groups/sources corroborate, capped at
+ * high (2), minus one on a version conflict, floored at low (0). Callers
+ * keep their own conflict detection, competing-platform rules, and detail
+ * strings; only this arithmetic is shared.
+ */
+export function detectionConfidenceLevel(
+  strongestRank: number,
+  independent: boolean,
+  versionConflict: boolean,
+): DetectionConfidenceLevel {
+  const raised = Math.min(2, strongestRank + (independent ? 1 : 0));
+  const lowered = Math.max(0, raised - (versionConflict ? 1 : 0));
+  if (lowered >= 2) return 2;
+  if (lowered === 1) return 1;
+  return 0;
+}
+
+/** One-step confidence downgrade on the shared 0..2 scale (competing platforms). */
+export function downgradeDetectionLevel(level: number): DetectionConfidenceLevel {
+  const lowered = Math.max(0, level - 1);
+  if (lowered >= 2) return 2;
+  if (lowered === 1) return 1;
+  return 0;
+}

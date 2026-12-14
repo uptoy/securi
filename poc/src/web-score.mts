@@ -680,6 +680,15 @@ function isScorePriority(value: unknown): value is ScorePriority {
   return typeof value === 'string' && PRIORITY_SET.has(value);
 }
 
+/**
+ * Contract (D09-05): an unknown status collapses to 'unconfirmed' because
+ * WebCheckStatus is a closed union that contains an explicit unknown
+ * value, which is neither observed nor missing. This intentionally
+ * differs from normalizeSeverity (normalize/common.mts), whose closed
+ * FindingSeverity union has no 'unknown' member and collapses to 'info';
+ * the axes are different (status vs severity) and must not be aligned by
+ * mapping one collapse onto the other.
+ */
 export function normalizeWebStatus(status: unknown): WebCheckStatus {
   if (typeof status !== 'string') return 'unconfirmed';
   if (isWebCheckStatus(status)) return status;
@@ -1855,6 +1864,15 @@ function maskReportModel(model: ReportModel): ReportModel {
 
 
 // 結果画面・HTML・PDF の共通モデル。外部提示用は採点と CISA KEV を伏せる。
+// Audience default (D15-04): omitting `audience` yields the internal model
+// (scores and KEV visible). Every production caller that may render for an
+// external reader must pass audience explicitly: web-audit-routes passes
+// the validated reportAudience, bin/diagnose-shared passes its setting
+// (itself defaulting to internal for the local operator report), and
+// bin/diagnose-offline relies on this default for its local parity check.
+// Flipping this default would silently strip scores/KEV from those local
+// operator paths, so the default stays until each caller names its
+// audience explicitly.
 export function buildAuditReportModel(report: ScoreReportInput | null | undefined, { audience = 'internal' }: { audience?: string } = {}): ReportModel {
   if (!Object.hasOwn(REPORT_AUDIENCES, audience)) throw new Error('Unknown report audience.');
   const internal = audience === 'internal';

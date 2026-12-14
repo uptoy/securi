@@ -1332,4 +1332,189 @@ test('AL04 target-lock baseline: stale/legacy owners (mjs only, 未移行)', { t
   comparisons += 1;
 });
 
+// ---- CODE-3 extension: normalize/common, web-cms-detect, kev --------------
+// R20-03: the AL10 harness above covers the former skiplist (probe,
+// evaluate, modes, target-lock). The same pair-equivalence idiom is
+// extended here to migrated modules with pure, deterministic surfaces:
+// normalize/common (severity normalization, finding construction,
+// redaction, ordering), web-cms-detect (CMS detection incl. version
+// conflict and competing-CMS downgrades), and kev (catalog parsing).
+// Each invoke builds fresh inputs because norm() comparison is value-based
+// and makeFinding/detect results are frozen objects.
+
+const EXTRA_PAIRS = ['normalize/common', 'web-cms-detect', 'kev'];
+
+for (const name of EXTRA_PAIRS) {
+  test(`CODE-3 ${name}: runtime export surface identical (.mjs vs .mts)`, async (t) => {
+    assert.equal(
+      existsSync(fileURLToPath(new URL(`${name}.mts`, SRC_URL))),
+      true,
+      `${name}.mts must exist for pair equivalence`,
+    );
+    const pair = await loadPair(name);
+    assert.deepEqual(Object.keys(pair.mts).sort(), Object.keys(pair.mjs).sort(), `${name} export keys`);
+    for (const key of Object.keys(pair.mjs)) {
+      assert.equal(typeof pair.mts[key], typeof pair.mjs[key], `${name}.${key} typeof`);
+    }
+    comparisons += 1;
+  });
+}
+
+test('CODE-3 normalize/common: severity table and known-severity probe', async () => {
+  const pair = await loadPair('normalize/common');
+  const inputs = ['UNKNOWN', 'High', 'constructor', ' moderate ', 'informational', 'CRITICAL', '', 5, 0, Number.NaN, null, undefined, {}, ['high']];
+  await assertEquivalent('normalize/common severity table', pair, (mod) => ({
+    result: inputs.map((value) => [mod.isKnownSeverity(value), mod.normalizeSeverity(value), mod.maxSeverity(mod.normalizeSeverity(value), 'low')]),
+  }));
+});
+
+test('CODE-3 normalize/common: makeFinding is deterministic incl. unknown collapse', async () => {
+  const pair = await loadPair('normalize/common');
+  await assertEquivalent('normalize/common makeFinding unknown severity/confidence', pair, (mod) => ({
+    result: mod.makeFinding({
+      tool: 'nuclei', severity: 'UNKNOWN', category: 'header:csp',
+      target: 'http://127.0.0.1:3000/', title: 'Example Finding',
+      evidence: 'Authorization: Bearer secret-token-value',
+      confidence: 'bogus-confidence', cve: ['CVE-2024-0001'],
+    }),
+  }));
+  await assertEquivalent('normalize/common makeFinding known values', pair, (mod) => ({
+    result: mod.makeFinding({
+      tool: 'testssl', severity: 'high', category: 'tls',
+      target: 'https://example.test/', title: 'Weak TLS', evidence: 'TLS1.0 offered',
+      confidence: '確認済み',
+    }),
+  }));
+});
+
+test('CODE-3 normalize/common: redact/short mask secrets and unterminated PEM', async () => {
+  const pair = await loadPair('normalize/common');
+  const samples = [
+    'Authorization: Bearer abc.def.ghi',
+    'Cookie: sid=abc123; theme=dark',
+    'password=hunter2 token: xyz',
+    '-----BEGIN PRIVATE KEY-----\nMIIsecret\nno-end-marker',
+    '-----BEGIN CERTIFICATE-----\nMIIpublic\n-----END CERTIFICATE-----',
+    'no secrets here',
+    42, null, undefined, { nested: true },
+  ];
+  await assertEquivalent('normalize/common redact table', pair, (mod) => ({
+    result: samples.map((value) => [mod.redact(value), mod.short(value, 40)]),
+  }));
+});
+
+test('CODE-3 normalize/common: sort/dedupe/summarize/markKev ordering', async () => {
+  const pair = await loadPair('normalize/common');
+  await assertEquivalent('normalize/common finding pipeline', pair, (mod) => {
+    const mk = (severity, title) => mod.makeFinding({
+      tool: 'nuclei', severity, category: 'header:csp',
+      target: 'http://127.0.0.1:3000/', title, evidence: 'e',
+    });
+    const findings = [mk('low', 'Bravo'), mk('critical', 'Alpha'), mk('low', 'Bravo'), mk('info', 'Charlie')];
+    const deduped = mod.dedupe(findings);
+    return {
+      result: {
+        sortedTitles: mod.sortFindings(findings).map((f) => f.title),
+        dedupedCount: deduped.length,
+        summary: mod.summarize(deduped),
+        kevMarked: mod.markKev(deduped, ['CVE-2024-0001']).map((f) => [f.title, f.kev]),
+      },
+    };
+  });
+});
+
+test('CODE-3 normalize/common: classification helpers', async () => {
+  const pair = await loadPair('normalize/common');
+  const samples = [
+    [{ title: 'Missing CSP header', tags: ['header', 'csp'] }],
+    [{ title: 'SQL injection in login', extra: 'CWE-89' }],
+    [{ title: 'Plain finding' }],
+    [{ title: '', tags: [] }],
+  ];
+  await assertEquivalent('normalize/common classify table', pair, (mod) => ({
+    result: samples.map(([input]) => [
+      mod.classifyText(input.title),
+      mod.classifyParts(input),
+      mod.classifyFromCwe(input.extra ?? 'CWE-79'),
+    ]),
+  }));
+});
+
+const cmsGeneratorMeta = (content) => `<meta name="generator" content="${content}">`;
+
+test('CODE-3 web-cms-detect: declared generator plus same-origin assets', async () => {
+  const pair = await loadPair('web-cms-detect');
+  await assertEquivalent('web-cms-detect wordpress declared+assets', pair, (mod) => ({
+    result: mod.detectCmsComponents({
+      html: `<html><head>${cmsGeneratorMeta('WordPress 6.5.2')}</head></html>`,
+      pageUrl: 'https://example.com/',
+      assetUrls: [
+        'https://example.com/wp-content/themes/sample/style.css',
+        'https://example.com/wp-includes/js/jquery/jquery.min.js',
+      ],
+    }),
+  }));
+});
+
+test('CODE-3 web-cms-detect: asset-only hints stay unversioned', async () => {
+  const pair = await loadPair('web-cms-detect');
+  await assertEquivalent('web-cms-detect asset-only', pair, (mod) => ({
+    result: mod.detectCmsComponents({
+      pageUrl: 'https://example.com/',
+      assetUrls: ['https://example.com/wp-content/themes/sample/style.css'],
+    }),
+  }));
+  await assertEquivalent('web-cms-detect empty and non-object inputs', pair, (mod) => ({
+    result: [mod.detectCmsComponents({}), mod.detectCmsComponents(null), mod.detectCmsComponents('junk')],
+  }));
+});
+
+test('CODE-3 web-cms-detect: conflicting declared versions drop confidence and version', async () => {
+  const pair = await loadPair('web-cms-detect');
+  await assertEquivalent('web-cms-detect version conflict', pair, (mod) => ({
+    result: mod.detectCmsComponents({
+      html: `<html><head>${cmsGeneratorMeta('WordPress 6.5.2')}${cmsGeneratorMeta('WordPress 6.6.0')}</head></html>`,
+      pageUrl: 'https://example.com/',
+      assetUrls: ['https://example.com/wp-content/themes/sample/style.css'],
+    }),
+  }));
+});
+
+test('CODE-3 web-cms-detect: competing CMS products are both downgraded', async () => {
+  const pair = await loadPair('web-cms-detect');
+  await assertEquivalent('web-cms-detect competing cms', pair, (mod) => ({
+    result: mod.detectCmsComponents({
+      html: `<html><head>${cmsGeneratorMeta('WordPress 6.5.2')}${cmsGeneratorMeta('Drupal 10.2.1')}</head></html>`,
+      pageUrl: 'https://example.com/',
+    }),
+  }));
+});
+
+test('CODE-3 kev: parseKev normalizes ids and rejects malformed catalogs', async () => {
+  const pair = await loadPair('kev');
+  const fixture = {
+    catalogVersion: '2026.12.01',
+    dateReleased: '2026-12-01T00:00:00.000Z',
+    count: 2,
+    vulnerabilities: [
+      { cveID: 'CVE-2021-44228', vendorProject: 'example', product: 'example' },
+      { cveID: ' cve-2024-0001 ', vendorProject: 'example', product: 'example' },
+      { cveID: 'CVE-2021-44228', vendorProject: 'example', product: 'example' },
+    ],
+  };
+  await assertEquivalent('kev parseKev deduplicates and counts', pair, (mod) => {
+    const parsed = mod.parseKev(fixture);
+    return { result: { ...parsed, ids: [...parsed.ids].sort() } };
+  });
+  await assertEquivalent('kev parseKev count mismatch', pair, async (mod) => ({
+    result: await capture(() => mod.parseKev({ ...fixture, count: 99 })),
+  }));
+  await assertEquivalent('kev parseKev bad cve id', pair, async (mod) => ({
+    result: await capture(() => mod.parseKev({ vulnerabilities: [{ cveID: 'bad' }] })),
+  }));
+  await assertEquivalent('kev parseKev non-object inputs', pair, async (mod) => ({
+    result: await capture(() => mod.parseKev('junk')),
+  }));
+});
+
 

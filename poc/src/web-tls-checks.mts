@@ -1,42 +1,11 @@
 // TLS 詳細項目の表示モデル。Web 簡易診断はこのモジュールだけを使う。
-// 実行時動作は従来の web-tls-checks.mjs と同一に保つ。未移行の evaluate.mjs
-// （evaluateCert）は文字列指定子の動的読込で最小型に絞る（同期 API のため
-// top-level await で初期化時に読む。web-tls.mts と同じ作法）。移行済みの
-// web-ocsp-staple.mjs / tls-reference.mjs は実行時 import のまま使う。
+// 実行時動作は従来の web-tls-checks.mjs と同一に保つ。
 import { assessOcspStaple } from './web-ocsp-staple.mjs';
 import type { OcspStapleInput } from './web-ocsp-staple.mjs';
 import { currentCrlEvidence } from './tls-reference.mjs';
 import type { TlsCrlEvidence } from './tls-reference.mjs';
-import { isRecord } from './web-types.mjs';
-
-/** evaluateCert（evaluate.mjs）の最小形。grade（優先度の鍵）と status（表示文）だけに使う。 */
-interface EvaluateCertResultLike {
-  readonly grade: string;
-  readonly status: string;
-}
-type EvaluateCertFn = (
-  cert: { readonly authorized: boolean; readonly validTo: Date },
-  now: Date,
-) => EvaluateCertResultLike;
-
-const evaluateSpecifier: string = './evaluate.mjs';
-const evaluateModule: unknown = await import(evaluateSpecifier);
-const evaluateCertValue: unknown = isRecord(evaluateModule) ? evaluateModule['evaluateCert'] : undefined;
-if (typeof evaluateCertValue !== 'function') {
-  throw new TypeError('./evaluate.mjs の evaluateCert を取得できませんでした');
-}
-const evaluateCert: EvaluateCertFn = (cert, now) => {
-  const result: unknown = Reflect.apply(evaluateCertValue, undefined, [cert, now]);
-  if (!isRecord(result)) {
-    throw new TypeError('./evaluate.mjs の evaluateCert の戻り値を取得できませんでした');
-  }
-  const grade: unknown = result['grade'];
-  const status: unknown = result['status'];
-  if (typeof grade !== 'string' || typeof status !== 'string') {
-    throw new TypeError('./evaluate.mjs の evaluateCert の戻り値を取得できませんでした');
-  }
-  return { grade, status };
-};
+import { evaluateCert } from './evaluate.mjs';
+import type { GradeResult } from './evaluate.mjs';
 
 /** TLS 詳細項目の識別子。 */
 export type TlsDetailId =
@@ -294,11 +263,11 @@ export function passiveTlsChecks(
 
   const validToDate: Date | null = validTo instanceof Date && Number.isFinite(validTo.getTime()) ? validTo : null;
   const timesKnown: boolean = validToDate !== null && observedDate !== null;
-  const expiry: EvaluateCertResultLike | null = timesKnown && validToDate !== null && observedDate !== null
+  const expiry: GradeResult | null = timesKnown && validToDate !== null && observedDate !== null
     ? evaluateCert({ authorized: true, validTo: validToDate }, observedDate) : null;
   const issuerDates: Date[] = issuerExpiries.filter((date): date is Date => date instanceof Date && Number.isFinite(date.getTime()));
   const earliestIssuer: Date | undefined = issuerDates.slice().sort((a, b) => a.getTime() - b.getTime())[0];
-  const issuerExpiry: EvaluateCertResultLike | null = timesKnown && earliestIssuer !== undefined && validToDate !== null && observedDate !== null
+  const issuerExpiry: GradeResult | null = timesKnown && earliestIssuer !== undefined && validToDate !== null && observedDate !== null
     ? evaluateCert({ authorized: true, validTo: earliestIssuer }, observedDate) : null;
   const negotiated: unknown[] = [version, second?.version].sort();
   const modern: boolean = negotiated[0] === 'TLSv1.2' && negotiated[1] === 'TLSv1.3';

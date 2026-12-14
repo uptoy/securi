@@ -2,8 +2,8 @@
 // 実行時動作は従来の web-feodo-cache.mjs と同一に保つ。
 // @types/node が無いため、node:fs/promises / node:path / node:url は
 // 文字列指定子の動的読込で最小型に絞る（loadFeodoCache と readMeta は非同期 API のため
-// top-level await で初期化時に読む）。未移行の web-reputation.mjs（FEODO_FAILURE_REASONS /
-// prepareFeodoSnapshot / recordFeodoFailure）は実行時 import のままにし、最小の局所型へ絞る。
+// top-level await で初期化時に読む）。
+import { FEODO_FAILURE_REASONS, prepareFeodoSnapshot, recordFeodoFailure } from './web-reputation.mjs';
 import { isRecord } from './web-types.mjs';
 function isReadFileFn(value) {
     return typeof value === 'function';
@@ -15,15 +15,6 @@ function isJoinFn(value) {
     return typeof value === 'function';
 }
 function isFileUrlToPathFn(value) {
-    return typeof value === 'function';
-}
-function isStringRecord(value) {
-    return isRecord(value) && Object.values(value).every((entry) => typeof entry === 'string');
-}
-function isPrepareFeodoSnapshotFn(value) {
-    return typeof value === 'function';
-}
-function isRecordFeodoFailureFn(value) {
     return typeof value === 'function';
 }
 const fsPromisesSpecifier = 'node:fs/promises';
@@ -52,23 +43,6 @@ if (!isFileUrlToPathFn(fileUrlToPathValue)) {
     throw new TypeError('node:url の fileURLToPath を取得できませんでした');
 }
 const fileURLToPath = fileUrlToPathValue;
-const reputationSpecifier = './web-reputation.mjs';
-const reputationModule = await import(reputationSpecifier);
-const feodoFailureReasonsValue = isRecord(reputationModule) ? reputationModule['FEODO_FAILURE_REASONS'] : undefined;
-if (!isStringRecord(feodoFailureReasonsValue)) {
-    throw new TypeError('./web-reputation.mjs の FEODO_FAILURE_REASONS を取得できませんでした');
-}
-const FEODO_FAILURE_REASONS = feodoFailureReasonsValue;
-const prepareFeodoSnapshotValue = isRecord(reputationModule) ? reputationModule['prepareFeodoSnapshot'] : undefined;
-if (!isPrepareFeodoSnapshotFn(prepareFeodoSnapshotValue)) {
-    throw new TypeError('./web-reputation.mjs の prepareFeodoSnapshot を取得できませんでした');
-}
-const prepareFeodoSnapshot = prepareFeodoSnapshotValue;
-const recordFeodoFailureValue = isRecord(reputationModule) ? reputationModule['recordFeodoFailure'] : undefined;
-if (!isRecordFeodoFailureFn(recordFeodoFailureValue)) {
-    throw new TypeError('./web-reputation.mjs の recordFeodoFailure を取得できませんでした');
-}
-const recordFeodoFailure = recordFeodoFailureValue;
 export const DEFAULT_FEODO_DIR = fileURLToPath(new URL('../data/feodo/', import.meta.url));
 export const FEODO_DATA_FILE = 'ipblocklist_recommended.txt';
 export const FEODO_META_FILE = 'metadata.json';

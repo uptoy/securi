@@ -2,8 +2,8 @@
 // 実行時動作は従来の web-feodo-cache.mjs と同一に保つ。
 // @types/node が無いため、node:fs/promises / node:path / node:url は
 // 文字列指定子の動的読込で最小型に絞る（loadFeodoCache と readMeta は非同期 API のため
-// top-level await で初期化時に読む）。未移行の web-reputation.mjs（FEODO_FAILURE_REASONS /
-// prepareFeodoSnapshot / recordFeodoFailure）は実行時 import のままにし、最小の局所型へ絞る。
+// top-level await で初期化時に読む）。
+import { FEODO_FAILURE_REASONS, prepareFeodoSnapshot, recordFeodoFailure } from './web-reputation.mjs';
 import { isRecord } from './web-types.mjs';
 
 type ReadFileUtf8Fn = (path: string, encoding: string) => Promise<string>;
@@ -28,8 +28,6 @@ export interface FeodoFailureView {
   readonly previous: { readonly collectedAt: string; readonly publishedAt: string } | null;
 }
 
-type PrepareFeodoSnapshotFn = (data: Uint8Array, collectedAt: string, expectedDigest: string) => FeodoSnapshotView;
-type RecordFeodoFailureFn = (input: { attemptedAt?: unknown; reason: string; previous?: unknown }) => FeodoFailureView;
 
 function isReadFileFn(value: unknown): value is ReadFileUtf8Fn & ReadFileBytesFn {
   return typeof value === 'function';
@@ -44,18 +42,6 @@ function isJoinFn(value: unknown): value is JoinFn {
 }
 
 function isFileUrlToPathFn(value: unknown): value is FileUrlToPathFn {
-  return typeof value === 'function';
-}
-
-function isStringRecord(value: unknown): value is Readonly<Record<string, string>> {
-  return isRecord(value) && Object.values(value).every((entry: unknown) => typeof entry === 'string');
-}
-
-function isPrepareFeodoSnapshotFn(value: unknown): value is PrepareFeodoSnapshotFn {
-  return typeof value === 'function';
-}
-
-function isRecordFeodoFailureFn(value: unknown): value is RecordFeodoFailureFn {
   return typeof value === 'function';
 }
 
@@ -87,24 +73,6 @@ if (!isFileUrlToPathFn(fileUrlToPathValue)) {
   throw new TypeError('node:url の fileURLToPath を取得できませんでした');
 }
 const fileURLToPath: FileUrlToPathFn = fileUrlToPathValue;
-
-const reputationSpecifier: string = './web-reputation.mjs';
-const reputationModule: unknown = await import(reputationSpecifier);
-const feodoFailureReasonsValue: unknown = isRecord(reputationModule) ? reputationModule['FEODO_FAILURE_REASONS'] : undefined;
-if (!isStringRecord(feodoFailureReasonsValue)) {
-  throw new TypeError('./web-reputation.mjs の FEODO_FAILURE_REASONS を取得できませんでした');
-}
-const FEODO_FAILURE_REASONS: Readonly<Record<string, string>> = feodoFailureReasonsValue;
-const prepareFeodoSnapshotValue: unknown = isRecord(reputationModule) ? reputationModule['prepareFeodoSnapshot'] : undefined;
-if (!isPrepareFeodoSnapshotFn(prepareFeodoSnapshotValue)) {
-  throw new TypeError('./web-reputation.mjs の prepareFeodoSnapshot を取得できませんでした');
-}
-const prepareFeodoSnapshot: PrepareFeodoSnapshotFn = prepareFeodoSnapshotValue;
-const recordFeodoFailureValue: unknown = isRecord(reputationModule) ? reputationModule['recordFeodoFailure'] : undefined;
-if (!isRecordFeodoFailureFn(recordFeodoFailureValue)) {
-  throw new TypeError('./web-reputation.mjs の recordFeodoFailure を取得できませんでした');
-}
-const recordFeodoFailure: RecordFeodoFailureFn = recordFeodoFailureValue;
 
 export const DEFAULT_FEODO_DIR: string = fileURLToPath(new URL('../data/feodo/', import.meta.url));
 export const FEODO_DATA_FILE = 'ipblocklist_recommended.txt';

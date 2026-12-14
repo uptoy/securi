@@ -1,9 +1,14 @@
 // Tests for poc/tools/lab/nuclei-runner.mjs.
-// Fake exec/resolver only: the real nuclei binary is never executed
-// and no scan is performed.
+// Fake exec/resolver except for one capability-gated REAL smoke at the
+// end of this file (R20-04): with SECURI_LAB_REAL_SMOKE=1, a resolvable
+// nuclei binary, and the vendored apache-detect template present, it
+// executes the real binary against a 127.0.0.1 port-0 server; otherwise
+// that single test is skipped with the missing gate named (never a
+// fake pass).
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
@@ -990,5 +995,64 @@ describe('CLI (subprocess; denied / dry-run / not-installed only)', () => {
     const out = JSON.parse(r.stdout);
     assert.equal(out.status, 'not-installed');
     assert.match(out.message, /未導入/);
+  });
+});
+
+// R20-04: REAL-runner smoke. Capability is probed without executing
+// anything (findNucleiBinary only stat()s candidates; existsSync only
+// stats the template), and execution additionally requires the explicit
+// SECURI_LAB_REAL_SMOKE=1 opt-in: nuclei's startup behaviour is
+// environment-dependent (in the CODE-3 verification environment the
+// binary printed its banner and hung before the first request for
+// >120 s despite -disable-update-check/-ni, so an unconditional scan
+// assert would hang or fail there for reasons unrelated to this
+// runner). Where the operator opts in, the test runs the real binary
+// through the real runNuclei() gate (loopback + allowlist + template
+// selection) against a 127.0.0.1 port-0 server that answers like
+// Apache, selecting the single vendored apache-detect template by id
+// with templatesDir pointed at that one file (loading the whole http
+// tree is the production default but dominates smoke runtime). When
+// any gate is absent the test is skipped with that reason; it never
+// falls back to a fake exec.
+describe('runNuclei REAL binary smoke (loopback, capability-gated)', () => {
+  const realBinary = findNucleiBinary();
+  const apacheTemplatePath = path.join(DEFAULT_TEMPLATES_DIR, 'technologies', 'apache', 'apache-detect.yaml');
+  const missingReason = process.env.SECURI_LAB_REAL_SMOKE !== '1'
+    ? 'real nuclei smoke requires SECURI_LAB_REAL_SMOKE=1 (binary startup is environment-dependent; see comment above)'
+    : !realBinary
+      ? 'nuclei binary not found (set NUCLEI_BIN or install nuclei on PATH)'
+      : !existsSync(apacheTemplatePath)
+        ? `nuclei template not found: ${apacheTemplatePath}`
+        : null;
+
+  test('executes the real nuclei binary against a loopback Apache-like server', { skip: missingReason }, async () => {
+    const server = http.createServer((req, res) => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', server: 'Apache/2.4.57' });
+      res.end('<html><head><title>smoke</title></head><body>ok</body></html>');
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = server.address();
+      const target = `http://127.0.0.1:${port}/`;
+      const result = await runNuclei({
+        targets: [target],
+        allowedHosts: [`127.0.0.1:${port}`],
+        ids: ['apache-detect'],
+        templatesDir: apacheTemplatePath,
+        execTimeoutMs: 300_000,
+        perRequestTimeoutMs: 5_000,
+      });
+      assert.equal(result.gate[0].allowed, true);
+      assert.equal(result.binary, realBinary);
+      assert.equal(result.status, 'ok', JSON.stringify(result.results));
+      assert.ok(result.records.length >= 1, 'expected at least one real nuclei finding');
+      assert.ok(
+        result.records.some((record) => record['template-id'] === 'apache-detect'),
+        `expected apache-detect finding, got ${JSON.stringify(result.records.map((r) => r['template-id']))}`,
+      );
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });

@@ -3,18 +3,7 @@
 // スキャナの警告や DB の照合は「推定」。確認していない項目は「未確認」（この関数では作らない）。
 // 所有：A5（診断精度）。ツール別の変換は src/normalize/<tool>.mjs。
 // 型（Finding / FindingInput など）は ../web-types.mts の共通型を使う。実行時動作は従来の common.mjs と同一に保つ。
-import { isRecord } from '../web-types.mjs';
-/** node:crypto の createHash（関数であるもの）を判定する型述語。 */
-function isCreateHashFn(value) {
-    return typeof value === 'function';
-}
-const cryptoSpecifier = 'node:crypto';
-const cryptoModule = await import(cryptoSpecifier);
-const createHashValue = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (!isCreateHashFn(createHashValue)) {
-    throw new TypeError('node:crypto の createHash を取得できませんでした');
-}
-const createHash = createHashValue;
+import { createHash } from 'node:crypto';
 export const SEVERITIES = Object.freeze(['info', 'low', 'medium', 'high', 'critical']);
 export const CONFIDENCE = Object.freeze({
     confirmed: '確認済み',
@@ -50,6 +39,16 @@ function textValue(value) {
 export function isKnownSeverity(value) {
     return Object.hasOwn(SEVERITY_ALIASES, textValue(value).trim().toLowerCase());
 }
+/**
+ * Contract (D09-05): an unknown severity collapses to 'info' because
+ * FindingSeverity is a closed union with no 'unknown' value. This is a
+ * lossy collapse, not a judgement that the finding is harmless: callers
+ * that must react to unknown severities check isKnownSeverity first
+ * (web-active-findings downgrades confidence and marks the check
+ * unconfirmed). Do not read 'info' here as evidence of safety.
+ * Contrast normalizeWebStatus (web-score.mts), where the closed status
+ * union does contain 'unconfirmed', so unknown statuses collapse there.
+ */
 export function normalizeSeverity(value) {
     const key = textValue(value).trim().toLowerCase();
     return Object.hasOwn(SEVERITY_ALIASES, key) ? SEVERITY_ALIASES[key] ?? 'info' : 'info';

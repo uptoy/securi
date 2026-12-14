@@ -4,6 +4,7 @@
 // 入力は呼び出し側が集めた素データのみ受け取り、ネットワーク取得はしない。
 // 版は明示宣言（meta generator・製品ヘッダー等）だけを候補とし、資産URLのクエリ（例: ?ver=）は版として扱わない。
 // HTML走査は軽量なタグ単位スキャンである（コメントと script/style 等の本文は対象外）。完全なDOM解析ではない。
+import { detectionConfidenceLevel, downgradeDetectionLevel } from './detect/fingerprints.mjs';
 const MAX_GENERATORS = 16;
 const MAX_ASSETS = 2048;
 const MAX_HEADERS = 128;
@@ -430,7 +431,6 @@ function finalize(acc) {
         || a.code.localeCompare(b.code) || a.detail.localeCompare(b.detail));
     const strongest = Math.max(0, ...evidence.map(item => STRENGTH_RANK[item.strength]));
     const sources = new Set(evidence.map(item => item.source));
-    let level = Math.min(2, strongest + (sources.size > 1 ? 1 : 0));
     const declared = acc.declaredVersions;
     const candidates = [...declared].filter((v) => v !== null).sort();
     const hasUnparsed = declared.has(null);
@@ -440,7 +440,6 @@ function finalize(acc) {
     if (declared.size > 1) {
         versionStatus = 'conflict';
         withinConflict = true;
-        level = Math.max(0, level - 1);
     }
     else if (declared.size === 1) {
         if (hasUnparsed) {
@@ -451,6 +450,9 @@ function finalize(acc) {
             versionStatus = version === null ? 'none' : 'declared';
         }
     }
+    // Shared arithmetic with web-signals detection() (detect/fingerprints):
+    // strongest rank + independent-source bonus (capped), minus one on conflict.
+    const level = detectionConfidenceLevel(strongest, sources.size > 1, withinConflict);
     return {
         rule: acc.rule, evidence, level, version, versionCandidates: candidates,
         versionStatus, withinConflict, hasUnparsed, levelBeforeCross: level,
@@ -503,7 +505,7 @@ export function detectCmsComponents(input) {
             detail: `複数のCMS製品を示す手がかりがあります: ${competing.map(item => item.rule.name).join('、')}`,
         });
         for (const item of competing) {
-            item.level = Math.max(0, item.level - 1);
+            item.level = downgradeDetectionLevel(item.level);
             item.version = null;
             item.versionStatus = 'conflict';
         }

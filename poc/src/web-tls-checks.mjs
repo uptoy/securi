@@ -1,29 +1,8 @@
 // TLS 詳細項目の表示モデル。Web 簡易診断はこのモジュールだけを使う。
-// 実行時動作は従来の web-tls-checks.mjs と同一に保つ。未移行の evaluate.mjs
-// （evaluateCert）は文字列指定子の動的読込で最小型に絞る（同期 API のため
-// top-level await で初期化時に読む。web-tls.mts と同じ作法）。移行済みの
-// web-ocsp-staple.mjs / tls-reference.mjs は実行時 import のまま使う。
+// 実行時動作は従来の web-tls-checks.mjs と同一に保つ。
 import { assessOcspStaple } from './web-ocsp-staple.mjs';
 import { currentCrlEvidence } from './tls-reference.mjs';
-import { isRecord } from './web-types.mjs';
-const evaluateSpecifier = './evaluate.mjs';
-const evaluateModule = await import(evaluateSpecifier);
-const evaluateCertValue = isRecord(evaluateModule) ? evaluateModule['evaluateCert'] : undefined;
-if (typeof evaluateCertValue !== 'function') {
-    throw new TypeError('./evaluate.mjs の evaluateCert を取得できませんでした');
-}
-const evaluateCert = (cert, now) => {
-    const result = Reflect.apply(evaluateCertValue, undefined, [cert, now]);
-    if (!isRecord(result)) {
-        throw new TypeError('./evaluate.mjs の evaluateCert の戻り値を取得できませんでした');
-    }
-    const grade = result['grade'];
-    const status = result['status'];
-    if (typeof grade !== 'string' || typeof status !== 'string') {
-        throw new TypeError('./evaluate.mjs の evaluateCert の戻り値を取得できませんでした');
-    }
-    return { grade, status };
-};
+import { evaluateCert } from './evaluate.mjs';
 export const TLS_DETAIL_IDS = Object.freeze([
     'tls-protocols', 'tls-cipher-suites', 'tls-cert-chain', 'tls-cert-expiry', 'tls-cert-hostname', 'tls-revocation',
 ]);

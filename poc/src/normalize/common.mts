@@ -3,31 +3,10 @@
 // スキャナの警告や DB の照合は「推定」。確認していない項目は「未確認」（この関数では作らない）。
 // 所有：A5（診断精度）。ツール別の変換は src/normalize/<tool>.mjs。
 // 型（Finding / FindingInput など）は ../web-types.mts の共通型を使う。実行時動作は従来の common.mjs と同一に保つ。
-import { isRecord } from '../web-types.mjs';
+import { createHash } from 'node:crypto';
 import type { Confidence, Finding, FindingInput, FindingSeverity, FindingSummary } from '../web-types.mts';
 
 export type { Confidence, ConfidenceKey, Finding, FindingInput, FindingSeverity, FindingSummary } from '../web-types.mts';
-
-// @types/node が無いため、node:crypto は web-asset-reader.mts と同じく動的読込で絞る。
-// makeFinding は同期 API のため、読み込みはモジュール初期化時（top-level await）に行う。
-interface HashLike {
-  update(data: string): HashLike;
-  digest(encoding: string): string;
-}
-type CreateHashFn = (algorithm: string) => HashLike;
-
-/** node:crypto の createHash（関数であるもの）を判定する型述語。 */
-function isCreateHashFn(value: unknown): value is CreateHashFn {
-  return typeof value === 'function';
-}
-
-const cryptoSpecifier: string = 'node:crypto';
-const cryptoModule: unknown = await import(cryptoSpecifier);
-const createHashValue: unknown = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (!isCreateHashFn(createHashValue)) {
-  throw new TypeError('node:crypto の createHash を取得できませんでした');
-}
-const createHash: CreateHashFn = createHashValue;
 
 export const SEVERITIES = Object.freeze(['info', 'low', 'medium', 'high', 'critical'] as const);
 export const CONFIDENCE = Object.freeze({
@@ -67,6 +46,16 @@ export function isKnownSeverity(value: unknown): boolean {
   return Object.hasOwn(SEVERITY_ALIASES, textValue(value).trim().toLowerCase());
 }
 
+/**
+ * Contract (D09-05): an unknown severity collapses to 'info' because
+ * FindingSeverity is a closed union with no 'unknown' value. This is a
+ * lossy collapse, not a judgement that the finding is harmless: callers
+ * that must react to unknown severities check isKnownSeverity first
+ * (web-active-findings downgrades confidence and marks the check
+ * unconfirmed). Do not read 'info' here as evidence of safety.
+ * Contrast normalizeWebStatus (web-score.mts), where the closed status
+ * union does contain 'unconfirmed', so unknown statuses collapse there.
+ */
 export function normalizeSeverity(value: unknown): FindingSeverity {
   const key = textValue(value).trim().toLowerCase();
   return Object.hasOwn(SEVERITY_ALIASES, key) ? SEVERITY_ALIASES[key] ?? 'info' : 'info';
