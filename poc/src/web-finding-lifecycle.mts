@@ -10,7 +10,7 @@
 // this module never hashes, guesses, or rewrites identity. No I/O, no storage:
 // persistence is the gated P2 store.
 
-import { parseCoverage, SCAN_JOB_STATES, type Coverage, type ScanJobState } from './web-types.mjs';
+import { isRecord, parseCoverage, SCAN_JOB_STATES, type Coverage, type ScanJobState } from './web-types.mjs';
 
 export const FINDING_LIFECYCLE_STATES = [
   'new',
@@ -99,7 +99,19 @@ function fail(reason: string): never {
 
 function requireId(value: unknown, label: string): string {
   if (typeof value !== 'string' || value.trim() === '') fail(`${label} must be a non-empty string`);
-  return value as string;
+  if (value.trim() !== value) fail(`${label} must not have leading or trailing whitespace`);
+  return value;
+}
+
+/** Render an untrusted value for an error message without default object stringification. */
+function describeUnknown(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (value === null) return 'null';
+  if (value === undefined) return 'undefined';
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+    return String(value);
+  }
+  return typeof value;
 }
 
 function freezeRecord(record: FindingLifecycleRecord): FindingLifecycleRecord {
@@ -108,7 +120,7 @@ function freezeRecord(record: FindingLifecycleRecord): FindingLifecycleRecord {
     // Absent (undefined) defaults to no mark / no confirmed state, never a
     // truthy empty object from spreading a missing suppressed value.
     lastConfirmedState: record.lastConfirmedState ?? null,
-    suppressed: record.suppressed == null ? null : Object.freeze({ ...record.suppressed }),
+    suppressed: record.suppressed == null ? null : requireMark(record.suppressed),
   });
 }
 
@@ -119,35 +131,50 @@ function compareRecords(a: FindingLifecycleRecord, b: FindingLifecycleRecord): n
 }
 
 function validateRecords(records: readonly FindingLifecycleRecord[]): void {
-  if (!Array.isArray(records)) fail('lifecycle records must be an array');
+  // Check the array shape on an `unknown` alias: Array.isArray on the typed
+  // parameter would narrow the iteration to `any[]` elements.
+  const rawRecords: unknown = records;
+  if (!Array.isArray(rawRecords)) fail('lifecycle records must be an array');
   const seen = new Set<string>();
-  for (const record of records) {
-    if (record === null || typeof record !== 'object') fail('lifecycle record must be an object');
-    requireId(record.assetId, 'record.assetId');
-    requireId(record.fingerprint, 'record.fingerprint');
-    requireId(record.itemId, 'record.itemId');
-    if (!STATE_SET.has(record.state)) fail(`record.state is unsupported: ${String(record.state)}`);
-    const confirmed: unknown = record.lastConfirmedState;
-    if (confirmed !== null && confirmed !== undefined && !CONFIRMED_SET.has(confirmed as string)) {
-      fail(`record.lastConfirmedState is unsupported: ${String(confirmed)}`);
+  for (const rawRecord of rawRecords) {
+    if (!isRecord(rawRecord)) fail('lifecycle record must be an object');
+    const assetId = requireId(rawRecord['assetId'], 'record.assetId');
+    const fingerprint = requireId(rawRecord['fingerprint'], 'record.fingerprint');
+    requireId(rawRecord['itemId'], 'record.itemId');
+    const state: unknown = rawRecord['state'];
+    if (typeof state !== 'string' || !STATE_SET.has(state)) {
+      fail(`record.state is unsupported: ${describeUnknown(state)}`);
     }
-    const suppressedValue: unknown = record.suppressed;
-    if (suppressedValue !== null && suppressedValue !== undefined) {
-      // A present mark must be a complete FalsePositiveMark record. Truthy
-      // non-records and partial marks (including {}) are rejected, not
-      // treated as suppression; absent/null defaults to no mark above.
-      requireMark(suppressedValue as FalsePositiveMark);
+    const confirmed: unknown = rawRecord['lastConfirmedState'];
+    if (
+      confirmed !== null &&
+      confirmed !== undefined &&
+      (typeof confirmed !== 'string' || !CONFIRMED_SET.has(confirmed))
+    ) {
+      fail(`record.lastConfirmedState is unsupported: ${describeUnknown(confirmed)}`);
     }
-    const recurrenceCount: unknown = record.recurrenceCount;
+    const suppressedValue: unknown = rawRecord['suppressed'];
+    // A present mark must be a complete FalsePositiveMark record. Truthy
+    // non-records and partial marks (including {}) are rejected, not
+    // treated as suppression; absent/null defaults to no mark here.
+    const normalizedMark =
+      suppressedValue !== null && suppressedValue !== undefined ? requireMark(suppressedValue) : null;
+    if ((state === 'false-positive') !== (normalizedMark !== null)) {
+      fail(
+        `record.state/suppressed mismatch for fingerprint ${fingerprint}: ` +
+          `state '${state}' ${state === 'false-positive' ? 'requires' : 'must not have'} a false-positive mark`,
+      );
+    }
+    const recurrenceCount: unknown = rawRecord['recurrenceCount'];
     if (
       typeof recurrenceCount !== 'number' ||
       !Number.isInteger(recurrenceCount) ||
       recurrenceCount < 0
     ) {
-      fail(`record.recurrenceCount must be a finite non-negative integer: ${String(recurrenceCount)}`);
+      fail(`record.recurrenceCount must be a finite non-negative integer: ${describeUnknown(recurrenceCount)}`);
     }
-    const key = `${record.assetId}\0${record.fingerprint}`;
-    if (seen.has(key)) fail(`duplicate lifecycle record for fingerprint ${record.fingerprint}`);
+    const key = `${assetId}\0${fingerprint}`;
+    if (seen.has(key)) fail(`duplicate lifecycle record for fingerprint ${fingerprint}`);
     seen.add(key);
   }
 }
@@ -156,15 +183,19 @@ function validateSnapshot(snapshot: LifecycleSnapshot): void {
   requireId(snapshot.assetId, 'snapshot.assetId');
   requireId(snapshot.scanId, 'snapshot.scanId');
   if (snapshot.jobState !== undefined && !JOB_STATE_SET.has(snapshot.jobState)) {
-    fail(`snapshot.jobState is unsupported: ${String(snapshot.jobState)}`);
+    fail(`snapshot.jobState is unsupported: ${describeUnknown(snapshot.jobState)}`);
   }
-  if (!Array.isArray(snapshot.findings)) fail('snapshot.findings must be an array');
+  // Same `unknown` alias as validateRecords: keep findings elements untyped
+  // until each is narrowed, instead of iterating an `any[]` narrowing.
+  const rawFindings: unknown = snapshot.findings;
+  if (!Array.isArray(rawFindings)) fail('snapshot.findings must be an array');
   const seen = new Set<string>();
-  for (const observation of snapshot.findings) {
-    requireId(observation.fingerprint, 'observation.fingerprint');
-    requireId(observation.itemId, 'observation.itemId');
-    if (seen.has(observation.fingerprint)) fail(`duplicate observation fingerprint ${observation.fingerprint}`);
-    seen.add(observation.fingerprint);
+  for (const rawObservation of rawFindings) {
+    if (!isRecord(rawObservation)) fail('snapshot observation must be an object');
+    const fingerprint = requireId(rawObservation['fingerprint'], 'observation.fingerprint');
+    requireId(rawObservation['itemId'], 'observation.itemId');
+    if (seen.has(fingerprint)) fail(`duplicate observation fingerprint ${fingerprint}`);
+    seen.add(fingerprint);
   }
   for (const label of ['evaluatedFingerprints', 'unevaluatedFingerprints'] as const) {
     const list = snapshot[label];
@@ -203,10 +234,11 @@ export function isCoverageComparable(coverage: Coverage | null | undefined): boo
 
 /** Whether this scan evaluated the fingerprint's check (coverage gate input). */
 export function isEvaluatedInSnapshot(fingerprint: string, snapshot: LifecycleSnapshot): boolean {
+  requireId(fingerprint, 'fingerprint');
   if (snapshot.jobState !== undefined && !JOB_STATE_SET.has(snapshot.jobState)) {
-    fail(`snapshot.jobState is unsupported: ${String(snapshot.jobState)}`);
+    fail(`snapshot.jobState is unsupported: ${describeUnknown(snapshot.jobState)}`);
   }
-  if (snapshot.unevaluatedFingerprints?.includes(fingerprint)) return false;
+  if (snapshot.unevaluatedFingerprints?.includes(fingerprint) ?? false) return false;
   const observation = snapshot.findings.find((entry) => entry.fingerprint === fingerprint);
   if (observation !== undefined && observation.evaluated === false) return false;
   if (snapshot.evaluatedFingerprints !== undefined) {
@@ -367,13 +399,13 @@ export function applyScan(
   return Object.freeze(output) as FindingLifecycleRecord[];
 }
 
-function requireMark(mark: FalsePositiveMark): FalsePositiveMark {
-  if (mark === null || typeof mark !== 'object') fail('false-positive mark must be an object');
+function requireMark(mark: unknown): FalsePositiveMark {
+  if (!isRecord(mark)) fail('false-positive mark must be an object');
   return Object.freeze({
-    reasonCode: requireId(mark.reasonCode, 'mark.reasonCode'),
-    noteRef: requireId(mark.noteRef, 'mark.noteRef'),
-    markedBy: requireId(mark.markedBy, 'mark.markedBy'),
-    markedAt: requireId(mark.markedAt, 'mark.markedAt'),
+    reasonCode: requireId(mark['reasonCode'], 'mark.reasonCode'),
+    noteRef: requireId(mark['noteRef'], 'mark.noteRef'),
+    markedBy: requireId(mark['markedBy'], 'mark.markedBy'),
+    markedAt: requireId(mark['markedAt'], 'mark.markedAt'),
   });
 }
 
