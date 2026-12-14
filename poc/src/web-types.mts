@@ -9,7 +9,7 @@ export type AuditMode = 'simple' | 'detailed' | 'public' | 'public-simple' | 'pu
 export interface WebCheck {
   id: string;
   category?: string | undefined;
-  status?: WebCheckStatus | string | undefined;
+  status?: string | undefined;
   scoreable?: boolean;
   [key: string]: unknown;
 }
@@ -303,11 +303,11 @@ const AUDIT_MODE_VALUES: readonly AuditMode[] = [
 ];
 
 function isAuditMode(value: unknown): value is AuditMode {
-  return typeof value === 'string' && (AUDIT_MODE_VALUES as readonly string[]).includes(value);
+  return typeof value === 'string' && AUDIT_MODE_VALUES.some((mode: AuditMode): boolean => mode === value);
 }
 
 function isScanJobState(value: unknown): value is ScanJobState {
-  return typeof value === 'string' && (SCAN_JOB_STATES as readonly string[]).includes(value);
+  return typeof value === 'string' && SCAN_JOB_STATES.some((state: ScanJobState): boolean => state === value);
 }
 
 /** Asset の実行時検証。不正な入力は null。 */
@@ -825,10 +825,10 @@ function wfFail(field: string, detail: string): never {
 }
 
 function wfAsRecord(value: unknown): Record<string, unknown> {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return wfFail('(root)', 'オブジェクトが必要です');
   }
-  return value as Record<string, unknown>;
+  return value;
 }
 
 function wfRequiredNonEmptyString(record: Record<string, unknown>, field: string): string {
@@ -869,6 +869,14 @@ function wfHttpUrlString(value: string, field: string): string {
   return value;
 }
 
+/** 判定分類かどうか（型ガード）。 */
+function isFindingClassification(value: unknown): value is FindingClassification {
+  return (
+    typeof value === 'string' &&
+    FINDING_CLASSIFICATIONS.some((classification: FindingClassification): boolean => classification === value)
+  );
+}
+
 /**
  * unknown 入力から共通所見へ変換する実行時検証（ガード）。
  * 不正入力は TypeError で拒否する。未知の深刻度を info へ寄せる等の暗黙のフォールバックはしない。
@@ -892,7 +900,7 @@ export function parseWebFinding(input: unknown): WebFinding {
   if (cweValue !== undefined && cweValue !== null) {
     if (typeof cweValue === 'number') {
       if (!Number.isInteger(cweValue) || cweValue < 1) wfFail('cweId', 'CWE番号は正の整数が必要です');
-      cweId = `CWE-${cweValue}`;
+      cweId = `CWE-${String(cweValue)}`;
     } else if (typeof cweValue === 'string' && WF_CWE_PATTERN.test(cweValue.trim())) {
       cweId = cweValue.trim().toUpperCase();
     } else {
@@ -940,7 +948,7 @@ export function parseWebFinding(input: unknown): WebFinding {
   }
 
   const classificationValue: unknown = record['classification'];
-  if (typeof classificationValue !== 'string' || !(FINDING_CLASSIFICATIONS as readonly string[]).includes(classificationValue)) {
+  if (!isFindingClassification(classificationValue)) {
     wfFail('classification', `判定分類（${FINDING_CLASSIFICATIONS.join(' / ')}）のいずれかが必要です`);
   }
 
@@ -972,7 +980,7 @@ export function parseWebFinding(input: unknown): WebFinding {
     fixedVersion,
     officialSource,
     diagnosedAt,
-    classification: classificationValue as FindingClassification,
+    classification: classificationValue,
   };
   return Object.freeze(improvementPriority === undefined ? base : { ...base, improvementPriority });
 }
