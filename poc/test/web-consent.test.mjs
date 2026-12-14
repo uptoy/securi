@@ -14,8 +14,10 @@ import {
   isConsentValidForDiagnosis,
   isDiagnosisAuditEntry,
   isHostInConsentScope,
+  isPublicSuffixHost,
   normalizeHostName,
   parseConsentRecord,
+  parseConsentRecordBase,
   parseDiagnosisAuditEntry,
   revokeConsent,
   serializeConsentRecord,
@@ -250,6 +252,27 @@ describe("revokeConsent", () => {
     assert.deepEqual(deserializeConsentRecord(serializeConsentRecord(revoked)), revoked);
   });
 
+  test("revokedBy は失効レコードに保持され完全性で検証される (R09-09)", () => {
+    const revoked = revokeConsent(validRecord(), {
+      revokedAt: "2026-02-01T00:00:00.000Z",
+      revokedBy: "operator-7",
+    });
+    assert.equal(revoked.revokedBy, "operator-7");
+    assert.equal(parseConsentRecord(revoked).revokedBy, "operator-7");
+    assert.deepEqual(deserializeConsentRecord(serializeConsentRecord(revoked)), revoked);
+    // 改竄された revokedBy は integrity 不一致で拒否する。
+    assertValidationError(() => parseConsentRecord({ ...revoked, revokedBy: "mallory" }));
+    assert.equal(isConsentRecord({ ...revoked, revokedBy: "mallory" }), false);
+    // active レコードに revokedBy は持てない。
+    assertValidationError(() =>
+      parseConsentRecord({ ...validRecord(), revokedBy: "operator-7", integrity: "0".repeat(64) }),
+    );
+    // revokedBy なしの失効 (従来形式) はそのまま受理する。
+    const legacy = revokeConsent(validRecord(), { revokedAt: "2026-02-01T00:00:00.000Z" });
+    assert.equal("revokedBy" in legacy, false);
+    assert.equal(isConsentRecord(legacy), true);
+  });
+
   test("再失効と同意前日時の失効を拒否する", () => {
     const revoked = revokeConsent(validRecord(), {
       revokedAt: "2026-02-01T00:00:00.000Z",
@@ -470,6 +493,61 @@ describe("normalizeHostName", () => {
     assertValidationError(() => normalizeHostName("*.example.com"));
     assertValidationError(() => normalizeHostName("bad_host.example.com"));
     assertValidationError(() => normalizeHostName(""));
+  });
+});
+
+describe("公開サフィックス (R09-08)", () => {
+  test("isPublicSuffixHost は PSL 規則・ワイルドカード・例外を判定する", () => {
+    // 通常規則 (複数ラベルのサフィックス自体)。
+    assert.equal(isPublicSuffixHost("co.uk"), true);
+    assert.equal(isPublicSuffixHost("github.io"), true);
+    assert.equal(isPublicSuffixHost("s3.amazonaws.com"), true);
+    assert.equal(isPublicSuffixHost("example.co.uk"), false);
+    assert.equal(isPublicSuffixHost("foo.github.io"), false);
+    assert.equal(isPublicSuffixHost("example.com"), false);
+    assert.equal(isPublicSuffixHost("example.test"), false);
+    // ワイルドカード規則 (*.ck / *.run.app) では左 1 ラベル分もサフィックス。
+    assert.equal(isPublicSuffixHost("foo.ck"), true);
+    assert.equal(isPublicSuffixHost("foo.run.app"), true);
+    assert.equal(isPublicSuffixHost("deep.foo.run.app"), false);
+    // 例外規則 (!www.ck / !city.kawasaki.jp) は登録可能ドメイン。
+    assert.equal(isPublicSuffixHost("www.ck"), false);
+    assert.equal(isPublicSuffixHost("city.kawasaki.jp"), false);
+    // IPv4 と不正な形式はサフィックスとして扱わない。
+    assert.equal(isPublicSuffixHost("127.0.0.1"), false);
+    assert.equal(isPublicSuffixHost("com"), false);
+    assert.equal(isPublicSuffixHost("bad_host"), false);
+  });
+
+  test("公開サフィックスへの includeSubdomains は作成時に拒否する", () => {
+    for (const host of ["co.uk", "github.io", "foo.ck", "s3.amazonaws.com"]) {
+      assertValidationError(() =>
+        createConsentRecord(validInput({ targetHosts: [{ host, includeSubdomains: true }] })),
+      );
+    }
+    // 登録可能ドメインへの指定と、サフィックス自体の完全一致は受理する。
+    createConsentRecord(validInput({ targetHosts: [{ host: "example.co.uk", includeSubdomains: true }] }));
+    createConsentRecord(validInput({ targetHosts: [{ host: "co.uk", includeSubdomains: false }] }));
+    createConsentRecord(validInput({ targetHosts: [{ host: "www.ck", includeSubdomains: true }] }));
+    // 除外範囲でも同じ規則で拒否する。
+    assertValidationError(() =>
+      createConsentRecord(validInput({ excludedHosts: [{ host: "co.uk", includeSubdomains: true }] })),
+    );
+  });
+
+  test("旧形式でサフィックス範囲を持つレコードは判定で invalid-record になる", () => {
+    // 修正前の台帳に残った co.uk + includeSubdomains 記録は、本体検証で
+    // 拒否され (完全性検証より前段)、判定でも invalid-record になる。
+    const legacyBase = {
+      ...validInput({ targetHosts: [{ host: "co.uk", includeSubdomains: true }] }),
+      status: "active",
+    };
+    assertValidationError(() => parseConsentRecordBase(legacyBase));
+    const legacyRecord = { ...legacyBase, integrity: "0".repeat(64) };
+    assert.deepEqual(
+      checkConsent(legacyRecord, "anything.co.uk", NOW_VALID),
+      { ok: false, reason: "invalid-record" },
+    );
   });
 });
 

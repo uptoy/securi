@@ -436,12 +436,16 @@ test('gate3: checkbox alone cannot admit public-detailed for a foreign host', as
   assert.equal(detailed.status, 400);
   assert.match(detailed.body, /ドメイン認証/);
   assert.deepEqual(await store.listAll(), []);
+  // R09-07: a self-ticked box alone also cannot create passive coverage
+  // for a third-party host. Admission needs a pre-provisioned record.
   const simple = await postDiagnosis(handler, { url: FOREIGN_HOST, mode: 'simple', consent: '1' });
-  assert.equal(simple.status, 303);
-  const [record] = await store.listAll();
-  assert.deepEqual(record.targetHosts, [{ host: FOREIGN_HOST, includeSubdomains: false }]);
-  assert.deepEqual(record.allowedDiagnosisKinds, ['passive-check']);
-  assert.equal(calls.length, 0); // jobs queued only; nothing ran yet
+  assert.equal(simple.status, 400);
+  assert.deepEqual(await store.listAll(), []);
+  assert.equal(calls.length, 0);
+  // A pre-provisioned passive record for this owner admits simple again.
+  await seedCoverage(store, { id: 'gate3-foreign-seed' }, FOREIGN_HOST);
+  const covered = await postDiagnosis(handler, { url: `https://${FOREIGN_HOST}/`, mode: 'simple' });
+  assert.equal(covered.status, 303);
 });
 
 test('gate3: proof-verified coverage admits detailed; passive-only coverage does not', async () => {
