@@ -1,9 +1,10 @@
 // Typed lint gate (spec 03): strictTypeChecked on src/**/*.mts only;
 // generated .mjs siblings and hand-written JS get the untyped recommended set.
-// Assertion-class rules stay at the boundary-adapter pattern (see
-// docs/development/TYPE-SAFETY.md exception ledger): core safety rules are
-// errors, assertion/template/boolean-expression classes are tracked by
-// check:no-new-violations until the fix waves close them.
+// Assertion-class rules follow the boundary-adapter pattern (see
+// docs/development/TYPE-SAFETY.md exception ledger): validated boundary
+// conversions only, never assertions on trusted-domain values. All
+// classes are errors as of 2026-12-14 (measured 0/0); the
+// check:no-new-violations ratchet guards the all-zero baseline.
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 

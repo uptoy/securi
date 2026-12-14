@@ -24,6 +24,7 @@ jobs:
       - run: npm run check:imports
       - run: npm run check:no-new-violations
       - run: node tools/check-diagnostic-catalog.mjs
+      - run: npm run lint
       - run: npm test
   secrets:
     runs-on: ubuntu-latest
