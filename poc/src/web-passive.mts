@@ -340,7 +340,7 @@ async function resolvePublicAddress(
   });
   const aborted = externalSignal ? new Promise<never>((_resolve, reject) => {
     onAbort = () => {
-      reject(externalSignal.reason ?? new Error('aborted'));
+      reject(externalSignal.reason instanceof Error ? externalSignal.reason : new Error('aborted'));
       try { resolver.cancel?.(); } catch { /* The hard deadline still applies. */ }
     };
     if (externalSignal.aborted) onAbort();
@@ -573,7 +573,7 @@ export async function observeSecondModernTls(
     let socket: DialSocketLike | undefined = undefined;
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined = undefined;
-    const onAbort = (): void => finish(null);
+    const onAbort = (): void => { finish(null); };
     const finish = (result: SecondModernTlsResult | null): void => {
       if (settled) return;
       settled = true;
@@ -590,14 +590,14 @@ export async function observeSecondModernTls(
         ...(signal ? { signal } : {}),
       });
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
-      socket.once('error', () => finish(null));
+      socket.once('error', () => { finish(null); });
       socket.once('secureConnect', () => {
         const name: unknown = socket?.getCipher()?.standardName;
         finish(socket !== undefined && socket.authorized === true && socket.getProtocol() === version
           ? { version, cipherSuite: typeof name === 'string' && CIPHER_NAME.test(name) ? name : null, observedAt: new Date() }
           : null);
       });
-      timer = setTimeout(() => finish(null), 1250);
+      timer = setTimeout(() => { finish(null); }, 1250);
     } catch {
       finish(null);
     }
@@ -662,7 +662,7 @@ export function cspScriptWeaknesses(value: unknown): CspWeaknessResult {
     const name = (match[1] as string).toLowerCase();
     if (directives.has(name)) continue;
     directives.set(name, new Set(
-      ((match[2] as string | undefined) ?? '').split(/[ \t\n\f\r]+/).filter(Boolean).map((token) => token.toLowerCase())));
+      (match[2] ?? '').split(/[ \t\n\f\r]+/).filter(Boolean).map((token) => token.toLowerCase())));
   }
   const resolve = (...chain: string[]): CspResolution => {
     for (const name of chain) {
@@ -964,7 +964,7 @@ export interface ScriptResponseResult {
 
 async function readScriptResponse(response: PassiveResponseLike, signal: AbortSignal): Promise<ScriptResponseResult> {
   const status: number | null | undefined = response.statusCode;
-  const contentType: string = (String(response.headers['content-type'] ?? '').split(';', 1)[0] ?? '').trim();
+  const contentType: string = (headerFieldText(response.headers['content-type']).split(';', 1)[0] ?? '').trim();
   const encoding: unknown = response.headers['content-encoding'];
   if (status !== 200 || ((encoding as string | undefined) !== undefined && (encoding as string).toLowerCase() !== 'identity')) return { status };
   if (!SCRIPT_TYPE.test(contentType)) return { status, contentType: contentType || 'unknown', body: Buffer.alloc(0) };
@@ -1027,7 +1027,7 @@ export function createPinnedScriptReader(
         maxHeaderSize: 16_384,
         signal,
       }, (response: PassiveResponseLike) => {
-        readScriptResponse(response, signal).then(resolve, reject).finally(() => response.destroy());
+        readScriptResponse(response, signal).then(resolve, reject).finally(() => { response.destroy(); });
       });
       req.on('error', reject);
       req.end();
@@ -1123,11 +1123,12 @@ export function createPinnedPageReader(
       maxHeaderSize: 16_384,
       signal,
     }, (response: PassiveResponseLike) => {
-      const { 'set-cookie': _setCookie, ...headers } = response.headers ?? {};
+      const headers: Record<string, unknown> = Object.fromEntries(
+        Object.entries(response.headers).filter(([name]) => name !== 'set-cookie'));
       capture(response, signal)
-        .then((value: PageCapture) => resolve({ status: response.statusCode ?? null, headers, ...value }))
+        .then((value: PageCapture) => { resolve({ status: response.statusCode ?? null, headers, ...value }); })
         .catch(reject)
-        .finally(() => response.destroy());
+        .finally(() => { response.destroy(); });
     });
     req.on('error', reject);
     req.end();
@@ -1217,10 +1218,16 @@ function requestRoot(
         captureErrorSnippet(response, signal).then(({ body, truncated }: ErrorSnippet) => {
           resolve({ ...result, errorSnippet: body, errorTruncated: truncated });
           response.destroy();
+        }, () => {
+          resolve(result);
+          response.destroy();
         });
       } else if (includeHtml) {
         captureHtml(response, signal).then((html: string | null) => {
           resolve({ ...result, html });
+          response.destroy();
+        }, () => {
+          resolve(result);
           response.destroy();
         });
       } else {
@@ -1460,11 +1467,11 @@ const HEADER_CHECKS: HeaderCheckSpec[] = [
 function headerFieldText(value: unknown): string {
   if (typeof value === 'string') return value;
   if (Array.isArray(value)) {
-    // String() が投げる要素（null プロトタイプ・throw する toString）は空として読み、例外にしない。
+    // 文字列以外の要素はスカラー（数値・論理値・bigint）だけを読み、オブジェクト等は空として例外にしない。
     return value.map((item: unknown): string => {
       if (typeof item === 'string') return item;
-      if (item == null) return '';
-      try { return String(item); } catch { return ''; }
+      if (typeof item === 'number' || typeof item === 'boolean' || typeof item === 'bigint') return String(item);
+      return '';
     }).join(',');
   }
   return '';
@@ -1485,7 +1492,7 @@ function frameAncestorsTokens(value: unknown): string[] | null {
   for (const policy of headerFieldText(value).split(/[;,]/)) {
     const match = /^[ \t\n\f\r]*([a-z][a-z0-9-]*)(?:[ \t\n\f\r]+([\s\S]*))?$/i.exec(policy);
     if (!match || (match[1] as string).toLowerCase() !== 'frame-ancestors') continue;
-    return ((match[2] as string | undefined) ?? '').split(/[ \t\n\f\r]+/).filter(Boolean).map((token) => token.toLowerCase());
+    return (match[2] ?? '').split(/[ \t\n\f\r]+/).filter(Boolean).map((token) => token.toLowerCase());
   }
   return null;
 }
@@ -1643,7 +1650,7 @@ export async function runPassiveAudit(raw: unknown, {
   onProgress('evaluating');
   if (includeHtml) {
     // Keep raw CSP and Set-Cookie out of the diagnostic input and its report.
-    await onHtml(html as string | null, { upgradeInsecureRequests: upgradeInsecureRequests(headers, httpStatus) });
+    await onHtml(html, { upgradeInsecureRequests: upgradeInsecureRequests(headers, httpStatus) });
     const signalNames: string[] = detailedHeaders ? [...RESPONSE_HEADER_NAMES, ...DETAILED_RESPONSE_HEADERS, 'content-type', 'content-security-policy'] : [...RESPONSE_HEADER_NAMES, 'content-type'];
     if (isSuccessfulResponse(httpStatus)) {
       // content-type の charset は web-signals の document-charset 項目が使うため、常に渡す。
@@ -1662,8 +1669,8 @@ export async function runPassiveAudit(raw: unknown, {
         headers: Object.fromEntries(signalNames
           .filter((name: string) => Object.hasOwn(headers, name))
           .map((name: string): [string, unknown] => [name, headers[name]])),
-        body: errorSnippet as string | null,
-        truncated: errorTruncated as boolean,
+        body: errorSnippet,
+        truncated: errorTruncated,
       });
     }
   }
@@ -1673,7 +1680,7 @@ export async function runPassiveAudit(raw: unknown, {
       ...evaluateHeaders(headers, httpStatus, method),
       cookie ?? cookieCheck(undefined, httpStatus, method),
       redirectCheck(redirect, host, target),
-      ...tlsChecks(tls as TlsObservationView | null, now),
+      ...tlsChecks(tls, now),
     ],
   };
 }
@@ -1699,24 +1706,29 @@ function brokerRequest(path: string, { body = Buffer.alloc(0), leaseId, timeout,
       socketPath: replaySocketPath, path, method: 'POST', agent: false, signal: withExternalSignal(AbortSignal.timeout(timeout), externalSignal),
       headers: { 'Content-Type': 'application/json', 'Content-Length': body.length,
         ...(leaseId !== undefined && { 'x-securi-lease': leaseId }) },
-    }, async (response: PassiveResponseLike): Promise<void> => {
-      try {
-        if (response.statusCode !== status
-            || (status === 200 && (response.headers['content-type'] as string | undefined)?.split(';')[0] !== 'application/json')) {
-          throw new Error('Local diagnostic broker was unavailable.');
+    }, (response: PassiveResponseLike): void => {
+      const readResponse = async (): Promise<void> => {
+        try {
+          if (response.statusCode !== status
+              || (status === 200 && (response.headers['content-type'] as string | undefined)?.split(';')[0] !== 'application/json')) {
+            throw new Error('Local diagnostic broker was unavailable.');
+          }
+          const chunks: Buffer[] = [];
+          let bytes = 0;
+          for await (const chunk of response) {
+            bytes += chunk.length;
+            if (bytes > replayOutputLimit) throw new Error('Offline replay result exceeded its local limit.');
+            chunks.push(chunk);
+          }
+          resolve(status === 204 ? undefined : JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        } catch (error) {
+          response.destroy();
+          reject(error instanceof Error ? error : new Error('Local diagnostic broker was unavailable.'));
         }
-        const chunks: Buffer[] = [];
-        let bytes = 0;
-        for await (const chunk of response) {
-          bytes += chunk.length;
-          if (bytes > replayOutputLimit) throw new Error('Offline replay result exceeded its local limit.');
-          chunks.push(chunk);
-        }
-        resolve(status === 204 ? undefined : JSON.parse(Buffer.concat(chunks).toString('utf8')));
-      } catch (error) {
-        response.destroy();
-        reject(error);
-      }
+      };
+      readResponse().catch((error: unknown) => {
+        reject(error instanceof Error ? error : new Error('Local diagnostic broker was unavailable.'));
+      });
     });
     req.once('error', reject);
     req.end(body);

@@ -180,7 +180,7 @@ async function resolvePublicAddress(host, makeResolver, dnsTimeoutMs, externalSi
     });
     const aborted = externalSignal ? new Promise((_resolve, reject) => {
         onAbort = () => {
-            reject(externalSignal.reason ?? new Error('aborted'));
+            reject(externalSignal.reason instanceof Error ? externalSignal.reason : new Error('aborted'));
             try {
                 resolver.cancel?.();
             }
@@ -371,7 +371,7 @@ export async function observeSecondModernTls(host, address, firstVersion, dial =
         let socket = undefined;
         let settled = false;
         let timer = undefined;
-        const onAbort = () => finish(null);
+        const onAbort = () => { finish(null); };
         const finish = (result) => {
             if (settled)
                 return;
@@ -390,14 +390,14 @@ export async function observeSecondModernTls(host, address, firstVersion, dial =
             });
             if (signal)
                 signal.addEventListener('abort', onAbort, { once: true });
-            socket.once('error', () => finish(null));
+            socket.once('error', () => { finish(null); });
             socket.once('secureConnect', () => {
                 const name = socket?.getCipher()?.standardName;
                 finish(socket !== undefined && socket.authorized === true && socket.getProtocol() === version
                     ? { version, cipherSuite: typeof name === 'string' && CIPHER_NAME.test(name) ? name : null, observedAt: new Date() }
                     : null);
             });
-            timer = setTimeout(() => finish(null), 1250);
+            timer = setTimeout(() => { finish(null); }, 1250);
         }
         catch {
             finish(null);
@@ -715,7 +715,7 @@ async function captureErrorSnippet(response, signal) {
 }
 async function readScriptResponse(response, signal) {
     const status = response.statusCode;
-    const contentType = (String(response.headers['content-type'] ?? '').split(';', 1)[0] ?? '').trim();
+    const contentType = (headerFieldText(response.headers['content-type']).split(';', 1)[0] ?? '').trim();
     const encoding = response.headers['content-encoding'];
     if (status !== 200 || (encoding !== undefined && encoding.toLowerCase() !== 'identity'))
         return { status };
@@ -771,7 +771,7 @@ export function createPinnedScriptReader(host, address, { httpsRequest = request
                 maxHeaderSize: 16_384,
                 signal,
             }, (response) => {
-                readScriptResponse(response, signal).then(resolve, reject).finally(() => response.destroy());
+                readScriptResponse(response, signal).then(resolve, reject).finally(() => { response.destroy(); });
             });
             req.on('error', reject);
             req.end();
@@ -849,11 +849,11 @@ export function createPinnedPageReader(host, address, { httpsRequest = requestHt
             maxHeaderSize: 16_384,
             signal,
         }, (response) => {
-            const { 'set-cookie': _setCookie, ...headers } = response.headers ?? {};
+            const headers = Object.fromEntries(Object.entries(response.headers).filter(([name]) => name !== 'set-cookie'));
             capture(response, signal)
-                .then((value) => resolve({ status: response.statusCode ?? null, headers, ...value }))
+                .then((value) => { resolve({ status: response.statusCode ?? null, headers, ...value }); })
                 .catch(reject)
-                .finally(() => response.destroy());
+                .finally(() => { response.destroy(); });
         });
         req.on('error', reject);
         req.end();
@@ -913,11 +913,17 @@ function requestRoot(host, address, send, { secure, includeHtml = false, onCerti
                 captureErrorSnippet(response, signal).then(({ body, truncated }) => {
                     resolve({ ...result, errorSnippet: body, errorTruncated: truncated });
                     response.destroy();
+                }, () => {
+                    resolve(result);
+                    response.destroy();
                 });
             }
             else if (includeHtml) {
                 captureHtml(response, signal).then((html) => {
                     resolve({ ...result, html });
+                    response.destroy();
+                }, () => {
+                    resolve(result);
                     response.destroy();
                 });
             }
@@ -1148,18 +1154,13 @@ function headerFieldText(value) {
     if (typeof value === 'string')
         return value;
     if (Array.isArray(value)) {
-        // String() が投げる要素（null プロトタイプ・throw する toString）は空として読み、例外にしない。
+        // 文字列以外の要素はスカラー（数値・論理値・bigint）だけを読み、オブジェクト等は空として例外にしない。
         return value.map((item) => {
             if (typeof item === 'string')
                 return item;
-            if (item == null)
-                return '';
-            try {
+            if (typeof item === 'number' || typeof item === 'boolean' || typeof item === 'bigint')
                 return String(item);
-            }
-            catch {
-                return '';
-            }
+            return '';
         }).join(',');
     }
     return '';
@@ -1337,26 +1338,31 @@ function brokerRequest(path, { body = Buffer.alloc(0), leaseId, timeout, status 
             socketPath: replaySocketPath, path, method: 'POST', agent: false, signal: withExternalSignal(AbortSignal.timeout(timeout), externalSignal),
             headers: { 'Content-Type': 'application/json', 'Content-Length': body.length,
                 ...(leaseId !== undefined && { 'x-securi-lease': leaseId }) },
-        }, async (response) => {
-            try {
-                if (response.statusCode !== status
-                    || (status === 200 && response.headers['content-type']?.split(';')[0] !== 'application/json')) {
-                    throw new Error('Local diagnostic broker was unavailable.');
+        }, (response) => {
+            const readResponse = async () => {
+                try {
+                    if (response.statusCode !== status
+                        || (status === 200 && response.headers['content-type']?.split(';')[0] !== 'application/json')) {
+                        throw new Error('Local diagnostic broker was unavailable.');
+                    }
+                    const chunks = [];
+                    let bytes = 0;
+                    for await (const chunk of response) {
+                        bytes += chunk.length;
+                        if (bytes > replayOutputLimit)
+                            throw new Error('Offline replay result exceeded its local limit.');
+                        chunks.push(chunk);
+                    }
+                    resolve(status === 204 ? undefined : JSON.parse(Buffer.concat(chunks).toString('utf8')));
                 }
-                const chunks = [];
-                let bytes = 0;
-                for await (const chunk of response) {
-                    bytes += chunk.length;
-                    if (bytes > replayOutputLimit)
-                        throw new Error('Offline replay result exceeded its local limit.');
-                    chunks.push(chunk);
+                catch (error) {
+                    response.destroy();
+                    reject(error instanceof Error ? error : new Error('Local diagnostic broker was unavailable.'));
                 }
-                resolve(status === 204 ? undefined : JSON.parse(Buffer.concat(chunks).toString('utf8')));
-            }
-            catch (error) {
-                response.destroy();
-                reject(error);
-            }
+            };
+            readResponse().catch((error) => {
+                reject(error instanceof Error ? error : new Error('Local diagnostic broker was unavailable.'));
+            });
         });
         req.once('error', reject);
         req.end(body);
