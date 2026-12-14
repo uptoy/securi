@@ -4,5 +4,5 @@
 
 - 一般のロールバックの正本は INFRASTRUCTURE §6（旧コンテナ保持と名前復元、`securi-public` + Caddy 起動、匿名401と認証付き診断の確認を一手順で行う。D18-07）。
 - egress / replay インストーラには recover trap、journald インストーラにはバックアップ復旧がある。guarded-startup には復旧がない（R21-10）。guarded startup は初回ブートストラップ専用で再実行しない。
-- `artifact-cleanup.json` は最新2版保持 / 7日超削除であり、対象 prefix `viewer` は現行イメージに一致しない。第3版ロールバックはクリーンアップ後に不可能（INFRASTRUCTURE §6）。
+- `artifact-cleanup.json` は旧リポジトリ `portfolio` の `viewer` 版に対する最新2版保持 / 7日超削除の方針であり、現行本番には無関係。旧版への第3版以降のロールバックは削除後に不可能（INFRASTRUCTURE §6）。
 - リリース tar は非再現（R21-11）。同一 commit から同一 SHA を再現する手順は未整備のため、配布物ハッシュでの同一性証明はできない。
