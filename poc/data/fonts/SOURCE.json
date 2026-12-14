@@ -1,0 +1,36 @@
+{
+  "font": "Noto Sans JP (Regular, weight 400)",
+  "license": "SIL Open Font License 1.1",
+  "licenseFile": "OFL.txt",
+  "licenseSha256": "1c05c68c34f9708415aada51f17e1b0092d2cea709bf4a94cd38114f9e73d7d9",
+  "copyright": "Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source' (see OFL.txt line 1, retained verbatim from upstream)",
+  "upstream": {
+    "repository": "https://github.com/google/fonts",
+    "fontFileUrl": "https://github.com/google/fonts/raw/main/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf",
+    "fontSha256": "c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f",
+    "fontBytes": 9589900,
+    "licenseUrl": "https://github.com/google/fonts/raw/main/ofl/notosansjp/OFL.txt",
+    "licenseSha256": "1c05c68c34f9708415aada51f17e1b0092d2cea709bf4a94cd38114f9e73d7d9"
+  },
+  "subset": {
+    "file": "NotoSansJP-Regular-subset.ttf",
+    "sha256": "11535ac8d37f4c6d7d1fcb3bc4f530d0d0a09b3e7a811e7e8f32e0832c2b2c9e",
+    "bytes": 2216224,
+    "cidmapFile": "cidmap.json",
+    "cidmapSha256": "d1fa4e6cecada74a0c052e37f2a1bb1be856217e00120184dfc6bd2802ac3c55",
+    "cidmapBytes": 246634,
+    "cmapCodepoints": 7318,
+    "numGlyphs": 7309,
+    "builderScript": "subset-font.py",
+    "tools": "poc/.venv (fontTools 4.69.1, brotli; Python 3.14.7)",
+    "commands": [
+      "python3 -m venv poc/.venv && poc/.venv/bin/pip install fonttools brotli",
+      "curl -sL -o NotoSansJP-var.ttf 'https://github.com/google/fonts/raw/main/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf'",
+      "curl -sL -o OFL.txt 'https://github.com/google/fonts/raw/main/ofl/notosansjp/OFL.txt'",
+      "poc/.venv/bin/python poc/data/fonts/subset-font.py --full /path/to/NotoSansJP-var.ttf --out-dir poc/data/fonts"
+    ],
+    "method": "Pin variable-font weight to 400 via fontTools.varLib.instancer (fvar/gvar/avar removed; name table pinned to Regular). Subset with fontTools.subset: hinting kept, name IDs kept ('*'), layout_features=[] and GSUB/GPOS/GDEF/BASE/JSTF/math/STAT dropped (PDF viewers do not shape CID text). Coverage = union of (a) every non-ASCII character in poc/src/**/*.mjs|mts (927 codepoints), (b) fixed ranges Latin-1 supplement/Latin Extended-A/general punctuation/superscripts/currency/letterlike/arrows/math/CJK punctuation/hiragana/katakana+ext/halfwidth kana/fullwidth forms (1450 cumulative), (c) every cmap codepoint encodable as iso2022_jp (JIS X 0201/0208/0212), total 7318 codepoints. cidmap.json records Unicode->subset-GID, real advances (1000-upem scale) and FontDescriptor metrics recomputed from the subset font.",
+    "pdfEncoding": "Type0 /Identity-H with CID = Unicode codepoint; descendant CIDFontType2 with synthesized /CIDToGIDMap (2 bytes per BMP CID, GID 0 for uncovered), real /W widths (default 1000), subset program as FlateDecode /FontFile2, /ToUnicode identity CMap retained (see poc/src/web-report.mts buildPdf). Characters outside the subset render as .notdef; text extraction via /ToUnicode is unaffected. Characters above U+FFFF keep the previous behaviour (excluded from /ToUnicode).",
+    "runtimeFallback": "If the subset .ttf or cidmap.json cannot be read (e.g. a deploy artifact that copies only selected src/data files), buildPdf falls back to the previous predefined HeiseiKakuGo-W5-UniJIS-UTF16-H font with /ToUnicode. Deploy images must copy data/fonts/NotoSansJP-Regular-subset.ttf and data/fonts/cidmap.json next to src/web-report.mjs (../data/fonts/ relative to the module) to keep embedding in production."
+  }
+}
