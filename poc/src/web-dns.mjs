@@ -4,10 +4,25 @@
 // 最小型に絞る（inspectPublicDns が同期的に Resolver を作るため top-level await で初期化時に読む。
 // web-dnssec-unbound.mts と同じ作法）。本モジュールは MX / CAA / A / AAAA / CNAME / NS の照会のみで、接続も IP 固定もしない。
 import { isRecord } from './web-types.mjs';
+/**
+ * 欄を直接読める値（オブジェクト・配列・関数）かを判定する型述語。
+ * Error や関数に付けられた code 欄も読むため、配列と関数を除く isRecord とは別にする。
+ */
+function isObjectLike(value) {
+    return (typeof value === 'object' && value !== null) || typeof value === 'function';
+}
+/** レコード1件の欄を unknown で読む。レコードでない値の欄は undefined（空欄や優先度 0 ではない）。 */
+function recordField(record, key) {
+    return isObjectLike(record) ? record[key] : undefined;
+}
+/** node:dns/promises の Resolver コンストラクタ（関数であるもの）を判定する型述語。 */
+function isResolverCtor(value) {
+    return typeof value === 'function';
+}
 const dnsSpecifier = 'node:dns/promises';
 const dnsModule = await import(dnsSpecifier);
 const resolverValue = isRecord(dnsModule) ? dnsModule['Resolver'] : undefined;
-if (typeof resolverValue !== 'function') {
+if (!isResolverCtor(resolverValue)) {
     throw new TypeError('node:dns/promises の Resolver を取得できませんでした');
 }
 const Resolver = resolverValue;
@@ -23,16 +38,15 @@ const SMTP_MX_DOC = 'https://www.rfc-editor.org/rfc/rfc5321.html#section-5.1';
 const CAA_KNOWN_TAGS = new Set(['issue', 'issuewild', 'iodef', 'issuemail', 'contactemail', 'contactphone']);
 const CAA_CRITICAL = 128;
 export function classifyDnsError(error) {
-    const code = (typeof error === 'object' && error !== null) || typeof error === 'function'
-        ? error['code']
-        : undefined;
+    const code = recordField(error, 'code');
     return typeof code === 'string' && NO_RECORD_CODES.has(code) ? 'no-record' : 'failed';
 }
 function validHost(host) {
     if (typeof host !== 'string' || host.length > 253)
         return false;
     const labels = host.split('.');
-    return labels.length > 1 && /[a-z]/.test(labels.at(-1)) && labels.every((label) => HOST_LABEL.test(label));
+    const lastLabel = labels.at(-1);
+    return labels.length > 1 && lastLabel !== undefined && /[a-z]/.test(lastLabel) && labels.every((label) => HOST_LABEL.test(label));
 }
 // 登録ホストから親へたどる候補。単一ラベル（TLD）は照会しない。
 export function ancestorNames(host) {
@@ -58,15 +72,15 @@ function mxResult(outcome) {
             evidence: '照会がタイムアウトまたは失敗しました。MX の有無は判定していません。',
         };
     const records = outcome.records;
-    const nullTargets = records.filter((record) => record?.exchange === '' || record?.exchange === '.');
+    const nullTargets = records.filter((record) => recordField(record, 'exchange') === '' || recordField(record, 'exchange') === '.');
     if (!records.length)
         return {
             status: 'observed', observedValue: 'MX 0 件',
             evidence: 'MX レコードはありません。SMTP では宛先名の A・AAAA への代替配送があり得るため、受信の有無は未確認です。受信しない場合は Null MX で明示できます。',
         };
-    if (nullTargets.length && (records.length !== 1 || records[0]?.priority !== 0))
+    if (nullTargets.length && (records.length !== 1 || recordField(records[0], 'priority') !== 0))
         return {
-            status: 'review', observedValue: `MX ${records.length} 件（Null MX の形式が不一致）`,
+            status: 'review', observedValue: `MX ${String(records.length)} 件（Null MX の形式が不一致）`,
             evidence: '配送先が空の MX が、優先度 0 の単独レコードではありません。RFC 7505 の Null MX として解釈できません。',
             recommendation: 'メールを受信しない場合は優先度 0 の Null MX だけを残し、受信する場合は空の配送先を削除してください。',
         };
@@ -76,7 +90,7 @@ function mxResult(outcome) {
             evidence: '優先度 0、配送先が空の単独 MX です（RFC 7505）。',
         };
     return {
-        status: 'observed', observedValue: `MX ${records.length} 件`,
+        status: 'observed', observedValue: `MX ${String(records.length)} 件`,
         evidence: '対象ホスト名への DNS 照会に対し、応答に含まれた MX の件数です。配送先の稼働と受信設定は未確認です。',
     };
 }
@@ -86,7 +100,9 @@ const CAA = {
     verify: '利用する認証局と、適用元のドメインの CAA を照らし合わせてください。',
 };
 function caaTag(record) {
-    return Object.keys(record ?? {}).find((key) => key !== 'critical')?.toLowerCase() ?? '';
+    // 文字列の own keys は添字、数値・真偽値・記号・BigInt の own keys は常に空で、従来の Object.keys(record ?? {}) と同じ。
+    const keys = isObjectLike(record) || typeof record === 'string' ? Object.keys(record) : [];
+    return keys.find((key) => key !== 'critical')?.toLowerCase() ?? '';
 }
 function caaSummary(records) {
     const counts = new Map();
@@ -94,7 +110,7 @@ function caaSummary(records) {
         const tag = CAA_KNOWN_TAGS.has(caaTag(record)) ? caaTag(record) : 'その他';
         counts.set(tag, (counts.get(tag) ?? 0) + 1);
     }
-    return [...counts].map(([tag, count]) => `${tag} ${count}`).join('・');
+    return [...counts].map(([tag, count]) => `${tag} ${String(count)}`).join('・');
 }
 function caaResult(lookup) {
     if (lookup.failed)
@@ -110,8 +126,8 @@ function caaResult(lookup) {
         };
     const { records, name, inherited } = lookup;
     const origin = inherited ? `、適用元 ${name}` : '';
-    const observedValue = `CAA ${records.length} 件（${caaSummary(records)}${origin}）`;
-    const unknownCritical = records.some((record) => (Number(record?.critical) & CAA_CRITICAL) && !CAA_KNOWN_TAGS.has(caaTag(record)));
+    const observedValue = `CAA ${String(records.length)} 件（${caaSummary(records)}${origin}）`;
+    const unknownCritical = records.some((record) => (Number(recordField(record, 'critical')) & CAA_CRITICAL) !== 0 && !CAA_KNOWN_TAGS.has(caaTag(record)));
     if (unknownCritical)
         return {
             status: 'review', observedValue,
@@ -172,7 +188,7 @@ function recordResult(spec, outcome, observedAt) {
             observedAt,
         };
     return {
-        status: 'observed', observedValue: `${spec.type} ${records.length} 件`,
+        status: 'observed', observedValue: `${spec.type} ${String(records.length)} 件`,
         evidence: `対象ホスト名への DNS 照会に対し、応答に含まれた ${spec.type} の件数です。値の表示はせず、到達性や設定の正しさは未確認です。`,
         observedAt,
     };
@@ -216,11 +232,19 @@ const DNSSEC_RESULTS = Object.freeze({
         evidence: '検証器から確定した結果を期限内に得られませんでした。',
     },
 });
+/** 外部検証器の戻り値が DNSSEC_RESULTS の既知の分類か判定する型述語。 */
+function isDnssecClassification(value) {
+    return typeof value === 'string' && Object.hasOwn(DNSSEC_RESULTS, value);
+}
 function dnssecResult() {
     return {
         status: 'unverified', observedValue: '未確認（照会していません）',
         evidence: 'DNSSEC の署名・委任・検証結果は照会していません。設定なしとは判定しません。',
     };
+}
+/** 外部 signal が中断済みか。signal が無いときは中断していない。 */
+function isSignalAborted(signal) {
+    return signal?.aborted === true;
 }
 function assertDnsSignal(signal) {
     if (signal == null)
@@ -235,7 +259,7 @@ async function inspectDnssec(name, validateDnssec, timeoutMs, signal) {
     if (typeof validateDnssec !== 'function')
         return row(DNSSEC, name, dnssecResult());
     // 中断後に検証を始めない (R09-05)。未確認の行で返し、完了したとは言わない。
-    if (signal?.aborted)
+    if (isSignalAborted(signal))
         return row(DNSSEC, name, dnssecResult());
     const controller = new AbortController();
     const onExternalAbort = () => { controller.abort(signal?.reason); };
@@ -256,9 +280,9 @@ async function inspectDnssec(name, validateDnssec, timeoutMs, signal) {
             deadline,
             aborted,
         ]);
-        if (signal?.aborted)
+        if (isSignalAborted(signal))
             return row(DNSSEC, name, dnssecResult());
-        const outcome = typeof result === 'string' && Object.hasOwn(DNSSEC_RESULTS, result) ? result : 'error';
+        const outcome = isDnssecClassification(result) ? result : 'error';
         return row(DNSSEC_VALIDATED, name, { ...DNSSEC_RESULTS[outcome], dnssecState: outcome });
     }
     finally {

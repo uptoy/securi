@@ -7,16 +7,17 @@ import { isRecord } from './web-types.mjs';
 import type { WebCheck } from './web-types.mjs';
 import type { DnssecClassification } from './web-dnssec-unbound.mjs';
 
-/** Resolver の応答レコード（MX）。実行時は名前解決の生値なので欄は unknown で受ける。 */
-interface MxRecordView {
-  readonly priority?: unknown;
-  readonly exchange?: unknown;
+/**
+ * 欄を直接読める値（オブジェクト・配列・関数）かを判定する型述語。
+ * Error や関数に付けられた code 欄も読むため、配列と関数を除く isRecord とは別にする。
+ */
+function isObjectLike(value: unknown): value is Record<string, unknown> {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function';
 }
 
-/** Resolver の応答レコード（CAA）。タグ名は鍵そのもので、未知の鍵もあり得る。 */
-interface CaaRecordView {
-  readonly critical?: unknown;
-  readonly [key: string]: unknown;
+/** レコード1件の欄を unknown で読む。レコードでない値の欄は undefined（空欄や優先度 0 ではない）。 */
+function recordField(record: unknown, key: string): unknown {
+  return isObjectLike(record) ? record[key] : undefined;
 }
 
 /** 照会に使う Resolver の最小形。注入される検証用フェイクもこの形で受ける。 */
@@ -32,13 +33,18 @@ interface DnsResolverLike {
 
 type ResolverCtor = new () => DnsResolverLike;
 
+/** node:dns/promises の Resolver コンストラクタ（関数であるもの）を判定する型述語。 */
+function isResolverCtor(value: unknown): value is ResolverCtor {
+  return typeof value === 'function';
+}
+
 const dnsSpecifier: string = 'node:dns/promises';
 const dnsModule: unknown = await import(dnsSpecifier);
 const resolverValue: unknown = isRecord(dnsModule) ? dnsModule['Resolver'] : undefined;
-if (typeof resolverValue !== 'function') {
+if (!isResolverCtor(resolverValue)) {
   throw new TypeError('node:dns/promises の Resolver を取得できませんでした');
 }
-const Resolver: ResolverCtor = resolverValue as ResolverCtor;
+const Resolver: ResolverCtor = resolverValue;
 
 const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 // Node が「その名前・型のレコードは無い」と返すコードだけをレコードなしとする。
@@ -56,16 +62,15 @@ const CAA_CRITICAL = 128;
 export type DnsErrorKind = 'no-record' | 'failed';
 
 export function classifyDnsError(error: unknown): DnsErrorKind {
-  const code: unknown = (typeof error === 'object' && error !== null) || typeof error === 'function'
-    ? (error as Record<string, unknown>)['code']
-    : undefined;
+  const code: unknown = recordField(error, 'code');
   return typeof code === 'string' && NO_RECORD_CODES.has(code) ? 'no-record' : 'failed';
 }
 
 function validHost(host: unknown): boolean {
   if (typeof host !== 'string' || host.length > 253) return false;
   const labels = host.split('.');
-  return labels.length > 1 && /[a-z]/.test(labels.at(-1) as string) && labels.every((label) => HOST_LABEL.test(label));
+  const lastLabel = labels.at(-1);
+  return labels.length > 1 && lastLabel !== undefined && /[a-z]/.test(lastLabel) && labels.every((label) => HOST_LABEL.test(label));
 }
 
 // 登録ホストから親へたどる候補。単一ラベル（TLD）は照会しない。
@@ -130,14 +135,14 @@ function mxResult(outcome: LookupOutcome): DnsResultFields {
     status: 'unverified', observedValue: 'DNS 応答を確認できず',
     evidence: '照会がタイムアウトまたは失敗しました。MX の有無は判定していません。',
   };
-  const records = outcome.records as readonly MxRecordView[];
-  const nullTargets = records.filter((record) => record?.exchange === '' || record?.exchange === '.');
+  const records = outcome.records;
+  const nullTargets = records.filter((record) => recordField(record, 'exchange') === '' || recordField(record, 'exchange') === '.');
   if (!records.length) return {
     status: 'observed', observedValue: 'MX 0 件',
     evidence: 'MX レコードはありません。SMTP では宛先名の A・AAAA への代替配送があり得るため、受信の有無は未確認です。受信しない場合は Null MX で明示できます。',
   };
-  if (nullTargets.length && (records.length !== 1 || records[0]?.priority !== 0)) return {
-    status: 'review', observedValue: `MX ${records.length} 件（Null MX の形式が不一致）`,
+  if (nullTargets.length && (records.length !== 1 || recordField(records[0], 'priority') !== 0)) return {
+    status: 'review', observedValue: `MX ${String(records.length)} 件（Null MX の形式が不一致）`,
     evidence: '配送先が空の MX が、優先度 0 の単独レコードではありません。RFC 7505 の Null MX として解釈できません。',
     recommendation: 'メールを受信しない場合は優先度 0 の Null MX だけを残し、受信する場合は空の配送先を削除してください。',
   };
@@ -146,7 +151,7 @@ function mxResult(outcome: LookupOutcome): DnsResultFields {
     evidence: '優先度 0、配送先が空の単独 MX です（RFC 7505）。',
   };
   return {
-    status: 'observed', observedValue: `MX ${records.length} 件`,
+    status: 'observed', observedValue: `MX ${String(records.length)} 件`,
     evidence: '対象ホスト名への DNS 照会に対し、応答に含まれた MX の件数です。配送先の稼働と受信設定は未確認です。',
   };
 }
@@ -157,23 +162,25 @@ const CAA = {
   verify: '利用する認証局と、適用元のドメインの CAA を照らし合わせてください。',
 };
 
-function caaTag(record: CaaRecordView | null | undefined): string {
-  return Object.keys(record ?? {}).find((key) => key !== 'critical')?.toLowerCase() ?? '';
+function caaTag(record: unknown): string {
+  // 文字列の own keys は添字、数値・真偽値・記号・BigInt の own keys は常に空で、従来の Object.keys(record ?? {}) と同じ。
+  const keys: readonly string[] = isObjectLike(record) || typeof record === 'string' ? Object.keys(record) : [];
+  return keys.find((key) => key !== 'critical')?.toLowerCase() ?? '';
 }
 
-function caaSummary(records: readonly CaaRecordView[]): string {
+function caaSummary(records: readonly unknown[]): string {
   const counts = new Map<string, number>();
   for (const record of records) {
     const tag = CAA_KNOWN_TAGS.has(caaTag(record)) ? caaTag(record) : 'その他';
     counts.set(tag, (counts.get(tag) ?? 0) + 1);
   }
-  return [...counts].map(([tag, count]) => `${tag} ${count}`).join('・');
+  return [...counts].map(([tag, count]) => `${tag} ${String(count)}`).join('・');
 }
 
 /** CAA の親たどり（climbCaa）の戻り値。失敗・発見・なしの3形。 */
 type CaaLookup =
   | { readonly failed: true; readonly name: string; readonly records?: undefined; readonly searched?: undefined; readonly inherited?: undefined }
-  | { readonly records: readonly CaaRecordView[]; readonly name: string; readonly inherited: boolean; readonly failed?: undefined; readonly searched?: undefined }
+  | { readonly records: readonly unknown[]; readonly name: string; readonly inherited: boolean; readonly failed?: undefined; readonly searched?: undefined }
   | { readonly searched: string[]; readonly failed?: undefined; readonly records?: undefined; readonly name?: undefined; readonly inherited?: undefined };
 
 function caaResult(lookup: CaaLookup): DnsResultFields {
@@ -188,8 +195,8 @@ function caaResult(lookup: CaaLookup): DnsResultFields {
   };
   const { records, name, inherited } = lookup;
   const origin = inherited ? `、適用元 ${name}` : '';
-  const observedValue = `CAA ${records.length} 件（${caaSummary(records)}${origin}）`;
-  const unknownCritical = records.some((record) => (Number(record?.critical) & CAA_CRITICAL) && !CAA_KNOWN_TAGS.has(caaTag(record)));
+  const observedValue = `CAA ${String(records.length)} 件（${caaSummary(records)}${origin}）`;
+  const unknownCritical = records.some((record) => (Number(recordField(record, 'critical')) & CAA_CRITICAL) !== 0 && !CAA_KNOWN_TAGS.has(caaTag(record)));
   if (unknownCritical) return {
     status: 'review', observedValue,
     evidence: '重要フラグ付きの未知のタグがあります。RFC 8659 では、認証局は理解できない重要タグがあると発行しません。',
@@ -247,7 +254,7 @@ function recordResult(spec: DnsRowSpec, outcome: LookupOutcome, observedAt: stri
     observedAt,
   };
   return {
-    status: 'observed', observedValue: `${spec.type} ${records.length} 件`,
+    status: 'observed', observedValue: `${spec.type} ${String(records.length)} 件`,
     evidence: `対象ホスト名への DNS 照会に対し、応答に含まれた ${spec.type} の件数です。値の表示はせず、到達性や設定の正しさは未確認です。`,
     observedAt,
   };
@@ -295,6 +302,11 @@ const DNSSEC_RESULTS: Readonly<Record<DnssecClassification, DnsResultFields>> = 
   },
 });
 
+/** 外部検証器の戻り値が DNSSEC_RESULTS の既知の分類か判定する型述語。 */
+function isDnssecClassification(value: unknown): value is DnssecClassification {
+  return typeof value === 'string' && Object.hasOwn(DNSSEC_RESULTS, value);
+}
+
 function dnssecResult(): DnsResultFields {
   return {
     status: 'unverified', observedValue: '未確認（照会していません）',
@@ -304,6 +316,11 @@ function dnssecResult(): DnsResultFields {
 
 /** 外部から注入される DNSSEC 検証器。戻り値は検証後に分類へ寄せるため unknown で受ける。 */
 export type ValidateDnssecFn = (name: string, options: { readonly signal: AbortSignal }) => unknown;
+
+/** 外部 signal が中断済みか。signal が無いときは中断していない。 */
+function isSignalAborted(signal: AbortSignal | null | undefined): boolean {
+  return signal?.aborted === true;
+}
 
 function assertDnsSignal(signal: AbortSignal | null | undefined): void {
   if (signal == null) return;
@@ -317,7 +334,7 @@ function assertDnsSignal(signal: AbortSignal | null | undefined): void {
 async function inspectDnssec(name: string, validateDnssec: ValidateDnssecFn | undefined, timeoutMs: number, signal?: AbortSignal | null): Promise<DnsCheck> {
   if (typeof validateDnssec !== 'function') return row(DNSSEC, name, dnssecResult());
   // 中断後に検証を始めない (R09-05)。未確認の行で返し、完了したとは言わない。
-  if (signal?.aborted) return row(DNSSEC, name, dnssecResult());
+  if (isSignalAborted(signal)) return row(DNSSEC, name, dnssecResult());
 
   const controller = new AbortController();
   const onExternalAbort = (): void => { controller.abort(signal?.reason); };
@@ -338,8 +355,8 @@ async function inspectDnssec(name: string, validateDnssec: ValidateDnssecFn | un
       deadline,
       aborted,
     ]);
-    if (signal?.aborted) return row(DNSSEC, name, dnssecResult());
-    const outcome: DnssecClassification = typeof result === 'string' && Object.hasOwn(DNSSEC_RESULTS, result) ? result as DnssecClassification : 'error';
+    if (isSignalAborted(signal)) return row(DNSSEC, name, dnssecResult());
+    const outcome: DnssecClassification = isDnssecClassification(result) ? result : 'error';
     return row(DNSSEC_VALIDATED, name, { ...DNSSEC_RESULTS[outcome], dnssecState: outcome });
   } finally {
     clearTimeout(timer);
@@ -357,7 +374,7 @@ async function climbCaa(lookup: LookupFn, host: string): Promise<CaaLookup> {
     const outcome = await lookup('resolveCaa', name);
     if (outcome.failed) return { failed: true, name };
     searched.push(name);
-    if (outcome.records.length) return { records: outcome.records as readonly CaaRecordView[], name, inherited: candidate !== host };
+    if (outcome.records.length) return { records: outcome.records, name, inherited: candidate !== host };
   }
   return { searched };
 }
