@@ -74,7 +74,7 @@ export function prepareCarpathianSnapshot(data, expectedDigest) {
     if (!SHA256.test(expectedDigest) || digest !== expectedDigest) {
         throw new Error('Invalid Carpathian projection digest.');
     }
-    const parsed = JSON.parse(data.toString('utf8'));
+    const parsed = JSON.parse(new TextDecoder().decode(data));
     if (!isRecord(parsed)) {
         throw new Error('Invalid Carpathian projection or provenance.');
     }
@@ -132,7 +132,7 @@ export function prepareLocalPsbl(data, collectedAt, expectedDigest) {
     if (!Number.isFinite(timestamp) || digest !== expectedDigest) {
         throw new Error('Invalid local PSBL provenance.');
     }
-    const ips = data.toString('utf8').trimEnd().split(/\r?\n/);
+    const ips = new TextDecoder().decode(data).trimEnd().split(/\r?\n/);
     if (!ips.length || !ips.every(isIPv4))
         throw new Error('Invalid local PSBL snapshot.');
     const expiresAt = new Date(timestamp + MAX_AGE).toISOString();
@@ -183,7 +183,7 @@ export function prepareFeodoSnapshot(data, collectedAt, expectedDigest) {
     const digest = createHash('sha256').update(data).digest('hex');
     if (!Number.isFinite(fetched) || digest !== expectedDigest)
         throw new Error('Invalid Feodo provenance.');
-    const lines = data.toString('utf8').trim().split(/\r?\n/);
+    const lines = new TextDecoder().decode(data).trim().split(/\r?\n/);
     if (!lines.some(line => /^# abuse\.ch Feodo Tracker Botnet C2 IP Blocklist \(recommended\)\s*#\s*$/.test(line))) {
         throw new Error('Expected the recommended Feodo snapshot.');
     }

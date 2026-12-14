@@ -12,8 +12,8 @@ interface HashLike {
 type CreateHashFn = (algorithm: string) => HashLike;
 type IsIPv4Fn = (address: string) => boolean;
 
-/** バイト列（実行時は node:buffer の Buffer。toString('utf8') が utf8 として働く）。 */
-type BufferBytes = Uint8Array & { toString(encoding: string): string };
+/** バイト列。UTF-8への変換は TextDecoder で行う（BufferBytes 互換の最小型に依存しない）。 */
+type BufferBytes = Uint8Array;
 
 function isCreateHashFn(value: unknown): value is CreateHashFn {
   return typeof value === 'function';
@@ -239,7 +239,7 @@ export function prepareCarpathianSnapshot(data: BufferBytes, expectedDigest: str
   if (!SHA256.test(expectedDigest) || digest !== expectedDigest) {
     throw new Error('Invalid Carpathian projection digest.');
   }
-  const parsed: unknown = JSON.parse(data.toString('utf8'));
+  const parsed: unknown = JSON.parse(new TextDecoder().decode(data));
   if (!isRecord(parsed)) {
     throw new Error('Invalid Carpathian projection or provenance.');
   }
@@ -297,7 +297,7 @@ export function prepareLocalPsbl(data: BufferBytes, collectedAt: string, expecte
   if (!Number.isFinite(timestamp) || digest !== expectedDigest) {
     throw new Error('Invalid local PSBL provenance.');
   }
-  const ips = data.toString('utf8').trimEnd().split(/\r?\n/);
+  const ips = new TextDecoder().decode(data).trimEnd().split(/\r?\n/);
   if (!ips.length || !ips.every(isIPv4)) throw new Error('Invalid local PSBL snapshot.');
   const expiresAt = new Date(timestamp + MAX_AGE).toISOString();
   return verifiedSnapshot('psbl', { collectedAt, expiresAt, digest, entries: ips.length }, ips);
@@ -350,7 +350,7 @@ export function prepareFeodoSnapshot(data: BufferBytes, collectedAt: string, exp
   const fetched = Date.parse(collectedAt);
   const digest = createHash('sha256').update(data).digest('hex');
   if (!Number.isFinite(fetched) || digest !== expectedDigest) throw new Error('Invalid Feodo provenance.');
-  const lines = data.toString('utf8').trim().split(/\r?\n/);
+  const lines = new TextDecoder().decode(data).trim().split(/\r?\n/);
   if (!lines.some(line => /^# abuse\.ch Feodo Tracker Botnet C2 IP Blocklist \(recommended\)\s*#\s*$/.test(line))) {
     throw new Error('Expected the recommended Feodo snapshot.');
   }

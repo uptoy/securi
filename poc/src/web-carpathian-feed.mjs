@@ -1,21 +1,10 @@
 // Carpathian の脅威フィード（マニフェストと IP 一覧）を定期取得し、検証済みスナップショットを供給する。
 // 実行時動作は従来の web-carpathian-feed.mjs と同一に保つ。
-// @types/node が無いため、node:crypto / node:buffer は文字列指定子の動的読込で最小型に絞る。
+// node:crypto / node:buffer は静的 import で型を受ける（web-dynamic.mts と同じ作法）。
+import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
 import { MAX_LIST_BYTES, MAX_MANIFEST_BYTES, projectCarpathian } from './carpathian-projection.mjs';
 import { prepareCarpathianSnapshot, validateReputationSnapshot } from './web-reputation.mjs';
-import { isRecord } from './web-types.mjs';
-function isCreateHashFn(value) {
-    return typeof value === 'function';
-}
-function isFunctionRecord(value) {
-    return typeof value === 'function';
-}
-function isBufferConcatFn(value) {
-    return typeof value === 'function';
-}
-function isBufferFromFn(value) {
-    return typeof value === 'function';
-}
 function isRequestRedirect(value) {
     return value === 'follow' || value === 'error' || value === 'manual';
 }
@@ -46,29 +35,6 @@ const defaultFetchImpl = async (url, init) => {
         },
     };
 };
-const cryptoSpecifier = 'node:crypto';
-const cryptoModule = await import(cryptoSpecifier);
-const createHashValue = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (!isCreateHashFn(createHashValue)) {
-    throw new TypeError('node:crypto の createHash を取得できませんでした');
-}
-const createHash = createHashValue;
-const bufferSpecifier = 'node:buffer';
-const bufferModule = await import(bufferSpecifier);
-const bufferValue = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (!isFunctionRecord(bufferValue)) {
-    throw new TypeError('node:buffer の Buffer を取得できませんでした');
-}
-const bufferConcatValue = bufferValue['concat'];
-if (!isBufferConcatFn(bufferConcatValue)) {
-    throw new TypeError('node:buffer の Buffer.concat を取得できませんでした');
-}
-const bufferConcat = bufferConcatValue;
-const bufferFromValue = bufferValue['from'];
-if (!isBufferFromFn(bufferFromValue)) {
-    throw new TypeError('node:buffer の Buffer.from を取得できませんでした');
-}
-const bufferFrom = bufferFromValue;
 const origin = 'https://api.carpathian.ai/public/threat-intel/';
 const refreshInterval = 50 * 60_000;
 const failureInterval = 10 * 60_000;
@@ -96,7 +62,7 @@ async function fetchBounded(fetchImpl, name, maxBytes, signal) {
         await reader.cancel().catch(() => { });
         reader.releaseLock();
     }
-    return bufferConcat(chunks);
+    return Buffer.concat(chunks);
 }
 // No target, caller identity, or request headers enter the provider request.
 export function createCarpathianFeed({ initial, fetchImpl = defaultFetchImpl, now = Date.now } = {}) {
@@ -110,7 +76,7 @@ export function createCarpathianFeed({ initial, fetchImpl = defaultFetchImpl, no
             const manifest = await fetchBounded(fetchImpl, 'manifest', MAX_MANIFEST_BYTES, signal);
             const raw = await fetchBounded(fetchImpl, 'blocklist.txt', MAX_LIST_BYTES, signal);
             const projected = projectCarpathian(manifest, raw, sha256(raw), now());
-            const bytes = bufferFrom(JSON.stringify(projected) + '\n');
+            const bytes = Buffer.from(JSON.stringify(projected) + '\n');
             const latest = prepareCarpathianSnapshot(bytes, sha256(bytes));
             if (!current || latest.generatedAt >= current.generatedAt)
                 current = latest;
