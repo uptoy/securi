@@ -1720,4 +1720,94 @@ test('P1SAFE nonpublic: ranges and isPublicIPv4 boundary table', async () => {
   }));
 });
 
+// R20-03: 既存の pair 機構で、I/O を持たない正規化・判定の純粋関数を追加比較する（既存の比較は変えない）。
+test('R20-03 normalize/trivy: pickCvssV3, remediationText, trivyDedupeKey tables', async () => {
+  const pair = await loadPair('normalize/trivy');
+  const cvssInputs = [
+    null, 'x', {}, { nvd: { V3Score: 7.5 } }, { redhat: { V3Score: 5 }, nvd: { V3Score: 9.8 } },
+    { nvd: { V3Score: 11 } }, { nvd: { V3Score: Number.NaN } }, { nvd: { V3Score: Number.POSITIVE_INFINITY } },
+    { ghsa: { V3Score: -1 }, other: { V3Score: 0 } }, { nvd: null }, { other: { V3Score: '5' } },
+  ];
+  await assertEquivalent('trivy pickCvssV3 table', pair, (mod) => ({
+    result: cvssInputs.map((value) => mod.pickCvssV3(value)),
+  }));
+  const fixedInputs = [undefined, null, '', '>=4.17.19', '1.2.6, 0.2.4', ' >= 2.0 ,3.0', '1.0.0, 2.0.0, 3.0.0', 42];
+  await assertEquivalent('trivy remediationText table', pair, (mod) => ({
+    result: fixedInputs.map((value) => mod.remediationText('lodash', value)),
+  }));
+  await assertEquivalent('trivy dedupe key table', pair, (mod) => ({
+    result: [
+      mod.trivyDedupeKey({ pkgName: 'lodash', installedVersion: '4.17.20', vulnerabilityId: 'CVE-2021-23337' }),
+      mod.trivyDedupeKey({ pkgName: undefined, installedVersion: null, vulnerabilityId: 7 }),
+    ],
+  }));
+});
+
+test('R20-03 normalize/trivy: normalizeTrivy converts report rows with and without optional fields', async () => {
+  const pair = await loadPair('normalize/trivy');
+  const report = {
+    Results: [
+      { Target: 'package-lock.json', Vulnerabilities: [
+        { VulnerabilityID: 'CVE-2021-23337', PkgName: 'lodash', InstalledVersion: '4.17.20', FixedVersion: '>=4.17.21', Severity: 'HIGH', Title: 'Command Injection', CVSS: { nvd: { V3Score: 7.2 } } },
+        { VulnerabilityID: 'GHSA-xxxx-yyyy', PkgName: 'minimist', InstalledVersion: '1.2.5', FixedVersion: '1.2.6, 0.2.4', Description: 'Prototype pollution', CVSS: {} },
+        { VulnerabilityID: 'CVE-2099-1', PkgName: 'x' },
+      ] },
+      { Target: 'empty' },
+      'junk',
+    ],
+  };
+  await assertEquivalent('trivy normalizeTrivy with meta', pair, (mod) => ({
+    result: mod.normalizeTrivy(report, { version: '0.50.0', mode: 'simple' }),
+  }));
+  await assertEquivalent('trivy normalizeTrivy default meta', pair, (mod) => ({
+    result: mod.normalizeTrivy(report),
+  }));
+  await assertEquivalent('trivy normalizeTrivy non-record root', pair, (mod) => ({
+    result: mod.normalizeTrivy(null),
+  }));
+});
+
+test('R20-03 normalize/nikto: niktoErrors and normalizeNikto split FAIL records from findings', async () => {
+  const pair = await loadPair('normalize/nikto');
+  const reports = [
+    { host: '203.0.113.10', port: '443', vulnerabilities: [
+      { id: 'FAIL', msg: 'Connection refused' },
+      { id: '999103', msg: 'Server leaks inodes via ETags', url: '/' },
+      { id: '6', msg: 'X-Frame-Options header is not present.' },
+    ] },
+    { host: 'example.test', port: 80, vulnerabilities: [{ id: 'FAIL' }] },
+    { host: 'no-vulns' },
+    'junk',
+    null,
+  ];
+  await assertEquivalent('nikto niktoErrors table', pair, (mod) => ({
+    result: mod.niktoErrors(reports),
+  }));
+  await assertEquivalent('nikto normalizeNikto with target meta', pair, (mod) => ({
+    result: mod.normalizeNikto(reports, { mode: 'simple', version: '2.5.0', target: 'https://example.test' }),
+  }));
+  await assertEquivalent('nikto invalid root', pair, (mod) => ({
+    result: [mod.niktoErrors(null), mod.normalizeNikto('x', { mode: 'simple', version: '2.5.0' })],
+  }));
+});
+
+test('R20-03 web-mode-policy: selectModeChecks keeps all checks outside simple mode', async () => {
+  const pair = await loadPair('web-mode-policy');
+  const checks = [
+    { id: 'hsts', category: 'headers', scoreable: true },
+    { id: 'dkim-2', category: 'mail', scoreable: false },
+    { id: 'tls-protocols', category: 'tls' },
+    { id: 'unknown-x', category: 'tls', scoreable: false },
+    { id: 'unknown-y', category: 'misc' },
+    null,
+    undefined,
+  ];
+  await assertEquivalent('web-mode-policy simple selection', pair, (mod) => ({
+    result: mod.selectModeChecks(checks, 'simple'),
+  }));
+  await assertEquivalent('web-mode-policy detailed passthrough', pair, (mod) => ({
+    result: mod.selectModeChecks(checks, 'detailed'),
+  }));
+});
+
 
