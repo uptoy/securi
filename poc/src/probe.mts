@@ -19,7 +19,7 @@ interface BufferLike {
 }
 
 interface BufferCtorLike {
-  isBuffer(value: unknown): boolean;
+  isBuffer(value: unknown): value is BufferLike;
   from(data: string | Uint8Array): BufferLike;
   concat(list: readonly BufferLike[], totalLength?: number): BufferLike;
   alloc(size: number): BufferLike;
@@ -62,7 +62,7 @@ interface HttpRequestOptionsLike {
   readonly signal: AbortSignal;
 }
 
-interface HttpResponseLike extends AsyncIterable<unknown> {
+interface HttpResponseLike extends AsyncIterable<BufferLike | string | Uint8Array> {
   readonly statusCode: number;
   readonly headers: Readonly<Record<string, string | string[] | undefined>>;
   destroy(): void;
@@ -111,81 +111,144 @@ type JoinFn = (...parts: string[]) => string;
 
 // --- node:* の読込（文字列指定子で動的読込し、unknown から最小型へ絞る） ---
 
+/** node:tls の connect（関数であるもの）を判定する型述語。 */
+function isTlsConnectFn(value: unknown): value is TlsConnectFn {
+  return typeof value === 'function';
+}
+
 const tlsSpecifier: string = 'node:tls';
 const tlsModule: unknown = await import(tlsSpecifier);
 const tlsConnectValue: unknown = isRecord(tlsModule) ? tlsModule['connect'] : undefined;
-if (typeof tlsConnectValue !== 'function') {
+if (!isTlsConnectFn(tlsConnectValue)) {
   throw new TypeError('node:tls の connect を取得できませんでした');
 }
-const tlsConnectDefault: TlsConnectFn = tlsConnectValue as TlsConnectFn;
+const tlsConnectDefault: TlsConnectFn = tlsConnectValue;
+
+/** node:tls の checkServerIdentity（関数であるもの）を判定する型述語。 */
+function isCheckServerIdentityFn(value: unknown): value is CheckServerIdentityFn {
+  return typeof value === 'function';
+}
+
 const checkServerIdentityValue: unknown = isRecord(tlsModule) ? tlsModule['checkServerIdentity'] : undefined;
-if (typeof checkServerIdentityValue !== 'function') {
+if (!isCheckServerIdentityFn(checkServerIdentityValue)) {
   throw new TypeError('node:tls の checkServerIdentity を取得できませんでした');
 }
-const checkServerIdentity: CheckServerIdentityFn = checkServerIdentityValue as CheckServerIdentityFn;
+const checkServerIdentity: CheckServerIdentityFn = checkServerIdentityValue;
+
+/** node:dns/promises の Resolver コンストラクタ（関数であるもの）を判定する型述語。 */
+function isResolverCtor(value: unknown): value is ResolverCtor {
+  return typeof value === 'function';
+}
 
 const dnsSpecifier: string = 'node:dns/promises';
 const dnsModule: unknown = await import(dnsSpecifier);
 const resolverValue: unknown = isRecord(dnsModule) ? dnsModule['Resolver'] : undefined;
-if (typeof resolverValue !== 'function') {
+if (!isResolverCtor(resolverValue)) {
   throw new TypeError('node:dns/promises の Resolver を取得できませんでした');
 }
-const Resolver: ResolverCtor = resolverValue as ResolverCtor;
+const Resolver: ResolverCtor = resolverValue;
+
+/** node:http / node:https の request（関数であるもの）を判定する型述語。 */
+function isHttpRequestFn(value: unknown): value is HttpRequestFn {
+  return typeof value === 'function';
+}
 
 const httpSpecifier: string = 'node:http';
 const httpModule: unknown = await import(httpSpecifier);
 const httpRequestValue: unknown = isRecord(httpModule) ? httpModule['request'] : undefined;
-if (typeof httpRequestValue !== 'function') {
+if (!isHttpRequestFn(httpRequestValue)) {
   throw new TypeError('node:http の request を取得できませんでした');
 }
-const httpRequestDefault: HttpRequestFn = httpRequestValue as HttpRequestFn;
+const httpRequestDefault: HttpRequestFn = httpRequestValue;
 
 const httpsSpecifier: string = 'node:https';
 const httpsModule: unknown = await import(httpsSpecifier);
 const httpsRequestValue: unknown = isRecord(httpsModule) ? httpsModule['request'] : undefined;
-if (typeof httpsRequestValue !== 'function') {
+if (!isHttpRequestFn(httpsRequestValue)) {
   throw new TypeError('node:https の request を取得できませんでした');
 }
-const httpsRequestDefault: HttpRequestFn = httpsRequestValue as HttpRequestFn;
+const httpsRequestDefault: HttpRequestFn = httpsRequestValue;
+
+/** node:net の BlockList コンストラクタ（関数であるもの）を判定する型述語。 */
+function isBlockListCtor(value: unknown): value is BlockListCtor {
+  return typeof value === 'function';
+}
 
 const netSpecifier: string = 'node:net';
 const netModule: unknown = await import(netSpecifier);
 const blockListValue: unknown = isRecord(netModule) ? netModule['BlockList'] : undefined;
-if (typeof blockListValue !== 'function') {
+if (!isBlockListCtor(blockListValue)) {
   throw new TypeError('node:net の BlockList を取得できませんでした');
 }
-const BlockList: BlockListCtor = blockListValue as BlockListCtor;
+const BlockList: BlockListCtor = blockListValue;
+
+/** node:net の isIP（関数であるもの）を判定する型述語。 */
+function isIsIpFn(value: unknown): value is IsIpFn {
+  return typeof value === 'function';
+}
+
 const isIpValue: unknown = isRecord(netModule) ? netModule['isIP'] : undefined;
-if (typeof isIpValue !== 'function') {
+if (!isIsIpFn(isIpValue)) {
   throw new TypeError('node:net の isIP を取得できませんでした');
 }
-const isIP: IsIpFn = isIpValue as IsIpFn;
+const isIP: IsIpFn = isIpValue;
+
+/** node:net の isIPv4（関数であるもの）を判定する型述語。 */
+function isIsIPv4Fn(value: unknown): value is IsIPv4Fn {
+  return typeof value === 'function';
+}
+
 const isIPv4Value: unknown = isRecord(netModule) ? netModule['isIPv4'] : undefined;
-if (typeof isIPv4Value !== 'function') {
+if (!isIsIPv4Fn(isIPv4Value)) {
   throw new TypeError('node:net の isIPv4 を取得できませんでした');
 }
-const isIPv4: IsIPv4Fn = isIPv4Value as IsIPv4Fn;
+const isIPv4: IsIPv4Fn = isIPv4Value;
+
+/** node:fs/promises の mkdir（関数であるもの）を判定する型述語。 */
+function isMkdirFn(value: unknown): value is FsPromisesLike['mkdir'] {
+  return typeof value === 'function';
+}
 
 const fsPromisesSpecifier: string = 'node:fs/promises';
 const fsPromisesModule: unknown = await import(fsPromisesSpecifier);
 const mkdirValue: unknown = isRecord(fsPromisesModule) ? fsPromisesModule['mkdir'] : undefined;
-if (typeof mkdirValue !== 'function') {
+if (!isMkdirFn(mkdirValue)) {
   throw new TypeError('node:fs/promises の mkdir を取得できませんでした');
 }
-const mkdir: FsPromisesLike['mkdir'] = mkdirValue as FsPromisesLike['mkdir'];
+const mkdir: FsPromisesLike['mkdir'] = mkdirValue;
+
+/** node:fs/promises の writeFile（関数であるもの）を判定する型述語。 */
+function isWriteFileFn(value: unknown): value is FsPromisesLike['writeFile'] {
+  return typeof value === 'function';
+}
+
 const writeFileValue: unknown = isRecord(fsPromisesModule) ? fsPromisesModule['writeFile'] : undefined;
-if (typeof writeFileValue !== 'function') {
+if (!isWriteFileFn(writeFileValue)) {
   throw new TypeError('node:fs/promises の writeFile を取得できませんでした');
 }
-const writeFile: FsPromisesLike['writeFile'] = writeFileValue as FsPromisesLike['writeFile'];
+const writeFile: FsPromisesLike['writeFile'] = writeFileValue;
+
+/** node:path の join（関数であるもの）を判定する型述語。 */
+function isJoinFn(value: unknown): value is JoinFn {
+  return typeof value === 'function';
+}
 
 const pathSpecifier: string = 'node:path';
 const pathModule: unknown = await import(pathSpecifier);
 const joinValue: unknown = isRecord(pathModule) ? pathModule['join'] : undefined;
-if (typeof joinValue !== 'function') {
+if (!isJoinFn(joinValue)) {
   throw new TypeError('node:path の join を取得できませんでした');
 }
-const join: JoinFn = joinValue as JoinFn;
+const join: JoinFn = joinValue;
+
+/** Buffer コンストラクタ（isBuffer / from / concat / alloc を関数として持つもの）を判定する型述語。 */
+function isBufferCtorLike(value: unknown): value is BufferCtorLike {
+  return typeof value === 'function'
+    && typeof Reflect.get(value, 'isBuffer') === 'function'
+    && typeof Reflect.get(value, 'from') === 'function'
+    && typeof Reflect.get(value, 'concat') === 'function'
+    && typeof Reflect.get(value, 'alloc') === 'function';
+}
 
 const bufferSpecifier: string = 'node:buffer';
 const bufferModule: unknown = await import(bufferSpecifier);
@@ -193,7 +256,10 @@ const bufferValue: unknown = isRecord(bufferModule) ? bufferModule['Buffer'] : u
 if (typeof bufferValue !== 'function') {
   throw new TypeError('node:buffer の Buffer を取得できませんでした');
 }
-const Buffer: BufferCtorLike = bufferValue as unknown as BufferCtorLike;
+if (!isBufferCtorLike(bufferValue)) {
+  throw new TypeError('node:buffer の Buffer.isBuffer / Buffer.from / Buffer.concat / Buffer.alloc を取得できませんでした');
+}
+const Buffer: BufferCtorLike = bufferValue;
 
 // 会社名や案件名は送らない（ドメインは対象の URL に既に含まれる）。
 export const USER_AGENT: string = 'site-check-poc/0.1 (self-check)';
@@ -219,23 +285,44 @@ const LOOPBACK: BlockListLike = new BlockList();
 LOOPBACK.addSubnet('127.0.0.0', 8, 'ipv4');
 const DNS_PIN_TIMEOUT_MS: number = 2500;
 
+/** 欄を読む記録として扱える値（null でないオブジェクト・関数。配列も含む）か。 */
+function isObjectLikeRecord(value: unknown): value is Record<string, unknown> {
+  return (typeof value === 'object' && value !== null) || typeof value === 'function';
+}
+
+/** unknown の配列であるかを判定する型述語。 */
+function isUnknownArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
+/**
+ * 記録の欄を文字列にする。文字列はそのまま、数値・論理値・bigint は String() で変換し、
+ * null / undefined は従来の String() と同じ文言に寄せる。それ以外（欄の型違い）は undefined の文言に寄せる。
+ */
+function unknownScalarText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value);
+  if (value === null) return 'null';
+  return 'undefined';
+}
+
 // 受けた例外から文字列の code だけを取る（Node の通信エラーは文字列の code を持つ）。
 function errorCode(error: unknown): string | undefined {
-  if (error === null || (typeof error !== 'object' && typeof error !== 'function')) return undefined;
-  const code: unknown = (error as Record<string, unknown>)['code'];
+  if (!isObjectLikeRecord(error)) return undefined;
+  const code: unknown = error['code'];
   return typeof code === 'string' ? code : undefined;
 }
 
 // 通信ログの status 用に code をそのまま返す（DOMException の数値 code 20 等も従来どおり素通しする）。
 function errorStatusCode(error: unknown): string | number | undefined {
-  if (error === null || (typeof error !== 'object' && typeof error !== 'function')) return undefined;
-  const code: unknown = (error as Record<string, unknown>)['code'];
+  if (!isObjectLikeRecord(error)) return undefined;
+  const code: unknown = error['code'];
   return typeof code === 'string' || typeof code === 'number' ? code : undefined;
 }
 
 function errorName(error: unknown): string | undefined {
-  if (error === null || (typeof error !== 'object' && typeof error !== 'function')) return undefined;
-  const name: unknown = (error as Record<string, unknown>)['name'];
+  if (!isObjectLikeRecord(error)) return undefined;
+  const name: unknown = error['name'];
   return typeof name === 'string' ? name : undefined;
 }
 
@@ -353,22 +440,27 @@ async function resolvePinnedAddress(
   }
   const addressList: readonly unknown[] = Array.isArray(addresses) ? addresses : [];
   // 解決に同期して中断された場合、アドレスが返っても成功とは記録しない（中断として投げる）。
-  if (signal?.aborted) {
+  if (signal !== undefined && signal.aborted) {
     log.push(logEntry('dns', 'resolve4', hostname, 'aborted', addressList.length, started));
     throw signal.reason ?? new DOMException('This operation was aborted', 'AbortError');
   }
   const own: boolean = kind === 'own';
+  const rejectMessage: string = own
+    ? `拒否: ${hostname} の接続先アドレスが公開 IPv4 の条件を満たしません`
+    : `拒否: ${hostname} の接続先アドレスが loopback の条件を満たしません`;
   const rejected: boolean = addressList.length === 0
-    || addressList.some((address) => !isIPv4(address as string)
-      || (own ? NONPUBLIC.check(address as string, 'ipv4') : !LOOPBACK.check(address as string, 'ipv4')));
+    || addressList.some((address: unknown): boolean => typeof address !== 'string' || !isIPv4(address)
+      || (own ? NONPUBLIC.check(address, 'ipv4') : !LOOPBACK.check(address, 'ipv4')));
   if (rejected) {
     log.push(logEntry('dns', 'resolve4', hostname, 'rejected', addressList.length, started));
-    throw new Error(own
-      ? `拒否: ${hostname} の接続先アドレスが公開 IPv4 の条件を満たしません`
-      : `拒否: ${hostname} の接続先アドレスが loopback の条件を満たしません`);
+    throw new Error(rejectMessage);
+  }
+  const firstAddress: unknown = addressList[0];
+  if (typeof firstAddress !== 'string') {
+    throw new Error(rejectMessage);
   }
   log.push(logEntry('dns', 'resolve4', hostname, 'ok', addressList.length, started));
-  return addressList[0] as string;
+  return firstAddress;
 }
 
 // 本文を maxBytes までだけ読む。上限を超えたかを truncated で返し、残りは読まずに閉じる。
@@ -382,7 +474,7 @@ async function readLimited(response: HttpResponseLike, maxBytes: number): Promis
   let total = 0;
   let truncated = false;
   for await (const chunk of response) {
-    const value: BufferLike = Buffer.isBuffer(chunk) ? (chunk as BufferLike) : Buffer.from(chunk as string | Uint8Array);
+    const value: BufferLike = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     if (total >= maxBytes) {
       truncated = true;
       break;
@@ -395,7 +487,7 @@ async function readLimited(response: HttpResponseLike, maxBytes: number): Promis
       break;
     }
   }
-  if (truncated) response.destroy?.();
+  if (truncated) response.destroy();
   return { body: Buffer.concat(chunks, total), truncated };
 }
 
@@ -509,7 +601,7 @@ export async function fetchPage(
     const location: string | string[] | undefined = response.headers['location'];
     if (response.statusCode >= 300 && response.statusCode < 400 && typeof location === 'string') {
       log.push(logEntry('http', 'GET', current, response.statusCode, 0, started));
-      response.destroy?.();
+      response.destroy();
       current = new URL(location, current).href;
       continue;
     }
@@ -561,7 +653,7 @@ export async function probeHttpRedirect(
     signal,
   });
   const location: string | string[] | undefined = response.headers['location'];
-  response.destroy?.();
+  response.destroy();
   log.push(logEntry('http', 'GET', url, response.statusCode, 0, started));
   return { status: response.statusCode, location: typeof location === 'string' ? new URL(location, url).href : null };
 }
@@ -598,7 +690,7 @@ export async function probeCert(
   throwIfAborted(signal);
   return new Promise<ProbeCertResult>((resolve) => {
     const started: number = performance.now();
-    const label: string = `${host}:${port}`;
+    const label: string = `${host}:${String(port)}`;
     let done = false;
     let onAbort: (() => void) | undefined;
     const finish = (value: ProbeCertResult, status: string | number): void => {
@@ -627,7 +719,7 @@ export async function probeCert(
         socket.end();
         finish(
           {
-            validTo: cert.valid_to ? new Date(cert.valid_to) : null,
+            validTo: typeof cert.valid_to === 'string' && cert.valid_to !== '' ? new Date(cert.valid_to) : null,
             authorized,
             error: authorized ? null : socket.authorizationError ?? 'unauthorized',
           },
@@ -638,10 +730,9 @@ export async function probeCert(
     // 中断理由の表示ラベル。理由が無い中断（abort(null) など）は AbortError とする。
     const abortLabel = (): string => {
       const reason: unknown = signal?.reason;
-      if (!reason) return 'AbortError';
-      if (typeof reason === 'string') return reason;
-      const record: Record<string, unknown> =
-        (typeof reason === 'object' || typeof reason === 'function') ? (reason as Record<string, unknown>) : {};
+      if (typeof reason === 'string') return reason === '' ? 'AbortError' : reason;
+      if (reason === null || reason === undefined) return 'AbortError';
+      const record: Record<string, unknown> = isObjectLikeRecord(reason) ? reason : {};
       if (record['name'] === 'AbortError') return 'AbortError';
       const code: unknown = record['code'];
       if (typeof code === 'string') return code;
@@ -654,7 +745,7 @@ export async function probeCert(
     // close しか来ず、error の待ちだけでは滞留するため。失敗として finish し、工程境界の確認へ委ねる）。
     const finishAborted = (): void => {
       finish({ validTo: null, authorized: false, error: abortLabel() }, abortLabel());
-      socket.destroy?.(signal?.reason ?? undefined);
+      socket.destroy(signal?.reason ?? undefined);
     };
     socket.on('error', (error: Error) => {
       const code: string | number | undefined = errorStatusCode(error);
@@ -666,10 +757,10 @@ export async function probeCert(
     });
     // error も timeout も無く close だけ来た場合も finish する（無言の破棄で滞留させない）。
     socket.on('close', () => {
-      const closeLabel: string = signal?.aborted ? abortLabel() : 'closed';
+      const closeLabel: string = signal !== undefined && signal.aborted ? abortLabel() : 'closed';
       finish({ validTo: null, authorized: false, error: closeLabel }, closeLabel);
     });
-    if (signal?.aborted) {
+    if (signal !== undefined && signal.aborted) {
       // tlsConnect のあいだに中断済みになった場合、登録したリスナーは二度と発火しないため直接 finish する。
       finishAborted();
     } else if (signal) {
@@ -690,7 +781,7 @@ async function lookup(
   resolver: DnsResolverLike,
   timeoutMs: number,
   signal: AbortSignal | undefined,
-): Promise<unknown[] | null> {
+): Promise<readonly unknown[] | null> {
   throwIfAborted(signal);
   const started: number = performance.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -721,14 +812,14 @@ async function lookup(
     : null;
   try {
     const rows: unknown = await Promise.race(aborted ? [resolver[kind](name), timeout, aborted] : [resolver[kind](name), timeout]);
-    // 応答が無い（undefined・null）場合は記録なしではなく未確認として扱う（従来どおり）。
-    if (rows === null || rows === undefined) {
+    // 応答が無い（undefined・null）場合と配列でない応答は、記録なしではなく未確認として扱う（従来どおり）。
+    if (!isUnknownArray(rows)) {
       log.push(logEntry('dns', kind, name, 'error', 0, started));
       throwIfAborted(signal);
       return null;
     }
-    log.push(logEntry('dns', kind, name, 'ok', Array.isArray(rows) ? rows.length : 0, started));
-    return rows as unknown[];
+    log.push(logEntry('dns', kind, name, 'ok', rows.length, started));
+    return rows;
   } catch (error) {
     const code: string | undefined = errorCode(error);
     log.push(logEntry('dns', kind, name, errorStatusCode(error) ?? 'error', 0, started));
@@ -764,26 +855,42 @@ export async function probeDns(
 ): Promise<ProbeDnsResult> {
   throwIfAborted(signal);
   guard(`https://${domain}/`, allowKinds);
-  if (dkimSelector && !DKIM_SELECTOR.test(dkimSelector)) {
+  if (typeof dkimSelector === 'string' && dkimSelector !== '' && !DKIM_SELECTOR.test(dkimSelector)) {
     throw new Error('DKIM のセレクタは英数字・ハイフン・アンダースコアの 63 文字以内で指定します');
   }
   // 各項目は、記録の配列、または null（確認できず）を返す。
   const txt = async (name: string): Promise<string[] | null> => {
-    const rows: unknown[] | null = await lookup('resolveTxt', name, log, resolver, timeoutMs, signal);
-    return rows === null ? null : rows.map((chunks: unknown): string => (chunks as string[]).join(''));
+    const rows: readonly unknown[] | null = await lookup('resolveTxt', name, log, resolver, timeoutMs, signal);
+    return rows === null ? null : rows.map((chunks: unknown): string => {
+      if (!Array.isArray(chunks)) {
+        throw new TypeError('TXT 記録の形式が不正です');
+      }
+      return chunks.filter((part: unknown): part is string => typeof part === 'string').join('');
+    });
   };
   const apex: string[] | null = await txt(domain);
   const dmarc: string[] | null = await txt(`_dmarc.${domain}`);
-  const mxRows: unknown[] | null = await lookup('resolveMx', domain, log, resolver, timeoutMs, signal);
+  const mxRows: readonly unknown[] | null = await lookup('resolveMx', domain, log, resolver, timeoutMs, signal);
   const mx: string[] | null = mxRows === null ? null : mxRows.map((row: unknown): string => {
-    const record: { readonly priority?: unknown; readonly exchange?: unknown } = row as { readonly priority?: unknown; readonly exchange?: unknown };
-    return `${String(record.priority)} ${String(record.exchange)}`;
+    const priority: unknown = isObjectLikeRecord(row) ? row['priority'] : undefined;
+    const exchange: unknown = isObjectLikeRecord(row) ? row['exchange'] : undefined;
+    return `${unknownScalarText(priority)} ${unknownScalarText(exchange)}`;
   });
-  const caaRows: unknown[] | null = await lookup('resolveCaa', domain, log, resolver, timeoutMs, signal);
+  const caaRows: readonly unknown[] | null = await lookup('resolveCaa', domain, log, resolver, timeoutMs, signal);
   const caa: string[] | null = caaRows === null
     ? null
-    : caaRows.map((row: unknown): string => Object.entries(row as Record<string, unknown>).filter(([key]) => key !== 'critical').map(([key, value]) => `${key}=${String(value)}`).join(' '));
-  const dkim: string[] | null = dkimSelector ? await txt(`${dkimSelector}._domainkey.${domain}`) : [];
+    : caaRows.map((row: unknown): string => {
+        const entries: readonly (readonly [string, unknown])[] = isObjectLikeRecord(row)
+          ? Object.entries(row)
+          : typeof row === 'string'
+            ? Object.entries(row)
+            : [];
+        return entries
+          .filter(([key]) => key !== 'critical')
+          .map(([key, value]) => `${key}=${unknownScalarText(value)}`)
+          .join(' ');
+      });
+  const dkim: string[] | null = typeof dkimSelector === 'string' && dkimSelector !== '' ? await txt(`${dkimSelector}._domainkey.${domain}`) : [];
   return { spf: apex, dmarc, mx, caa, dkim };
 }
 
@@ -813,7 +920,7 @@ async function fetchScriptOnce(
     signal,
   });
   if (response.statusCode >= 300 && response.statusCode < 400) {
-    response.destroy?.();
+    response.destroy();
     return { status: response.statusCode, body: Buffer.alloc(0) };
   }
   const { body }: LimitedBody = await readLimited(response, maxBytes);
@@ -862,16 +969,18 @@ export async function fetchScripts(
     assertConsent?.();
     throwIfAborted(signal);
     const target: ClassifiedTarget = guard(url, allowKinds);
-    if (!pinnedByHost.has(target.host)) {
-      pinnedByHost.set(target.host, await resolvePinnedAddress(target.host, target.kind, { log, resolver, dnsTimeoutMs, signal }));
+    let pinnedAddress: string | undefined = pinnedByHost.get(target.host);
+    if (pinnedAddress === undefined) {
+      pinnedAddress = await resolvePinnedAddress(target.host, target.kind, { log, resolver, dnsTimeoutMs, signal });
+      pinnedByHost.set(target.host, pinnedAddress);
     }
     const started: number = performance.now();
     let fetched: FetchedScript;
     try {
-      fetched = await fetchScriptOnce(url, pinnedByHost.get(target.host) as string, { maxBytes, timeoutMs, httpRequest, httpsRequest, signal });
+      fetched = await fetchScriptOnce(url, pinnedAddress, { maxBytes, timeoutMs, httpRequest, httpsRequest, signal });
     } catch (error) {
       // 外部信号による中断は個別の通信失敗として扱わず、残りを止める。局所タイムアウトは従来どおり次へ進む。
-      if (signal?.aborted) throwIfAborted(signal);
+      if (signal !== undefined && signal.aborted) throwIfAborted(signal);
       log.push(logEntry('http', 'GET', url, errorName(error) ?? 'error', 0, started));
       continue;
     }
