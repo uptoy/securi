@@ -39,8 +39,7 @@ interface ChildProcessLike {
   readonly pid: number | undefined;
   readonly stdout: ReadableLike | null;
   readonly stderr: ReadableLike | null;
-  on(event: 'exit', listener: (code: number | null, signal: string | null) => void): void;
-  on(event: 'close', listener: (code: number | null, signal: string | null) => void): void;
+  on(event: 'exit' | 'close', listener: (code: number | null, signal: string | null) => void): void;
   on(event: 'error', listener: (error: Error) => void): void;
 }
 
@@ -239,12 +238,12 @@ function childrenOf(rows: readonly ProcessRow[]): Map<number, number[]> {
 // 根が終了している場合は子孫をたどらない（終了した PID は再利用されうるため）。
 export function selectRunPids(rows: readonly ProcessRow[], { pgid, rootAlive }: { pgid: number | undefined; rootAlive: boolean }): number[] {
   // 起動に失敗して pid が無い（非整数）ときは、何も選ばない（R2-3）。
-  if (!Number.isInteger(pgid)) return [];
+  if (pgid === undefined || !Number.isInteger(pgid)) return [];
   const pids = new Set(rows.filter((row) => row.pgid === pgid).map((row) => row.pid));
   if (rootAlive) {
     const children = childrenOf(rows);
-    const queue: number[] = [pgid as number];
-    pids.add(pgid as number);
+    const queue: number[] = [pgid];
+    pids.add(pgid);
     for (let i = 0; i < queue.length; i += 1) {
       const current = queue[i];
       if (current === undefined) continue;
@@ -353,7 +352,8 @@ export async function sampleEstablished(pids: readonly number[], { lsof = 'lsof'
     return parseEstablished(stdout);
   } catch (error: unknown) {
     const rec: Record<string, unknown> = errorRecord(error);
-    const stderrText = String(rec['stderr'] ?? '').trim();
+    const stderrValue: unknown = rec['stderr'];
+    const stderrText: string = (typeof stderrValue === 'string' ? stderrValue : '').trim();
     if (rec['code'] === 1 && stderrText === '') {
       const stdout: unknown = rec['stdout'];
       return parseEstablished(typeof stdout === 'string' ? stdout : '');
@@ -443,8 +443,8 @@ export async function runTool({
       detached: true,
     });
     const pgid: number | undefined = child.pid;
-    if (Number.isInteger(pgid)) {
-      liveGroups.add(pgid as number);
+    if (pgid !== undefined && Number.isInteger(pgid)) {
+      liveGroups.add(pgid);
       installExitHook();
     }
 
@@ -481,8 +481,18 @@ export async function runTool({
     });
     const outCap: TransformLike = capOutput();
     const errCap: TransformLike = capOutput();
-    child.stdout!.pipe(outCap).pipe(outStream);
-    child.stderr!.pipe(errCap).pipe(errStream);
+    const stdoutCandidate: ReadableLike | null = child.stdout;
+    if (stdoutCandidate === null) {
+      throw new TypeError('子プロセスの stdout を取得できませんでした');
+    }
+    const childStdout: ReadableLike = stdoutCandidate;
+    childStdout.pipe(outCap).pipe(outStream);
+    const stderrCandidate: ReadableLike | null = child.stderr;
+    if (stderrCandidate === null) {
+      throw new TypeError('子プロセスの stderr を取得できませんでした');
+    }
+    const childStderr: ReadableLike = stderrCandidate;
+    childStderr.pipe(errCap).pipe(errStream);
 
     const seen = new Map<string, number>();
     const sampling: SamplingSummary = { attempts: 0, failed: 0, lastError: null };
@@ -521,7 +531,7 @@ export async function runTool({
 
     // 1 件の kill が失敗しても、残りへの送信を続ける。グループへの送信は、ps が使えなくても行う。
     const signalRun = async (signal: string): Promise<void> => {
-      signalGroup(pgid as number, signal);
+      if (pgid !== undefined) signalGroup(pgid, signal);
       try {
         const rows: ProcessRow[] = await processTable();
         for (const pid of selectRunPids(rows, { pgid, rootAlive: state.rootAlive })) {
@@ -533,7 +543,7 @@ export async function runTool({
             if (rec['code'] !== 'ESRCH') {
               const code: unknown = rec['code'];
               const codeText: string = typeof code === 'string' || typeof code === 'number' ? String(code) : 'error';
-              state.killError = `${codeText}（pid ${pid}）`;
+              state.killError = `${codeText}（pid ${String(pid)}）`;
             }
           }
         }
@@ -548,7 +558,7 @@ export async function runTool({
       clearTimers();
       // 同じ信号を次の実行でも使うため、完了・失敗によらずリスナーを必ず解除する（a13 C2）。
       if (signal) signal.removeEventListener('abort', onAbort);
-      liveGroups.delete(pgid as number);
+      if (pgid !== undefined) liveGroups.delete(pgid);
       if (error) {
         outCap.destroy();
         errCap.destroy();
@@ -562,25 +572,30 @@ export async function runTool({
         if (!errCap.writableEnded) errCap.end();
       }
       const durationMs: number = Math.round(performance.now() - started);
-      Promise.allSettled([finished(outStream), finished(errStream), pendingSample]).then(() => {
-        resolve({
-          label,
-          command,
-          args,
-          startedAt,
-          exitCode: state.exit.code,
-          signal: state.exit.signal,
-          timedOut: state.timedOut,
-          forced: state.forced,
-          aborted: state.aborted,
-          durationMs,
-          egress: [...seen.entries()].map(([remote, samples]) => ({ remote, samples, loopback: isLoopback(remote) })),
-          sampling: { ...sampling },
-          killError: state.killError,
-          streamError: state.streamError,
-          outputTruncated: state.outputTruncated,
-        });
-      });
+      Promise.allSettled([finished(outStream), finished(errStream), pendingSample]).then(
+        () => {
+          resolve({
+            label,
+            command,
+            args,
+            startedAt,
+            exitCode: state.exit.code,
+            signal: state.exit.signal,
+            timedOut: state.timedOut,
+            forced: state.forced,
+            aborted: state.aborted,
+            durationMs,
+            egress: [...seen.entries()].map(([remote, samples]) => ({ remote, samples, loopback: isLoopback(remote) })),
+            sampling: { ...sampling },
+            killError: state.killError,
+            streamError: state.streamError,
+            outputTruncated: state.outputTruncated,
+          });
+        },
+        (error: unknown) => {
+          reject(error instanceof Error ? error : new Error(errorMessage(error)));
+        },
+      );
     };
 
     timers.sampler = setInterval(() => {
@@ -598,14 +613,18 @@ export async function runTool({
       if (state.stopping || state.wrapping) return;
       state.stopping = true;
       clearTimeout(timers.timeout);
-      void signalRun('SIGTERM');
+      signalRun('SIGTERM').catch((error: unknown) => {
+        state.killError = errorMessage(error);
+      });
       timers.grace = setTimeout(() => {
-        void signalRun('SIGKILL');
+        signalRun('SIGKILL').catch((error: unknown) => {
+          state.killError = errorMessage(error);
+        });
         timers.hard = setTimeout(() => {
           // SIGKILL のあとも閉じない（グループの外へ出た子が出力を握っている等）。出力を閉じて返す。
           state.forced = true;
-          child.stdout!.destroy();
-          child.stderr!.destroy();
+          childStdout.destroy();
+          childStderr.destroy();
           wrapUp();
         }, HARD_MS);
       }, graceMs);
@@ -620,7 +639,9 @@ export async function runTool({
       state.rootAlive = false;
       state.exit = { code, signal };
     });
-    child.on('error', (error) => wrapUp(error));
+    child.on('error', (error) => {
+      wrapUp(error);
+    });
     child.on('close', (code, signal) => {
       state.exit = { code: code ?? state.exit.code, signal: signal ?? state.exit.signal };
       wrapUp();

@@ -94,7 +94,7 @@ function childrenOf(rows) {
 // 根が終了している場合は子孫をたどらない（終了した PID は再利用されうるため）。
 export function selectRunPids(rows, { pgid, rootAlive }) {
     // 起動に失敗して pid が無い（非整数）ときは、何も選ばない（R2-3）。
-    if (!Number.isInteger(pgid))
+    if (pgid === undefined || !Number.isInteger(pgid))
         return [];
     const pids = new Set(rows.filter((row) => row.pgid === pgid).map((row) => row.pid));
     if (rootAlive) {
@@ -211,7 +211,8 @@ export async function sampleEstablished(pids, { lsof = 'lsof' } = {}) {
     }
     catch (error) {
         const rec = errorRecord(error);
-        const stderrText = String(rec['stderr'] ?? '').trim();
+        const stderrValue = rec['stderr'];
+        const stderrText = (typeof stderrValue === 'string' ? stderrValue : '').trim();
         if (rec['code'] === 1 && stderrText === '') {
             const stdout = rec['stdout'];
             return parseEstablished(typeof stdout === 'string' ? stdout : '');
@@ -287,7 +288,7 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
             detached: true,
         });
         const pgid = child.pid;
-        if (Number.isInteger(pgid)) {
+        if (pgid !== undefined && Number.isInteger(pgid)) {
             liveGroups.add(pgid);
             installExitHook();
         }
@@ -324,8 +325,18 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
         });
         const outCap = capOutput();
         const errCap = capOutput();
-        child.stdout.pipe(outCap).pipe(outStream);
-        child.stderr.pipe(errCap).pipe(errStream);
+        const stdoutCandidate = child.stdout;
+        if (stdoutCandidate === null) {
+            throw new TypeError('子プロセスの stdout を取得できませんでした');
+        }
+        const childStdout = stdoutCandidate;
+        childStdout.pipe(outCap).pipe(outStream);
+        const stderrCandidate = child.stderr;
+        if (stderrCandidate === null) {
+            throw new TypeError('子プロセスの stderr を取得できませんでした');
+        }
+        const childStderr = stderrCandidate;
+        childStderr.pipe(errCap).pipe(errStream);
         const seen = new Map();
         const sampling = { attempts: 0, failed: 0, lastError: null };
         let pendingSample = null;
@@ -357,7 +368,8 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
         };
         // 1 件の kill が失敗しても、残りへの送信を続ける。グループへの送信は、ps が使えなくても行う。
         const signalRun = async (signal) => {
-            signalGroup(pgid, signal);
+            if (pgid !== undefined)
+                signalGroup(pgid, signal);
             try {
                 const rows = await processTable();
                 for (const pid of selectRunPids(rows, { pgid, rootAlive: state.rootAlive })) {
@@ -370,7 +382,7 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
                         if (rec['code'] !== 'ESRCH') {
                             const code = rec['code'];
                             const codeText = typeof code === 'string' || typeof code === 'number' ? String(code) : 'error';
-                            state.killError = `${codeText}（pid ${pid}）`;
+                            state.killError = `${codeText}（pid ${String(pid)}）`;
                         }
                     }
                 }
@@ -387,7 +399,8 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
             // 同じ信号を次の実行でも使うため、完了・失敗によらずリスナーを必ず解除する（a13 C2）。
             if (signal)
                 signal.removeEventListener('abort', onAbort);
-            liveGroups.delete(pgid);
+            if (pgid !== undefined)
+                liveGroups.delete(pgid);
             if (error) {
                 outCap.destroy();
                 errCap.destroy();
@@ -421,6 +434,8 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
                     streamError: state.streamError,
                     outputTruncated: state.outputTruncated,
                 });
+            }, (error) => {
+                reject(error instanceof Error ? error : new Error(errorMessage(error)));
             });
         };
         timers.sampler = setInterval(() => {
@@ -440,14 +455,18 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
                 return;
             state.stopping = true;
             clearTimeout(timers.timeout);
-            void signalRun('SIGTERM');
+            signalRun('SIGTERM').catch((error) => {
+                state.killError = errorMessage(error);
+            });
             timers.grace = setTimeout(() => {
-                void signalRun('SIGKILL');
+                signalRun('SIGKILL').catch((error) => {
+                    state.killError = errorMessage(error);
+                });
                 timers.hard = setTimeout(() => {
                     // SIGKILL のあとも閉じない（グループの外へ出た子が出力を握っている等）。出力を閉じて返す。
                     state.forced = true;
-                    child.stdout.destroy();
-                    child.stderr.destroy();
+                    childStdout.destroy();
+                    childStderr.destroy();
                     wrapUp();
                 }, HARD_MS);
             }, graceMs);
@@ -462,7 +481,9 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
             state.rootAlive = false;
             state.exit = { code, signal };
         });
-        child.on('error', (error) => wrapUp(error));
+        child.on('error', (error) => {
+            wrapUp(error);
+        });
         child.on('close', (code, signal) => {
             state.exit = { code: code ?? state.exit.code, signal: signal ?? state.exit.signal };
             wrapUp();
