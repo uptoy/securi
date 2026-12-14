@@ -125,12 +125,15 @@ export const SALES_LAB_CATEGORIES = Object.freeze({
 });
 // 入力に、内部の評価を示す項目（等級・点数・CVSS・KEV など）が含まれていれば例外にする。
 const FORBIDDEN_KEYS = new Set(['grade', 'score', 'cvss', 'kev', 'severity', 'cve', 'overall', 'areas', 'items', 'rank', 'counts']);
+function isRecord(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
 export function assertNoInternalFields(value, path = 'input') {
     if (Array.isArray(value)) {
-        value.forEach((v, i) => { assertNoInternalFields(v, `${path}[${i}]`); });
+        value.forEach((v, i) => { assertNoInternalFields(v, `${path}[${String(i)}]`); });
         return;
     }
-    if (value && typeof value === 'object') {
+    if (isRecord(value)) {
         for (const [key, v] of Object.entries(value)) {
             if (FORBIDDEN_KEYS.has(key.toLowerCase())) {
                 throw new Error(`内部項目を含む入力は受け付けません: ${path}.${key}`);
@@ -201,7 +204,7 @@ function assertText(value, label) {
         throw new Error(`${label} が空です`);
 }
 function assertFinding(f) {
-    const owner = f.id ?? '(id なし)';
+    const owner = f.id;
     for (const key of ['id', 'title', 'basis', 'fact', 'inference', 'unknown', 'improvement', 'impact']) {
         assertText(f[key], `指摘 ${owner} の ${key}`);
     }
@@ -231,7 +234,7 @@ function spfFinding(item) {
         throw new Error('SPF の末尾の指定が見本の想定と違う');
     const mechanisms = item.status.split(/\s+/).filter((t) => SPF_MECHANISM.test(t)).length;
     const senders = mechanisms > 0
-        ? `送信元を指定する仕組み（a、mx、include など）が ${mechanisms} 件ある（ホスト名は省略）。`
+        ? `送信元を指定する仕組み（a、mx、include など）が ${String(mechanisms)} 件ある（ホスト名は省略）。`
         : '送信元を指定する仕組み（a、mx、include など）は見つからなかった。';
     return {
         id: 'spf',
@@ -264,10 +267,10 @@ function dmarcFinding(item) {
 }
 function cspFinding(item) {
     const unsafe = /unsafe 指定: ([^。]+)/.exec(item.status)?.[1];
-    if (!unsafe || /script-src/.test(unsafe))
+    if (unsafe === undefined || unsafe === '' || /script-src/.test(unsafe))
         throw new Error('CSP の状態が見本の想定と違う');
     const wildcards = Number(/ワイルドカード: (\d+) 件/.exec(item.status)?.[1] ?? 0);
-    const wildcardText = wildcards > 0 ? `広い読み込み元の指定（ワイルドカードや scheme だけの指定）が ${wildcards} 件ある。` : '';
+    const wildcardText = wildcards > 0 ? `広い読み込み元の指定（ワイルドカードや scheme だけの指定）が ${String(wildcards)} 件ある。` : '';
     return {
         id: 'csp',
         title: 'ブラウザの読み込み許可（CSP）の指定',
@@ -322,8 +325,9 @@ function caaFinding(value) {
     };
 }
 function unknownOf(item) {
-    return item.notChecked
-        ? `${item.notChecked}は確認していない。`
+    const notChecked = item.notChecked;
+    return notChecked !== undefined && notChecked !== ''
+        ? `${notChecked}は確認していない。`
         : `${item.scope}の範囲に限る。他のページは確認していない。`;
 }
 // 簡易診断の出力（items.json、findings.json、request-log.json）から、報告書の入力を作る。
@@ -408,14 +412,14 @@ export function salesInputFromSimpleRun({ items, findings, requestLog, target, d
         {
             group: 'scope',
             label: 'HTTP の応答',
-            value: `トップページ ${countStatus(pageEntries, 200)} 件、http から https への転送の確認 ${countStatus(pageEntries, 301)} 件、同一オリジンの JavaScript ${httpEntries.filter(isJs).length} 件（ライブラリの版の照合に使用）`,
+            value: `トップページ ${String(countStatus(pageEntries, 200))} 件、http から https への転送の確認 ${String(countStatus(pageEntries, 301))} 件、同一オリジンの JavaScript ${String(httpEntries.filter(isJs).length)} 件（ライブラリの版の照合に使用）`,
         },
         {
             group: 'scope',
             label: 'DNS の公開レコード',
-            value: `TXT（ドメイン本体と _dmarc）、MX、CAA の問い合わせ ${requestLog.filter((e) => e.kind === 'dns').length} 件`,
+            value: `TXT（ドメイン本体と _dmarc）、MX、CAA の問い合わせ ${String(requestLog.filter((e) => e.kind === 'dns').length)} 件`,
         },
-        { group: 'scope', label: 'TLS の証明書', value: `接続 ${requestLog.filter((e) => e.kind === 'tls').length} 件（有効期限と検証結果）` },
+        { group: 'scope', label: 'TLS の証明書', value: `接続 ${String(requestLog.filter((e) => e.kind === 'tls').length)} 件（有効期限と検証結果）` },
         { group: 'scope', label: '確認日', value: date },
     ];
     gradeOf(need('dkim'), ['未確認']);
@@ -444,10 +448,10 @@ export function salesInputFromSimpleRun({ items, findings, requestLog, target, d
 export function salesLabFromDetail({ findings }) {
     if (!Array.isArray(findings) || findings.length === 0)
         throw new Error('検証環境の指摘がありません');
-    const fromNikto = findings.filter((finding) => finding?.tool === 'nikto'
-        || (Array.isArray(finding?.sources) && finding.sources.includes('nikto')));
+    const fromNikto = findings.filter((finding) => finding.tool === 'nikto'
+        || (Array.isArray(finding.sources) && finding.sources.includes('nikto')));
     if (fromNikto.length) {
-        throw new Error(`Nikto 由来の指摘 ${fromNikto.length} 件は営業資料に使えません。`);
+        throw new Error(`Nikto 由来の指摘 ${String(fromNikto.length)} 件は営業資料に使えません。`);
     }
     const counts = new Map();
     for (const f of findings) {
@@ -472,7 +476,7 @@ export function salesLabFromDetail({ findings }) {
     return {
         title: SALES_TEXT.labTitle,
         note: SALES_TEXT.labNote,
-        summary: `検出 ${findings.length} 件（統合後）。区分ごとの件数は次のとおりです。`,
+        summary: `検出 ${String(findings.length)} 件（統合後）。区分ごとの件数は次のとおりです。`,
         rows,
     };
 }
@@ -488,7 +492,7 @@ function linkList(keys) {
 }
 function findingSection(f, index) {
     return `<section class="finding">
-<h3>3-${index + 1}　${esc(f.title)}<span class="prio">優先の目安：${esc(f.priority)}</span></h3>
+<h3>3-${String(index + 1)}　${esc(f.title)}<span class="prio">優先の目安：${esc(f.priority)}</span></h3>
 <table>
 <tr><th>検出の根拠</th><td>${esc(f.basis)}</td></tr>
 <tr><th>事実（確認できた値）</th><td>${esc(f.fact)}</td></tr>
@@ -522,7 +526,7 @@ function bibliographySection(keys, number) {
     })
         .join('');
     return `<section class="biblio">
-<h2>${number}. 一次資料</h2>
+<h2>${String(number)}. 一次資料</h2>
 <table><tr><th>資料</th><th>URL</th></tr>${rows}</table>
 <p class="note">確認日：${SALES_SOURCE_CHECKED}（URL の応答を確かめた日。本文の内容は各資料で確かめてください）</p>
 </section>`;

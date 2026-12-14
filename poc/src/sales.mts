@@ -92,8 +92,8 @@ export interface SalesSimpleRunInput {
   items: {
     items: SalesItem[];
     references?: { label: string; value: string }[];
-  };
-  findings: { findings?: unknown[] };
+  } | undefined;
+  findings: { findings?: unknown[] } | undefined;
   requestLog: SalesRequestLogEntry[];
   target: string;
   date: string;
@@ -236,13 +236,17 @@ export const SALES_LAB_CATEGORIES: Readonly<Record<string, SalesLabCategory>> = 
 // 入力に、内部の評価を示す項目（等級・点数・CVSS・KEV など）が含まれていれば例外にする。
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['grade', 'score', 'cvss', 'kev', 'severity', 'cve', 'overall', 'areas', 'items', 'rank', 'counts']);
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 export function assertNoInternalFields(value: unknown, path: string = 'input'): void {
   if (Array.isArray(value)) {
-    value.forEach((v: unknown, i: number) => { assertNoInternalFields(v, `${path}[${i}]`); });
+    value.forEach((v: unknown, i: number) => { assertNoInternalFields(v, `${path}[${String(i)}]`); });
     return;
   }
-  if (value && typeof value === 'object') {
-    for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+  if (isRecord(value)) {
+    for (const [key, v] of Object.entries(value)) {
       if (FORBIDDEN_KEYS.has(key.toLowerCase())) {
         throw new Error(`内部項目を含む入力は受け付けません: ${path}.${key}`);
       }
@@ -311,7 +315,7 @@ function assertText(value: unknown, label: string): void {
 }
 
 function assertFinding(f: SalesFinding): void {
-  const owner: string = f.id ?? '(id なし)';
+  const owner: string = f.id;
   for (const key of ['id', 'title', 'basis', 'fact', 'inference', 'unknown', 'improvement', 'impact']) {
     assertText(f[key], `指摘 ${owner} の ${key}`);
   }
@@ -338,7 +342,7 @@ function spfFinding(item: SalesItem): SalesFinding {
   if (qualifier !== '~') throw new Error('SPF の末尾の指定が見本の想定と違う');
   const mechanisms: number = item.status.split(/\s+/).filter((t: string) => SPF_MECHANISM.test(t)).length;
   const senders: string = mechanisms > 0
-    ? `送信元を指定する仕組み（a、mx、include など）が ${mechanisms} 件ある（ホスト名は省略）。`
+    ? `送信元を指定する仕組み（a、mx、include など）が ${String(mechanisms)} 件ある（ホスト名は省略）。`
     : '送信元を指定する仕組み（a、mx、include など）は見つからなかった。';
   return {
     id: 'spf',
@@ -372,9 +376,9 @@ function dmarcFinding(item: SalesItem): SalesFinding {
 
 function cspFinding(item: SalesItem): SalesFinding {
   const unsafe: string | undefined = /unsafe 指定: ([^。]+)/.exec(item.status)?.[1];
-  if (!unsafe || /script-src/.test(unsafe)) throw new Error('CSP の状態が見本の想定と違う');
+  if (unsafe === undefined || unsafe === '' || /script-src/.test(unsafe)) throw new Error('CSP の状態が見本の想定と違う');
   const wildcards: number = Number(/ワイルドカード: (\d+) 件/.exec(item.status)?.[1] ?? 0);
-  const wildcardText: string = wildcards > 0 ? `広い読み込み元の指定（ワイルドカードや scheme だけの指定）が ${wildcards} 件ある。` : '';
+  const wildcardText: string = wildcards > 0 ? `広い読み込み元の指定（ワイルドカードや scheme だけの指定）が ${String(wildcards)} 件ある。` : '';
   return {
     id: 'csp',
     title: 'ブラウザの読み込み許可（CSP）の指定',
@@ -429,8 +433,9 @@ function caaFinding(value: string | undefined): SalesFinding {
 }
 
 function unknownOf(item: SalesItem): string {
-  return item.notChecked
-    ? `${item.notChecked}は確認していない。`
+  const notChecked: string | undefined = item.notChecked;
+  return notChecked !== undefined && notChecked !== ''
+    ? `${notChecked}は確認していない。`
     : `${item.scope}の範囲に限る。他のページは確認していない。`;
 }
 
@@ -453,8 +458,8 @@ export function salesInputFromSimpleRun({ items, findings, requestLog, target, d
   const cookie: SalesItem | undefined = items.items.find((it: SalesItem) => it.id === 'cookie');
   if (cookie && cookie.grade !== '対象外') throw new Error('Cookie の項目は見本の文面に未対応です');
 
-  const byId: Map<string, SalesItem> = new Map(items.items.map((it: SalesItem) => [it.id, it] as [string, SalesItem]));
-  const refs: Map<string, string> = new Map((items.references ?? []).map((r: { label: string; value: string }) => [r.label, r.value] as [string, string]));
+  const byId: Map<string, SalesItem> = new Map(items.items.map((it: SalesItem): [string, SalesItem] => [it.id, it]));
+  const refs: Map<string, string> = new Map((items.references ?? []).map((r: { label: string; value: string }): [string, string] => [r.label, r.value]));
   const need = (id: string): SalesItem => {
     const item: SalesItem | undefined = byId.get(id);
     if (!item) throw new Error(`項目がありません: ${id}`);
@@ -511,14 +516,14 @@ export function salesInputFromSimpleRun({ items, findings, requestLog, target, d
     {
       group: 'scope',
       label: 'HTTP の応答',
-      value: `トップページ ${countStatus(pageEntries, 200)} 件、http から https への転送の確認 ${countStatus(pageEntries, 301)} 件、同一オリジンの JavaScript ${httpEntries.filter(isJs).length} 件（ライブラリの版の照合に使用）`,
+      value: `トップページ ${String(countStatus(pageEntries, 200))} 件、http から https への転送の確認 ${String(countStatus(pageEntries, 301))} 件、同一オリジンの JavaScript ${String(httpEntries.filter(isJs).length)} 件（ライブラリの版の照合に使用）`,
     },
     {
       group: 'scope',
       label: 'DNS の公開レコード',
-      value: `TXT（ドメイン本体と _dmarc）、MX、CAA の問い合わせ ${requestLog.filter((e: SalesRequestLogEntry) => e.kind === 'dns').length} 件`,
+      value: `TXT（ドメイン本体と _dmarc）、MX、CAA の問い合わせ ${String(requestLog.filter((e: SalesRequestLogEntry) => e.kind === 'dns').length)} 件`,
     },
-    { group: 'scope', label: 'TLS の証明書', value: `接続 ${requestLog.filter((e: SalesRequestLogEntry) => e.kind === 'tls').length} 件（有効期限と検証結果）` },
+    { group: 'scope', label: 'TLS の証明書', value: `接続 ${String(requestLog.filter((e: SalesRequestLogEntry) => e.kind === 'tls').length)} 件（有効期限と検証結果）` },
     { group: 'scope', label: '確認日', value: date },
   ];
 
@@ -547,10 +552,10 @@ export function salesInputFromSimpleRun({ items, findings, requestLog, target, d
 // 検証環境の詳細診断の指摘を、区分ごとの件数に直す。件名の英語や深刻度は出さない。
 export function salesLabFromDetail({ findings }: { findings: SalesLabFindingInput[] }): SalesLab {
   if (!Array.isArray(findings) || findings.length === 0) throw new Error('検証環境の指摘がありません');
-  const fromNikto: SalesLabFindingInput[] = findings.filter((finding: SalesLabFindingInput) => finding?.tool === 'nikto'
-    || (Array.isArray(finding?.sources) && finding.sources.includes('nikto')));
+  const fromNikto: SalesLabFindingInput[] = findings.filter((finding: SalesLabFindingInput) => finding.tool === 'nikto'
+    || (Array.isArray(finding.sources) && finding.sources.includes('nikto')));
   if (fromNikto.length) {
-    throw new Error(`Nikto 由来の指摘 ${fromNikto.length} 件は営業資料に使えません。`);
+    throw new Error(`Nikto 由来の指摘 ${String(fromNikto.length)} 件は営業資料に使えません。`);
   }
   const counts: Map<string, number> = new Map();
   for (const f of findings) {
@@ -573,7 +578,7 @@ export function salesLabFromDetail({ findings }: { findings: SalesLabFindingInpu
   return {
     title: SALES_TEXT.labTitle,
     note: SALES_TEXT.labNote,
-    summary: `検出 ${findings.length} 件（統合後）。区分ごとの件数は次のとおりです。`,
+    summary: `検出 ${String(findings.length)} 件（統合後）。区分ごとの件数は次のとおりです。`,
     rows,
   };
 }
@@ -590,7 +595,7 @@ function linkList(keys: readonly string[]): string {
 
 function findingSection(f: SalesFinding, index: number): string {
   return `<section class="finding">
-<h3>3-${index + 1}　${esc(f.title)}<span class="prio">優先の目安：${esc(f.priority)}</span></h3>
+<h3>3-${String(index + 1)}　${esc(f.title)}<span class="prio">優先の目安：${esc(f.priority)}</span></h3>
 <table>
 <tr><th>検出の根拠</th><td>${esc(f.basis)}</td></tr>
 <tr><th>事実（確認できた値）</th><td>${esc(f.fact)}</td></tr>
@@ -625,7 +630,7 @@ function bibliographySection(keys: ReadonlySet<string>, number: number): string 
     })
     .join('');
   return `<section class="biblio">
-<h2>${number}. 一次資料</h2>
+<h2>${String(number)}. 一次資料</h2>
 <table><tr><th>資料</th><th>URL</th></tr>${rows}</table>
 <p class="note">確認日：${SALES_SOURCE_CHECKED}（URL の応答を確かめた日。本文の内容は各資料で確かめてください）</p>
 </section>`;
