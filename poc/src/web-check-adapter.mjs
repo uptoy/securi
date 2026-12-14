@@ -42,6 +42,15 @@ export const WEB_CHECK_HANDLER_TITLES = Object.freeze({
 const UNCONFIRMED_REMEDIATION = 'Re-run the local Web-Check check or verify manually; do not treat as pass.';
 const CONFIDENCE_LABELS = new Set(Object.values(CONFIDENCE));
 const SEVERITY_LABELS = new Set(SEVERITIES);
+function isConfidenceLabel(value) {
+    return CONFIDENCE_LABELS.has(value);
+}
+function isFindingSeverityLabel(value) {
+    return SEVERITY_LABELS.has(value);
+}
+function isFindingArray(value) {
+    return Array.isArray(value);
+}
 function stringField(record, key) {
     const value = record[key];
     if (typeof value !== 'string') {
@@ -101,11 +110,11 @@ export function adaptWebCheckFinding(finding, options = {}) {
         throw new TypeError(`Web-Check handler mismatch: ${handler} is not in the requested handlers`);
     }
     const confidence = stringField(finding, 'confidence');
-    if (!CONFIDENCE_LABELS.has(confidence)) {
+    if (!isConfidenceLabel(confidence)) {
         throw new TypeError(`Malformed Web-Check finding: unknown confidence ${confidence}`);
     }
     const severity = stringField(finding, 'severity');
-    if (!SEVERITY_LABELS.has(severity)) {
+    if (!isFindingSeverityLabel(severity)) {
         throw new TypeError(`Malformed Web-Check finding: unknown severity ${severity}`);
     }
     const row = {
@@ -127,7 +136,7 @@ export function adaptWebCheckFinding(finding, options = {}) {
 }
 /** Finding 一覧を検査行一覧へ寄せる。同じハンドラの重複は TypeError。 */
 export function adaptWebCheckFindings(findings, options = {}) {
-    if (!Array.isArray(findings)) {
+    if (!isFindingArray(findings)) {
         throw new TypeError('Web-Check findings must be an array');
     }
     // 要求ハンドラの検証は最初にまとめて行う（1 件も変換せずに落とす）。

@@ -50,6 +50,18 @@ const UNCONFIRMED_REMEDIATION =
 const CONFIDENCE_LABELS: ReadonlySet<string> = new Set(Object.values(CONFIDENCE));
 const SEVERITY_LABELS: ReadonlySet<string> = new Set(SEVERITIES);
 
+function isConfidenceLabel(value: string): value is Confidence {
+  return CONFIDENCE_LABELS.has(value);
+}
+
+function isFindingSeverityLabel(value: string): value is FindingSeverity {
+  return SEVERITY_LABELS.has(value);
+}
+
+function isFindingArray(value: unknown): value is readonly Finding[] {
+  return Array.isArray(value);
+}
+
 export interface WebCheckAdapterOptions {
   /** 要求したハンドラ一覧。復元したハンドラがここに無ければ変換しない（位置ずれを検出する）。 */
   readonly handlers?: readonly string[];
@@ -140,11 +152,11 @@ export function adaptWebCheckFinding(
     throw new TypeError(`Web-Check handler mismatch: ${handler} is not in the requested handlers`);
   }
   const confidence = stringField(finding, 'confidence');
-  if (!CONFIDENCE_LABELS.has(confidence)) {
+  if (!isConfidenceLabel(confidence)) {
     throw new TypeError(`Malformed Web-Check finding: unknown confidence ${confidence}`);
   }
   const severity = stringField(finding, 'severity');
-  if (!SEVERITY_LABELS.has(severity)) {
+  if (!isFindingSeverityLabel(severity)) {
     throw new TypeError(`Malformed Web-Check finding: unknown severity ${severity}`);
   }
   const row: WebCheckAdapterRow = {
@@ -158,8 +170,8 @@ export function adaptWebCheckFinding(
     source: stringField(finding, 'source'),
     mode: resolveModeOption(options) ?? stringField(finding, 'mode'),
     webCheckHandler: handler,
-    webCheckConfidence: confidence as Confidence,
-    webCheckSeverity: severity as FindingSeverity,
+    webCheckConfidence: confidence,
+    webCheckSeverity: severity,
     webCheckTitle: stringField(finding, 'title'),
   };
   return Object.freeze(row);
@@ -170,7 +182,7 @@ export function adaptWebCheckFindings(
   findings: readonly Finding[],
   options: WebCheckAdapterOptions = {},
 ): WebCheckAdapterRow[] {
-  if (!Array.isArray(findings)) {
+  if (!isFindingArray(findings)) {
     throw new TypeError('Web-Check findings must be an array');
   }
   // 要求ハンドラの検証は最初にまとめて行う（1 件も変換せずに落とす）。
