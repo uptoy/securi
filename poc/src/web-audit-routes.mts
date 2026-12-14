@@ -321,13 +321,32 @@ function isConsentDenialReason(reason: ConsentWatchReason | null): reason is Con
   return reason !== null && consentDenialReasons.has(reason);
 }
 
+const focusScript = `'use strict';
+try {
+  if (sessionStorage.getItem('securi-focus-result') === '1') {
+    sessionStorage.removeItem('securi-focus-result');
+    const heading = document.querySelector('main h1');
+    if (heading) { heading.setAttribute('tabindex', '-1'); heading.focus(); }
+  }
+} catch {}
+`;
+
 const progressScript = `'use strict';
 const panel = document.querySelector('[data-audit-progress]');
 if (panel) {
   const progress = panel.querySelector('progress');
   const label = panel.querySelector('[role=status]');
   const steps = Array.from(panel.querySelectorAll('[data-audit-step]'));
+  const count = panel.querySelector('[data-audit-count]');
+  const elapsed = panel.querySelector('[data-audit-elapsed]');
   const started = performance.now();
+  let failures = 0;
+  const markFocus = () => { try { sessionStorage.setItem('securi-focus-result', '1'); } catch {} };
+  const updateElapsed = () => {
+    if (!elapsed) return;
+    const seconds = Math.floor((performance.now() - started) / 1000);
+    elapsed.textContent = seconds >= 60 ? '経過時間 ' + String(Math.floor(seconds / 60)) + '分' + String(seconds % 60) + '秒' : '経過時間 ' + String(seconds) + '秒';
+  };
   const maxPollingMs = 30 * 60_000;
   let timer;
   let stopped = false;
@@ -351,19 +370,31 @@ if (panel) {
       }
       if (response.ok) {
         const status = await response.json();
+        failures = 0;
         if (status.state === 'completed' || status.state === 'failed') {
           stop();
+          markFocus();
           location.reload();
           return;
         }
         if (status.message && label.textContent !== status.message) label.textContent = status.message;
-        progress.value = steps.filter(step => Number(step.dataset.auditStep) < status.step).length;
+        const completed = steps.filter(step => Number(step.dataset.auditStep) < status.step).length;
+        progress.value = completed;
+        if (count) count.textContent = String(completed) + '／' + String(steps.length) + ' 段階が完了';
+        updateElapsed();
         for (const step of steps) {
-          if (Number(step.dataset.auditStep) === status.step) step.setAttribute('aria-current', 'step');
+          const stepNumber = Number(step.dataset.auditStep);
+          if (stepNumber === status.step) step.setAttribute('aria-current', 'step');
           else step.removeAttribute('aria-current');
+          const base = step.dataset.auditStepLabel || step.textContent.replace(/^(✓\s*)/, '').replace(/（現在）$/, '');
+          step.textContent = (stepNumber < status.step ? '✓ ' : '') + base + (stepNumber === status.step ? '（現在）' : '');
         }
       }
-    } catch {}
+    } catch {
+      failures += 1;
+      if (failures >= 3) label.textContent = '接続が不安定です。自動更新を続けます。画面を再読み込みしても問題ありません。';
+      updateElapsed();
+    }
     if (!stopped) timer = setTimeout(refresh, performance.now() - started < 30_000 ? 1_000 : 5_000);
   };
   timer = setTimeout(refresh, 500);
@@ -371,6 +402,7 @@ if (panel) {
     fetch(location.pathname + '/run', { method: 'POST', redirect: 'manual' }).then(response => {
       if (response.type === 'opaqueredirect') {
         stop();
+        markFocus();
         location.reload();
       } else {
         label.textContent = '診断を開始できませんでした。ページを再読み込みしてください。';
@@ -810,6 +842,11 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     if (readMethod && path === '/assets/audit-progress.js') {
       response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
       response.end(request.method === 'HEAD' ? undefined : progressScript);
+      return true;
+    }
+    if (readMethod && path === '/assets/audit-focus.js') {
+      response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+      response.end(request.method === 'HEAD' ? undefined : focusScript);
       return true;
     }
     if (match) {

@@ -524,7 +524,7 @@ test('result page shows category grades without numeric points instead of the ca
   assert.match(results, /メール認証<\/strong> 未評価/);
   assert.match(results, /href="\/results\/demo\/report\.pdf" download/);
   assert.match(results, /この URL を再診断/);
-  assert.doesNotMatch(results, /<script(?![^>]*src="\/assets\/audit-progress\.js")/);
+  assert.doesNotMatch(results, /<script(?![^>]*src="\/assets\/(audit-progress|audit-focus)\.js")/);
   // 画面の要約・折りたたみと保存用 HTML の構成は異なるが、所見と章は両方で利用できる。
   const contentIds = (markup) => [...markup.matchAll(/<(?:article|section) (?:id|aria-labelledby)="([^"]+)"/g)]
     .map(([, id]) => id)

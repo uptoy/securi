@@ -146,11 +146,11 @@ const labelReport = {
 
 test('web-report はタイトル欠落の所見見出しを項目ラベル辞書に置き、件数行の数値は変えない', () => {
   const html = renderAuditHtml(labelReport);
-  assert.ok(html.includes('<h4>暗号化通信の強制（HSTS）</h4>'), 'hsts heading uses the plain headline display');
-  assert.doesNotMatch(html, /<h4>hsts<\/h4>/);
+  assert.ok(html.includes('<h3>暗号化通信の強制（HSTS）</h3>'), 'hsts heading uses the plain headline display');
+  assert.doesNotMatch(html, /<h3>hsts<\/h4>/);
   // 明示タイトルと辞書外IDは従来どおり。
-  assert.ok(html.includes('<h4>明示タイトル（CSP）</h4>'));
-  assert.ok(html.includes('<h4>unknown-check-xyz</h4>'));
+  assert.ok(html.includes('<h3>明示タイトル（CSP）</h3>'));
+  assert.ok(html.includes('<h3>unknown-check-xyz</h3>'));
   // 件数行（設定を確認／設定なし／管理者による確認が必要）は従来の数値のまま。
   assert.ok(html.includes('設定を確認 1 ／ 設定なし 1 ／ 管理者による確認が必要 1 ／ 未確認 0 ／ 対象外 0'));
 });
@@ -168,11 +168,11 @@ test('結果画面でもタイトル欠落の所見見出しは項目ラベル�
   const page = renderAuditPage({
     job: { id: 'demo', target: labelReport.target, state: 'completed', report: labelReport },
   });
-  assert.ok(page.includes('<h4>暗号化通信の強制（HSTS）</h4>'), 'result page heading uses the plain headline display');
-  assert.doesNotMatch(page, /<h4>hsts<\/h4>/);
+  assert.ok(page.includes('<h3>暗号化通信の強制（HSTS）</h3>'), 'result page heading uses the plain headline display');
+  assert.doesNotMatch(page, /<h3>hsts<\/h4>/);
   // 明示タイトルと辞書外IDは従来どおりで、件数行の数値も変えない。
-  assert.ok(page.includes('<h4>明示タイトル（CSP）</h4>'));
-  assert.ok(page.includes('<h4>unknown-check-xyz</h4>'));
+  assert.ok(page.includes('<h3>明示タイトル（CSP）</h3>'));
+  assert.ok(page.includes('<h3>unknown-check-xyz</h3>'));
   assert.ok(page.includes('設定を確認 1 ／ 設定なし 1 ／ 管理者による確認が必要 1 ／ 未確認 0 ／ 対象外 0'));
 });
 

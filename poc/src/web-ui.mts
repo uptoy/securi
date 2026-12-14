@@ -289,6 +289,7 @@ function frame(title: string, contents: string, pending: boolean = false, landin
 <body>
   ${landing ? '' : '<a class="lp-skip" href="#content">本文へ移動</a>'}
   <main id="content"${landing ? ' class="landing"' : ''}>${contents}</main>
+  ${landing ? '' : '<script src="/assets/audit-focus.js" defer></script>'}
 </body>
 </html>`;
 }
@@ -503,10 +504,13 @@ function statusMessage(job: AuditJobLike, jobPath: string): string {
   <p id="phase" role="status">${phase}</p>
   ${job.state === 'queued' ? '<p class="hint">順番待ちです。診断は1件ずつ実行されます。</p>' : ''}
   <progress aria-labelledby="phase" value="${String(completedSteps)}" max="${String(steps.length)}"></progress>
-  <p class="hint">${String(completedSteps)}／${String(steps.length)} 段階が完了</p>
-  <ol class="audit-stage">${steps.map(([key, [label, step]]) =>
-    `<li data-audit-step="${String(step)}"${step === value ? ' aria-current="step"' : ''}>${step < value ? '✓ ' : ''}${PHASE_NAMES[key] ?? escapeHtml(label)}${step === value ? '（現在）' : ''}</li>`).join('')}</ol>
-  ${job.mode === 'detailed' || job.mode === 'public-detailed' || job.mode === 'public-honkaku' ? '' : `<p class="hint">${DURATION_ESTIMATE}</p>`}
+  <p class="hint" data-audit-count>${String(completedSteps)}／${String(steps.length)} 段階が完了</p>
+  <p class="hint" data-audit-elapsed>経過時間 0秒</p>
+  <ol class="audit-stage">${steps.map(([key, [label, step]]) => {
+    const stepLabel = PHASE_NAMES[key] ?? escapeHtml(label);
+    return `<li data-audit-step="${String(step)}" data-audit-step-label="${escapeHtml(stepLabel)}"${step === value ? ' aria-current="step"' : ''}>${step < value ? '✓ ' : ''}${stepLabel}${step === value ? '（現在）' : ''}</li>`;
+  }).join('')}</ol>
+  ${job.mode === 'detailed' || job.mode === 'public-detailed' || job.mode === 'public-honkaku' ? '<p class="hint">所要時間の目安は数秒〜数十秒程度です。対象の応答時間などによって変わります。</p>' : `<p class="hint">${DURATION_ESTIMATE}</p>`}
   ${job.state === 'queued' ? `<noscript><form method="post" action="${jobPath}/run"><button type="submit">診断を開始</button></form></noscript>` : ''}
   <p class="hint">この画面を閉じても診断は続きます。結果は保存期限内（30分）に開けます。</p>
   <p>状況は自動で更新されます。 <a href="${jobPath}">表示が変わらないときは更新する</a></p>

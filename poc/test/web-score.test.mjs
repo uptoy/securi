@@ -29,7 +29,7 @@ test('legacy header checks retain a category score but cannot establish an overa
     {
       id: 'headers', label: 'HTTPヘッダー', score: 100, grade: 'S', evaluated: 5, planned: 5, complete: true,
       included: false, required: true, scored: true, unconfirmed: 0, absent: 0, notApplicable: 0, unscored: 0,
-      total: 5, contributors: undefined,
+      total: 5, statusCounts: { observed: 5, missing: 0, review: 0, unconfirmed: 0, notApplicable: 0 }, contributors: undefined,
     },
   );
   assert.deepEqual(headerCategory.contributors, ['hsts', 'csp', 'nosniff', 'referrer', 'frame']);

@@ -34,7 +34,6 @@ function bufferConcat(list) {
     });
     return requireBufferBytes(Buffer.concat(real));
 }
-const RINGS = [25, 50, 75, 100];
 /** 公開 API の unknown 入力を web-score の入力形へ寄せる。記録でない値は null と同義（参照側は ?. で未指定として扱う）。 */
 function scoreReportInput(value) {
     return isRecord(value) ? value : null;
@@ -181,9 +180,17 @@ export const AUDIT_SUMMARY_CSS = `
   .rpt-coverage dt { color: #3d535b; font-size: .875rem; font-weight: 700 }
   .rpt-coverage dd { margin: 0; font-size: .875rem }
   .rpt-disclaimer { border-left: 4px solid #ad5b11; background: #fff4e5; padding: .5rem .8rem; color: #4a2a06 }
-  .audit-breakdown { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr); gap: 1.25rem; align-items: start }
-  .rpt-radar-figure { margin: 0; padding: .65rem; border-radius: .7rem; background: #f1f6f4 }
-  .rpt-radar-figure figcaption { color: #3d535b; text-align: center; font-size: .82rem }
+  .rpt-chart-bar { display: flex; height: 1rem; border: 1px solid #b9cbc6; border-radius: .3rem; overflow: hidden; background: #eef2f0 }
+  .rpt-seg { height: 100%; background: var(--tone, #9fb4b0) }
+  .rpt-seg-unconfirmed { background: repeating-linear-gradient(45deg, #55636b 0 4px, #d7dee2 4px 8px) }
+  .rpt-seg-notrun { background: repeating-linear-gradient(-45deg, #ffffff 0 4px, #c3ced4 4px 8px) }
+  .rpt-seg-na { background: #9fb2ba }
+  .rpt-chart-row { padding: .45rem 0; border-bottom: 1px solid #e3ecea }
+  .rpt-chart-counts { color: #3d535b; font-size: .82rem; margin: .25rem 0 0 }
+  .rpt-sev { display: grid; grid-template-columns: minmax(0, 1fr) minmax(4.5rem, 10rem) auto; gap: .5rem; align-items: center; padding: .2rem 0 }
+  .rpt-sev .rpt-chart-bar { height: .7rem }
+  .rpt-legend { display: flex; flex-wrap: wrap; gap: .3rem 1rem; list-style: none; margin: .4rem 0; padding: 0; font-size: .85rem }
+  .rpt-legend .sw { display: inline-block; width: 1rem; height: .7rem; margin-right: .35rem; border: 1px solid #b9cbc6; vertical-align: middle }
   .audit-categories { margin: 0; padding: 0; list-style: none }
   .audit-categories li { padding: .55rem 0; border-bottom: 1px solid #e3ecea }
   .rpt-axis { display: inline-grid; place-items: center; width: 1.55rem; height: 1.55rem; margin-right: .35rem;
@@ -193,7 +200,6 @@ export const AUDIT_SUMMARY_CSS = `
   .audit-categories meter, .rpt-bars meter { display: block; width: 100%; height: 1rem; accent-color: #226c59 }
   .audit-categories meter::-webkit-meter-optimum-value, .rpt-bars meter::-webkit-meter-optimum-value { background: #226c59 }
   .rpt-trace { color: #3d535b; font-size: .875rem }
-  .audit-radar { width: 100%; max-width: 22rem; height: auto; display: block; margin: auto }
   .rpt-bars { list-style: none; margin: 0 0 .6rem; padding: 0 }
   .rpt-bars li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(4.5rem, 10rem) minmax(5.5rem, max-content); gap: .5rem; align-items: center;
     padding: .3rem 0; border-bottom: 1px solid #e3ecea }
@@ -222,7 +228,10 @@ export const AUDIT_SUMMARY_CSS = `
     .rpt-table td::before { content: attr(data-label) '：'; font-weight: 700 }
   }
   @media print {
-    .rpt-finding, .rpt-cards div, .rpt-numbers div, .rpt-action-list li { break-inside: avoid }
+    @page { size: A4; margin: 14mm }
+    thead { display: table-header-group }
+    h2, h3 { break-after: avoid }
+    .rpt-finding, .rpt-cards div, .rpt-numbers div { break-inside: avoid }
     .rpt-jump, .rpt-nav { display: none }
   }
 `;
@@ -241,42 +250,6 @@ function definitionList(rows, className = 'rpt-details') {
 function table(headers, rows) {
     return `<table class="rpt-table"><thead><tr>${headers.map((header) => `<th scope="col">${escapeHtml(header)}</th>`).join('')}</tr></thead>
   <tbody>${rows.map((cells) => `<tr>${cells.map((cell, index) => `<td data-label="${escapeHtml(headers[index])}">${cell}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
-}
-function radarGeometry(axes) {
-    if (axes === null || axes === undefined || axes.length < 3)
-        return null;
-    const point = (index, radius) => {
-        const angle = -Math.PI / 2 + index * Math.PI * 2 / axes.length;
-        return [Math.cos(angle) * radius, Math.sin(angle) * radius];
-    };
-    return {
-        rings: RINGS.map((score) => axes.map((_, index) => point(index, score / 100))),
-        spokes: axes.map((_, index) => point(index, 1)),
-        plot: axes.map((axis, index) => point(index, axis.score / 100)),
-        labels: axes.map((axis, index) => ({ point: point(index, 1.17), label: String(axis.index) })),
-    };
-}
-function htmlRadar(axes) {
-    const geometry = radarGeometry(axes);
-    if (!geometry || axes === null || axes === undefined)
-        return '';
-    const mapPoint = ([x, y]) => [(110 + 80 * x).toFixed(1), (110 + 80 * y).toFixed(1)];
-    const polygon = (points) => points.map((point) => mapPoint(point).join(',')).join(' ');
-    const description = axes.map((axis) => `${String(axis.index)} ${axis.label} ${String(axis.score)}点`).join('、');
-    return `<svg class="audit-radar" viewBox="0 0 220 220" role="img" aria-label="分野別等級のレーダーチャート。${escapeHtml(description)}">
-    <title>分野別等級のレーダーチャート</title>
-    ${geometry.rings.map((ring) => `<polygon fill="none" stroke="#5f7a6e" points="${polygon(ring)}"/>`).join('')}
-    ${geometry.spokes.map((point) => `<line x1="110" y1="110" x2="${mapPoint(point)[0]}" y2="${mapPoint(point)[1]}" stroke="#6d8a7d"/>`).join('')}
-    <polygon fill="#7fb7a6" fill-opacity=".4" stroke="#226c59" stroke-width="2" points="${polygon(geometry.plot)}"/>
-    ${geometry.plot.map((point) => {
-        const [x, y] = mapPoint(point);
-        return `<circle cx="${x}" cy="${y}" r="2.7" fill="#155747" stroke="#fff" stroke-width="1"/>`;
-    }).join('')}
-    ${geometry.labels.map(({ point, label }) => {
-        const [x, y] = mapPoint(point);
-        return `<text x="${x}" y="${y}" dominant-baseline="central" text-anchor="middle" font-size="12">${label}</text>`;
-    }).join('')}
-  </svg>`;
 }
 // 簡易モードの内部検査数の内訳（web-audit の modeProjection）。無い報告では何も足さない。
 // ここで示す非表示件数は表示の振り分け（実行した内部検査のうち簡易表示から伏せた数）であり、
@@ -359,17 +332,46 @@ function overviewSection(view, model, collapsible = false) {
 </section>`;
 }
 function categoriesSection(view, anchors = new Map(), collapsible = false) {
-    const radar = htmlRadar(view.radar);
-    const inner = `<div${radar ? ' class="audit-breakdown"' : ''}>${radar ? `<figure class="rpt-radar-figure">${radar}
-    <figcaption>番号は分野の一覧に対応します。</figcaption></figure>` : ''}
-  <ol class="audit-categories">${view.categories.map((category) => `<li>
+    const inner = `<ol class="audit-categories">${view.categories.map((category) => `<li>
     <div class="rpt-category-header"><strong><span class="rpt-axis">${String(category.index)}</span>${escapeHtml(category.label)}</strong> ${escapeHtml(category.text)}</div>
     ${category.score === null ? '' : `<meter min="0" max="100" value="${String(category.score)}" aria-label="${escapeHtml(category.label)} ${String(category.score)}点"></meter>`}
     ${category.contributors.length ? `<span class="rpt-trace">採点に使った証跡：${category.contributors
         .map((id) => anchorLink(anchors.get(id), id)).join('、')}</span>` : ''}
-  </li>`).join('')}</ol></div>
+  </li>`).join('')}</ol>
   ${view.unscoredLine ? `<p>${escapeHtml(view.unscoredLine)}</p>` : ''}`;
     return foldSection('rpt-categories', '分野別等級', inner, collapsible);
+}
+const CHART_SEGMENTS = [
+    ['observed', 'observed', 'seg-observed'],
+    ['missing', 'missing', 'seg-missing'],
+    ['review', 'review', 'seg-review'],
+    ['unconfirmed', 'unconfirmed', 'seg-unconfirmed'],
+    ['notApplicable', 'not-applicable', 'seg-na'],
+];
+function chartsSection(model, collapsible) {
+    const labels = new Map(model.statusCards.map((card) => [card.key, card.label]));
+    const segLabel = (statusKey) => labels.get(statusKey) ?? statusKey;
+    const coverage = model.coverage;
+    const coverageText = coverage.percent !== null
+        ? `診断カバー率 ${String(coverage.percent)}%（判定済み ${String(coverage.determined)}／${String(coverage.denominator)}項目）`
+        : `判定済み ${String(coverage.determined)}／${String(coverage.denominator)}項目（割合は表示しません）`;
+    const coverageBar = coverage.percent !== null && coverage.percent > 0
+        ? `<div class="rpt-chart-bar" aria-hidden="true"><span class="rpt-seg tone-observed" style="width:${String(coverage.percent)}%"></span></div>` : '';
+    const sevMax = Math.max(1, ...model.riskCards.map((card) => card.count));
+    const severity = model.riskCards.map((card) => `<div class="rpt-sev"><span>${escapeHtml(`${card.key} ${card.label}`)}</span><div class="rpt-chart-bar tone-${escapeHtml(card.key)}" aria-hidden="true"><span class="rpt-seg" style="width:${String(Math.round(100 * card.count / sevMax))}%"></span></div><span>${String(card.count)}件</span></div>`).join('');
+    const legend = `<ul class="rpt-legend">${CHART_SEGMENTS.map(([, statusKey, segClass]) => `<li><span class="sw ${segClass}"></span>${escapeHtml(segLabel(statusKey))}</li>`).join('')}<li><span class="sw seg-notrun"></span>未実施</li></ul>`;
+    const rows = model.charts.filter((category) => category.total > 0).map((category) => {
+        const segments = CHART_SEGMENTS.map(([key, statusKey, segClass]) => {
+            const count = category[key];
+            return count > 0 ? `<span class="rpt-seg ${segClass}${segClass === 'seg-observed' || segClass === 'seg-missing' || segClass === 'seg-review' ? ` tone-${statusKey}` : ''}" style="width:${String(100 * count / category.total)}%" title="${escapeHtml(segLabel(statusKey))} ${String(count)}件"></span>` : '';
+        }).join('') + (category.notRun > 0 ? `<span class="rpt-seg seg-notrun" style="width:${String(100 * category.notRun / category.total)}%" title="未実施 ${String(category.notRun)}件"></span>` : '');
+        const counts = [...CHART_SEGMENTS.map(([key, statusKey]) => `${segLabel(statusKey)} ${String(category[key])}件`), `未実施 ${String(category.notRun)}件`].join(' ／ ');
+        return `<div class="rpt-chart-row"><strong>${escapeHtml(category.label)}</strong> <span>（${String(category.total)}項目）</span><div class="rpt-chart-bar" role="img" aria-label="${escapeHtml(`${category.label}：${counts}`)}">${segments}</div><p class="rpt-chart-counts">${escapeHtml(counts)}</p></div>`;
+    }).join('');
+    const inner = `<p>${escapeHtml(coverageText)}</p>${coverageBar}
+  <h3>重要度別の問題件数</h3>${severity}
+  <h3>分野別の内訳（件数）</h3>${legend}${rows || '<p>分野別の内訳を表示できる項目はありません。</p>'}`;
+    return foldSection('rpt-charts', '診断の内訳（件数）', inner, collapsible);
 }
 function prioritySection(model, findingsTarget = '#rpt-findings', gapsTarget = '#rpt-gaps', interactive = false) {
     const actions = model.executive.actions;
@@ -463,7 +465,7 @@ function findingMarkup(finding, collapsible) {
         rows.push(['出典', sourceMarkup(finding.sources)]);
     const details = `<dl class="rpt-details">${rows.map(([label, value]) => `<dt>${escapeHtml(label)}</dt><dd>${value}</dd>`).join('')}</dl>`;
     return `<article class="rpt-finding" id="${escapeHtml(finding.anchor)}">
-  <h4>${escapeHtml(finding.title)}</h4> <span class="rpt-badge" data-status="${escapeHtml(finding.status)}">${escapeHtml(finding.statusLabel)}</span>
+  <h3>${escapeHtml(finding.title)}</h3> <span class="rpt-badge" data-status="${escapeHtml(finding.status)}">${escapeHtml(finding.statusLabel)}</span>
   ${finding.priority !== null ? `<span class="rpt-badge">改善優先度 ${escapeHtml(finding.priority)}</span>` : ''}
   <span class="rpt-trace">${escapeHtml(finding.categoryLabel)}</span>
   ${finding.summary ? `<p>${escapeHtml(finding.summary)}</p>` : ''}
@@ -545,7 +547,7 @@ export function renderReportSections(model, { collapsible = false } = {}) {
     // Native fragment navigation reveals ancestor details when their hidden content is the target.
     const target = (id) => `#${id}${collapsible ? '-content' : ''}`;
     const nav = '<nav class="rpt-jump" aria-label="結果ページ内の移動">'
-        + `<a href="#rpt-actions">優先する改善</a><a href="${target('rpt-risk')}">判定の内訳</a>`
+        + `<a href="#rpt-actions">優先する改善</a><a href="${target('rpt-risk')}">判定の内訳</a><a href="${target('rpt-charts')}">件数の内訳</a>`
         + (confirmed.length ? `<a href="${target('rpt-confirmed')}">確認できた設定</a>` : '')
         + (model.showScores && model.summary ? `<a href="${target('rpt-categories')}">分野別等級</a>` : '')
         + (common.residual.length ? `<a href="${target('rpt-findings')}">診断所見</a>` : '')
@@ -563,6 +565,7 @@ export function renderReportSections(model, { collapsible = false } = {}) {
   </section>`;
     return [
         ...(collapsible ? [head, dashboard, priority, nav] : [head, nav, priority]),
+        chartsSection(model, collapsible),
         riskSection(model, collapsible),
         ...(confirmed.length ? [findingListSection(confirmed, collapsible, {
                 id: 'rpt-confirmed', title: '確認できた設定',
@@ -881,6 +884,7 @@ const TONES = {
 function createPdfLayout(title) {
     const pages = [];
     const links = [];
+    const headings = [];
     let y = 0;
     const out = (command) => {
         const lastIndex = pages.length - 1;
@@ -940,6 +944,7 @@ function createPdfLayout(title) {
     };
     const heading = (value) => {
         ensure(64);
+        headings.push({ text: value, page: pages.length - 1 });
         y -= 8;
         write(value, { size: 13, bold: true, gap: 4, tone: ACCENT });
         out(`${HAIRLINE} RG 0.5 w 45 ${(y + 1).toFixed(1)} m 550 ${(y + 1).toFixed(1)} l S\n${INK} RG\n`);
@@ -971,26 +976,10 @@ function createPdfLayout(title) {
         y -= height + 10;
     };
     return {
-        pages, links, out, newPage, ensure, write, heading, bar, cards,
+        pages, links, headings, out, newPage, ensure, write, heading, bar, cards,
         get y() { return y; },
         set y(value) { y = value; },
     };
-}
-function pdfRadar(axes, centerX, centerY) {
-    const geometry = radarGeometry(axes);
-    if (!geometry)
-        return '';
-    const mapPoint = ([x, y]) => [centerX + 62 * x, centerY - 62 * y].map((n) => n.toFixed(1));
-    const path = (points) => points.map((point, i) => mapPoint(point).join(' ') + (i ? ' l' : ' m')).join(' ') + ' h';
-    const rings = geometry.rings.map((ring) => path(ring) + ' S\n').join('');
-    const spokes = geometry.spokes.map((point) => `${String(centerX)} ${String(centerY)} m ${mapPoint(point).join(' ')} l S\n`).join('');
-    const labels = geometry.labels.map(({ point, label }) => {
-        const [x = 0, y = 0] = mapPoint(point).map(Number);
-        return textLine(label, x - label.length * 2.7, y - 3, 9);
-    }).join('');
-    return '0.95 0.97 0.97 rg 381 ' + String(centerY - 91) + ' 169 182 re f\n'
-        + '0.77 0.84 0.83 RG 0.6 w\n' + rings + spokes + `0.67 0.84 0.81 rg ${ACCENT} RG 1.4 w\n`
-        + path(geometry.plot) + ` B\n${INK} rg ${INK} RG\n` + labels;
 }
 function pdfCover(doc, model) {
     const criteria = '評価基準｜OWASPのHTTPヘッダー資料・IETF RFCなどを参考。'
@@ -1099,27 +1088,66 @@ function pdfSummary(doc, model) {
         view.methodLine + (view.notesLine ? ` ／ ${view.notesLine}` : '')])
         doc.write(line);
 }
+const PDF_SEGMENT_COLORS = {
+    observed: '0.09 0.40 0.25',
+    missing: '0.61 0.26 0.09',
+    review: '0.36 0.31 0.53',
+    unconfirmed: '0.33 0.39 0.42',
+    notApplicable: '0.62 0.70 0.73',
+    notRun: '0.85 0.88 0.89',
+};
+function pdfStackedBar(doc, category) {
+    doc.ensure(42);
+    const topY = doc.y;
+    doc.out(textLine(`${category.label}（${String(category.total)}項目）`, 45, topY - 10, 9.5, { bold: true }));
+    const barY = topY - 26;
+    const barH = 11;
+    const barW = 505;
+    doc.out(`0.93 0.95 0.95 rg 45 ${String(barY)} ${String(barW)} ${String(barH)} re f\n`);
+    let x = 45;
+    const segments = [
+        ['observed', category.observed], ['missing', category.missing], ['review', category.review],
+        ['unconfirmed', category.unconfirmed], ['notApplicable', category.notApplicable], ['notRun', category.notRun],
+    ];
+    for (const [key, count] of segments) {
+        if (count <= 0 || category.total <= 0)
+            continue;
+        const w = barW * count / category.total;
+        doc.out(`${PDF_SEGMENT_COLORS[key] ?? '0.62 0.7 0.69'} rg ${x.toFixed(1)} ${String(barY)} ${w.toFixed(1)} ${String(barH)} re f\n`);
+        if (key === 'unconfirmed') {
+            let hatch = '';
+            for (let hx = x - barH; hx < x + w; hx += 4) {
+                const x0 = Math.max(hx, x);
+                const x1 = Math.min(hx + barH, x + w);
+                if (x1 > x0)
+                    hatch += `${x0.toFixed(1)} ${String(barY)} m ${x1.toFixed(1)} ${String(barY + barH)} l S\n`;
+            }
+            doc.out(`1 1 1 RG 0.7 w ${hatch}`);
+        }
+        x += w;
+    }
+    doc.out(`${INK} rg ${INK} RG\n`);
+    doc.y = topY - 42;
+    doc.write(`設定を確認 ${String(category.observed)}件／設定なし ${String(category.missing)}件／要確認 ${String(category.review)}件／未確認 ${String(category.unconfirmed)}件／対象外 ${String(category.notApplicable)}件／未実施 ${String(category.notRun)}件`, { size: 7.5 });
+}
 function pdfCategories(doc, model) {
     const view = model.summary;
-    if (!view)
-        return;
-    // 見出しとレーダーが改ページで分かれないよう、図の高さを含めて先に確保する。図と一覧が同じページの場合だけ図の下へ進める。
-    doc.ensure(view.radar ? 250 : 90);
-    doc.heading('分野別等級');
-    const top = doc.y;
-    const page = doc.pages.length;
-    doc.out(pdfRadar(view.radar, 465, top - 94));
-    for (const category of view.categories) {
-        doc.write(`${String(category.index)}. ${category.label}　${category.text}`, { size: 9, width: 322 });
-        if (category.score !== null)
-            doc.bar(45, category.score, 220);
-        if (category.contributors.length)
-            doc.write(`採点に使った証跡：${category.contributors.join('、')}`, { size: 7.5, indent: 10, width: 320 });
+    doc.heading('分野別の内訳（件数）');
+    doc.write('色と斜線の凡例：設定を確認／設定なし／要確認／未確認（斜線）／対象外／未実施。件数は各分野の棒グラフの下に示します。', { size: 8.5 });
+    for (const category of model.charts) {
+        if (category.total > 0)
+            pdfStackedBar(doc, category);
     }
-    if (view.radar && doc.pages.length === page && doc.y > top - 192)
-        doc.y = top - 192;
-    if (view.unscoredLine)
-        doc.write(view.unscoredLine, { size: 9 });
+    if (view && model.showScores) {
+        doc.heading('分野別等級');
+        for (const category of view.categories) {
+            doc.write(`${String(category.index)}. ${category.label}　${category.text}`, { size: 9 });
+            if (category.contributors.length)
+                doc.write(`採点に使った証跡：${category.contributors.join('、')}`, { size: 7.5, indent: 10 });
+        }
+        if (view.unscoredLine)
+            doc.write(view.unscoredLine, { size: 9 });
+    }
     doc.heading('項目別判定');
     for (const group of model.itemScores) {
         doc.write(group.label, { size: 10, bold: true });
@@ -1232,6 +1260,7 @@ function pdfSimpleResults(doc, model) {
 function pdfGaps(doc, model) {
     doc.heading('未確認・対象外・診断範囲外');
     const list = (title, rows) => {
+        doc.ensure(36);
         doc.write(`${title}（${String(rows.length)}件）`, { size: 10, bold: true });
         if (!rows.length)
             doc.write('該当なし', { indent: 8 });
@@ -1245,6 +1274,7 @@ function pdfGaps(doc, model) {
     };
     list('未確認の項目', model.unconfirmed);
     list('対象外の項目', model.notApplicable);
+    doc.ensure(40);
     doc.write('診断範囲外', { size: 10, bold: true });
     for (const row of model.outOfScope)
         doc.write(`・${row}`, { indent: 8 });
@@ -1328,13 +1358,13 @@ function pdfPages(model) {
         // 簡易PDFでも HTML と同じく製品・版と CVE/EOL 照合を示す（R19-01）。
         // 順序は HTML（所見 → 製品・版 → 脆弱性情報 → 未確認・対象外）に合わせる。
         pdfSimpleResults(doc, model);
+        pdfCategories(doc, model);
         pdfInventory(doc, model);
         pdfGaps(doc, model);
     }
     else {
         pdfSummary(doc, model);
-        if (model.showScores)
-            pdfCategories(doc, model);
+        pdfCategories(doc, model);
         pdfInventory(doc, model);
         const detailed = model.mode === 'detailed' || model.mode === 'honkaku';
         pdfFindings(doc, detailed ? (model.commonFindingGroups ?? model.findingGroups) : model.findingGroups);
@@ -1346,14 +1376,18 @@ function pdfPages(model) {
         pdfModeComparison(doc, model.publicLookup);
     return {
         links: doc.links,
+        headings: doc.headings,
         pages: doc.pages.map((page, index) => page + `${HAIRLINE} RG 0.5 w 45 49 m 550 49 l S\n${INK} rg\n` + textLine(`${String(index + 1)} / ${String(doc.pages.length)}`, 500, 34, 9)
             + textLine(model.audienceLabel, 45, 34, 8) + textLine(pdfFooterLine(model), 198, 34, 8)),
     };
 }
 export function renderAuditPdf(report, { audience } = {}) {
     const model = buildReportModel(report, audience);
-    const { pages, links } = pdfPages(model);
-    return buildPdf(pages, links);
+    const { pages, links, headings } = pdfPages(model);
+    return buildPdf(pages, links, {
+        title: `${model.title}｜Securi診断レポート`,
+        outlines: headings.map((heading) => ({ title: heading.text, page: heading.page })),
+    });
 }
 // 証跡 PDF の本文は復号可能な16進文字列で埋め込むだけのため、描画前にマスクする。
 function maskEvidenceText(value) {
@@ -1554,7 +1588,16 @@ function pdfEmbeddedWidths(widths) {
     flush();
     return parts.join(' ');
 }
-function buildPdf(pages, linksByPage = []) {
+function pdfTextStringHex(value) {
+    const le = Buffer.from(value, 'utf16le');
+    const swapped = Buffer.alloc(le.length);
+    for (let i = 0; i + 1 < le.length; i += 2) {
+        swapped[i] = le[i + 1] ?? 0;
+        swapped[i + 1] = le[i] ?? 0;
+    }
+    return `<FEFF${swapped.toString('hex').toUpperCase()}>`;
+}
+function buildPdf(pages, linksByPage = [], meta = {}) {
     // F1 is an embedded Noto Sans JP subset (Identity-H, CID = Unicode
     // codepoint, /CIDToGIDMap to subset GIDs, real /W advances) when the
     // vendored font assets are present; otherwise the predefined Japan1
@@ -1587,11 +1630,13 @@ function buildPdf(pages, linksByPage = []) {
         objects.push(stream(`<< /Length ${String(embedded.compressedProgram.length)} /Length1 ${String(embedded.program.length)} /Filter /FlateDecode >>`, embedded.compressedProgram, true), stream(`<< /Length ${String(embedded.compressedCidToGidMap.length)} /Filter /FlateDecode >>`, embedded.compressedCidToGidMap, true));
     }
     const kids = [];
+    const pageIds = [];
     // リンク注釈はページと本文の後ろに置く。表示レイアウトとは独立なのでページ数は変わらない。
     const annotations = [];
     let annotationId = objects.length + pages.length * 2 + 1;
     for (const [pageIndex, content] of pages.entries()) {
         const pageId = objects.length + 1;
+        pageIds.push(pageId);
         kids.push(`${String(pageId)} 0 R`);
         const annotRefs = [];
         for (const { rect, url } of linksByPage[pageIndex] ?? []) {
@@ -1609,6 +1654,26 @@ function buildPdf(pages, linksByPage = []) {
         objects.push(text(`<< /Type /Annot /Subtype /Link /Rect [${safeRect}] /Border [0 0 0] /P ${String(pageId)} 0 R /A << /S /URI /URI (${pdfUriString(maskPdfAnnotationUrl(url))}) >> >>`));
     }
     objects[1] = text(`<< /Type /Pages /Kids [${kids.join(' ')}] /Count ${String(kids.length)} >>`);
+    // しおり（Outlines）と文書タイトル（Info）はページ・注釈の後に追加する。
+    // ページ番号はレイアウト確定後に渡されるため本文レイアウトには影響しない。
+    let infoId;
+    const outlineEntries = (meta.outlines ?? []).filter((entry) => entry.page >= 0 && entry.page < pages.length);
+    if (outlineEntries.length > 0) {
+        const firstItemId = objects.length + 1;
+        const rootId = firstItemId + outlineEntries.length;
+        outlineEntries.forEach((entry, index) => {
+            const itemId = firstItemId + index;
+            const prev = index > 0 ? ` /Prev ${String(itemId - 1)} 0 R` : '';
+            const next = index < outlineEntries.length - 1 ? ` /Next ${String(itemId + 1)} 0 R` : '';
+            objects.push(text(`<< /Title ${pdfTextStringHex(entry.title)} /Parent ${String(rootId)} 0 R /Dest [${String(pageIds[entry.page] ?? 0)} 0 R /XYZ 0 842 0]${prev}${next} >>`));
+        });
+        objects.push(text(`<< /Type /Outlines /First ${String(firstItemId)} 0 R /Last ${String(rootId - 1)} 0 R /Count ${String(outlineEntries.length)} >>`));
+        objects[0] = text(`<< /Type /Catalog /Pages 2 0 R /Lang (ja-JP) /Outlines ${String(rootId)} 0 R /PageMode /UseOutlines >>`);
+    }
+    if (meta.title !== undefined && meta.title !== '') {
+        infoId = objects.length + 1;
+        objects.push(text(`<< /Title ${pdfTextStringHex(meta.title)} /Producer (Securi) >>`));
+    }
     // Document syntax and text runs are ASCII (UTF-16BE hexadecimal); the
     // only binary parts are the FlateDecode font streams appended above.
     const parts = [text('%PDF-1.7\n')];
@@ -1622,6 +1687,6 @@ function buildPdf(pages, linksByPage = []) {
         return offset;
     });
     const xref = length;
-    parts.push(text(`xref\n0 ${String(objects.length + 1)}\n0000000000 65535 f \n${offsets.join('')}trailer\n<< /Size ${String(objects.length + 1)} /Root 1 0 R >>\nstartxref\n${String(xref)}\n%%EOF\n`));
+    parts.push(text(`xref\n0 ${String(objects.length + 1)}\n0000000000 65535 f \n${offsets.join('')}trailer\n<< /Size ${String(objects.length + 1)} /Root 1 0 R${infoId !== undefined ? ` /Info ${String(infoId)} 0 R` : ''} >>\nstartxref\n${String(xref)}\n%%EOF\n`));
     return bufferConcat(parts);
 }

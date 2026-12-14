@@ -226,6 +226,10 @@ function summarizeCategory(spec, checks) {
     const complete = planned > 0 && evaluated.length === planned;
     const sum = evaluated.reduce((total, check) => total + (WEB_SCORE_METHOD.points[check.status] ?? 0), 0);
     const score = evaluated.length ? Math.round(sum / evaluated.length) : null;
+    const statusCounts = { observed: 0, missing: 0, review: 0, unconfirmed: 0, notApplicable: 0 };
+    for (const check of members) {
+        statusCounts[check.status === 'not-applicable' ? 'notApplicable' : check.status] += 1;
+    }
     return {
         id: spec.id,
         label: spec.label,
@@ -242,6 +246,7 @@ function summarizeCategory(spec, checks) {
         notApplicable: members.length - applicable.length,
         unscored: applicable.length - scoreable.length,
         total: members.length,
+        statusCounts,
         contributors: evaluated.map((check) => check.id),
         sum,
     };
@@ -333,7 +338,7 @@ export function summarizeWebAudit(report) {
         evaluated: draft.evaluated, planned: draft.planned, complete: draft.complete,
         included: includedIds.has(draft.id), required: draft.required, scored: draft.scored,
         unconfirmed: draft.unconfirmed, absent: draft.absent, notApplicable: draft.notApplicable,
-        unscored: draft.unscored, total: draft.total, contributors: draft.contributors,
+        unscored: draft.unscored, total: draft.total, statusCounts: draft.statusCounts, contributors: draft.contributors,
     }));
     const byCategory = new Map(categories.map((category) => [category.id, category]));
     const counts = { observed: 0, missing: 0, review: 0, unconfirmed: 0, notApplicable: 0 };
@@ -1242,6 +1247,10 @@ function maskReportText(value) {
 // なっても衝突しないよう一意化する）。元の id が変わらない行は既存 anchor を保持し、
 // 写し同士は元の id で対応づけて同じ anchor を共有する（リンク先の維持）。
 function maskReportModel(model) {
+    if (model.audience === 'external') {
+        // 外部提示ではKEV照合の分野自体を見せない（既存の等級・KEV非表示と同規則）。
+        model.charts = model.charts.filter((category) => category.id !== 'kev');
+    }
     const anchoredRows = [
         ...model.findings,
         ...model.executive.actions,
@@ -1479,6 +1488,12 @@ export function buildAuditReportModel(report, { audience = 'internal' } = {}) {
         specStatusCounts,
         specStatusLabels: SPEC_STATUS_LABELS,
         coverageLine,
+        charts: summary.categories.filter((category) => category.total + category.absent > 0).map((category) => ({
+            id: category.id, label: category.label, total: category.total + category.absent,
+            observed: category.statusCounts.observed, missing: category.statusCounts.missing,
+            review: category.statusCounts.review, unconfirmed: category.statusCounts.unconfirmed,
+            notApplicable: category.statusCounts.notApplicable, notRun: category.absent,
+        })),
         vulnerabilityLine,
         // 等級の判定理由は自社ホストの内部モデルだけが運ぶ（公開・外部提示では伏せる）。
         gradeReasons: showScores ? summary.gradeReasons : [],

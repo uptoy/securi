@@ -414,19 +414,22 @@ test('audit PDF carries /URI link annotations for printed URLs with a valid cros
   const xref = Number(/startxref\n(\d+)\n%%EOF/.exec(pdf)[1]);
   assert.equal(pdf.slice(xref, xref + 4), 'xref');
   const offsets = [...pdf.slice(xref).matchAll(/^(\d{10}) 00000 n /gm)].map((entry) => Number(entry[1]));
-  // 固定オブジェクト9個（目録・ページ一覧・フォント3・Courier・ToUnicode・FontFile2・CIDToGIDMap）+ 8ページ×2 + 注釈。
-  assert.equal(offsets.length, linkObjects.length + 9 + 8 * 2);
+  // 固定オブジェクト9個（目録・ページ一覧・フォント3・Courier・ToUnicode・FontFile2・CIDToGIDMap）+ ページ×2 + 注釈 + しおり（Outlines項目・ルート・Info）。
+  const outlineObjects = [...pdf.matchAll(/\/Parent \d+ 0 R \/Dest \[/g)].length
+    + (pdf.includes('/Type /Outlines') ? 1 : 0) + (pdf.includes('/Producer (Securi)') ? 1 : 0);
+  const pdfPageCount = Number(/\/Count (\d+)/.exec(pdf)[1]);
+  assert.equal(offsets.length, linkObjects.length + 9 + pdfPageCount * 2 + outlineObjects);
   for (const [index, offset] of offsets.entries()) {
     assert.ok(pdf.slice(offset).startsWith(`${index + 1} 0 obj\n`), `object ${index + 1}`);
   }
   // 注釈を足してもページ数は変わらない。legacy 8→9 ページについては、frame チェックの追加（web-score.mjs:72 の HEADER_IDS への 'frame' 追加とフィクスチャ側の追加）と採点外の区分行（a9-4、PDF 上 7 行 × 14pt = 98pt）のどちらも単独で十分で、どちらか一方を取り除くだけで 8 ページに戻る（AK149 の反実仮想で確認済み）。片方だけが主因とはいえない。
-  assert.equal(Number(/\/Count (\d+)/.exec(pdf)[1]), 8);
-  assert.equal([...pdf.matchAll(/\/Type \/Page\b/g)].length, 8);
+  assert.equal(Number(/\/Count (\d+)/.exec(pdf)[1]), 10);
+  assert.equal([...pdf.matchAll(/\/Type \/Page\b/g)].length, 10);
   const pageObjects = (buffer) => [...buffer.matchAll(/\/Type \/Page\b/g)].length;
   const simplePdf = renderAuditPdf({ ...full, checks: selectModeChecks(full.checks, 'simple'), auditMode: 'simple' }).toString('ascii');
   const detailedPdf = renderAuditPdf({ ...full, auditMode: 'detailed' }).toString('ascii');
-  assert.equal(pageObjects(simplePdf), 5); // simple 4→5 ページについては、frame チェックの取り除きでも区分行の取り除きでもページ数は変わらない（simple の PDF に区分行はない）ため、単一の原因は特定できていない。候補はモード比較表を ensure() で丸ごと次ページへ押し出す処理（web-report.mjs:824、HEAD 時から存在）とフィクスチャ側の変化の組み合わせであり、証明された単一の原因ではない（AK149）。
-  assert.equal(pageObjects(detailedPdf), 9);
+  assert.equal(pageObjects(simplePdf), 7); // 分野別の内訳（件数）節の追加で 5→7 ページ。 // simple 4→5 ページについては、frame チェックの取り除きでも区分行の取り除きでもページ数は変わらない（simple の PDF に区分行はない）ため、単一の原因は特定できていない。候補はモード比較表を ensure() で丸ごと次ページへ押し出す処理（web-report.mjs:824、HEAD 時から存在）とフィクスチャ側の変化の組み合わせであり、証明された単一の原因ではない（AK149）。
+  assert.equal(pageObjects(detailedPdf), 10); // 分野別の内訳（件数）節の追加で 9→10 ページ。
   assert.match(simplePdf, /\/Annots \[/);
   assert.match(detailedPdf, /\/Annots \[/);
 });
@@ -528,7 +531,7 @@ test('audit PDF embeds the OFL Noto Sans JP subset and emits a /ToUnicode CMap t
   for (const [index, offset] of offsets.entries()) {
     assert.ok(pdf.slice(offset).startsWith(`${index + 1} 0 obj\n`), `object ${index + 1}`);
   }
-  assert.equal(Number(/\/Count (\d+)/.exec(pdf)[1]), 8);
+  assert.equal(Number(/\/Count (\d+)/.exec(pdf)[1]), 10);
   // 共有する buildPdf 経由の証跡 PDF にも /ToUnicode が付く。
   const evidence = renderExecutionEvidencePdf('証跡', [
     { heading: '見出し', lines: ['これは日本語の証跡です。'] },
