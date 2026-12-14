@@ -94,7 +94,7 @@ function requireDenialString(value, field, maxLength) {
         throw new ConsentValidationError("invalid-input", `${field} は空ではなりません`);
     }
     if (trimmed.length > maxLength) {
-        throw new ConsentValidationError("invalid-input", `${field} は ${maxLength} 文字以内でなければなりません`);
+        throw new ConsentValidationError("invalid-input", `${field} は ${String(maxLength)} 文字以内でなければなりません`);
     }
     return trimmed;
 }
@@ -152,11 +152,12 @@ const DENIAL_LOG_KEYS = [
     "reason",
     "operator",
 ];
+const DENIAL_LOG_KEY_SET = new Set(DENIAL_LOG_KEYS);
 /** unknown 入力を検証し、正規化済みの ConsentDenialLog を返す。 */
 export function parseConsentDenialLog(value) {
     const obj = requirePlainObject(value, "denialLog");
     for (const key of Object.keys(obj)) {
-        if (!DENIAL_LOG_KEYS.includes(key)) {
+        if (!DENIAL_LOG_KEY_SET.has(key)) {
             throw new ConsentValidationError("unknown-field", `denialLog に未知のフィールド "${key}" があります`);
         }
     }
@@ -229,6 +230,9 @@ const LEDGER_HEX64_RE = /^[0-9a-f]{64}$/;
 const LEDGER_HEAD_DOMAIN = "securi-consent-ledger-head-v2:";
 const LEDGER_HEADFILE_DOMAIN = "securi-consent-ledger-headfile-v2:";
 const LEDGER_HEAD_FILE_KEYS = ["ledgerId", "generation", "head", "mac"];
+const LEDGER_V2_KEY_SET = new Set(LEDGER_V2_KEYS);
+const LEDGER_V1_KEY_SET = new Set(LEDGER_V1_KEYS);
+const LEDGER_HEAD_FILE_KEY_SET = new Set(LEDGER_HEAD_FILE_KEYS);
 function invalidLedger(message) {
     throw new ConsentStoreError("invalid-ledger", message);
 }
@@ -253,12 +257,12 @@ function timingEqualHex64(a, b) {
 }
 function computeLedgerHeadWithKey(keyBytes, ledgerId, generation, prevHead, records) {
     return createHmac("sha256", keyBytes)
-        .update(`${LEDGER_HEAD_DOMAIN}${ledgerId}:${generation}:${prevHead}:${JSON.stringify(records)}`)
+        .update(`${LEDGER_HEAD_DOMAIN}${ledgerId}:${String(generation)}:${prevHead}:${JSON.stringify(records)}`)
         .digest("hex");
 }
 function computeHeadFileMacWithKey(keyBytes, ledgerId, generation, head) {
     return createHmac("sha256", keyBytes)
-        .update(`${LEDGER_HEADFILE_DOMAIN}${ledgerId}:${generation}:${head}`)
+        .update(`${LEDGER_HEADFILE_DOMAIN}${ledgerId}:${String(generation)}:${head}`)
         .digest("hex");
 }
 /**
@@ -334,7 +338,7 @@ export function parseConsentLedgerHeadText(text, integrityKey) {
     }
     const obj = parsed;
     for (const key of Object.keys(obj)) {
-        if (!LEDGER_HEAD_FILE_KEYS.includes(key)) {
+        if (!LEDGER_HEAD_FILE_KEY_SET.has(key)) {
             invalidLedger(`ヘッドファイルに未知のフィールド "${key}" があります`);
         }
     }
@@ -371,7 +375,7 @@ function parseLedgerRecordsStrict(rawRecords, integrityKey) {
         }
         catch (err) {
             const detail = err instanceof Error ? err.message : String(err);
-            invalidLedger(`保存済み同意台帳の ${index} 件目が不正です: ${detail}`);
+            invalidLedger(`保存済み同意台帳の ${String(index)} 件目が不正です: ${detail}`);
         }
         if (seen.has(record.id)) {
             invalidLedger(`保存済み同意台帳に重複した id "${record.id}" があります`);
@@ -384,7 +388,7 @@ function parseLedgerRecordsStrict(rawRecords, integrityKey) {
 /** v1 封筒 ({schemaVersion:1, records}) を厳密検証してレコード列を返す (移行・空互換専用)。 */
 function parseV1LedgerRecords(parsed, integrityKey) {
     for (const key of Object.keys(parsed)) {
-        if (!LEDGER_V1_KEYS.includes(key)) {
+        if (!LEDGER_V1_KEY_SET.has(key)) {
             invalidLedger(`保存済み同意台帳に未知のフィールド "${key}" があります`);
         }
     }
@@ -393,7 +397,7 @@ function parseV1LedgerRecords(parsed, integrityKey) {
 /** v2 封筒オブジェクトを厳密検証する (ヘッド再計算と定数時間比較を含む)。 */
 function parseV2LedgerEnvelope(parsed, integrityKey) {
     for (const key of Object.keys(parsed)) {
-        if (!LEDGER_V2_KEYS.includes(key)) {
+        if (!LEDGER_V2_KEY_SET.has(key)) {
             invalidLedger(`保存済み同意台帳に未知のフィールド "${key}" があります`);
         }
     }
@@ -459,7 +463,7 @@ export function parseConsentLedgerEnvelope(text, integrityKey) {
         invalidLedger("保存済み同意台帳が旧形式 (v1) のため拒否します。書込みまたは migrateLedger() で v2 へ移行してください");
     }
     if (parsed["schemaVersion"] !== LEDGER_V2_SCHEMA_VERSION) {
-        invalidLedger(`保存済み同意台帳の schemaVersion は ${LEDGER_V2_SCHEMA_VERSION} でなければなりません`);
+        invalidLedger(`保存済み同意台帳の schemaVersion は ${String(LEDGER_V2_SCHEMA_VERSION)} でなければなりません`);
     }
     return parseV2LedgerEnvelope(parsed, integrityKey);
 }
@@ -602,6 +606,10 @@ async function syncDirectory(dirPath) {
         await handle.close();
     }
 }
+/** 投げられた値から `code` を型アサーションなしで読む (Node の fs エラーは文字列 code を持つ)。 */
+function thrownErrorCode(err) {
+    return typeof err === "object" && err !== null && "code" in err ? err.code : undefined;
+}
 /* ------------------------------------------------------------------ */
 /* 台帳パス別名ポリシー (AL71)                                         */
 /*                                                                     */
@@ -684,7 +692,7 @@ function consentLedgerQueuePath(ledgerPath) {
 }
 /** 同じ台帳を共有するストア間で変更処理を直列化する。 */
 function enqueueLedgerMutation(ledger, task) {
-    const rawPathKey = ledger[CONSENT_LEDGER_PATH_KEY];
+    const rawPathKey = Reflect.get(ledger, CONSENT_LEDGER_PATH_KEY);
     const pathKey = typeof rawPathKey === "string" && rawPathKey !== "" ? rawPathKey : null;
     const previous = pathKey !== null
         ? (ledgerPathMutationTails.get(pathKey) ?? Promise.resolve())
@@ -734,7 +742,7 @@ export function createFileConsentLedgerIO(ledgerPath) {
                 file = await fsOpen(ledgerPath, LEDGER_O_RDONLY | LEDGER_O_NOFOLLOW | LEDGER_O_NONBLOCK);
             }
             catch (err) {
-                if (err?.code === "ENOENT") {
+                if (thrownErrorCode(err) === "ENOENT") {
                     // 台帳ファイル欠落時も、ディレクトリが存在する場合は権限を
                     // 検証する (AL74)。ディレクトリ自体が無い場合は従来どおり
                     // 空台帳とする (起動可・書込み時は ENOENT で失敗)。
@@ -742,7 +750,7 @@ export function createFileConsentLedgerIO(ledgerPath) {
                         await assertConsentDirHardened(dirPath);
                     }
                     catch (dirErr) {
-                        if (dirErr?.code === "ENOENT") {
+                        if (thrownErrorCode(dirErr) === "ENOENT") {
                             return null;
                         }
                         throw dirErr;
@@ -842,7 +850,7 @@ export function createFileConsentAppendSinkIO(path) {
                     LEDGER_O_NONBLOCK);
             }
             catch (err) {
-                if (err?.code !== "ENOENT")
+                if (thrownErrorCode(err) !== "ENOENT")
                     throw err;
                 handle = await fsOpen(path, LEDGER_O_WRONLY |
                     LEDGER_O_APPEND |
@@ -995,7 +1003,7 @@ export function createConsentStore(deps) {
             };
         }
         if (parsed["schemaVersion"] !== LEDGER_V2_SCHEMA_VERSION) {
-            invalidLedger(`保存済み同意台帳の schemaVersion は ${LEDGER_V2_SCHEMA_VERSION} でなければなりません`);
+            invalidLedger(`保存済み同意台帳の schemaVersion は ${String(LEDGER_V2_SCHEMA_VERSION)} でなければなりません`);
         }
         const envelope = parseV2LedgerEnvelope(parsed, integrityKey);
         if (headLedger !== undefined) {
@@ -1006,7 +1014,7 @@ export function createConsentStore(deps) {
             if (headFile.ledgerId !== envelope.ledgerId ||
                 headFile.generation !== envelope.generation ||
                 headFile.head !== envelope.head) {
-                invalidLedger(`ヘッドファイルと台帳が一致しません (ヘッド generation=${headFile.generation} / 台帳 generation=${envelope.generation})`);
+                invalidLedger(`ヘッドファイルと台帳が一致しません (ヘッド generation=${String(headFile.generation)} / 台帳 generation=${String(envelope.generation)})`);
             }
         }
         return {
@@ -1189,6 +1197,15 @@ export function createConsentStore(deps) {
     };
     return Object.freeze(store);
 }
+function hasConsentStoreLoadByHost(value) {
+    if (value === null)
+        return false;
+    if (typeof value !== "object" && typeof value !== "function")
+        return false;
+    if (!("loadByHost" in value))
+        return false;
+    return typeof value.loadByHost === "function";
+}
 /**
  * 台帳ストアから、ホストと診断種別に有効な最初の同意レコードを返す。
  * 該当が無ければ null (呼び出し側は fail-closed で拒否する)。
@@ -1199,7 +1216,7 @@ export function createConsentStore(deps) {
  * ここでの再検証は種別の確認が中心になる。
  */
 export async function findConsentRecordForDiagnosis(store, host, diagnosisKind, now) {
-    if (!store || typeof store.loadByHost !== 'function') {
+    if (!hasConsentStoreLoadByHost(store)) {
         throw new TypeError('consent store must provide loadByHost(host, now)');
     }
     const records = await store.loadByHost(host, now);
