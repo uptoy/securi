@@ -2,7 +2,7 @@
 
 ## 本番公開版
 
-現行の正規URLは https://securi.aigent-works.com/ です。入口は Caddy と Basic 認証です。トップの許可対象は [自社ドメイン] のみ。入力フォーム、結果画面、HTML・PDF に対応します。旧 Cloud Run 版は履歴であり、現行の公開先ではありません。
+現行の正規URLは https://securi.aigent-works.com/ です。入口は Caddy と Basic 認証です。トップの許可対象は登録済みホスト（[自社ドメイン] など）が基本ですが、公開設定チェック（`PORTFOLIO_AUDIT_PUBLIC_LOOKUP=1`）を有効にした環境では、登録されていない公開ドメインも対象にできます（下表および「さくらのVPS公開版の運用」を参照）。入力フォーム、結果画面、HTML・PDF に対応します。旧 Cloud Run 版は履歴であり、現行の公開先ではありません。
 
 公開設定チェックを有効にした環境では、登録されていない公開ドメインにも HTTPS の証明書・ヘッダーと公開DNSの簡易チェックを実行できます。通常診断は登録済みホスト、または DNS TXT を使って所有権を確認したホストで利用できます。入力URLは同じホストのHTTPSルートに正規化します。設定方法は [Cloud Run の配置手順](deploy/cloud-run/README.md) を参照してください。
 
@@ -17,6 +17,23 @@
 
 Basic 認証後のトップ `/` に登録済み URL の入力欄を表示します。`/results/:id` に進捗、総合所見、設定別結果、改善方法、HTML・PDF の取得リンクを表示します。登録対象の通常診断は公開 HTTPS ルートの GET、HTTP 転送確認の HEAD、公開 DNS を使います。取得できなかった版、外部資料未設定の照合、TLS 詳細は未確認とします。[Cloud Run 設定](deploy/cloud-run/README.md)
 
+Web診断のHTTP経路は次のとおりです（コードの正本は `src/web-audit-routes.mjs` と `bin/portfolio.mjs`）。JSON APIはなく、診断の受付はフォームPOSTだけです。
+
+| 経路 | 方法 | 認証・条件 |
+|---|---|---|
+| `/healthz` | GET、HEAD | 認証不要。正確なパスのみ。本文は `ok`。他の方法は405 |
+| `/` | GET、HEAD | Basic認証必須。診断フォーム |
+| `/assets/audit-progress.js` | GET、HEAD | Basic認証必須。進捗ポーリングのスクリプト |
+| `/diagnosis` | POST | Basic認証必須。`Origin` が自オリジンと完全一致すること（不一致は403）。`application/x-www-form-urlencoded` で `url` 必須、`mode` は `simple`、`detailed`、`public`、`verified`、`challenge` のいずれか（`verified` と `challenge` は公開設定チェック有効時だけ）、フォームの同意チェック（`consent=1`）付き。成功時は303で `/results/:id` へ転送し、`challenge` はジョブを作らず確認コードを表示します |
+| `/results/:id` | GET、HEAD | Basic認証必須。本人（診断した資格情報）のみ。他人の結果と期限切れ（30分保持）は404 |
+| `/results/:id/status` | GET、HEAD | Basic認証必須。本人のみ。JSON（`state`、`step`、`message`）を返します |
+| `/results/:id/report.html`、`report.pdf` | GET、HEAD | Basic認証必須。本人のみ。生成前は404 |
+| `/results/:id/run` | POST | Basic認証必須。`Origin` 一致必須（不一致は403）。待機中の診断を開始し、303で結果画面へ戻ります。JavaScript無し環境の開始ボタンも同じ経路です |
+
+診断は同時に1件だけで、次の受付は10秒あけて直列です。保存枠は20件で、空くまでの時間は `Retry-After` 付きの429で返します。結果はプロセス内に30分保持します（再起動で消えます）。
+
+診断設定が無い閲覧専用の配信では、認証後に `/`、`report.html`、`report.pdf` が静的な見本ファイルを返します（GET、HEADのみ。他の方法は405）。診断の経路は Basic認証の配信でのみ有効で、閲覧専用の Cloudflare Access と IAP では診断を開始できません。同意台帳（`PORTFOLIO_CONSENT=1`）を有効にした場合、チェックだけでは簡易診断までで、詳細診断には DNS TXTによる所有権確認の記録が必要です。
+
 （履歴）通常の本番配信は `portfolio-r3-b0a50f` の100%でした。現行はさくらVPS（https://securi.aigent-works.com/）です。招待制LPから診断を始められます。LP には診断例、分野別レーダー、対象範囲、利用条件、データの取り扱い、上下の診断フォームがあります。以下の M1 配信構成は従来案です。
 
 Cloud Run の r3 実測では DNSSEC の A 応答、TLS 1.2・1.3、登録済み DKIM 公開鍵、Carpathian の観測リストを照合しました。判定済み28/39、未確認10、対象外1、カバー率71.8%、A・91点です。[実測とリリース状況](research/R2-LIVE-VERIFICATION.md)
@@ -25,7 +42,7 @@ Cloud Run の r3 実測では DNSSEC の A 応答、TLS 1.2・1.3、登録済み
 
 Cloudflare Tunnel＋Access と M1 Mac を採用する。閲覧サービスは招待者に架空データの HTML・PDF を配信する。診断処理と生の結果は運営側のローカル環境で管理する。営業・集客・収益化・一般公開は未定。
 
-Node.js 22 以上で `node bin/build-portfolio-demo.mjs <未作成の出力ディレクトリ>` を実行すると見本を生成する。HTML のみは `--html-only`。閲覧サービスの設定と検証は [M1 配置手順](deploy/README.md) を参照。Cloudflare の設定変更と外部公開は別途承認後に実施する。
+Node.js 22 以上で `node bin/build-portfolio-demo.mjs <未作成の出力ディレクトリ>` を実行すると見本を生成する。既定では製品の `src/web-report.mjs` の `renderAuditHtml`・`renderAuditPdf` で HTML と PDF を生成する（Chrome で印刷しない）。HTML のみは `--html-only`（従来の見本 HTML）。閲覧サービスの設定と検証は [M1 配置手順](deploy/README.md) を参照。Cloudflare の設定変更と外部公開は別途承認後に実施する。
 
 以下の診断機能・検証記録は従来のローカル PoC の履歴。閲覧用には Nikto と Wapiti 経由の Nikto データ、条件未確認の素材、生の診断結果を含めない。
 
