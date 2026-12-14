@@ -13,6 +13,7 @@
  * - CSS 本体: url(...) と @import の外部参照を抽出する。
  */
 import { maskSecrets } from "./web-assets.mjs";
+import { findPrivateKeyBlockSpans, hasWholeSegmentKeyword, scanSecretAssignments as scanSecretAssignmentMatches, secretKeySegments, } from "./normalize/common.mjs";
 const VERSION_SOURCE = "\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?";
 const LIBRARY_ALIASES = new Map([
     ["angular.js", "angular"],
@@ -97,74 +98,8 @@ function lineNumberAt(content, index) {
 }
 const SECRET_KEY_KEYWORD = /api[_-]?key|secret|token|password|passwd|credential|private[_-]?key|access[_-]?key|user[_-]?name/i;
 const SECRET_METADATA_SEGMENTS = new Set(["hint", "count", "question"]);
-/**
- * `([A-Z]+)([A-Z][a-z])` の境界を線形時間で挿入する (AK291)。
- * 旧 regex は長い大文字連続 (例: 100K 文字の glued token) で
- * backtrack により二次時間になる。意味は同等: 大文字連続が
- * 2 文字以上で小文字に続く場合、その直前 (最後の大文字の前) で切る。
- */
-function insertAcronymBoundaries(text) {
-    let out = "";
-    let i = 0;
-    while (i < text.length) {
-        const code = text.charCodeAt(i);
-        if (code >= 65 && code <= 90) {
-            let runEnd = i + 1;
-            while (runEnd < text.length) {
-                const next = text.charCodeAt(runEnd);
-                if (next >= 65 && next <= 90)
-                    runEnd += 1;
-                else
-                    break;
-            }
-            const nextCode = runEnd < text.length ? text.charCodeAt(runEnd) : -1;
-            if (runEnd - i >= 2 && nextCode >= 97 && nextCode <= 122) {
-                out += text.slice(i, runEnd - 1) + "_" + text.charAt(runEnd - 1) + text.charAt(runEnd);
-                i = runEnd + 1;
-            }
-            else {
-                out += text.slice(i, runEnd);
-                i = runEnd;
-            }
-        }
-        else {
-            out += text.charAt(i);
-            i += 1;
-        }
-    }
-    return out;
-}
-/** camelCase / snake / kebab の識別子を小文字セグメントに分割する (線形時間)。 */
-function secretKeySegments(key) {
-    const segments = [];
-    for (const chunk of key.split(/[_$-]+/)) {
-        if (chunk.length === 0)
-            continue;
-        const marked = insertAcronymBoundaries(chunk.replace(/([a-z0-9])([A-Z])/g, "$1_$2"));
-        for (const piece of marked.split("_")) {
-            if (piece.length > 0)
-                segments.push(piece.toLowerCase());
-        }
-    }
-    return segments;
-}
-/**
- * sid / session / sessionid をセグメントとして含むキーか (部分一致は含まない)。
- * 比較は小文字セグメント同士で行い (AK263)、大文字連結の標準セッション
- * クッキー名 jsessionid / phpsessid も対象にする。交互ケースのような
- * camel 分割で崩れる表記は英数字だけの正規化形でも判定する。
- */
-function hasWholeSegmentKeyword(key) {
-    const segments = secretKeySegments(key);
-    if (segments.includes("sid") ||
-        segments.includes("session") ||
-        segments.includes("sessionid") ||
-        segments.includes("jsessionid") ||
-        segments.includes("phpsessid")) {
-        return true;
-    }
-    const normalized = key.toLowerCase().replace(/[^a-z0-9]+/g, "");
-    return normalized === "jsessionid" || normalized === "phpsessid";
+function isSecretAssignmentKey(key) {
+    return SECRET_KEY_KEYWORD.test(key) || hasWholeSegmentKeyword(key);
 }
 /**
  * 報告候補としてセグメントで判定する。末尾がメタデータ語 (hint/count/question)
@@ -180,169 +115,17 @@ function isReportableSecretKey(key) {
     const last = segments[segments.length - 1] ?? "";
     return !SECRET_METADATA_SEGMENTS.has(last);
 }
-const WHITESPACE_CHAR = /\s/;
-const UNQUOTED_SECRET_VALUE_EXCLUDED = /[\s"'`,;\}\]\)\(]/;
-// '/" の終端クォート探索の上限文字数。未発見時は行末までを未終端一致とする。
-// バッククォートは複数行にまたがるため上限なしで探索する。
-const QUOTED_VALUE_SEARCH_LIMIT = 1024;
 /**
  * identifier token を走査し、キーワードを含むキーへの
  * 代入を列挙する (クォートなし・被引用キー・裸テンプレートも含む。
- * 未終端一致も含む。候補化の長さ判定は呼び出し側)。旧来の
- * `*keyword*` 分割 regex はキーワード密集入力や終端のない
- * バッククォート文字列で二次時間になるため、トークン走査 +
- * キーワード判定に置き換えた (線形時間)。
- * tokenRe は上限なしだが各文字は最大1回だけマッチ対象になるため線形のまま。
+ * 未終端一致も含む。候補化の長さ判定は呼び出し側)。走査本体は
+ * normalize/common.mts の scanSecretAssignments を共用する。
  */
 function scanSecretAssignments(text) {
-    const matches = [];
-    const tokenRe = /[A-Za-z_$][A-Za-z0-9_$-]*/g;
-    let token;
-    while ((token = tokenRe.exec(text)) !== null) {
-        const key = token[0];
-        if (!SECRET_KEY_KEYWORD.test(key) && !hasWholeSegmentKeyword(key))
-            continue;
-        const keyStart = token.index;
-        let i = keyStart + key.length;
-        while (i < text.length && WHITESPACE_CHAR.test(text.charAt(i)))
-            i += 1;
-        let sepChar = text.charAt(i);
-        let bareBacktick = false;
-        if (sepChar === '"' || sepChar === "'" || sepChar === "`") {
-            // Quoted key (JSON form): {"token":"..."} — skip the closing quote
-            // when a separator follows, otherwise the value leaks.
-            let k = i + 1;
-            while (k < text.length && WHITESPACE_CHAR.test(text.charAt(k)))
-                k += 1;
-            const afterKey = text.charAt(k);
-            if (afterKey === ":" || afterKey === "=" || afterKey === "：") {
-                if (afterKey === "=" && (text.charAt(k + 1) === "=" || text.charAt(k + 1) === ">"))
-                    continue;
-                i = k;
-                sepChar = afterKey;
-            }
-            else if (sepChar === "`") {
-                // Bare template (tagged-template form): token `...` with no separator.
-                bareBacktick = true;
-            }
-            else {
-                continue;
-            }
-        }
-        if (!bareBacktick) {
-            // Full-width colon (U+FF1A) is an assignment separator too (AK263).
-            if (sepChar !== ":" && sepChar !== "=" && sepChar !== "：")
-                continue;
-            // `==` (比較) と `=>` (アロー関数) は代入ではないためマスクしない。
-            if (sepChar === "=" && (text.charAt(i + 1) === "=" || text.charAt(i + 1) === ">"))
-                continue;
-            i += 1;
-            while (i < text.length && WHITESPACE_CHAR.test(text.charAt(i)))
-                i += 1;
-        }
-        const valueQuote = text.charAt(i);
-        if (valueQuote !== '"' && valueQuote !== "'" && valueQuote !== "`") {
-            // Unquoted assignment (token=abc123): scan to a delimiter. A value
-            // already replaced by the layer-1 placeholder stays untouched.
-            if (text.startsWith("[MASKED]", i))
-                continue;
-            const valueStart = i;
-            while (i < text.length && !UNQUOTED_SECRET_VALUE_EXCLUDED.test(text.charAt(i)))
-                i += 1;
-            if (i === valueStart)
-                continue;
-            matches.push({
-                keyStart,
-                key,
-                quote: "",
-                valueStart,
-                value: text.slice(valueStart, i),
-                end: i,
-                unterminated: false,
-            });
-            tokenRe.lastIndex = i;
-            continue;
-        }
-        const quote = valueQuote;
-        i += 1;
-        const valueStart = i;
-        // 終端クォートをエスケープ考慮で探索する。バッククォートは
-        // テンプレートリテラルとして複数行にまたがりうるため残り入力
-        // 全体を一度だけ走査する。上限で打ち切ると2行目以降が漏れる。
-        // '/" は上限内で探索するが、改行を跨いだ場合は閉じクォートが
-        // 後続行にある可能性があるため EOF まで一度だけ延長する
-        // (各領域は最大1回だけ走査され線形時間のまま)。見つからなければ
-        // 行末 (改行なしなら EOF) までを未終端一致として返す (fail-closed)。
-        let searchLimit = quote === "`"
-            ? text.length
-            : Math.min(text.length, valueStart + QUOTED_VALUE_SEARCH_LIMIT);
-        let closing = -1;
-        let crossedNewline = false;
-        for (let j = valueStart; j < text.length && j <= searchLimit; j += 1) {
-            const ch = text.charAt(j);
-            if (ch === "\\") {
-                j += 1;
-                continue;
-            }
-            if (quote !== "`" && ch === "\n")
-                crossedNewline = true;
-            if (ch === quote) {
-                closing = j;
-                break;
-            }
-            if (j === searchLimit && crossedNewline && searchLimit < text.length) {
-                searchLimit = text.length;
-            }
-        }
-        if (closing !== -1) {
-            if (closing === valueStart)
-                continue;
-            matches.push({
-                keyStart,
-                key,
-                quote,
-                valueStart,
-                value: text.slice(valueStart, closing),
-                end: closing + 1,
-                unterminated: false,
-            });
-            tokenRe.lastIndex = closing + 1;
-        }
-        else if (quote === "`") {
-            // 閉じバッククォートがない複数行テンプレート: EOF までを
-            // 未終端一致とする (行末で切ると2行目以降が漏れるため)。
-            // value はマスク範囲全体を指すため候補の len も範囲全体になる。
-            if (text.length === valueStart)
-                continue;
-            matches.push({
-                keyStart,
-                key,
-                quote,
-                valueStart,
-                value: text.slice(valueStart),
-                end: text.length,
-                unterminated: true,
-            });
-            tokenRe.lastIndex = text.length;
-        }
-        else {
-            const newlineIndex = text.indexOf("\n", valueStart);
-            const lineEnd = newlineIndex === -1 ? text.length : newlineIndex;
-            if (lineEnd === valueStart)
-                continue;
-            matches.push({
-                keyStart,
-                key,
-                quote,
-                valueStart,
-                value: text.slice(valueStart, lineEnd),
-                end: lineEnd,
-                unterminated: true,
-            });
-            tokenRe.lastIndex = lineEnd;
-        }
-    }
-    return matches;
+    return scanSecretAssignmentMatches(text, {
+        isSecretKey: isSecretAssignmentKey,
+        skipMaskedPlaceholderValue: true,
+    });
 }
 // regex は報告用 (精度優先で exact-20 のまま)。maskRegex はマスク専用に
 // 19c の AWS 公式サンプル・21c・ASIA (STS) まで広げる (AK159)。
@@ -361,157 +144,9 @@ const KNOWN_SECRET_PATTERNS = [
         regex: /\beyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,
     },
 ];
-/** 見出し空白: ASCII 空白に加え NBSP 等の Unicode 空白も含める (AL39/AL66)。 */
-function isPemHeaderWhitespaceCode(code) {
-    return (code === 32 ||
-        code === 9 ||
-        code === 10 ||
-        code === 11 ||
-        code === 12 ||
-        code === 13 ||
-        code === 160 ||
-        code === 5760 ||
-        (code >= 8192 && code <= 8202) ||
-        code === 8239 ||
-        code === 8287 ||
-        code === 12288 ||
-        code === 65279);
-}
-function isPemAlnumCode(code) {
-    return ((code >= 48 && code <= 57) ||
-        (code >= 65 && code <= 90) ||
-        (code >= 97 && code <= 122));
-}
-function isPemBreakerAt(text, index) {
-    const code = text.charCodeAt(index);
-    if (isPemAlnumCode(code) || isPemHeaderWhitespaceCode(code))
-        return false;
-    // A single '-' or '_' flanked by alphanumerics is part of a prefix
-    // word (e.g. FOO-BAR), not a breaker. Dash runs (framing) stay
-    // breakers, which keeps CERTIFICATE blocks intact.
-    if ((code === 45 || code === 95) &&
-        index > 0 &&
-        index + 1 < text.length &&
-        isPemAlnumCode(text.charCodeAt(index - 1)) &&
-        isPemAlnumCode(text.charCodeAt(index + 1))) {
-        return false;
-    }
-    return true;
-}
-/** PRIVATE<sep>*KEY labels (guard + trailing dashes), in text order. */
-function findPemPrivateKeyLabels(text) {
-    const labels = [];
-    const privateRe = /PRIVATE/gi;
-    const keyRe = /KEY(?![A-Za-z0-9])/iy;
-    let match;
-    while ((match = privateRe.exec(text)) !== null) {
-        const start = match.index;
-        // The label must follow header whitespace (after BEGIN/END or a
-        // prefix word); a longer alphanumeric word containing PRIVATE can
-        // never be the label.
-        if (start === 0 || !isPemHeaderWhitespaceCode(text.charCodeAt(start - 1)))
-            continue;
-        let i = start + match[0].length;
-        while (i < text.length) {
-            const code = text.charCodeAt(i);
-            if (code === 45 || code === 95 || isPemHeaderWhitespaceCode(code))
-                i += 1;
-            else
-                break;
-        }
-        keyRe.lastIndex = i;
-        if (keyRe.exec(text) === null)
-            continue;
-        let end = i + 3;
-        while (end < text.length && text.charAt(end) === "-")
-            end += 1;
-        labels.push({ start, end });
-    }
-    return labels;
-}
-/** nextBreaker[i] = first breaker index at or after i (text.length if none). */
-function pemNextBreaker(text) {
-    const next = new Int32Array(text.length + 1);
-    let found = text.length;
-    next[text.length] = found;
-    for (let i = text.length - 1; i >= 0; i -= 1) {
-        if (isPemBreakerAt(text, i))
-            found = i;
-        next[i] = found;
-    }
-    return next;
-}
-/** Last label with start in (afterPos, beforePos), or null. */
-function lastPemLabelBefore(labels, afterPos, beforePos) {
-    let lo = 0;
-    let hi = labels.length;
-    while (lo < hi) {
-        const mid = (lo + hi) >> 1;
-        const midLabel = labels[mid];
-        if (midLabel !== undefined && midLabel.start < beforePos)
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    if (lo === 0)
-        return null;
-    const label = labels[lo - 1];
-    return label !== undefined && label.start > afterPos ? label : null;
-}
-/**
- * First BEGIN/END header at or after fromIndex, with the old regex
- * semantics: optional leading dashes (clamped to fromIndex), required
- * whitespace after the keyword, then any prefix words, then the last
- * reachable PRIVATE KEY label plus trailing dashes.
- */
-function findPemHeader(text, keywordRe, fromIndex, labels, nextBreaker) {
-    keywordRe.lastIndex = fromIndex;
-    let match;
-    while ((match = keywordRe.exec(text)) !== null) {
-        const keywordEnd = match.index + match[0].length;
-        if (keywordEnd >= text.length ||
-            !isPemHeaderWhitespaceCode(text.charCodeAt(keywordEnd))) {
-            continue;
-        }
-        const breaker = nextBreaker[keywordEnd];
-        if (breaker === undefined)
-            continue;
-        const label = lastPemLabelBefore(labels, match.index, breaker);
-        if (label === null)
-            continue;
-        let start = match.index;
-        while (start > fromIndex && text.charCodeAt(start - 1) === 45)
-            start -= 1;
-        return { start, end: label.end };
-    }
-    return null;
-}
-/**
- * BEGIN..END の span を列挙する (線形時間、AK291)。PEM は見出しだけでなく
- * 本文までマスク対象のため、通常パターンとは別に span で扱う。
- * END がなければ終端までを span とし (fail-closed)。
- */
+// PEM の線形走査は normalize/common.mts の findPrivateKeyBlockSpans を共用する。
 function findPrivateKeyBlocks(text) {
-    const labels = findPemPrivateKeyLabels(text);
-    if (labels.length === 0)
-        return [];
-    const nextBreaker = pemNextBreaker(text);
-    const beginRe = /BEGIN/gi;
-    const endRe = /END/gi;
-    const spans = [];
-    let searchFrom = 0;
-    for (;;) {
-        const begin = findPemHeader(text, beginRe, searchFrom, labels, nextBreaker);
-        if (begin === null)
-            break;
-        const end = findPemHeader(text, endRe, begin.end, labels, nextBreaker);
-        const blockEnd = end === null ? text.length : end.end;
-        spans.push({ index: begin.start, end: blockEnd });
-        if (end === null)
-            break;
-        searchFrom = blockEnd;
-    }
-    return spans;
+    return findPrivateKeyBlockSpans(text);
 }
 function maskPrivateKeyBlocks(text) {
     const spans = findPrivateKeyBlocks(text);

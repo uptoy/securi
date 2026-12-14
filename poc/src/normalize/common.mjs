@@ -189,30 +189,41 @@ function findPemHeader(text, keywordRe, fromIndex, labels, nextBreaker) {
     }
     return null;
 }
-function maskPemPrivateKeyBlocks(text) {
+/**
+ * BEGIN..END の span を列挙する (線形時間、AK291)。
+ * END がなければ終端までを span とする (fail-closed)。
+ */
+export function findPrivateKeyBlockSpans(text) {
     const labels = findPemPrivateKeyLabels(text);
     if (labels.length === 0)
-        return text;
+        return [];
     const nextBreaker = pemNextBreaker(text);
     const beginRe = /BEGIN/gi;
     const endRe = /END/gi;
-    let maskedText = '';
-    let copiedUpTo = 0;
+    const spans = [];
     let searchFrom = 0;
     for (;;) {
         const begin = findPemHeader(text, beginRe, searchFrom, labels, nextBreaker);
         if (begin === null)
             break;
         const end = findPemHeader(text, endRe, begin.end, labels, nextBreaker);
-        if (end === null) {
-            // END のない BEGIN: 本文が平文のまま残らないよう終端まで伏せる。
-            maskedText += text.slice(copiedUpTo, begin.start) + '[redacted]';
-            copiedUpTo = text.length;
+        const blockEnd = end === null ? text.length : end.end;
+        spans.push({ index: begin.start, end: blockEnd });
+        if (end === null)
             break;
-        }
-        maskedText += text.slice(copiedUpTo, begin.start) + '[redacted]';
-        copiedUpTo = end.end;
-        searchFrom = end.end;
+        searchFrom = blockEnd;
+    }
+    return spans;
+}
+function maskPemPrivateKeyBlocks(text) {
+    const spans = findPrivateKeyBlockSpans(text);
+    if (spans.length === 0)
+        return text;
+    let maskedText = '';
+    let copiedUpTo = 0;
+    for (const span of spans) {
+        maskedText += text.slice(copiedUpTo, span.index) + '[redacted]';
+        copiedUpTo = span.end;
     }
     maskedText += text.slice(copiedUpTo);
     return maskedText;
@@ -225,11 +236,226 @@ export function redact(text) {
     return maskPemPrivateKeyBlocks(textValue(text))
         .replace(/(authorization\s*[:=]\s*(?:(?:bearer|basic|token|digest)\s+)?)\S+/gi, '$1[redacted]')
         .replace(/(cookie\s*[:=]\s*)((?:[^\s;=（]+=[^\s;（]+(?:;\s*)?)+)/gi, (_match, head, pairs) => `${head}${pairs.replace(/=[^\s;（]+/g, '=[redacted]')}`)
-        .replace(/(password|passwd|token|secret|api[_-]?key)(\s*[:=]\s*)\S+/gi, '$1$2[redacted]');
+        .replace(/(password|passwd|token|secret|api[_-]?key)(\s*[:=]\s*)\S+/gi, '$1$2[redacted]'); // secretscan:allow detector pattern, not a credential
 }
 export function short(text, limit = 200) {
     const s = redact(text).replace(/\s+/g, ' ').trim();
     return s.length > limit ? `${s.slice(0, limit)}…` : s;
+}
+// --- 秘密代入の走査 (web-assets / web-js-analysis 共用) ---
+// キーワード集合は呼び出し側ごとに意図的に異なる (例: credential は
+// web-js-analysis だけが対象) ため、判定は options.isSecretKey に委ねる。
+// 未引用値が "[MASKED]" のときにスキップするかどうかも呼び出し側の指定どおり。
+const SECRET_ASSIGN_WHITESPACE = /\s/;
+const SECRET_ASSIGN_UNQUOTED_EXCLUDED = /[\s"'`,;\]\}\)\(]/;
+// '/" の終端クォート探索の上限文字数。未発見時は行末までを未終端一致とする。
+// バッククォートは複数行にまたがるため上限なしで探索する。
+const SECRET_ASSIGN_QUOTED_SEARCH_LIMIT = 1024;
+function insertAcronymBoundaries(text) {
+    let out = "";
+    let i = 0;
+    while (i < text.length) {
+        const code = text.charCodeAt(i);
+        if (code >= 65 && code <= 90) {
+            let runEnd = i + 1;
+            while (runEnd < text.length) {
+                const next = text.charCodeAt(runEnd);
+                if (next >= 65 && next <= 90)
+                    runEnd += 1;
+                else
+                    break;
+            }
+            const nextCode = runEnd < text.length ? text.charCodeAt(runEnd) : -1;
+            if (runEnd - i >= 2 && nextCode >= 97 && nextCode <= 122) {
+                out += text.slice(i, runEnd - 1) + "_" + text.charAt(runEnd - 1) + text.charAt(runEnd);
+                i = runEnd + 1;
+            }
+            else {
+                out += text.slice(i, runEnd);
+                i = runEnd;
+            }
+        }
+        else {
+            out += text.charAt(i);
+            i += 1;
+        }
+    }
+    return out;
+}
+export function secretKeySegments(key) {
+    const segments = [];
+    for (const chunk of key.split(/[_$-]+/)) {
+        if (chunk.length === 0)
+            continue;
+        const marked = insertAcronymBoundaries(chunk.replace(/([a-z0-9])([A-Z])/g, "$1_$2"));
+        for (const piece of marked.split("_")) {
+            if (piece.length > 0)
+                segments.push(piece.toLowerCase());
+        }
+    }
+    return segments;
+}
+export function hasWholeSegmentKeyword(key) {
+    const segments = secretKeySegments(key);
+    if (segments.includes("sid") ||
+        segments.includes("session") ||
+        segments.includes("sessionid") ||
+        segments.includes("jsessionid") ||
+        segments.includes("phpsessid")) {
+        return true;
+    }
+    const normalized = key.toLowerCase().replace(/[^a-z0-9]+/g, "");
+    return normalized === "jsessionid" || normalized === "phpsessid";
+}
+export function scanSecretAssignments(text, options) {
+    const matches = [];
+    const tokenRe = /[A-Za-z_$][A-Za-z0-9_$-]*/g;
+    let token; // secretscan:allow type annotation, not a credential
+    while ((token = tokenRe.exec(text)) !== null) {
+        const key = token[0];
+        if (!options.isSecretKey(key))
+            continue;
+        const keyStart = token.index;
+        let i = keyStart + key.length;
+        while (i < text.length && SECRET_ASSIGN_WHITESPACE.test(text.charAt(i)))
+            i += 1;
+        let sepChar = text.charAt(i);
+        let bareBacktick = false;
+        if (sepChar === '"' || sepChar === "'" || sepChar === "`") {
+            // Quoted key (JSON form): {"token":"..."} — skip the closing quote
+            // when a separator follows, otherwise the value leaks.
+            let k = i + 1;
+            while (k < text.length && SECRET_ASSIGN_WHITESPACE.test(text.charAt(k)))
+                k += 1;
+            const afterKey = text.charAt(k);
+            if (afterKey === ":" || afterKey === "=" || afterKey === "：") {
+                if (afterKey === "=" && (text.charAt(k + 1) === "=" || text.charAt(k + 1) === ">"))
+                    continue;
+                i = k;
+                sepChar = afterKey;
+            }
+            else if (sepChar === "`") {
+                // Bare template (tagged-template form): token `...` with no separator.
+                bareBacktick = true;
+            }
+            else {
+                continue;
+            }
+        }
+        if (!bareBacktick) {
+            // Full-width colon (U+FF1A) is an assignment separator too (AK263).
+            if (sepChar !== ":" && sepChar !== "=" && sepChar !== "：")
+                continue;
+            // `==` (比較) と `=>` (アロー関数) は代入ではないためマスクしない。
+            if (sepChar === "=" && (text.charAt(i + 1) === "=" || text.charAt(i + 1) === ">"))
+                continue;
+            i += 1;
+            while (i < text.length && SECRET_ASSIGN_WHITESPACE.test(text.charAt(i)))
+                i += 1;
+        }
+        const valueQuote = text.charAt(i);
+        if (valueQuote !== '"' && valueQuote !== "'" && valueQuote !== "`") {
+            // Unquoted assignment (token=abc123): scan to a delimiter. A value
+            // already replaced by the layer-1 placeholder stays untouched.
+            if (options.skipMaskedPlaceholderValue && text.startsWith("[MASKED]", i))
+                continue;
+            const valueStart = i;
+            while (i < text.length && !SECRET_ASSIGN_UNQUOTED_EXCLUDED.test(text.charAt(i)))
+                i += 1;
+            if (i === valueStart)
+                continue;
+            matches.push({
+                keyStart,
+                key,
+                quote: "",
+                valueStart,
+                value: text.slice(valueStart, i),
+                end: i,
+                unterminated: false,
+            });
+            tokenRe.lastIndex = i;
+            continue;
+        }
+        const quote = valueQuote;
+        i += 1;
+        const valueStart = i;
+        // 終端クォートをエスケープ考慮で探索する。バッククォートは
+        // テンプレートリテラルとして複数行にまたがりうるため残り入力
+        // 全体を一度だけ走査する。上限で打ち切ると2行目以降が漏れる。
+        // '/" は上限内で探索するが、改行を跨いだ場合は閉じクォートが
+        // 後続行にある可能性があるため EOF まで一度だけ延長する
+        // (各領域は最大1回だけ走査され線形時間のまま)。見つからなければ
+        // 行末 (改行なしなら EOF) までを未終端一致として返す (fail-closed)。
+        let searchLimit = quote === "`"
+            ? text.length
+            : Math.min(text.length, valueStart + SECRET_ASSIGN_QUOTED_SEARCH_LIMIT);
+        let closing = -1;
+        let crossedNewline = false;
+        for (let j = valueStart; j < text.length && j <= searchLimit; j += 1) {
+            const ch = text.charAt(j);
+            if (ch === "\\") {
+                j += 1;
+                continue;
+            }
+            if (quote !== "`" && ch === "\n")
+                crossedNewline = true;
+            if (ch === quote) {
+                closing = j;
+                break;
+            }
+            if (j === searchLimit && crossedNewline && searchLimit < text.length) {
+                searchLimit = text.length;
+            }
+        }
+        if (closing !== -1) {
+            if (closing === valueStart)
+                continue;
+            matches.push({
+                keyStart,
+                key,
+                quote,
+                valueStart,
+                value: text.slice(valueStart, closing),
+                end: closing + 1,
+                unterminated: false,
+            });
+            tokenRe.lastIndex = closing + 1;
+        }
+        else if (quote === "`") {
+            // 閉じバッククォートがない複数行テンプレート: EOF までを
+            // 未終端一致とする (行末で切ると2行目以降が漏れるため)。
+            // value はマスク範囲全体を指すため候補の len も範囲全体になる。
+            if (text.length === valueStart)
+                continue;
+            matches.push({
+                keyStart,
+                key,
+                quote,
+                valueStart,
+                value: text.slice(valueStart),
+                end: text.length,
+                unterminated: true,
+            });
+            tokenRe.lastIndex = text.length;
+        }
+        else {
+            const newlineIndex = text.indexOf("\n", valueStart);
+            const lineEnd = newlineIndex === -1 ? text.length : newlineIndex;
+            if (lineEnd === valueStart)
+                continue;
+            matches.push({
+                keyStart,
+                key,
+                quote,
+                valueStart,
+                value: text.slice(valueStart, lineEnd),
+                end: lineEnd,
+                unterminated: true,
+            });
+            tokenRe.lastIndex = lineEnd;
+        }
+    }
+    return matches;
 }
 // ---- 分類 ----
 // 文面から分類を決める。上から順に最初に当たったものを採る。

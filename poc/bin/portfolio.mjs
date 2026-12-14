@@ -266,7 +266,14 @@ export async function createPortfolioServer({ directory, issuer, audience, jwksP
       }
       try {
         if (auditRoute && await auditRoute(request, response, owner)) return;
-      } catch {
+      } catch (error) {
+        // Log only the error name and message (JSON-escaped): request
+        // bodies, URLs and credentials never reach this line.
+        console.error(JSON.stringify({
+          event: 'portfolio_request_failed',
+          errorName: error instanceof Error ? error.name : 'UnknownError',
+          errorMessage: error instanceof Error ? error.message : 'unknown error',
+        }));
         if (response.headersSent) response.destroy();
         else sendText(response, 500, 'Request could not be completed.\n');
         return;

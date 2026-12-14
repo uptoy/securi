@@ -87,6 +87,18 @@ test('ts-drift gate reports ORPHAN and exits 1 when a .mts lacks its sibling .mj
   assert.match(result.stdout, /1 orphan\(s\)/);
 });
 
+test('ts-drift gate reports ORPHAN and exits 1 when a .mjs lacks its sibling .mts', async (t) => {
+  const { src, buildConfig } = await makeFixture(t);
+  await writeFile(join(src, 'lonely.mjs'), 'export const lonely = 1;\n', 'utf8');
+
+  const result = await runGate(['--src', src, '--build-config', buildConfig]);
+  assert.equal(result.code, 1, `expected exit 1, got ${result.code}\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`);
+  assert.match(result.stdout, /ORPHAN lonely\.mjs \(no sibling \.mts\)/);
+  assert.match(result.stdout, /1 reverse-orphan\(s\)/);
+  assert.match(result.stdout, /ts-drift: FAIL/);
+  assert.doesNotMatch(result.stdout, /ts-drift: OK/);
+});
+
 test('ts-drift gate exits 2 with BUILD-FAILED for a broken orphan .mts when no .mts is paired', async (t) => {
   const { src, buildConfig } = await makeFixture(t);
   // Remove every sibling so no .mts is paired: only the widened

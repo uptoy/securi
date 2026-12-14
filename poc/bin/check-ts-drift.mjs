@@ -3,7 +3,9 @@
 // Each committed .mjs that has a .mts sibling must be byte-identical to a
 // fresh build of that .mts. The build runs in a temp dir (a generated
 // tsconfig extends the build config and overrides outDir/rootDir/include),
-// so this script never writes to the source tree.
+// so this script never writes to the source tree. Both orphan directions
+// fail the gate: a .mts without its .mjs sibling, and a .mjs without its
+// .mts sibling (which the .mts-only enumeration would never see).
 //
 // Usage:
 //   node bin/check-ts-drift.mjs [--src <dir>] [--build-config <path>]
@@ -11,7 +13,7 @@
 // Defaults: --src poc/src, --build-config poc/tsconfig.build.json
 // (resolved relative to this file, not the cwd).
 //
-// Exit codes: 0 = no drift, 1 = drift / orphan .mts,
+// Exit codes: 0 = no drift, 1 = drift / orphan (.mts or .mjs without sibling),
 // 2 = build failure or usage/environment error (fatal).
 // A failed build is never reported as a clean comparison: no diff
 // summary is printed and the exit code is 2, not 0 or 1.
@@ -31,7 +33,8 @@ const USAGE = `Usage: node bin/check-ts-drift.mjs [--src <dir>] [--build-config 
 
 Builds every .mts under the source tree to a temp dir via the build
 config (outDir overridden) and byte-compares each generated .mjs
-against its committed sibling. Prints DIFF / ORPHAN lines.
+against its committed sibling. Prints DIFF / ORPHAN lines. A .mjs
+without a .mts sibling is also an orphan and fails the gate.
 
 Options:
   --src <dir>            Source root holding .mts/.mjs pairs (default: poc/src)
@@ -55,7 +58,7 @@ export function parseArgs(argv) {
   return opts;
 }
 
-async function findMtsFiles(srcRoot) {
+async function findFilesByExtension(srcRoot, extension) {
   const found = [];
   async function walk(dir) {
     const entries = await readdir(dir, { withFileTypes: true });
@@ -63,11 +66,19 @@ async function findMtsFiles(srcRoot) {
     for (const entry of entries) {
       const full = join(dir, entry.name);
       if (entry.isDirectory()) await walk(full);
-      else if (entry.isFile() && entry.name.endsWith('.mts')) found.push(full);
+      else if (entry.isFile() && entry.name.endsWith(extension)) found.push(full);
     }
   }
   await walk(srcRoot);
   return found.sort();
+}
+
+function findMtsFiles(srcRoot) {
+  return findFilesByExtension(srcRoot, '.mts');
+}
+
+function findMjsFiles(srcRoot) {
+  return findFilesByExtension(srcRoot, '.mjs');
 }
 
 function toDisplayPath(srcRoot, fullPath) {
@@ -159,6 +170,18 @@ export async function checkDrift({ srcRoot, buildConfigPath, tempDir }) {
     }
   }
 
+  // Reverse direction: a committed .mjs with no .mts sibling is an orphan
+  // too (a hand-edited or build-orphaned .mjs the .mts scan never sees).
+  const reverseOrphans = [];
+  for (const mjsPath of await findMjsFiles(srcRoot)) {
+    const siblingMts = mjsPath.replace(/\.mjs$/, '.mts');
+    try {
+      await access(siblingMts);
+    } catch {
+      reverseOrphans.push(mjsPath);
+    }
+  }
+
   const diffs = [];
   let buildError = null;
   // Build whenever any .mts exists, not only paired ones, so a syntax or
@@ -185,7 +208,7 @@ export async function checkDrift({ srcRoot, buildConfigPath, tempDir }) {
     }
   }
 
-  return { checked: pairs.length, orphans, diffs, buildError };
+  return { checked: pairs.length, orphans, reverseOrphans, diffs, buildError };
 }
 
 async function main(argv) {
@@ -204,7 +227,7 @@ async function main(argv) {
   let tempDir;
   try {
     tempDir = await mkdtemp(join(tmpdir(), 'ts-drift-'));
-    const { checked, orphans, diffs, buildError } = await checkDrift({
+    const { checked, orphans, reverseOrphans, diffs, buildError } = await checkDrift({
       srcRoot: opts.src,
       buildConfigPath: opts.buildConfig,
       tempDir,
@@ -224,20 +247,26 @@ async function main(argv) {
       for (const mtsPath of orphans) {
         console.log(`ORPHAN ${toDisplayPath(opts.src, mtsPath)} (no sibling .mjs)`);
       }
+      for (const mjsPath of reverseOrphans) {
+        console.log(`ORPHAN ${toDisplayPath(opts.src, mjsPath)} (no sibling .mts)`);
+      }
       console.log('ts-drift: FAIL (build failed)');
       return 2;
     }
     for (const mtsPath of orphans) {
       console.log(`ORPHAN ${toDisplayPath(opts.src, mtsPath)} (no sibling .mjs)`);
     }
+    for (const mjsPath of reverseOrphans) {
+      console.log(`ORPHAN ${toDisplayPath(opts.src, mjsPath)} (no sibling .mts)`);
+    }
     for (const diff of diffs) {
       const suffix = diff.reason ? ` (${diff.reason})` : '';
       console.log(`DIFF ${toDisplayPath(opts.src, diff.siblingMjs)}${suffix}`);
     }
     console.log(
-      `ts-drift: checked ${checked} pair(s), ${diffs.length} diff(s), ${orphans.length} orphan(s)`,
+      `ts-drift: checked ${checked} pair(s), ${diffs.length} diff(s), ${orphans.length} orphan(s), ${reverseOrphans.length} reverse-orphan(s)`,
     );
-    if (diffs.length > 0 || orphans.length > 0) {
+    if (diffs.length > 0 || orphans.length > 0 || reverseOrphans.length > 0) {
       console.log('ts-drift: FAIL');
       return 1;
     }
