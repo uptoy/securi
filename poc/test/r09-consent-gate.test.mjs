@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
-import { chmod, mkdtemp as mkdtempAsync, rm } from 'node:fs/promises';
+import { chmod, mkdtemp as mkdtempAsync, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -264,13 +264,29 @@ test('CLI detail lab proceeds past the gate with a valid lab record (R09-02)', a
   await addRecord(store, { id: 'lab-content', host: '127.0.0.1', kinds: ['content-check'] });
   const runDir = await mkdtempAsync(join(tmpdir(), 'r09-modes-lab-'));
   t.after(() => rm(runDir, { recursive: true, force: true }));
-  // nuclei is not installed in the test environment: the tool run is
-  // recorded as a failed run instead of throwing, which still proves the
-  // gate passed and execution reached the tool stage.
+  // runDetailLab starts `nuclei` through PATH. If a real nuclei is installed
+  // (with templates), this would run a full scan and wait on it, so the
+  // result would depend on the host. PATH is limited to a test-owned
+  // directory holding a deterministic stub that records its launch and
+  // exits non-zero: the tool stage is reached and recorded as a failed run,
+  // whether or not nuclei is installed.
+  const binDir = await mkdtempAsync(join(tmpdir(), 'r09-nuclei-stub-'));
+  const invokedFile = join(binDir, 'nuclei.invoked');
+  await writeFile(join(binDir, 'nuclei'), `#!/bin/sh\n: > '${invokedFile}'\nexit 2\n`, { mode: 0o755 });
+  const originalPath = process.env.PATH;
+  process.env.PATH = binDir;
+  t.after(async () => {
+    if (originalPath === undefined) delete process.env.PATH;
+    else process.env.PATH = originalPath;
+    await rm(binDir, { recursive: true, force: true });
+  });
   const result = await runDetailLab({
     target: 'http://127.0.0.1:3000/', runDir, tools: ['nuclei'], consentStore: store,
   });
   assert.equal(result.runs.length, 1);
+  assert.equal(result.runs[0].label, 'nuclei');
+  assert.equal(result.runs[0].failed, true);
+  assert.equal(existsSync(invokedFile), true, 'the nuclei stub was launched (tool stage reached)');
 });
 
 test('CLI consent helper is a no-op without a store (unchanged legacy behavior)', async () => {
