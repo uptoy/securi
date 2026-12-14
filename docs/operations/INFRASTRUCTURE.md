@@ -125,6 +125,10 @@ crawl5 の保護規則は従来 `deploy/` 外の DEPLOY-GATES.md にしか無か
 - **注意**: 現行本番（さくらVPS、`securi-portfolio:sakura-replay`）の資産にはこの方針は効かない。対象 prefix を `portfolio` や `securi-portfolio` に変えて適用すると、そのパッケージ名を持つリポジトリで旧版が削除対象になり得る。変更・再適用・解除は承認後に、削除対象の一覧（パッケージ・版・作成日時）を先に取得して行う。
 - リリース tar は非再現である。同一 commit から同一 SHA を再現する手順は未整備のため、配布物ハッシュでの同一性証明はできない（R21-11）。
 
+- 同意ゲートのロールバック: 台帳破損・権限不正・ヘッド不一致（`invalid-ledger` / `invalid-permissions`）で診断サーバーが起動できない場合、または台帳が 1 MiB 上限に達して書込みが停止した場合に限り、環境変数へ `PORTFOLIO_CONSENT=0` を設定して再起動する（唯一の明示的な無効化手段。`poc/bin/portfolio.mjs` の `isConsentGateEnabled`）。切替え後は匿名401と認証付き診断を確認し、同意検証が無効化されている間は診断対象ホストの同意を運用側で代替確認する。無効化と切替えの理由は運用記録に残し、復旧後に台帳とヘッドの検証と記録の棚卸しを行う。台帳ファイルを削除したり空にしたりしてもゲートは有効なまま（空台帳は全拒否）であり、無効化はファイル操作では行わない。逆に `PORTFOLIO_CONSENT_FILE` だけを設定してもゲートは有効になる（R09-01）ため、無効化時は `PORTFOLIO_CONSENT=0` の設定を忘れない。
+- 台帳とヘッドの世代整合: 台帳ファイルとヘッドファイル（既定は `<台帳>.head.json`、`PORTFOLIO_CONSENT_HEAD_FILE` で変更可）は世代単位の対であり、片方だけをバックアップから戻すと generation / head の不一致で起動しない。復旧時は両方を同一時点の世代で揃えて戻す。両方の同時ロールバックは検知できない（Tier C アンカー未実装）ため、世代を揃えたバックアップの保管は運用側の責任とする。prune も台帳とヘッドを次世代として書き切るため、実行中・直後に片方だけをコピーしたり巻き戻したりしない。
+- 同意台帳の prune 運用: `pruneExpired` は本番経路から呼ばれないため、運用者が `node bin/prune-consent-ledger.mjs [--retention-days DAYS]` を明示的に実行する。必須 env は `PORTFOLIO_CONSENT_FILE` と `SECURI_CONSENT_INTEGRITY_KEY`（いずれも値は出力されず、欠落時は名前だけを示して exit 2）。保持日数は引数 `--retention-days`、なければ `PORTFOLIO_CONSENT_RETENTION_DAYS`、既定 30 日。出力は `prunedCount` / `keptCount` の件数のみ。実行前に診断サーバーを止め、台帳とヘッドの世代整合を確認してから行う。頻度の目安は週1回程度とし、台帳ファイルのサイズが 1 MiB 上限に近づいたら臨時実行する（上限に達すると書込みが停止する前に掃除する。期限切れ・失効から保持日数未満の記録は残る）。
+
 詳細な復旧メモは [RECOVERY](RECOVERY.md) に残すが、手順の出典は本書とスクリプトとする。
 
 ## 7. M1（検証・ステージング専用）
