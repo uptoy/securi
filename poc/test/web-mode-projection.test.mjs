@@ -1,3 +1,4 @@
+import { getOwnHost, getOwnTarget } from '../src/own-host.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { projectForMode } from '../src/web-mode-projection.mjs';
@@ -118,7 +119,7 @@ test('null entries are withheld under the unknown bucket in simple mode', () => 
 
 function makeProjectionAudit() {
   return createWebAudit({
-    allowedHosts: ['aigent-ace.com'],
+    allowedHosts: [getOwnHost()],
     async transport(url) {
       return { target: url, httpStatus: 200, observedAt: '2026-12-13T00:00:00Z', checks: [
         { id: 'hsts', category: 'headers', status: 'observed', title: 'HSTS' },
@@ -131,7 +132,7 @@ function makeProjectionAudit() {
 }
 
 test('web-audit simple mode retains total and withheld counts in modeProjection', async () => {
-  const report = await makeProjectionAudit()('https://aigent-ace.com/', { auditMode: 'simple' });
+  const report = await makeProjectionAudit()(getOwnTarget(), { auditMode: 'simple' });
   assert.ok(report.checks.some(check => check.id === 'hsts'));
   assert.ok(!report.checks.some(check => check.id === 'robots-txt'));
   assert.deepEqual(Object.keys(report.modeProjection).sort(), ['displayedCount', 'total', 'withheldCounts']);
@@ -145,7 +146,7 @@ test('web-audit simple mode retains total and withheld counts in modeProjection'
 });
 
 test('web-audit detailed mode is unchanged and carries no modeProjection', async () => {
-  const report = await makeProjectionAudit()('https://aigent-ace.com/', { auditMode: 'detailed' });
+  const report = await makeProjectionAudit()(getOwnTarget(), { auditMode: 'detailed' });
   assert.equal(report.modeProjection, undefined);
   assert.ok(!('modeProjection' in report));
   assert.ok(report.checks.some(check => check.id === 'hsts'));
@@ -159,7 +160,7 @@ function makeHangingDnsAudit() {
   let entered;
   const enteredPromise = new Promise(resolve => { entered = resolve; });
   const audit = createWebAudit({
-    allowedHosts: ['aigent-ace.com'],
+    allowedHosts: [getOwnHost()],
     async transport(url) {
       return { target: url, httpStatus: 200, observedAt: '2026-12-13T00:00:00.000Z', checks: [
         { id: 'hsts', category: 'headers', status: 'observed', title: 'HSTS' },
@@ -175,7 +176,7 @@ function makeHangingDnsAudit() {
 test('web-audit aborted simple report shows only displayed checks and retains modeProjection', { timeout: 10000 }, async () => {
   const controller = new AbortController();
   const { audit, enteredPromise } = makeHangingDnsAudit();
-  const pending = audit('https://aigent-ace.com/', { auditMode: 'simple', signal: controller.signal });
+  const pending = audit(getOwnTarget(), { auditMode: 'simple', signal: controller.signal });
   await enteredPromise;
   controller.abort();
   const report = await pending;
@@ -195,7 +196,7 @@ test('web-audit aborted simple report shows only displayed checks and retains mo
 test('web-audit aborted detailed report is unprojected and carries no modeProjection', { timeout: 10000 }, async () => {
   const controller = new AbortController();
   const { audit, enteredPromise } = makeHangingDnsAudit();
-  const pending = audit('https://aigent-ace.com/', { auditMode: 'detailed', signal: controller.signal });
+  const pending = audit(getOwnTarget(), { auditMode: 'detailed', signal: controller.signal });
   await enteredPromise;
   controller.abort();
   const report = await pending;
@@ -209,12 +210,12 @@ test('web-audit pre-aborted simple report carries an empty modeProjection', asyn
   const controller = new AbortController();
   controller.abort();
   const audit = createWebAudit({
-    allowedHosts: ['aigent-ace.com'], signal: controller.signal,
+    allowedHosts: [getOwnHost()], signal: controller.signal,
     async transport() { assert.fail('Unexpected transport call.'); },
     async dns() { assert.fail('Unexpected dns call.'); },
     async mail() { assert.fail('Unexpected mail call.'); },
   });
-  const report = await audit('https://aigent-ace.com/', { auditMode: 'simple' });
+  const report = await audit(getOwnTarget(), { auditMode: 'simple' });
   assert.equal(report.aborted, true);
   assert.deepEqual(report.checks, []);
   assert.deepEqual(report.modeProjection, { total: 0, displayedCount: 0, withheldCounts: {} });
@@ -240,4 +241,30 @@ test('web-audit limited-scope report carries no modeProjection', async () => {
   const report = await audit('https://public.example/', { targetHosts: ['public.example'], publicOnly: true });
   assert.deepEqual(report.checks.map(check => check.id), ['csp', 'dns-mx', 'limited-scope']);
   assert.ok(!('modeProjection' in report));
+  assert.equal(report.publicLookup, true, 'limited-scope public reports keep the public flag so scores stay hidden');
+});
+
+test('web-audit pre-aborted public report keeps auditMode and publicLookup flags', async () => {
+  const controller = new AbortController();
+  controller.abort();
+  const audit = createWebAudit({
+    allowedHosts: ['public.example'], signal: controller.signal,
+    async transport() { assert.fail('Unexpected transport call.'); },
+    async dns() { assert.fail('Unexpected dns call.'); },
+    async mail() { assert.fail('Unexpected mail call.'); },
+  });
+  const report = await audit('https://public.example/', {
+    targetHosts: ['public.example'], publicOnly: true, auditMode: 'simple',
+  });
+  assert.equal(report.aborted, true);
+  assert.equal(report.auditMode, 'simple');
+  assert.equal(report.publicLookup, true);
+});
+
+test('simple mode keeps a category-less frame check (AK32)', () => {
+  const frameNoCategory = { id: 'frame', scoreable: false, status: 'observed' };
+  assert.deepEqual(selectModeChecks([frameNoCategory], 'simple'), [frameNoCategory]);
+  const projection = projectForMode([frameNoCategory, noCategory], 'simple');
+  assert.deepEqual(projection.displayed.map(({ id }) => id), ['frame']);
+  assert.deepEqual(projection.withheldCounts, { unknown: 1 });
 });

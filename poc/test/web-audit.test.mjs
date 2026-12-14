@@ -1,3 +1,4 @@
+import { getOwnHost, getOwnTarget } from '../src/own-host.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { inspectAdvisories, projectRetireAdvisories, projectRetireRepository } from '../src/web-advisories.mjs';
@@ -12,7 +13,7 @@ const snapshot = projectRetireAdvisories({ jquery: { vulnerabilities: [
   { atOrAbove: '1.0.0', below: '3.0.0', identifiers: { CVE: ['CVE-2020-12345'] }, info: ['excluded-raw-url'] },
   { below: '4.0.0', excludes: ['3.0.0'], identifiers: { CVE: ['CVE-2020-12346'] } },
   { below: '3.0.0-beta.1', identifiers: { CVE: ['CVE-2020-12347'] } },
-] } }, source, 'b'.repeat(64));
+] } }, source, 'b'.repeat(64), new Date().toISOString());
 
 test('advisory projection keeps stable ranges, omits unsupported rules and never clears unmatched versions', () => {
   assert.equal(snapshot.rules.length, 1);
@@ -48,15 +49,21 @@ test('Web audit takes HTML signals and CVE candidates from same report and keeps
   assert.equal(calls, 0);
   const report = await audit(target);
   assert.equal(calls, 1);
-  const cve = report.checks.find(check => check.category === 'cve');
+  const cve = report.checks.find(check => check.id === 'cve-correlation');
   assert.equal(cve.status, 'review');
-  assert.equal(report.checks.filter(check => check.category === 'cve').length, 1);
+  assert.equal(report.checks.filter(check => check.id === 'cve-correlation').length, 1);
+  // No product-advisory source is configured here: the row is still emitted
+  // as unverified (scoreable:false) instead of being omitted.
+  const product = report.checks.find(check => check.id === 'product-cve-correlation');
+  assert.equal(product?.status, 'unverified');
+  assert.equal(product?.scoreable, false);
+  assert.equal(report.checks.filter(check => check.category === 'cve').length, 2);
   assert.match(cve.observedValue, /jquery 2.9.0/);
   assert.doesNotMatch(JSON.stringify(report), /token|<script|ignore-this/);
 });
 
 test('conflicting pinned Vue URLs do not supply CVE candidates in either mode', async () => {
-  const approved = 'https://aigent-ace.com/';
+  const approved = getOwnTarget();
   const advisories = projectRetireRepository({
     vue: {
       vulnerabilities: [{ below: '4.0.0', identifiers: { CVE: ['CVE-2020-12345'] } }],
@@ -67,7 +74,7 @@ test('conflicting pinned Vue URLs do not supply CVE candidates in either mode', 
     },
   }, source, 'e'.repeat(64), new Date().toISOString());
   const audit = createWebAudit({
-    allowedHosts: ['aigent-ace.com'], advisories, inspectOwnScripts: true,
+    allowedHosts: [getOwnHost()], advisories, inspectOwnScripts: true,
     async dns() { return []; },
     async mail() { return []; },
     async transport(url, options) {
@@ -140,13 +147,66 @@ test('independent DNS failures retain transport observations and leave missing f
   assert.doesNotMatch(JSON.stringify(report), /raw DNS|raw mail/);
 });
 
+test('unavailable DNS stage expands to unverified MX/CAA/A/AAAA/CNAME/NS/DNSSEC rows in simple mode', async () => {
+  const audit = createWebAudit({
+    allowedHosts: ['owner.example'],
+    async transport(url) {
+      return { target: url, httpStatus: 200, checks: [{ id: 'hsts', status: 'observed', category: 'headers' }] };
+    },
+    async dns() { throw new Error('raw DNS error'); },
+    async mail() { return []; },
+  });
+  const report = await audit(target, { auditMode: 'simple' });
+  const byId = {};
+  for (const check of report.checks) byId[check.id] = check;
+  assert.equal(byId['public-dns-unavailable'], undefined, 'the placeholder is replaced, never kept beside the rows');
+  for (const [id, title] of [
+    ['dns-mx', 'MX（メール配送先）'], ['dns-caa', 'CAA（証明書発行の認可）'],
+    ['dns-a', 'A（IPv4 アドレス）'], ['dns-aaaa', 'AAAA（IPv6 アドレス）'],
+    ['dns-cname', 'CNAME（別名）'], ['dns-ns', 'NS（権威サーバー）'],
+    ['dns-dnssec', 'DNSSEC（DNS 応答の署名）'],
+  ]) {
+    assert.equal(byId[id]?.title, title, id);
+    assert.equal(byId[id].status, 'unverified', id);
+    assert.equal(byId[id].category, 'dns', id);
+    assert.equal(byId[id].scoreable, false, id);
+  }
+  assert.doesNotMatch(JSON.stringify(report), /raw DNS/);
+});
+
+test('unavailable root response expands to unverified header rows including frame in simple mode', async () => {
+  const audit = createWebAudit({
+    allowedHosts: ['owner.example'],
+    async transport(url) {
+      return { target: url, httpStatus: 503, checks: [{ id: 'head-response', category: 'headers', status: 'unverified', title: '公開ルートの HEAD 応答', evidence: 'HTTPS の検証が完了せず、ページ設定は未評価です。' }] };
+    },
+    async dns() { return []; },
+    async mail() { return []; },
+  });
+  const report = await audit(target, { auditMode: 'simple' });
+  const byId = {};
+  for (const check of report.checks) byId[check.id] = check;
+  assert.equal(byId['head-response'], undefined, 'the placeholder is replaced, never kept beside the rows');
+  for (const [id, title] of [
+    ['hsts', 'HTTPS の強制（HSTS）'], ['csp', 'コンテンツ読み込みの制限（CSP）'],
+    ['nosniff', 'MIME スニッフィングの抑止'], ['referrer', '参照元情報の制限'],
+    ['frame', 'フレーム埋め込みの制限'],
+  ]) {
+    assert.equal(byId[id]?.title, title, id);
+    assert.equal(byId[id].status, 'unverified', id);
+    assert.equal(byId[id].category, 'headers', id);
+    assert.equal(byId[id].scoreable, true, id);
+    assert.match(byId[id].evidence, /ページ設定は未評価/, id);
+  }
+});
+
 test('supported AngularJS evidence uses the canonical advisory key and unvalidated snapshots are rejected', async () => {
   assert.throws(() => createWebAudit({ allowedHosts: ['owner.example'], feodo: {} }), /Unverified reputation/);
   const audit = createWebAudit({
     allowedHosts: ['owner.example'],
     advisories: projectRetireAdvisories({ angularjs: { vulnerabilities: [
       { below: '2.0.0', identifiers: { CVE: ['CVE-2020-12345'] } },
-    ] } }, source, 'b'.repeat(64)),
+    ] } }, source, 'b'.repeat(64), new Date().toISOString()),
     async transport(url, { onHtml }) {
       onHtml('<script src="/angular-1.7.0.min.js"></script>');
       return { target: url, httpStatus: 200, checks: [] };
@@ -211,7 +271,7 @@ test('explicit public modes reuse one bounded root read and never fetch referenc
   assert.equal(requests, 2);
 });
 
-const ASSET_CHECK_IDS = ['js-library-versions', 'asset-external-references', 'js-dangerous-api-candidates', 'asset-secret-masking'];
+const ASSET_CHECK_IDS = ['js-library-versions', 'asset-external-references', 'js-dangerous-api-candidates', 'asset-secret-masking', 'asset-fetch-coverage'];
 
 function countingAssetReader(handler) {
   const readerCalls = [];
@@ -235,7 +295,7 @@ const defaultAssetHandler = async (request) => ({
 function makeAssetAudit({ handler = defaultAssetHandler, html = '', onTransport, ...options } = {}) {
   const asset = countingAssetReader(handler);
   const audit = createWebAudit({
-    allowedHosts: ['owner.example', 'aigent-ace.com'],
+    allowedHosts: ['owner.example', getOwnHost()],
     async dns() { return []; },
     async mail() { return []; },
     pinnedAssetReader: asset.pinnedAssetReader,
@@ -271,8 +331,8 @@ test('assetBudgetForMode gates v1 on detailed only with Tier1 and Tier2 caps', (
 test('simple and legacy public modes never invoke the asset reader and expose no asset checks', async () => {
   const html = '<script src="/app.js"></script><link rel="stylesheet" href="/app.css">';
   const own = makeAssetAudit({ html });
-  assertNoAssetChecks(await own.audit('https://aigent-ace.com/', { auditMode: 'simple' }));
-  assertNoAssetChecks(await own.audit('https://aigent-ace.com/'));
+  assertNoAssetChecks(await own.audit(getOwnTarget(), { auditMode: 'simple' }));
+  assertNoAssetChecks(await own.audit(getOwnTarget()));
   assert.equal(own.asset.factoryCalls(), 0);
   assert.equal(own.asset.readerCalls.length, 0);
   const pub = makeAssetAudit({ html });
@@ -332,7 +392,7 @@ test('own detailed audit uses Tier2 caps and leaves offline replay intact', asyn
       return observation;
     },
   });
-  const report = await audit('https://aigent-ace.com/', { auditMode: 'detailed' });
+  const report = await audit(getOwnTarget(), { auditMode: 'detailed' });
   assert.equal(asset.readerCalls.filter(call => call.request.kind === 'script').length, 8);
   assert.equal(asset.readerCalls.filter(call => call.request.kind === 'stylesheet').length, 8);
   for (const call of asset.readerCalls) {
@@ -360,7 +420,108 @@ test('all-truncated asset fetches stay unverified instead of observed zero', asy
   assert.notEqual(dangerous.status, 'observed');
 });
 
-test('asset findings never embed raw secrets or feed CVE correlation', async () => {
+test('budget-exceeded detailed audit surfaces an unverified fetch-coverage row (R6)', async () => {
+  const html = '<script src="/s1.js"></script><script src="/s2.js"></script>'
+    + '<script src="/s3.js"></script><script src="/s4.js"></script>'
+    + '<script src="/s5.js"></script><script src="/s6.js"></script>';
+  const { audit, asset } = makeAssetAudit({ html });
+  const report = await audit('https://public.example/',
+    { targetHosts: ['public.example'], publicOnly: true, auditMode: 'detailed' });
+  // Tier1 caps scripts at 4: the remaining 2 are budget-skipped, not fetched.
+  assert.equal(asset.readerCalls.length, 4);
+  const coverage = report.checks.find(check => check.id === 'asset-fetch-coverage');
+  assert.ok(coverage);
+  assert.equal(coverage.status, 'unverified');
+  assert.equal(coverage.scoreable, false);
+  assert.match(coverage.observedValue, /2 件の資産を取得・解析できませんでした/);
+  assert.match(coverage.observedValue, /over-count-limit/);
+  assert.ok(!JSON.stringify(coverage).includes('/s5.js'));
+  assert.ok(!JSON.stringify(coverage).includes('/s6.js'));
+});
+
+test('within-budget detailed audit emits no fetch-coverage row (R6)', async () => {
+  const { audit, asset } = makeAssetAudit({
+    html: '<script src="/app.js"></script><link rel="stylesheet" href="/app.css">',
+  });
+  const report = await audit('https://public.example/',
+    { targetHosts: ['public.example'], publicOnly: true, auditMode: 'detailed' });
+  assert.equal(asset.readerCalls.length, 2);
+  assert.ok(!report.checks.some(check => check.id === 'asset-fetch-coverage'));
+});
+
+test('whole asset fetch failure surfaces unverified asset rows instead of silent absence', async () => {
+  const { audit } = makeAssetAudit({
+    html: '<script src="/app.js"></script><link rel="stylesheet" href="/app.css">',
+    pinnedAssetReader: () => { throw new Error('raw asset factory failure detail'); },
+  });
+  const report = await audit('https://public.example/',
+    { targetHosts: ['public.example'], publicOnly: true, auditMode: 'detailed' });
+  for (const id of [
+    'js-library-versions', 'asset-external-references', 'js-dangerous-api-candidates',
+    'asset-source-map-candidates', 'asset-directory-listing-candidates',
+  ]) {
+    const check = report.checks.find(row => row.id === id);
+    assert.ok(check, id);
+    assert.equal(check.status, 'unverified', id);
+  }
+  assert.ok(!report.checks.some(check => check.id === 'asset-secret-masking'));
+  assert.doesNotMatch(JSON.stringify(report), /raw asset factory failure detail/);
+});
+
+test('detailed asset inspection without transport address or markup keeps explicit unverified rows and fetches nothing', async () => {
+  const html = '<script src="/app.js"></script><link rel="stylesheet" href="/app.css">';
+  // AK101 silent gate: the detailed asset budget is positive, but the
+  // transport never supplied the pinned address (or the page markup), so
+  // no asset can be fetched. The asset checks must stay as explicit
+  // unverified rows (the fetch-failure shape) instead of vanishing, and
+  // nothing fetches. Mirrors the a9-6a crawl gate in web-crawl.test.mjs.
+  const unverifiedIds = [
+    'js-library-versions', 'asset-external-references', 'js-dangerous-api-candidates',
+    'asset-source-map-candidates', 'asset-directory-listing-candidates',
+  ];
+  const assertUnverifiedRows = (report) => {
+    for (const id of unverifiedIds) {
+      const check = report.checks.find(row => row.id === id);
+      assert.ok(check, id);
+      assert.equal(check.status, 'unverified', id);
+      assert.equal(check.scoreable, false, id);
+    }
+    assert.ok(!report.checks.some(check => check.id === 'asset-secret-masking'));
+  };
+  const noAddress = makeAssetAudit({
+    onTransport: async (url, options) => {
+      options.onHtml?.(html);
+      return { target: url, httpStatus: 200, checks: [] };
+    },
+  });
+  assertUnverifiedRows(await noAddress.audit('https://public.example/',
+    { targetHosts: ['public.example'], publicOnly: true, auditMode: 'detailed' }));
+  assert.equal(noAddress.asset.factoryCalls(), 0);
+  assert.equal(noAddress.asset.readerCalls.length, 0);
+  const noMarkup = makeAssetAudit({
+    onTransport: async (url, options) => {
+      options.onAddress?.('93.184.216.34');
+      return { target: url, httpStatus: 200, checks: [] };
+    },
+  });
+  assertUnverifiedRows(await noMarkup.audit('https://public.example/',
+    { targetHosts: ['public.example'], publicOnly: true, auditMode: 'detailed' }));
+  assert.equal(noMarkup.asset.factoryCalls(), 0);
+  assert.equal(noMarkup.asset.readerCalls.length, 0);
+  // Simple mode has a zero asset budget: still no asset rows at all.
+  const simple = makeAssetAudit({
+    onTransport: async (url) => ({ target: url, httpStatus: 200, checks: [] }),
+  });
+  const simpleReport = await simple.audit('https://public.example/',
+    { targetHosts: ['public.example'], publicOnly: true, auditMode: 'simple' });
+  for (const id of unverifiedIds) {
+    assert.equal(simpleReport.checks.some(check => check.id === id), false, id);
+  }
+  assert.equal(simple.asset.factoryCalls(), 0);
+  assert.equal(simple.asset.readerCalls.length, 0);
+});
+
+test('asset findings never embed raw secrets; Path B library versions feed CVE correlation as candidates only', async () => {
   const secret = 'TOPSECRETVALUE999';
   const { audit } = makeAssetAudit({
     html: '<script src="/app.js"></script>',
@@ -376,10 +537,16 @@ test('asset findings never embed raw secrets or feed CVE correlation', async () 
   const masking = report.checks.find(check => check.id === 'asset-secret-masking');
   assert.ok(masking);
   assert.equal(masking.status, 'review');
-  assert.equal(report.checks.find(check => check.id === 'cve-correlation')?.status, 'unverified');
+  const cve = report.checks.find(check => check.id === 'cve-correlation');
+  assert.equal(cve?.status, 'review');
+  assert.equal(cve.scoreable, false);
+  assert.equal(cve.counts.confirmed, 0);
+  assert.equal(cve.counts.candidate, 1);
+  assert.ok(cve.candidates.every(row => row.basis === 'candidate'));
+  assert.match(cve.observedValue, /CVE-2020-12345/);
 });
 
-test('transport failure reports contain no asset checks and never invoke the asset reader', async () => {
+test('transport failure in detailed mode surfaces unverified asset rows and never invokes the asset reader', async () => {
   const { audit, asset } = makeAssetAudit({
     onTransport: async (url, options) => {
       options.onHtml('<script src="/app.js"></script><link rel="stylesheet" href="/app.css">');
@@ -391,7 +558,20 @@ test('transport failure reports contain no asset checks and never invoke the ass
     { targetHosts: ['public.example'], publicOnly: true, auditMode: 'detailed' });
   assert.equal(asset.factoryCalls(), 0);
   assert.equal(asset.readerCalls.length, 0);
-  assertNoAssetChecks(report);
+  // The incomplete-transport reset clears address/markup, so the detailed
+  // asset gate is unavailable-inputs, not disabled: explicit unverified
+  // rows (fetch-failure shape), zero fetches.
+  for (const id of [
+    'js-library-versions', 'asset-external-references', 'js-dangerous-api-candidates',
+    'asset-source-map-candidates', 'asset-directory-listing-candidates',
+  ]) {
+    const check = report.checks.find(row => row.id === id);
+    assert.ok(check, id);
+    assert.equal(check.status, 'unverified', id);
+    assert.equal(check.scoreable, false, id);
+  }
+  assert.ok(!report.checks.some(check => check.id === 'asset-secret-masking'));
+  assert.ok(!report.checks.some(check => check.id === 'asset-fetch-coverage'));
   assert.doesNotMatch(JSON.stringify(report), /raw transport failure detail/);
 });
 
@@ -425,7 +605,7 @@ function makeWebCheckAudit({ onFetch, bridge, ...options } = {}) {
     return webCheckPayloads(parsed.searchParams.get('url'))[endpoint] ?? {};
   };
   const audit = createWebAudit({
-    allowedHosts: ['owner.example', 'aigent-ace.com'],
+    allowedHosts: ['owner.example', getOwnHost()],
     inspectWebCheck: true,
     ...(bridge ? { webCheck: bridge } : { webCheckFetchJson: fetchJson }),
     ...options,
@@ -464,7 +644,7 @@ test('webCheckBudgetForMode gates on detailed only with Tier1 subset and Tier2 f
 
 test('detailed own-host audit calls each Web-Check endpoint once and keeps namespaced unscored rows', async () => {
   const { audit, calls } = makeWebCheckAudit();
-  const report = await audit('https://aigent-ace.com/', { auditMode: 'detailed' });
+  const report = await audit(getOwnTarget(), { auditMode: 'detailed' });
   assert.equal(calls.length, 13);
   assert.deepEqual(
     calls.map(url => new URL(url).pathname.split('/').pop()),
@@ -473,7 +653,7 @@ test('detailed own-host audit calls each Web-Check endpoint once and keeps names
   );
   for (const url of calls) {
     assert.doesNotMatch(url, /\/api\?url=/);
-    assert.equal(new URL(url).searchParams.get('url'), 'https://aigent-ace.com/');
+    assert.equal(new URL(url).searchParams.get('url'), getOwnTarget());
   }
   const rows = webCheckRows(report);
   assert.equal(rows.length, 13);
@@ -500,7 +680,7 @@ test('public detailed audit calls only the Tier1 subset', async () => {
 });
 
 test('simple, legacy public, no-mode and flag-off audits never call Web-Check', async () => {
-  const own = 'https://aigent-ace.com/';
+  const own = getOwnTarget();
   const pub = ['https://public.example/', { targetHosts: ['public.example'], publicOnly: true }];
   const cases = [
     [{}, own, { auditMode: 'simple' }],
@@ -524,7 +704,7 @@ test('skipped envelope end to end becomes an unconfirmed Web-Check row', async (
       endpoint === 'sitemap' ? { skipped: 'No sitemap found for this site' } : webCheckPayloads(target)[endpoint]
     ),
   });
-  const report = await audit('https://aigent-ace.com/', { auditMode: 'detailed' });
+  const report = await audit(getOwnTarget(), { auditMode: 'detailed' });
   const row = report.checks.find(check => check.id === 'web-check-sitemap');
   assert.equal(row.status, 'unconfirmed');
   assert.match(row.evidence, /not confirmed: No sitemap found/);
@@ -534,7 +714,7 @@ test('fetch failure becomes unconfirmed rows through the bridge and the audit st
   const { audit, calls } = makeWebCheckAudit({
     onFetch: async () => { throw new Error('connect ECONNREFUSED 127.0.0.1:3001'); },
   });
-  const report = await audit('https://aigent-ace.com/', { auditMode: 'detailed' });
+  const report = await audit(getOwnTarget(), { auditMode: 'detailed' });
   assert.equal(calls.length, 13);
   const rows = webCheckRows(report);
   assert.equal(rows.length, 13);
@@ -546,7 +726,7 @@ test('stage failure synthesises one unconfirmed row per budgeted handler', async
   const { audit } = makeWebCheckAudit({
     bridge: { fetchChecks: async () => { throw new Error('service down'); } },
   });
-  const report = await audit('https://aigent-ace.com/', { auditMode: 'detailed' });
+  const report = await audit(getOwnTarget(), { auditMode: 'detailed' });
   assert.equal(report.httpStatus, 200);
   const rows = webCheckRows(report);
   assert.equal(rows.length, 13);
@@ -598,7 +778,7 @@ test('a short bridge result synthesises unconfirmed rows for the missing handler
 
 test('inspectWebCheck without a configured bridge synthesises unconfirmed rows instead of none', async () => {
   const audit = createWebAudit({
-    allowedHosts: ['aigent-ace.com'],
+    allowedHosts: [getOwnHost()],
     inspectWebCheck: true,
     async dns() { return []; },
     async mail() { return []; },
@@ -609,7 +789,7 @@ test('inspectWebCheck without a configured bridge synthesises unconfirmed rows i
       return { target: url, httpStatus: 200, checks: [] };
     },
   });
-  const report = await audit('https://aigent-ace.com/', { auditMode: 'detailed' });
+  const report = await audit(getOwnTarget(), { auditMode: 'detailed' });
   const rows = webCheckRows(report);
   assert.equal(rows.length, 13);
   for (const row of rows) {
@@ -667,25 +847,25 @@ test('malformed bridge findings still fail loudly with TypeError', async () => {
 
 test('invalid Web-Check factory configuration throws at startup', () => {
   assert.throws(() => createWebAudit({
-    allowedHosts: ['aigent-ace.com'], webCheckFetchJson: async () => ({}), webCheckBaseUrl: 'https://example.com',
+    allowedHosts: [getOwnHost()], webCheckFetchJson: async () => ({}), webCheckBaseUrl: 'https://example.com',
   }), TypeError);
-  assert.throws(() => createWebAudit({ allowedHosts: ['aigent-ace.com'], webCheck: {} }), TypeError);
+  assert.throws(() => createWebAudit({ allowedHosts: [getOwnHost()], webCheck: {} }), TypeError);
   assert.throws(() => createWebAudit({
-    allowedHosts: ['aigent-ace.com'], webCheckFetchJson: async () => ({}), webCheckDeadlineMs: 0,
+    allowedHosts: [getOwnHost()], webCheckFetchJson: async () => ({}), webCheckDeadlineMs: 0,
   }), TypeError);
 });
 
 test('webCheckDeadlineMs must be a positive finite integer (L4, sibling of N3b)', () => {
   for (const webCheckDeadlineMs of [0.5, 0.9, 1.5, 0, -1, NaN, Infinity, -Infinity]) {
     assert.throws(
-      () => createWebAudit({ allowedHosts: ['aigent-ace.com'], webCheckDeadlineMs }),
+      () => createWebAudit({ allowedHosts: [getOwnHost()], webCheckDeadlineMs }),
       TypeError,
       `webCheckDeadlineMs=${webCheckDeadlineMs} should be rejected`,
     );
   }
-  assert.doesNotThrow(() => createWebAudit({ allowedHosts: ['aigent-ace.com'] }));
-  assert.doesNotThrow(() => createWebAudit({ allowedHosts: ['aigent-ace.com'], webCheckDeadlineMs: 1 }));
-  assert.doesNotThrow(() => createWebAudit({ allowedHosts: ['aigent-ace.com'], webCheckDeadlineMs: 50 }));
+  assert.doesNotThrow(() => createWebAudit({ allowedHosts: [getOwnHost()] }));
+  assert.doesNotThrow(() => createWebAudit({ allowedHosts: [getOwnHost()], webCheckDeadlineMs: 1 }));
+  assert.doesNotThrow(() => createWebAudit({ allowedHosts: [getOwnHost()], webCheckDeadlineMs: 50 }));
 });
 
 // ---- AbortSignal wiring ----
@@ -732,6 +912,21 @@ test('abort during a hanging asset stage returns promptly with collected checks'
   assert.ok(asset.readerCalls.length >= 1);
   assertNoAssetChecks(report);
   assert.ok(report.checks.some(check => check.id === 'js-inventory'));
+});
+
+test('signal-only abort during the first asset fetch stops further asset reader calls', async () => {
+  const controller = new AbortController();
+  const { audit, asset } = makeAssetAudit({
+    html: '<script src="/a.js"></script><script src="/b.js"></script><script src="/c.js"></script>',
+    handler: async () => {
+      controller.abort();
+      return { status: 200, contentType: 'application/javascript', bodyText: 'console.log(1);' };
+    },
+  });
+  const report = await audit('https://public.example/',
+    { targetHosts: ['public.example'], publicOnly: true, auditMode: 'detailed', signal: controller.signal });
+  assert.equal(asset.readerCalls.length, 1);
+  assert.equal(report.aborted, true);
 });
 
 test('abort during a hanging transport returns promptly with an aborted report', { timeout: 10000 }, async () => {
@@ -781,4 +976,111 @@ test('abort during a hanging DNS stage returns promptly with collected checks', 
   assert.equal(report.httpStatus, 200);
   assert.ok(report.checks.some(check => check.id === 'hsts'));
   assert.ok(report.checks.some(check => check.id === 'public-dns-unavailable'));
+});
+
+// L1b: the script-evidence catch must key on the live signal, not on the
+// error name. An abort-named rejection while the signal is still alive is
+// a stage failure, not a caller abort: it must surface unchanged instead
+// of falling through to `inspected.summary` (a masking TypeError). The
+// collector is injected because the pinned reader path cannot produce
+// this rejection today (per-script fetch failures are counted inside
+// collectScriptEvidence). A genuine abort mid-collect still resolves the
+// partial report; the script evidence itself is discarded in that case.
+function scriptAbortAudit(onCollect) {
+  const advisories = projectRetireRepository({
+    jquery: { vulnerabilities: [{ below: '4.0.0', identifiers: { CVE: ['CVE-2020-12345'] } }] },
+  }, source, 'e'.repeat(64), new Date().toISOString());
+  let collectCalls = 0;
+  const audit = createWebAudit({
+    allowedHosts: [getOwnHost()], advisories, inspectOwnScripts: true,
+    async scriptEvidenceCollector() {
+      collectCalls += 1;
+      return onCollect();
+    },
+    async dns() { return []; },
+    async mail() { return []; },
+    async transport(url, options) {
+      options.onAddress?.('93.184.216.34');
+      options.onHtml?.('<script src="/app.js"></script>');
+      return { target: url, httpStatus: 200, checks: [] };
+    },
+  });
+  return { audit, collectCalls: () => collectCalls };
+}
+
+test('abort-named script evidence error with a live signal surfaces unchanged (L1b)', async () => {
+  const controller = new AbortController();
+  const abortError = new DOMException('collector aborted upstream', 'AbortError');
+  const { audit, collectCalls } = scriptAbortAudit(() => { throw abortError; });
+  await assert.rejects(
+    audit(getOwnTarget(), { signal: controller.signal }),
+    (error) => error === abortError && error.name === 'AbortError',
+  );
+  assert.equal(controller.signal.aborted, false);
+  assert.equal(collectCalls(), 1);
+});
+
+test('abort during script evidence collection resolves the partial report (L1b)', async () => {
+  const controller = new AbortController();
+  const { audit, collectCalls } = scriptAbortAudit(() => {
+    controller.abort();
+    throw controller.signal.reason;
+  });
+  const report = await audit(getOwnTarget(), { signal: controller.signal });
+  assert.equal(collectCalls(), 1);
+  assert.equal(report.aborted, true);
+  assert.equal(report.httpStatus, 200);
+  assert.ok(report.checks.some(check => check.id === 'js-inventory'));
+});
+
+const ERROR_STACK_BODY = 'Error: SECRET_MESSAGE_BOOM\n'
+  + '    at foo (/srv/SECRET_FIXTURE/app.js:12:3)\n'
+  + '    at bar (/srv/SECRET_FIXTURE/app.js:20:5)';
+
+function errorResponseAudit(body, status) {
+  return createWebAudit({
+    allowedHosts: ['owner.example'],
+    async transport(url, options) {
+      options.onHtml?.(null);
+      options.onErrorResponse?.({ status, headers: { server: 'nginx/1.24.0' }, body, truncated: false });
+      return {
+        target: url, httpStatus: status, observedAt: '2026-12-13T00:00:00Z',
+        checks: [{ id: 'head-response', category: 'headers', status: 'unverified', observedValue: `HTTP ${status}` }],
+      };
+    },
+    async dns() { return []; },
+    async mail() { return []; },
+  });
+}
+
+test('audit surfaces exactly one candidate disclosure row for a 500 stack body and keeps the body out', async () => {
+  const report = await errorResponseAudit(ERROR_STACK_BODY, 500)(target);
+  const rows = report.checks.filter(check => check.id === 'debug-error-disclosure');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, 'review');
+  assert.equal(rows[0].severity, 'high');
+  assert.equal(rows[0].confidence, 'candidate');
+  assert.equal(rows[0].candidateOnly, true);
+  assert.equal(rows[0].confirmedVulnerability, false);
+  assert.equal(rows[0].scoreable, false);
+  assert.doesNotMatch(JSON.stringify(report), /SECRET_FIXTURE|SECRET_MESSAGE_BOOM|app\.js/);
+});
+
+test('audit adds no disclosure row for a plain 404 body or a 200 status', async () => {
+  const plain = await errorResponseAudit('Not Found', 404)(target);
+  assert.ok(!plain.checks.some(check => check.id === 'debug-error-disclosure'));
+  const ok = await errorResponseAudit(ERROR_STACK_BODY, 200)(target);
+  assert.ok(!ok.checks.some(check => check.id === 'debug-error-disclosure'));
+});
+
+test('simple mode withholds the disclosure row through mode projection', async () => {
+  const withheldTotal = (report) => Object.values(report.modeProjection.withheldCounts).reduce((sum, count) => sum + count, 0);
+  const stackReport = await errorResponseAudit(ERROR_STACK_BODY, 500)(target, { auditMode: 'simple' });
+  const plainReport = await errorResponseAudit('Internal Server Error', 500)(target, { auditMode: 'simple' });
+  assert.ok(!stackReport.checks.some(check => check.id === 'debug-error-disclosure'));
+  assert.equal(stackReport.modeProjection.total, stackReport.checks.length + withheldTotal(stackReport));
+  assert.ok(stackReport.modeProjection.withheldCounts.server >= 1);
+  assert.equal(stackReport.modeProjection.total, plainReport.modeProjection.total + 1);
+  assert.equal(stackReport.checks.length, plainReport.checks.length);
+  assert.equal(withheldTotal(stackReport), withheldTotal(plainReport) + 1);
 });

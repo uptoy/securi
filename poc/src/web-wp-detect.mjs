@@ -1,3 +1,5 @@
+// NOT-WIRED (quarantine, 監査 G8): web-audit.mjs / web-signals.mjs /
+// ルートからは参照されていない隔離資産。本番 CMS 検出は web-signals.mjs が担う。
 /**
  * WordPress publication-surface detection from caller-supplied raw data.
  *

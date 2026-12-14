@@ -5,17 +5,17 @@ export const MODE_COMPARISON_ROWS: [string, string, string][] = [
   ['CVE・KEV・EOL', '基本', '詳細'],
   ['ブラックリスト', '○', '○'],
   ['SSL/TLS', '基本', '詳細'],
-  ['暗号スイート検査', '―', '○'],
+  ['暗号スイート検査', '―', '選択された暗号のみ'],
   ['証明書チェーン検証', '基本', '詳細'],
-  ['OCSP・CRL失効確認', '―', '○'],
-  ['Playwright隔離再生', '―', '○'],
+  ['OCSP・CRL失効確認', '―', '有効な証拠がある場合'],
+  ['Playwright隔離再生', '―', '条件に合う場合のみ'],
   ['JavaScript詳細解析', '―', '○'],
   ['Cookie詳細解析', '―', '○'],
   ['Mixed Content詳細解析', '―', '○'],
   ['PDFレポート', '簡易版', '詳細版'],
 ];
 
-export const MODE_COMPARISON_NOTE: string = '表は運営元サイトで使える確認範囲です。暗号方式は接続で選ばれたもの、失効状態は有効な証拠を得た証明書を確認します。';
+export const MODE_COMPARISON_NOTE: string = '表は運営元サイトで使える確認範囲です。暗号方式は接続で選ばれたもの、失効状態は有効な証拠を得た証明書を確認します。詳細診断の一部は、有効な証拠や運営側の設定がそろった場合に確認します。確認できない項目は未確認と表示します。';
 
 export const PUBLIC_MODE_COMPARISON_ROWS: [string, string, string][] = [
   ['HTTPセキュリティヘッダー', '基本', '追加ヘッダー'],
@@ -25,11 +25,11 @@ export const PUBLIC_MODE_COMPARISON_ROWS: [string, string, string][] = [
   ['ブラックリスト', '公開データと照合', '公開データと照合'],
   ['SSL/TLS・証明書', '通常のHTTPS接続', '証明書の追加情報'],
   ['OCSP・CRL失効確認', '―', '有効な証拠がある場合'],
-  ['JavaScriptライブラリ', 'HTMLの参照', 'HTMLの参照'],
+  ['JavaScriptライブラリ', 'HTMLの参照', 'HTMLの参照・同一サイト内資産の本体取得'],
   ['Cookie属性', '公開応答', '公開応答'],
   ['Mixed Content', 'HTMLの静的参照', '追加の静的参照'],
   ['Playwright隔離再生', '対象外', '対象外'],
   ['PDFレポート', '簡易版', '詳細版'],
 ];
 
-export const PUBLIC_MODE_COMPARISON_NOTE: string = '公開ルートのHTTPS応答と公開DNSを確認します。参照先のファイルは追加取得しません。隔離ブラウザー再生は運営元サイトに限ります。';
+export const PUBLIC_MODE_COMPARISON_NOTE: string = '公開ルートのHTTPS応答と公開DNSを確認します。外部サイトのファイル本体は取得しません。同一サイト内のスクリプト等は上限の範囲で取得します（詳細診断のみ）。隔離ブラウザー再生は運営元サイトに限ります。';
