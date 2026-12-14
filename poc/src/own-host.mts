@@ -6,15 +6,26 @@
 // own-host determination (getOwnHost and friends) reads the environment and
 // throws the fail-closed error when SECURI_OWN_HOST is unset or blank, so
 // suites that merely import audit/policy code do not need the variable set.
+import { isRecord } from './web-types.mjs';
+
 let cachedOwnHost: string | undefined;
+
+// Read SECURI_OWN_HOST from globalThis.process.env behind unknown-boundary
+// guards (same pattern as modes.mts processEnv): any missing or misshapen
+// env yields undefined, which getOwnHost turns into the fail-closed error.
+function readOwnHostEnv(): string | undefined {
+  const proc: unknown = globalThis.process;
+  if (!isRecord(proc)) return undefined;
+  const env: unknown = proc['env'];
+  if (!isRecord(env)) return undefined;
+  const raw: unknown = env['SECURI_OWN_HOST'];
+  return typeof raw === 'string' ? raw : undefined;
+}
 
 export function getOwnHost(): string {
   if (cachedOwnHost === undefined) {
-    // No @types/node in this project; read process via globalThis (same
-    // pattern as web-reputation-feodo.mts) instead of a bare node global.
-    const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
-    const raw: string | undefined = proc?.env?.['SECURI_OWN_HOST'];
-    if (!raw || !raw.trim()) {
+    const raw: string | undefined = readOwnHostEnv();
+    if (raw === undefined || raw.trim() === '') {
       throw new Error('SECURI_OWN_HOST is not set. Set it in the host-local environment (for example /etc/securi/egress.env).');
     }
     cachedOwnHost = raw.trim().toLowerCase();
