@@ -1,5 +1,13 @@
 #!/bin/sh
 set -eu
+# LAB-ONLY — excluded from production on the VPS (70% peak rule,
+# VPS-LIMITS-AUDIT.md §11): recorded peak 930.7 MiB is 90.9% of the 1g cap
+# (930.7/1024), over the 70% threshold, and the 2560 MiB concurrent sum
+# breached the 2048 MiB contract (F1). No systemd unit/timer or Compose
+# service on the VPS may schedule this script. Run it only supervised and
+# manually (lab or maintenance window) with the app container stopped, so
+# the 1g/2g container fits beside OS + Docker alone. The cap flags below
+# are unchanged for that manual lab use; production totals exclude Trivy.
 
 base=$HOME/.local/share/securi
 umask 077
@@ -7,6 +15,18 @@ mkdir -p "$base/measurements"
 exec 9>"$base/diagnostic.lock"
 flock -w 180 9
 state=$(mktemp -d "$base/measurements/trivy-advisories.XXXXXX")
+id=
+# Remove only this run's state dir (incl. its cache bind mount). The shared
+# Trivy DB cache outside it (e.g. ~/.cache/trivy) is never deleted.
+cleanup() {
+  if [ -n "$id" ]; then
+    docker rm -f "$id" >/dev/null 2>&1 || true
+  fi
+  rm -rf -- "$state"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir -m 1777 "$state/cache"
 image=sha256:917aae2eeaf5ad682e00d4e9a01c6d69ab18d69764a680bd53950f107e6a765e
 test "$(docker image inspect --format '{{.Architecture}}' "$image")" = amd64
@@ -14,7 +34,6 @@ id=$(docker run -d --log-driver json-file --log-opt max-size=10m --log-opt max-f
   --pids-limit 128 --memory 1g --memory-swap 2g --cpus 1 \
   --mount "type=bind,src=$state/cache,dst=/tmp" \
   -e K_REVISION=sakura-trivy-advisories "$image")
-trap 'docker rm -f "$id" >/dev/null' EXIT
 pid=$(docker inspect --format '{{.State.Pid}}' "$id")
 group=$(awk -F: '$1=="0"{print $3}' "/proc/$pid/cgroup")
 case "$group" in /system.slice/docker-*.scope) ;; *) exit 2 ;; esac

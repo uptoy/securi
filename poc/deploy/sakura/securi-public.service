@@ -10,7 +10,10 @@ StartLimitBurst=5
 [Service]
 # Container env is pinned at docker create time by the Sakura install scripts
 # (and the image ENV), not here: PORTFOLIO_WEB_CHECK=0 stays default-off there
-# (DEPLOY-CONSISTENCY M3); this unit only starts the pre-created container.
+# (DEPLOY-CONSISTENCY M3), and SECURI_OWN_HOST is pinned there too
+# (install-public-replay.sh make_app / install-public-egress.sh, fail-loud
+# when unset in /etc/securi/egress.env); this unit only starts the
+# pre-created container, so an EnvironmentFile here would change nothing.
 Type=exec
 ExecStartPre=/usr/sbin/iptables -w -C DOCKER-USER -i securi-br0 -m conntrack --ctstate NEW -j SECURI-EGRESS
 ExecStartPre=/usr/sbin/iptables -w -C INPUT -i securi-br0 -m conntrack --ctstate NEW -j REJECT
@@ -25,8 +28,13 @@ TimeoutStopSec=30s
 # MemoryMax bounds only the `docker start --attach` client in this cgroup,
 # not the daemon-owned container (DEPLOY-CONSISTENCY M8); the container cap
 # is enforced at create/run time via `--memory 512m --memory-swap 512m`
-# (install-public-replay.sh:71, install-public-egress.sh:41).
-MemoryMax=512M
+# (install-public-replay.sh:110, install-public-egress.sh:51). The client is
+# a few MiB, so 128M is ample and keeps the distinct-cgroup cap sum inside
+# the 2048 MiB contract (VPS-LIMITS-AUDIT.md F1). MemorySwapMax=0 keeps the
+# client off host swap; the container's swap is governed by --memory-swap.
+MemoryMax=128M
+MemorySwapMax=0
+TasksMax=128
 CPUQuota=100%
 
 [Install]

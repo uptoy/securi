@@ -14,6 +14,17 @@ services:
     ports:
       - "57001:57001"
     restart: unless-stopped
+    # Caps (was unbounded): match the Securi 512m / 1 CPU / 128 PID pattern
+    # so this vendored stack stays inside its own 2048 MiB budget (F1/F3).
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: "1.0"
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   postgres:
     build: ./httpobs/database
@@ -21,3 +32,13 @@ services:
       - POSTGRES_USER=httpobs
       - POSTGRES_PASSWORD=totallyfakepassword
       - POSTGRES_DB=http_observatory
+    # Aux DB container (was the unbounded compose service): same caps.
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: "1.0"
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

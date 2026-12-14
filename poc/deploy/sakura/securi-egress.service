@@ -15,7 +15,11 @@ ExecStart=/usr/local/sbin/securi-guest-egress
 ExecStart=/bin/sh -ec 'iptables -w -C SECURI-EGRESS -d ${SECURI_PROD_IP}/32 -j REJECT || iptables -w -A SECURI-EGRESS -d ${SECURI_PROD_IP}/32 -j REJECT'
 TimeoutStopSec=30s
 # RuntimeMaxSec intentionally unset: default is infinity; oneshot with RemainAfterExit=yes needs no wall-clock recycling.
-MemoryMax=512M
+# 64M (was 512M, audit F7): an iptables oneshot needs a few MiB; the old
+# 512M inflated the boot-transient cap sum. MemorySwapMax/TasksMax: F5/F6.
+MemoryMax=64M
+MemorySwapMax=0
+TasksMax=64
 CPUQuota=100%
 
 [Install]

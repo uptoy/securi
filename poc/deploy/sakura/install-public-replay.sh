@@ -1,5 +1,72 @@
 #!/bin/sh
 set -eu
+# Own (approved) host for own-vs-public mode determination. No default in
+# code and no real domain in git: set it host-locally in
+# /etc/securi/egress.env (loaded into this shell) to the bare approved
+# hostname (no scheme, port, or path). The same host must also appear in
+# PORTFOLIO_AUDIT_HOSTS (works-auth.env), or the own-host detailed path
+# stays closed. Fail loud here, before any change, rather than at the
+# first own-host determination inside the container (src/own-host.mjs).
+: "${SECURI_OWN_HOST:?set SECURI_OWN_HOST (e.g. in /etc/securi/egress.env)}"
+case "$SECURI_OWN_HOST" in
+  *[![:space:]]*) ;;
+  *) echo 'SECURI_OWN_HOST is blank. Set it in /etc/securi/egress.env.' >&2; exit 2 ;;
+esac
+# Consent ledger mount (preparation only, default off): when
+# SECURI_CONSENT_DIR names an existing host directory, the active
+# container additionally gets it bind-mounted read-write at the fixed
+# container path /run/securi-consent (see make_app below). --read-only
+# and tmpfs /tmp stay unchanged; this directory is then the only other
+# writable path. The mount alone enables nothing: consent stays off
+# until works-auth.env sets PORTFOLIO_CONSENT=1 with
+# PORTFOLIO_CONSENT_FILE under /run/securi-consent (separate approval,
+# not done here). Unset means startup conditions exactly as before.
+# The directory must pre-exist (the ledger adapters never mkdir), mode
+# 0700 owned by the container uid (node in the image), or ledger writes
+# fail closed (503). A comma cannot appear (docker --mount CSV), and
+# the host root and the replay run directory are refused as sources,
+# judged after canonicalization (realpath): //, /., /.., /tmp/.. and
+# symlinks to them do not slip through.
+if [ -n "${SECURI_CONSENT_DIR:-}" ]; then
+  case "$SECURI_CONSENT_DIR" in
+    /*) ;;
+    *) echo 'SECURI_CONSENT_DIR must be an absolute path.' >&2; exit 2 ;;
+  esac
+  case "$SECURI_CONSENT_DIR" in
+    *,*) echo 'SECURI_CONSENT_DIR must not contain a comma.' >&2; exit 2 ;;
+  esac
+  # Canonicalize before judging (AL58 F1): a plain string compare with
+  # / lets //, /., /.., /tmp/.. and symlinks (including relative ones)
+  # naming the root through, and /run or /run/securi-replay (the replay
+  # socket dir, mounted read-only into both containers below) were not
+  # refused at all. realpath also resolves symlinks, so a link to any
+  # of the refused dirs is refused. When realpath cannot canonicalize
+  # (missing binary, unresolvable path) and the directory exists, fail
+  # loud rather than mount an unverified source. The canonical path
+  # replaces the variable, so the mount in make_app uses it.
+  _securi_consent_dir=
+  if command -v realpath >/dev/null 2>&1; then
+    if _securi_consent_dir=$(realpath -- "$SECURI_CONSENT_DIR" 2>/dev/null); then
+      case "$_securi_consent_dir" in
+        /*) ;;
+        *) _securi_consent_dir= ;;
+      esac
+    fi
+  fi
+  case "$_securi_consent_dir" in
+    /)
+      echo 'SECURI_CONSENT_DIR must not be the host root directory.' >&2; exit 2 ;;
+    /run|/run/securi-replay)
+      echo 'SECURI_CONSENT_DIR must not be /run or /run/securi-replay (the replay run directory).' >&2; exit 2 ;;
+  esac
+  if [ ! -d "$SECURI_CONSENT_DIR" ]; then
+    echo 'SECURI_CONSENT_DIR must name an existing directory (pre-create it 0700, owned by the container uid; the ledger adapters never mkdir).' >&2; exit 2
+  fi
+  if [ -z "$_securi_consent_dir" ]; then
+    echo 'SECURI_CONSENT_DIR could not be canonicalized (realpath failed); refusing to mount an unverified directory.' >&2; exit 2
+  fi
+  SECURI_CONSENT_DIR=$_securi_consent_dir
+fi
 
 base=/home/ubuntu/.local/share/securi/public-candidate
 active=securi-works-candidate
@@ -7,6 +74,28 @@ preview=securi-replay-preview
 image=securi-portfolio:sakura-replay
 reference_sha=
 shared_lease=
+state=/home/ubuntu/.local/share/securi
+# Broker startup gate (replay-broker.mjs prepareSocket): the state dir
+# must be ubuntu-owned 0700 and diagnostic.lock an ubuntu-owned regular
+# file, or the broker exits before binding worker.sock. Admin scripts
+# create the lock via a `9>` redirect as ubuntu; this installer runs
+# privileged, so create it explicitly, and only when absent (replacing
+# the inode would break flock coordination with current holders).
+# A pre-existing lock with the wrong owner or type is intentionally NOT
+# repaired here (same inode/flock reason): chown ubuntu:ubuntu, or remove
+# it while no holder has it locked, then rerun this installer.
+install -d -m 0700 -o ubuntu -g ubuntu "$state"
+if [ ! -e "$state/diagnostic.lock" ]; then
+  install -m 0600 -o ubuntu -g ubuntu /dev/null "$state/diagnostic.lock"
+fi
+# Public unit drop-in (Requires/After replay + socket wait). Owned here,
+# not by install-guarded-startup.sh: that one-time bootstrap must keep
+# working with no replay installed, and this installer is the rerun path
+# for replay upgrades (--modes) where guarded startup never reruns.
+install_replay_dropin() {
+  install -d -m 0755 /etc/systemd/system/securi-public.service.d
+  install -m 0644 "$base/securi-public-replay.conf" /etc/systemd/system/securi-public.service.d/securi-public-replay.conf
+}
 if [ "${1:-}" = --modes ]; then
   if [ "$#" -eq 3 ] && [ "$3" = --lease ]; then shared_lease=1; else [ "$#" -eq 2 ] || exit 2; fi
   reference_sha=$2
@@ -14,6 +103,8 @@ if [ "${1:-}" = --modes ]; then
   [ "${#reference_sha}" -eq 64 ]
   image=securi-portfolio:sakura-modes
   systemctl is-active --quiet securi-replay.service
+  install_replay_dropin
+  systemctl daemon-reload
   if [ -n "$shared_lease" ]; then
     /usr/local/libexec/securi/node --check "$base/replay-broker.mjs"
     previous_broker=$(mktemp "$base/replay-broker.previous.XXXXXX")
@@ -29,7 +120,10 @@ if [ "${1:-}" = --modes ]; then
 else
   [ "$#" -eq 0 ] || exit 2
 install -d -m 0755 /usr/local/libexec/securi
-node_source=$(docker create --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network none --entrypoint /bin/true "$(docker inspect --format '{{.Image}}' "$active")")
+# Bounded like every sibling create/run below (audit F4): this container
+# is never started (/bin/true entrypoint, removed after `docker cp`), but
+# it must not be the one unbounded create in the tree.
+node_source=$(docker create --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network none --memory 512m --memory-swap 512m --cpus 1 --pids-limit 128 --entrypoint /bin/true "$(docker inspect --format '{{.Image}}' "$active")")
 trap 'docker rm -f "$node_source" >/dev/null' EXIT
 docker cp "$node_source:/usr/local/bin/node" /usr/local/libexec/securi/node
 docker rm "$node_source" >/dev/null
@@ -37,6 +131,7 @@ trap - EXIT
 /usr/local/libexec/securi/node --check "$base/replay-broker.mjs"
 install -m 0644 "$base/replay-broker.mjs" /usr/local/libexec/securi/replay-broker.mjs
 install -m 0644 "$base/securi-replay.service" /etc/systemd/system/securi-replay.service
+install_replay_dropin
 systemd-analyze verify /etc/systemd/system/securi-replay.service
 systemctl daemon-reload
 systemctl enable --now securi-replay.service
@@ -64,14 +159,23 @@ make_app() {
       -e "PORTFOLIO_AUDIT_TLS_REFERENCE_SHA256=$reference_sha"
   fi
   if [ -n "$shared_lease" ]; then set -- "$@" -e PORTFOLIO_DIAGNOSTIC_LEASE=1; fi
+  # Consent ledger mount, prep only (SECURI_CONSENT_DIR guard above):
+  # active container only, so the preview container never shares the
+  # production ledger (exactly one writer process per ledger file).
+  if [ -n "${SECURI_CONSENT_DIR:-}" ] && [ "$name" = "$active" ]; then
+    set -- "$@" --mount "type=bind,src=$SECURI_CONSENT_DIR,dst=/run/securi-consent"
+  fi
   # Web-Check bridge stays default-off (DEPLOY-CONSISTENCY M3); the base URL is
   # passed through from the host env (empty unless a loopback URL is set).
+  # SECURI_OWN_HOST likewise passes through from the host env (guarded
+  # non-blank at the top of this script); the resolver trims/lowercases it.
   docker create --name "$name" --network securi-public --publish "127.0.0.1:$port:8080" \
     --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 \
     --memory 512m --memory-swap 512m --cpus 1 --pids-limit 128 --cap-drop ALL \
     --security-opt no-new-privileges --read-only --tmpfs /tmp:rw,nosuid,nodev,size=32m \
     --sysctl net.ipv6.conf.all.disable_ipv6=1 \
     --mount type=bind,src=/run/securi-replay,dst=/run/securi-replay,readonly \
+    -e "SECURI_OWN_HOST=$SECURI_OWN_HOST" \
     -e PORTFOLIO_REPLAY_SOCKET=1 -e PORTFOLIO_WEB_CHECK=0 \
     -e "PORTFOLIO_WEB_CHECK_BASE_URL=${PORTFOLIO_WEB_CHECK_BASE_URL:-}" \
     --env-file "$config" "$@" "$image" >/dev/null

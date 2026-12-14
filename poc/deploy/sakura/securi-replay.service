@@ -7,6 +7,11 @@ StartLimitBurst=5
 
 [Service]
 Type=simple
+# The broker resolves the approved own origin per fixture
+# (replay-broker.mjs getOwnOrigin); without SECURI_OWN_HOST from the
+# host-local env file the first fixture validation throws. Required
+# (no "-" prefix): fail loud at unit start, like securi-egress.service.
+EnvironmentFile=/etc/securi/egress.env
 User=ubuntu
 Group=ubuntu
 SupplementaryGroups=docker
@@ -31,7 +36,15 @@ RestrictAddressFamilies=AF_UNIX
 ProtectKernelModules=yes
 ProtectKernelTunables=yes
 ProtectControlGroups=yes
-MemoryMax=512M
+# 256M (was 512M, audit F1 rebalance): the broker is a small Node daemon;
+# its Chromium worker runs in its own 512m container cgroup, so 256M keeps
+# the detailed-diagnosis distinct-cgroup sum (VPS-LIMITS-AUDIT.md §2/§11)
+# inside 2048 MiB. Confirm the live peak (`systemctl show`) before install.
+# MemorySwapMax=0: containers already run swap-off; broker must not swap
+# freely against the 4 GiB host swap (F5). TasksMax bounds thread growth (F6).
+MemoryMax=256M
+MemorySwapMax=0
+TasksMax=256
 CPUQuota=100%
 
 [Install]
