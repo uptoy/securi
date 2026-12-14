@@ -1,0 +1,206 @@
+// SQLite 永続化 (web-db / web-consent-db / routes 復旧) のテスト。
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { getOwnHost, getOwnTarget } from '../src/own-host.mjs';
+import { createConsentRecord } from '../src/web-consent.mjs';
+import { createConsentStore } from '../src/web-consent-store.mjs';
+import { hashAuditOwner, openAuditDatabaseIfAvailable } from '../src/web-db.mjs';
+import { createDbConsentAppendSinkIO, createDbConsentLedgerIO } from '../src/web-consent-db.mjs';
+import { createAuditRoutes } from '../src/web-audit-routes.mjs';
+
+const JOB_ID = '11111111-1111-4111-8111-111111111111';
+
+function tmpDbPath(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'securi-db-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return join(dir, 'audit.db');
+}
+
+test('audit DB: ledger roundtrip, denials, job upsert/purge, owner hashing', async (t) => {
+  const db = await openAuditDatabaseIfAvailable(':memory:');
+  assert.ok(db, 'node:sqlite is available in this runtime');
+  t.after(() => db.close());
+  assert.equal(db.readConsentLedgerText(), null);
+
+  const ledgerText = JSON.stringify([{
+    id: 'c1', host: 'example.test', owner: 'o1',
+    createdAt: '2026-01-01T00:00:00.000Z', expiresAt: '2026-01-02T00:00:00.000Z',
+  }]);
+  db.replaceConsentLedgerText(ledgerText);
+  assert.equal(db.readConsentLedgerText(), ledgerText);
+  assert.throws(() => db.replaceConsentLedgerText('{"not":"array"}'), /envelope or a JSON array/);
+  // 封筒形式 (ストアの正規保存形式) は verbatim に往復する。
+  const envelopeText = JSON.stringify({ schemaVersion: 2, records: [{ id: 'c2' }], generation: 1 });
+  db.replaceConsentLedgerText(envelopeText);
+  assert.equal(db.readConsentLedgerText(), envelopeText);
+
+  db.appendConsentDenialText(`${JSON.stringify({ id: 'd1', reason: 'revoked', operator: 'o1' })}\n`);
+  db.appendConsentDenialText(JSON.stringify({ id: 'd2', reason: 'expired', operator: 'o2' }));
+  assert.equal(db.readConsentDenialTexts().length, 2);
+
+  const now = Date.now();
+  db.saveJob({
+    id: JOB_ID, owner: 'owner-a', target: 'https://example.test/', mode: 'simple',
+    state: 'completed', createdAt: now, expires: now + 60_000,
+    reportJson: '{"ok":1}', pdf: new Uint8Array([37, 80, 68, 70]),
+  });
+  const [stored] = db.loadJobs();
+  assert.equal(stored.state, 'completed');
+  assert.equal(stored.ownerHash, hashAuditOwner('owner-a'));
+  assert.notEqual(stored.ownerHash, 'owner-a');
+  assert.equal(stored.pdf.length, 4);
+
+  db.saveJob({
+    id: JOB_ID, owner: 'owner-a', target: 'https://example.test/',
+    state: 'failed', error: 'boom', createdAt: now, expires: now + 60_000,
+  });
+  assert.equal(db.loadJobs().length, 1);
+  assert.equal(db.loadJobs()[0].state, 'failed');
+
+  assert.equal(db.purgeExpiredJobs(now + 120_000), 1);
+  assert.equal(db.loadJobs().length, 0);
+  db.checkpoint();
+});
+
+test('audit DB: data survives close and reopen on the same file', async (t) => {
+  const path = tmpDbPath(t);
+  const now = Date.now();
+  const first = await openAuditDatabaseIfAvailable(path);
+  assert.ok(first);
+  first.replaceConsentLedgerText('[{"id":"c9"}]');
+  first.saveJob({
+    id: JOB_ID, owner: 'owner-b', target: 'https://example.test/',
+    state: 'completed', createdAt: now, expires: now + 60_000,
+  });
+  first.close();
+
+  const second = await openAuditDatabaseIfAvailable(path);
+  assert.ok(second);
+  t.after(() => second.close());
+  assert.equal(second.readConsentLedgerText(), '[{"id":"c9"}]');
+  assert.equal(second.loadJobs().length, 1);
+  assert.equal(second.loadJobs()[0].ownerHash, hashAuditOwner('owner-b'));
+});
+
+test('consent store over the DB ledger survives a restart', async (t) => {
+  const path = tmpDbPath(t);
+  const makeStore = (db) => createConsentStore({
+    ledger: createDbConsentLedgerIO(db),
+    denialLog: createDbConsentAppendSinkIO(db),
+  });
+  const first = await openAuditDatabaseIfAvailable(path);
+  assert.ok(first);
+  const store1 = makeStore(first);
+  assert.deepEqual(await store1.listAll(), []);
+  await store1.add(createConsentRecord({
+    id: 'db-record-1',
+    targetHosts: [{ host: 'db.example', includeSubdomains: false }],
+    excludedHosts: [],
+    consentedAt: '2026-01-01T00:00:00.000Z',
+    expiresAt: '2030-01-01T00:00:00.000Z',
+    consenterKind: 'site-owner',
+    consenterId: 'owner',
+    ownershipVerificationMethod: 'dns-txt',
+    allowedDiagnosisKinds: ['passive-check'],
+  }));
+  assert.equal((await store1.listAll()).length, 1);
+  first.close();
+
+  const second = await openAuditDatabaseIfAvailable(path);
+  assert.ok(second);
+  t.after(() => second.close());
+  const store2 = makeStore(second);
+  const records = await store2.listAll();
+  assert.equal(records.length, 1);
+  assert.equal(records[0].targetHosts[0].host, 'db.example');
+});
+
+function fakeResponse() {
+  return {
+    status: null,
+    headers: null,
+    body: '',
+    writeHead(status, headers) { this.status = status; this.headers = headers ?? null; },
+    setHeader() {},
+    end(body) { this.body = body === undefined ? '' : body.toString(); },
+  };
+}
+
+async function postDiagnosis(handler, owner) {
+  const form = new URLSearchParams({ url: getOwnTarget(), mode: 'simple' });
+  const request = {
+    url: '/diagnosis',
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://portfolio.example' },
+    headersDistinct: {
+      'content-type': ['application/x-www-form-urlencoded'],
+      origin: ['https://portfolio.example'],
+    },
+    async *[Symbol.asyncIterator]() { yield Buffer.from(form.toString()); },
+  };
+  const response = fakeResponse();
+  const handled = await handler(request, response, owner);
+  assert.equal(handled, true);
+  assert.equal(response.status, 303);
+  return response.headers.Location.split('/').pop();
+}
+
+async function getPage(handler, path, owner) {
+  const response = fakeResponse();
+  const handled = await handler(
+    { url: path, method: 'GET', headers: {}, headersDistinct: {} }, response, owner);
+  assert.equal(handled, true);
+  return response;
+}
+
+test('routes: completed jobs are restored after restart, strangers get 404', async (t) => {
+  const path = tmpDbPath(t);
+  const settings = {
+    origin: 'https://portfolio.example',
+    allowedHosts: [getOwnHost()],
+    audit: async () => ({ checks: [] }),
+  };
+  const first = await openAuditDatabaseIfAvailable(path);
+  assert.ok(first);
+  const handler1 = createAuditRoutes({ ...settings, database: first });
+  const id = await postDiagnosis(handler1, 'owner-a');
+  // 完了が DB に永続化されるまで待つ (ポーリング上限あり)。
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    const [job] = first.loadJobs();
+    if (job && job.state === 'completed') break;
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+  }
+  assert.equal(first.loadJobs()[0]?.state, 'completed');
+  first.close();
+
+  const second = await openAuditDatabaseIfAvailable(path);
+  assert.ok(second);
+  t.after(() => second.close());
+  // 再起動時に実行中だったジョブも混ぜて、中断として復旧されることを見る。
+  second.saveJob({
+    id: '22222222-2222-4222-8222-222222222222', owner: 'owner-a',
+    target: getOwnTarget(), state: 'running',
+    createdAt: Date.now(), expires: Date.now() + 60_000,
+  });
+  const handler2 = createAuditRoutes({ ...settings, database: second });
+
+  const mine = await getPage(handler2, `/results/${id}`, 'owner-a');
+  assert.equal(mine.status, 200);
+  const stranger = await getPage(handler2, `/results/${id}`, 'someone-else');
+  assert.equal(stranger.status, 404);
+  const interrupted = await getPage(handler2, '/results/22222222-2222-4222-8222-222222222222', 'owner-a');
+  assert.equal(interrupted.status, 200);
+  assert.match(interrupted.body, /再起動により診断が中断/);
+});
+
+test('routes: invalid database configuration is rejected', () => {
+  assert.throws(() => createAuditRoutes({
+    origin: 'https://portfolio.example',
+    allowedHosts: [getOwnHost()],
+    database: {},
+  }), TypeError);
+});

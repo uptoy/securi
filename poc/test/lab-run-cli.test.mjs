@@ -344,7 +344,7 @@ describe('ゲート透過（共通検証と各ランナーゲートの両立）'
 
   test('real nuclei gate rejects when no template is selected despite common pass', async () => {
     const summary = await runLab({
-      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['nuclei'], secretscan:allow
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['nuclei'],
     });
     assert.equal(summary.tools[0].status, 'rejected');
     assert.equal(summary.tools[0].rawStatus, 'invalid');
@@ -353,7 +353,7 @@ describe('ゲート透過（共通検証と各ランナーゲートの両立）'
 
 describe('実ランナー経由（実行部のみフェイク注入、実スキャンなし）', () => {
   test('testssl ok via real runTestssl with fake locate/exec', async () => {
-    const records = [{ id: 'protocol_TLSv1_2', ip: '127.0.0.1', port: '443', severity: 'INFO', finding: 'TLS 1.2 offered' }]; secretscan:allow
+    const records = [{ id: 'protocol_TLSv1_2', ip: '127.0.0.1', port: '443', severity: 'INFO', finding: 'TLS 1.2 offered' }];
     let seenArgs = null;
     const summary = await runLab({
       host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl'],
@@ -369,7 +369,7 @@ describe('実ランナー経由（実行部のみフェイク注入、実スキ�
 
   test('testssl not-installed mixed with real nuclei ok keeps overall ok', async () => {
     const summary = await runLab({
-      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl', 'nuclei'], secretscan:allow
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl', 'nuclei'],
       testssl: { locateImpl: () => null },
       nuclei: {
         tags: ['cve'],
@@ -384,7 +384,7 @@ describe('実ランナー経由（実行部のみフェイク注入、実スキ�
   test('real nuclei passiveTrees are forwarded through run-lab dispatch', async () => {
     const calls = [];
     const summary = await runLab({
-      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['nuclei'], secretscan:allow
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['nuclei'],
       nuclei: {
         tags: ['tech'],
         passiveTrees: ['dns'],
@@ -427,8 +427,8 @@ describe('実ランナー経由（実行部のみフェイク注入、実スキ�
     const enoentErr = new Error('spawn wapiti ENOENT');
     enoentErr.code = 'ENOENT';
     const base = {
-      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['wapiti'], secretscan:allow
-      targetUrl: 'http://127.0.0.1:8080/', secretscan:allow
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['wapiti'],
+      targetUrl: 'http://127.0.0.1:8080/',
     };
     const notInstalled = await runLab({
       ...base,

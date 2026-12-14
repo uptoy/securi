@@ -31,16 +31,16 @@ const runnerPath = fileURLToPath(new URL('../tools/lab/nuclei-runner.mjs', impor
 
 const SAMPLE = {
   'template-id': 'example-template',
-  host: 'http://127.0.0.1:8080/', secretscan:allow
-  'matched-at': 'http://127.0.0.1:8080/login', secretscan:allow
+  host: 'http://127.0.0.1:8080/',
+  'matched-at': 'http://127.0.0.1:8080/login',
   info: { name: 'Example', severity: 'medium' },
 };
 const jsonl = (...recs) => recs.map((r) => JSON.stringify(r)).join('\n') + '\n';
 
 describe('parseTargetHost', () => {
   test('extracts host, explicit port, and origin from url with port and path', () => {
-    assert.deepEqual(parseTargetHost('http://127.0.0.1:8080/login?x=1'), secretscan:allow
-      { host: '127.0.0.1', port: 8080, origin: 'http://127.0.0.1:8080' }); secretscan:allow
+    assert.deepEqual(parseTargetHost('http://127.0.0.1:8080/login?x=1'),
+      { host: '127.0.0.1', port: 8080, origin: 'http://127.0.0.1:8080' });
     assert.deepEqual(parseTargetHost('https://Example.COM:8443/a'),
       { host: 'example.com', port: 8443, origin: 'https://example.com:8443' });
   });
@@ -53,7 +53,7 @@ describe('parseTargetHost', () => {
       { host: 'example.com', port: null, origin: 'https://example.com' });
   });
   test('explicit default port is retained', () => {
-    assert.equal(parseTargetHost('http://127.0.0.1:80/').port, 80); secretscan:allow
+    assert.equal(parseTargetHost('http://127.0.0.1:80/').port, 80);
     assert.equal(parseTargetHost('https://example.com:443/').port, 443);
   });
   test('ipv6 host', () => {
@@ -67,10 +67,10 @@ describe('parseTargetHost', () => {
   });
   test('credential-bearing urls return null', () => {
     for (const bad of [
-      'http://user:pass@127.0.0.1:8080/', secretscan:allow
-      'http://user@127.0.0.1/', secretscan:allow
+      'http://user:pass@127.0.0.1:8080/',
+      'http://user@127.0.0.1/',
       'https://user:pass@example.com/',
-      'user:pass@127.0.0.1:8080', secretscan:allow
+      'user:pass@127.0.0.1:8080',
     ]) {
       assert.equal(parseTargetHost(bad), null, bad);
     }
@@ -79,17 +79,17 @@ describe('parseTargetHost', () => {
 
 describe('evaluateGate', () => {
   test('allows exact allowlisted host', () => {
-    const g = evaluateGate({ target: 'http://127.0.0.1:8080/', allowedHosts: ['127.0.0.1'] }); secretscan:allow
-    assert.deepEqual(g, { allowed: true, host: '127.0.0.1', reason: 'allowed' }); secretscan:allow
+    const g = evaluateGate({ target: 'http://127.0.0.1:8080/', allowedHosts: ['127.0.0.1'] });
+    assert.deepEqual(g, { allowed: true, host: '127.0.0.1', reason: 'allowed' });
   });
   test('denies non-allowlisted host', () => {
-    const g = evaluateGate({ target: 'https://example.com/', allowedHosts: ['127.0.0.1'] }); secretscan:allow
+    const g = evaluateGate({ target: 'https://example.com/', allowedHosts: ['127.0.0.1'] });
     assert.equal(g.allowed, false);
     assert.equal(g.reason, 'non-loopback-host');
     assert.equal(g.host, 'example.com');
   });
   test('denies loopback host that is not allowlisted', () => {
-    const g = evaluateGate({ target: 'http://127.0.0.1:8080/', allowedHosts: ['localhost'] }); secretscan:allow
+    const g = evaluateGate({ target: 'http://127.0.0.1:8080/', allowedHosts: ['localhost'] });
     assert.equal(g.allowed, false);
     assert.equal(g.reason, 'host-not-allowed');
   });
@@ -99,7 +99,7 @@ describe('evaluateGate', () => {
       'non-loopback-host',
     );
     assert.equal(
-      evaluateGate({ target: 'http://10.0.0.5/', allowedHosts: ['10.0.0.5'] }).allowed, secretscan:allow
+      evaluateGate({ target: 'http://10.0.0.5/', allowedHosts: ['10.0.0.5'] }).allowed,
       false,
     );
     // Lookalike subdomains and wildcard entries never satisfy the launch gate.
@@ -108,7 +108,7 @@ describe('evaluateGate', () => {
       false,
     );
     assert.equal(
-      evaluateGate({ target: 'http://127.0.0.1:3000/', allowedHosts: ['*.localhost'] }).allowed, secretscan:allow
+      evaluateGate({ target: 'http://127.0.0.1:3000/', allowedHosts: ['*.localhost'] }).allowed,
       false,
     );
   });
@@ -123,38 +123,38 @@ describe('evaluateGate', () => {
     );
   });
   test('denies when allowlist is empty or missing', () => {
-    assert.equal(evaluateGate({ target: 'http://127.0.0.1/', allowedHosts: [] }).reason, 'allowlist-empty'); secretscan:allow
-    assert.equal(evaluateGate({ target: 'http://127.0.0.1/' }).allowed, false); secretscan:allow
+    assert.equal(evaluateGate({ target: 'http://127.0.0.1/', allowedHosts: [] }).reason, 'allowlist-empty');
+    assert.equal(evaluateGate({ target: 'http://127.0.0.1/' }).allowed, false);
   });
   test('denies invalid target', () => {
-    assert.equal(evaluateGate({ target: '', allowedHosts: ['127.0.0.1'] }).reason, 'invalid-target'); secretscan:allow
+    assert.equal(evaluateGate({ target: '', allowedHosts: ['127.0.0.1'] }).reason, 'invalid-target');
   });
   test('subdomain is not implied by parent entry', () => {
     assert.equal(evaluateGate({ target: 'sub.example.com', allowedHosts: ['example.com'] }).allowed, false);
   });
   test('allowlist entry with a port requires the same target port', () => {
-    assert.equal(evaluateGate({ target: 'http://127.0.0.1:8080/', allowedHosts: ['http://127.0.0.1:8080/'] }).allowed, true); secretscan:allow
-    const mismatch = evaluateGate({ target: 'http://127.0.0.1:9999/', allowedHosts: ['http://127.0.0.1:8080/'] }); secretscan:allow
+    assert.equal(evaluateGate({ target: 'http://127.0.0.1:8080/', allowedHosts: ['http://127.0.0.1:8080/'] }).allowed, true);
+    const mismatch = evaluateGate({ target: 'http://127.0.0.1:9999/', allowedHosts: ['http://127.0.0.1:8080/'] });
     assert.equal(mismatch.allowed, false);
     assert.equal(mismatch.reason, 'port-not-allowed');
-    assert.equal(mismatch.host, '127.0.0.1'); secretscan:allow
+    assert.equal(mismatch.host, '127.0.0.1');
   });
   test('allowlist entry without a port matches any target port', () => {
-    assert.equal(evaluateGate({ target: 'http://127.0.0.1:9999/', allowedHosts: ['127.0.0.1'] }).allowed, true); secretscan:allow
+    assert.equal(evaluateGate({ target: 'http://127.0.0.1:9999/', allowedHosts: ['127.0.0.1'] }).allowed, true);
   });
   test('explicit default port matches an implicit default-port target', () => {
-    assert.equal(evaluateGate({ target: 'http://127.0.0.1/', allowedHosts: ['http://127.0.0.1:80/'] }).allowed, true); secretscan:allow
-    assert.equal(evaluateGate({ target: 'http://127.0.0.1:8080/', allowedHosts: ['http://127.0.0.1:80/'] }).allowed, false); secretscan:allow
-    assert.equal(evaluateGate({ target: 'https://127.0.0.1/', allowedHosts: ['https://127.0.0.1:443/'] }).allowed, true); secretscan:allow
+    assert.equal(evaluateGate({ target: 'http://127.0.0.1/', allowedHosts: ['http://127.0.0.1:80/'] }).allowed, true);
+    assert.equal(evaluateGate({ target: 'http://127.0.0.1:8080/', allowedHosts: ['http://127.0.0.1:80/'] }).allowed, false);
+    assert.equal(evaluateGate({ target: 'https://127.0.0.1/', allowedHosts: ['https://127.0.0.1:443/'] }).allowed, true);
   });
   test('credential-bearing target url is denied', () => {
-    const g = evaluateGate({ target: 'http://user:pass@127.0.0.1:8080/', allowedHosts: ['127.0.0.1'] }); secretscan:allow
+    const g = evaluateGate({ target: 'http://user:pass@127.0.0.1:8080/', allowedHosts: ['127.0.0.1'] });
     assert.equal(g.allowed, false);
     assert.equal(g.reason, 'invalid-target');
     assert.equal(g.host, null);
   });
   test('credential-bearing allowlist entries never match', () => {
-    assert.equal(evaluateGate({ target: 'http://127.0.0.1/', allowedHosts: ['http://user:pass@127.0.0.1/'] }).allowed, false); secretscan:allow
+    assert.equal(evaluateGate({ target: 'http://127.0.0.1/', allowedHosts: ['http://user:pass@127.0.0.1/'] }).allowed, false);
   });
 });
 
@@ -185,10 +185,10 @@ describe('validateTemplateSelection', () => {
 describe('buildNucleiArgs', () => {
   test('builds gated args with explicit tags/ids, jsonl out, serial flags', () => {
     const args = buildNucleiArgs({
-      target: 'http://127.0.0.1:8080/', tags: ['wordpress'], ids: ['example-id'], secretscan:allow
+      target: 'http://127.0.0.1:8080/', tags: ['wordpress'], ids: ['example-id'],
       outputPath: '/tmp/out.jsonl', timeoutMs: 1500, rateLimit: 5,
     });
-    assert.deepEqual(args.slice(0, 2), ['-u', 'http://127.0.0.1:8080/']); secretscan:allow
+    assert.deepEqual(args.slice(0, 2), ['-u', 'http://127.0.0.1:8080/']);
     assert.equal(args[args.indexOf('-id') + 1], 'example-id');
     assert.equal(args[args.indexOf('-tags') + 1], 'wordpress');
     assert.ok(args.includes('-jsonl'));
@@ -204,47 +204,47 @@ describe('buildNucleiArgs', () => {
     assert.ok(!args.includes('-templates-directory'));
   });
   test('no tags/ids throws instead of defaulting to all templates', () => {
-    assert.throws(() => buildNucleiArgs({ target: 'http://127.0.0.1/' }), secretscan:allow
+    assert.throws(() => buildNucleiArgs({ target: 'http://127.0.0.1/' }),
       (e) => e.code === 'INVALID_TEMPLATE_SELECTION');
-    assert.throws(() => buildNucleiArgs({ target: 'http://127.0.0.1/', tags: ['*'] }), secretscan:allow
+    assert.throws(() => buildNucleiArgs({ target: 'http://127.0.0.1/', tags: ['*'] }),
       (e) => e.code === 'INVALID_TEMPLATE_SELECTION');
   });
   test('missing target and bad rate-limit throw', () => {
     assert.throws(() => buildNucleiArgs({ tags: ['x'] }), (e) => e.code === 'INVALID_TARGET');
-    assert.throws(() => buildNucleiArgs({ target: 'http://127.0.0.1/', tags: ['x'], rateLimit: 0 }), secretscan:allow
+    assert.throws(() => buildNucleiArgs({ target: 'http://127.0.0.1/', tags: ['x'], rateLimit: 0 }),
       (e) => e.code === 'INVALID_RATE_LIMIT');
   });
   test('-u is rebuilt from the parsed url, not the raw input', () => {
-    const withPath = buildNucleiArgs({ target: 'http://127.0.0.1:8080/login?x=1#frag', tags: ['wordpress'] }); secretscan:allow
-    assert.equal(withPath[withPath.indexOf('-u') + 1], 'http://127.0.0.1:8080/login?x=1'); secretscan:allow
-    const bare = buildNucleiArgs({ target: '127.0.0.1:8080', tags: ['wordpress'] }); secretscan:allow
-    assert.equal(bare[bare.indexOf('-u') + 1], 'http://127.0.0.1:8080/'); secretscan:allow
+    const withPath = buildNucleiArgs({ target: 'http://127.0.0.1:8080/login?x=1#frag', tags: ['wordpress'] });
+    assert.equal(withPath[withPath.indexOf('-u') + 1], 'http://127.0.0.1:8080/login?x=1');
+    const bare = buildNucleiArgs({ target: '127.0.0.1:8080', tags: ['wordpress'] });
+    assert.equal(bare[bare.indexOf('-u') + 1], 'http://127.0.0.1:8080/');
     const upper = buildNucleiArgs({ target: 'https://Example.COM:8443/a', tags: ['wordpress'] });
     assert.equal(upper[upper.indexOf('-u') + 1], 'https://example.com:8443/a');
   });
   test('credential-bearing target throws instead of reaching argv', () => {
     assert.throws(
-      () => buildNucleiArgs({ target: 'http://user:pass@127.0.0.1:8080/', tags: ['x'] }), secretscan:allow
+      () => buildNucleiArgs({ target: 'http://user:pass@127.0.0.1:8080/', tags: ['x'] }),
       (e) => e.code === 'INVALID_TARGET',
     );
   });
   test('NaN/Infinity/huge/non-integer timeouts throw INVALID_TIMEOUT', () => {
     for (const timeoutMs of [NaN, Infinity, -Infinity, 0, -1, 1.5, 1_800_001, Number.MAX_SAFE_INTEGER, '1500']) {
       assert.throws(
-        () => buildNucleiArgs({ target: 'http://127.0.0.1/', tags: ['x'], timeoutMs }), secretscan:allow
+        () => buildNucleiArgs({ target: 'http://127.0.0.1/', tags: ['x'], timeoutMs }),
         (e) => e.code === 'INVALID_TIMEOUT',
         String(timeoutMs),
       );
     }
-    assert.ok(buildNucleiArgs({ target: 'http://127.0.0.1/', tags: ['x'], timeoutMs: 1_800_000 })); secretscan:allow
-    assert.ok(buildNucleiArgs({ target: 'http://127.0.0.1/', tags: ['x'], timeoutMs: 1 })); secretscan:allow
+    assert.ok(buildNucleiArgs({ target: 'http://127.0.0.1/', tags: ['x'], timeoutMs: 1_800_000 }));
+    assert.ok(buildNucleiArgs({ target: 'http://127.0.0.1/', tags: ['x'], timeoutMs: 1 }));
   });
   test('template dir is passed via -t, never -templates-directory', () => {
-    const withDir = buildNucleiArgs({ target: 'http://127.0.0.1/', ids: ['x'], templatesDir: '/tmp/tpls' }); secretscan:allow
+    const withDir = buildNucleiArgs({ target: 'http://127.0.0.1/', ids: ['x'], templatesDir: '/tmp/tpls' });
     assert.ok(withDir.includes('-t'));
     assert.equal(withDir[withDir.indexOf('-t') + 1], '/tmp/tpls');
     assert.ok(!withDir.includes('-templates-directory'));
-    const without = buildNucleiArgs({ target: 'http://127.0.0.1/', ids: ['x'] }); secretscan:allow
+    const without = buildNucleiArgs({ target: 'http://127.0.0.1/', ids: ['x'] });
     assert.ok(without.includes('-t'));
     assert.equal(without[without.indexOf('-t') + 1], DEFAULT_TEMPLATES_DIR);
     assert.match(DEFAULT_TEMPLATES_DIR, /tools[\\/]nuclei-templates[\\/]http$/);
@@ -285,7 +285,7 @@ describe('excluded-tag deny-list and passive trees (argv construction, no live s
   });
 
   test('default argv adds -etags and -ni, keeps single http -t, no -passive', () => {
-    const args = buildNucleiArgs({ target: 'http://127.0.0.1:8080/', tags: ['tech'] }); secretscan:allow
+    const args = buildNucleiArgs({ target: 'http://127.0.0.1:8080/', tags: ['tech'] });
     assert.ok(args.includes('-ni'));
     assert.equal(args[args.indexOf('-etags') + 1], MODES_EXCLUDED.join(','));
     assert.deepEqual(tValues(args), [DEFAULT_TEMPLATES_DIR]);
@@ -295,7 +295,7 @@ describe('excluded-tag deny-list and passive trees (argv construction, no live s
 
   test('excluded tag throws INVALID_TEMPLATE_SELECTION with excluded-tag reason', () => {
     assert.throws(
-      () => buildNucleiArgs({ target: 'http://127.0.0.1/', tags: ['tech', 'ssrf'] }), secretscan:allow
+      () => buildNucleiArgs({ target: 'http://127.0.0.1/', tags: ['tech', 'ssrf'] }),
       (e) => e.code === 'INVALID_TEMPLATE_SELECTION' && e.reason === 'excluded-tag',
     );
   });
@@ -316,7 +316,7 @@ describe('excluded-tag deny-list and passive trees (argv construction, no live s
 
   test('opt-in passiveTrees add -passive and one extra -t per tree', () => {
     const args = buildNucleiArgs({
-      target: 'http://127.0.0.1:8080/', tags: ['tech'], passiveTrees: ['ssl', 'dns'], secretscan:allow
+      target: 'http://127.0.0.1:8080/', tags: ['tech'], passiveTrees: ['ssl', 'dns'],
     });
     assert.ok(args.includes('-passive'));
     assert.ok(args.includes('-ni'));
@@ -327,12 +327,12 @@ describe('excluded-tag deny-list and passive trees (argv construction, no live s
       passiveTemplateDir('ssl'),
     ]);
     const single = buildNucleiArgs({
-      target: 'http://127.0.0.1:8080/', ids: ['x'], passiveTrees: 'javascript', secretscan:allow
+      target: 'http://127.0.0.1:8080/', ids: ['x'], passiveTrees: 'javascript',
     });
     assert.deepEqual(tValues(single), [DEFAULT_TEMPLATES_DIR, passiveTemplateDir('javascript')]);
     // Custom primary dir stays first; passive dirs are the vendored ones.
     const custom = buildNucleiArgs({
-      target: 'http://127.0.0.1:8080/', ids: ['x'], templatesDir: '/tmp/tpls', passiveTrees: ['dns'], secretscan:allow
+      target: 'http://127.0.0.1:8080/', ids: ['x'], templatesDir: '/tmp/tpls', passiveTrees: ['dns'],
     });
     assert.deepEqual(tValues(custom), ['/tmp/tpls', passiveTemplateDir('dns')]);
   });
@@ -340,7 +340,7 @@ describe('excluded-tag deny-list and passive trees (argv construction, no live s
   test('non-passive trees throw INVALID_PASSIVE_TREES', () => {
     for (const bad of [['network'], ['http'], ['code'], ['../../evil'], ['headless']]) {
       assert.throws(
-        () => buildNucleiArgs({ target: 'http://127.0.0.1/', tags: ['x'], passiveTrees: bad }), secretscan:allow
+        () => buildNucleiArgs({ target: 'http://127.0.0.1/', tags: ['x'], passiveTrees: bad }),
         (e) => e.code === 'INVALID_PASSIVE_TREES' && e.reason === 'invalid-passive-tree',
         JSON.stringify(bad),
       );
@@ -353,7 +353,7 @@ describe('excluded-tag deny-list and passive trees (argv construction, no live s
       execFileFn: async () => { execCalls++; return { stdout: '' }; },
       resolveBinary: () => { resolveCalls++; return 'fake-nuclei'; },
     };
-    const base = { target: 'http://127.0.0.1:8080/', allowedHosts: ['127.0.0.1'] }; secretscan:allow
+    const base = { target: 'http://127.0.0.1:8080/', allowedHosts: ['127.0.0.1'] };
     const excluded = await runNuclei({ ...base, tags: ['oast'] }, deps);
     assert.equal(excluded.status, 'invalid');
     assert.equal(excluded.reason, 'excluded-tag');
@@ -372,7 +372,7 @@ describe('excluded-tag deny-list and passive trees (argv construction, no live s
     };
     const ok = await runNuclei(
       {
-        target: 'http://127.0.0.1:8080/', allowedHosts: ['127.0.0.1'], secretscan:allow
+        target: 'http://127.0.0.1:8080/', allowedHosts: ['127.0.0.1'],
         tags: ['tech'], passiveTrees: ['dns', 'ssl', 'javascript'],
       },
       { execFileFn, resolveBinary: () => 'fake-nuclei' },
@@ -389,7 +389,7 @@ describe('excluded-tag deny-list and passive trees (argv construction, no live s
     const deniedCalls = [];
     const denied = await runNuclei(
       {
-        target: 'https://example.com/', allowedHosts: ['127.0.0.1'], secretscan:allow
+        target: 'https://example.com/', allowedHosts: ['127.0.0.1'],
         tags: ['tech'], passiveTrees: ['dns'],
       },
       {
@@ -420,7 +420,7 @@ describe('excluded-tag deny-list and passive trees (argv construction, no live s
       }
     }
     const planned = await runCli([
-      '--target', 'http://127.0.0.1:8080/', '--allow-host', '127.0.0.1', secretscan:allow
+      '--target', 'http://127.0.0.1:8080/', '--allow-host', '127.0.0.1',
       '--tag', 'tech', '--passive-tree', 'dns', '--dry-run',
     ]);
     assert.equal(planned.code, 0);
@@ -430,7 +430,7 @@ describe('excluded-tag deny-list and passive trees (argv construction, no live s
     assert.deepEqual(tValues(plannedArgs), [DEFAULT_TEMPLATES_DIR, passiveTemplateDir('dns')]);
 
     const excluded = await runCli([
-      '--target', 'http://127.0.0.1:8080/', '--allow-host', '127.0.0.1', secretscan:allow
+      '--target', 'http://127.0.0.1:8080/', '--allow-host', '127.0.0.1',
       '--tag', 'oast', '--dry-run',
     ]);
     assert.equal(excluded.code, 2);
@@ -438,7 +438,7 @@ describe('excluded-tag deny-list and passive trees (argv construction, no live s
     assert.equal(JSON.parse(excluded.stdout).reason, 'excluded-tag');
 
     const badTree = await runCli([
-      '--target', 'http://127.0.0.1:8080/', '--allow-host', '127.0.0.1', secretscan:allow
+      '--target', 'http://127.0.0.1:8080/', '--allow-host', '127.0.0.1',
       '--tag', 'tech', '--passive-tree', 'network', '--dry-run',
     ]);
     assert.equal(badTree.code, 2);
@@ -501,7 +501,7 @@ describe('findNucleiBinary', () => {
 
 describe('runNuclei (fake exec only)', () => {
   const base = {
-    target: 'http://127.0.0.1:8080/', allowedHosts: ['127.0.0.1'], secretscan:allow
+    target: 'http://127.0.0.1:8080/', allowedHosts: ['127.0.0.1'],
     tags: ['wordpress'], ids: ['example-id'],
   };
   const fakeOk = (calls) => async (file, args, opts) => {
@@ -536,7 +536,7 @@ describe('runNuclei (fake exec only)', () => {
   test('one denied target in a list refuses the whole run', async () => {
     let execCalls = 0;
     const r = await runNuclei(
-      { ...base, targets: ['http://127.0.0.1/', 'https://example.com/'] }, secretscan:allow
+      { ...base, targets: ['http://127.0.0.1/', 'https://example.com/'] },
       { execFileFn: async () => { execCalls++; return { stdout: '' }; }, resolveBinary: () => 'fake-nuclei' },
     );
     assert.equal(r.status, 'denied');
@@ -624,11 +624,11 @@ describe('runNuclei (fake exec only)', () => {
       return { stdout: jsonl(SAMPLE), stderr: '' };
     };
     const r = await runNuclei(
-      { ...base, targets: ['http://127.0.0.1:8080/', 'http://127.0.0.1:9090/'] }, secretscan:allow
+      { ...base, targets: ['http://127.0.0.1:8080/', 'http://127.0.0.1:9090/'] },
       { execFileFn, resolveBinary: () => 'fake-nuclei' },
     );
     assert.equal(r.status, 'ok');
-    assert.deepEqual(order, ['http://127.0.0.1:8080/', 'http://127.0.0.1:9090/']); secretscan:allow
+    assert.deepEqual(order, ['http://127.0.0.1:8080/', 'http://127.0.0.1:9090/']);
     assert.equal(maxActive, 1);
     assert.equal(r.records.length, 2);
   });
@@ -641,7 +641,7 @@ describe('runNuclei (fake exec only)', () => {
       throw e;
     };
     const r = await runNuclei(
-      { ...base, targets: ['http://127.0.0.1:8080/', 'http://127.0.0.1:9090/'] }, secretscan:allow
+      { ...base, targets: ['http://127.0.0.1:8080/', 'http://127.0.0.1:9090/'] },
       { execFileFn, resolveBinary: () => 'fake-nuclei' },
     );
     assert.equal(r.status, 'timeout');
@@ -676,7 +676,7 @@ describe('runNuclei (fake exec only)', () => {
 
 describe('runNuclei bounded timeouts / credentials / ports', () => {
   const base = {
-    target: 'http://127.0.0.1:8080/', allowedHosts: ['127.0.0.1'], secretscan:allow
+    target: 'http://127.0.0.1:8080/', allowedHosts: ['127.0.0.1'],
     tags: ['wordpress'], ids: ['example-id'],
   };
   test('NaN/Infinity/huge timeouts are invalid before binary lookup or exec', async () => {
@@ -704,7 +704,7 @@ describe('runNuclei bounded timeouts / credentials / ports', () => {
   test('credential url is denied before anything executes', async () => {
     let execCalls = 0;
     const r = await runNuclei(
-      { ...base, target: 'http://user:pass@127.0.0.1:8080/' }, secretscan:allow
+      { ...base, target: 'http://user:pass@127.0.0.1:8080/' },
       { execFileFn: async () => { execCalls++; }, resolveBinary: () => 'fake-nuclei' },
     );
     assert.equal(r.status, 'denied');
@@ -714,7 +714,7 @@ describe('runNuclei bounded timeouts / credentials / ports', () => {
   test('port mismatch against a ported allowlist entry is denied', async () => {
     let execCalls = 0;
     const r = await runNuclei(
-      { ...base, target: 'http://127.0.0.1:9999/', allowedHosts: ['http://127.0.0.1:8080/'] }, secretscan:allow
+      { ...base, target: 'http://127.0.0.1:9999/', allowedHosts: ['http://127.0.0.1:8080/'] },
       { execFileFn: async () => { execCalls++; }, resolveBinary: () => 'fake-nuclei' },
     );
     assert.equal(r.status, 'denied');
@@ -725,7 +725,7 @@ describe('runNuclei bounded timeouts / credentials / ports', () => {
 
 describe('parseCliArgs bounded ints', () => {
   test('valid timeout and rate limit parse as integers', () => {
-    const o = parseCliArgs(['--target', 'http://127.0.0.1/', '--timeout-ms', '1500', '--rate-limit', '5']); secretscan:allow
+    const o = parseCliArgs(['--target', 'http://127.0.0.1/', '--timeout-ms', '1500', '--rate-limit', '5']);
     assert.equal(o.timeoutMs, 1500);
     assert.equal(o.rateLimit, 5);
   });
@@ -754,13 +754,13 @@ describe('CLI (subprocess; denied / dry-run / not-installed only)', () => {
   }
 
   test('denied exits 2 without scanning', async () => {
-    const r = await runCli(['--target', 'https://example.com/', '--allow-host', '127.0.0.1', '--tag', 'wordpress']); secretscan:allow
+    const r = await runCli(['--target', 'https://example.com/', '--allow-host', '127.0.0.1', '--tag', 'wordpress']);
     assert.equal(r.code, 2);
     assert.equal(JSON.parse(r.stdout).status, 'denied');
   });
 
   test('dry-run with allowed host exits 0 and prints planned args', async () => {
-    const r = await runCli(['--target', 'http://127.0.0.1:8080/', '--allow-host', '127.0.0.1', '--id', 'example-id', '--dry-run']); secretscan:allow
+    const r = await runCli(['--target', 'http://127.0.0.1:8080/', '--allow-host', '127.0.0.1', '--id', 'example-id', '--dry-run']);
     assert.equal(r.code, 0);
     const out = JSON.parse(r.stdout);
     assert.equal(out.status, 'dry-run');
@@ -768,7 +768,7 @@ describe('CLI (subprocess; denied / dry-run / not-installed only)', () => {
   });
 
   test('dry-run with --templates-dir plans -t, never -templates-directory', async () => {
-    const r = await runCli(['--target', 'http://127.0.0.1:8080/', '--allow-host', '127.0.0.1', '--id', 'example-id', '--templates-dir', '/tmp/tpls', '--dry-run']); secretscan:allow
+    const r = await runCli(['--target', 'http://127.0.0.1:8080/', '--allow-host', '127.0.0.1', '--id', 'example-id', '--templates-dir', '/tmp/tpls', '--dry-run']);
     assert.equal(r.code, 0);
     const out = JSON.parse(r.stdout);
     assert.equal(out.status, 'dry-run');
@@ -778,7 +778,7 @@ describe('CLI (subprocess; denied / dry-run / not-installed only)', () => {
   });
 
   test('credential url exits 2 denied', async () => {
-    const r = await runCli(['--target', 'http://user:pass@127.0.0.1:8080/', '--allow-host', '127.0.0.1', '--tag', 'wordpress']); secretscan:allow
+    const r = await runCli(['--target', 'http://user:pass@127.0.0.1:8080/', '--allow-host', '127.0.0.1', '--tag', 'wordpress']);
     assert.equal(r.code, 2);
     const out = JSON.parse(r.stdout);
     assert.equal(out.status, 'denied');
@@ -786,7 +786,7 @@ describe('CLI (subprocess; denied / dry-run / not-installed only)', () => {
   });
 
   test('port mismatch exits 2 denied', async () => {
-    const r = await runCli(['--target', 'http://127.0.0.1:9999/', '--allow-host', 'http://127.0.0.1:8080/', '--tag', 'wordpress']); secretscan:allow
+    const r = await runCli(['--target', 'http://127.0.0.1:9999/', '--allow-host', 'http://127.0.0.1:8080/', '--tag', 'wordpress']);
     assert.equal(r.code, 2);
     const out = JSON.parse(r.stdout);
     assert.equal(out.status, 'denied');
@@ -795,7 +795,7 @@ describe('CLI (subprocess; denied / dry-run / not-installed only)', () => {
 
   test('invalid --timeout-ms exits 2', async () => {
     for (const v of ['abc', 'Infinity', '999999999999']) {
-      const r = await runCli(['--target', 'http://127.0.0.1/', '--allow-host', '127.0.0.1', '--tag', 'wordpress', '--timeout-ms', v]); secretscan:allow
+      const r = await runCli(['--target', 'http://127.0.0.1/', '--allow-host', '127.0.0.1', '--tag', 'wordpress', '--timeout-ms', v]);
       assert.equal(r.code, 2, v);
     }
   });
@@ -804,7 +804,7 @@ describe('CLI (subprocess; denied / dry-run / not-installed only)', () => {
     const env = { PATH: '' };
     delete env.NUCLEI_BIN;
     const r = await runCli(
-      ['--target', 'http://127.0.0.1:8080/', '--allow-host', '127.0.0.1', '--tag', 'wordpress'], secretscan:allow
+      ['--target', 'http://127.0.0.1:8080/', '--allow-host', '127.0.0.1', '--tag', 'wordpress'],
       env,
     );
     assert.equal(r.code, 0);

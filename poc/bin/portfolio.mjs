@@ -492,16 +492,41 @@ export async function buildConsentStore(env) {
     await import('../src/web-consent-store.mjs');
   const denialFile = env.PORTFOLIO_CONSENT_DENIAL_FILE || consentFile + '.denials.jsonl';
   const headFile = env.PORTFOLIO_CONSENT_HEAD_FILE || consentFile + '.head.json';
-  const consentStore = createConsentStore({
-    ledger: createFileConsentLedgerIO(consentFile),
-    headLedger: createFileConsentLedgerIO(headFile),
-    denialLog: createFileConsentAppendSinkIO(denialFile),
-  });
+  // Optional SQLite persistence (SECURI_DB_PATH). When node:sqlite is
+  // unavailable the file ledger below remains in use (fallback), so the
+  // consent gate never depends on the DB being present. In DB mode the
+  // separate head file is not used (Tier A, ledger-internal head); an
+  // existing file ledger seeds the DB once until the first DB write.
+  let database;
+  if (env.SECURI_DB_PATH) {
+    const { openAuditDatabaseIfAvailable } = await import('../src/web-db.mjs');
+    database = await openAuditDatabaseIfAvailable(env.SECURI_DB_PATH);
+    if (database === null) {
+      console.error('[securi] SECURI_DB_PATH is set but node:sqlite is unavailable; falling back to the file consent ledger.');
+    }
+  }
+  let consentStore;
+  if (database) {
+    const { createDbConsentAppendSinkIO, createDbConsentLedgerIO } =
+      await import('../src/web-consent-db.mjs');
+    const seedText = await createFileConsentLedgerIO(consentFile).read();
+    consentStore = createConsentStore({
+      ledger: createDbConsentLedgerIO(database, seedText),
+      denialLog: createDbConsentAppendSinkIO(database),
+    });
+  } else {
+    consentStore = createConsentStore({
+      ledger: createFileConsentLedgerIO(consentFile),
+      headLedger: createFileConsentLedgerIO(headFile),
+      denialLog: createFileConsentAppendSinkIO(denialFile),
+    });
+  }
   // Fail loudly at startup on a corrupt or loosely permissioned ledger
   // rather than denying every job (invalid-ledger / invalid-permissions).
   await consentStore.listAll();
   return {
     consentStore,
+    ...(database ? { database } : {}),
     ...(consentIntervalMs !== undefined ? { consentIntervalMs } : {}),
     ...(consentTtlMs !== undefined ? { consentTtlMs } : {}),
   };
@@ -603,6 +628,7 @@ export async function loadPortfolioAuditSettings(env = process.env) {
     ...(env.PORTFOLIO_AUTH === 'none' ? { publicAccess: true } : {}),
     ...(consent ? {
       consentStore: consent.consentStore,
+      ...(consent.database !== undefined ? { database: consent.database } : {}),
       ...(consent.consentIntervalMs !== undefined ? { consentIntervalMs: consent.consentIntervalMs } : {}),
       ...(consent.consentTtlMs !== undefined ? { consentTtlMs: consent.consentTtlMs } : {}),
     } : {}),

@@ -141,11 +141,11 @@ describe('classifyTargetPath（純粋部・対象ゲート）', () => {
       ['../package-lock.json', 'PATH_TRAVERSAL'],
       ['sub/../../package-lock.json', 'PATH_TRAVERSAL'],
       ['https://example.com/package-lock.json', 'REMOTE_TARGET'],
-      ['http://169.254.169.254/latest/meta-data', 'REMOTE_TARGET'], secretscan:allow
+      ['http://169.254.169.254/latest/meta-data', 'REMOTE_TARGET'],
       ['docker.io/library/alpine:latest', 'REMOTE_TARGET'],
       ['ghcr.io/example/image:1.0', 'REMOTE_TARGET'],
       ['//evil.example/package-lock.json', 'REMOTE_TARGET'],
-      ['--server=http://127.0.0.1:4954', 'REMOTE_TARGET'], secretscan:allow
+      ['--server=http://127.0.0.1:4954', 'REMOTE_TARGET'],
       ['-package-lock.json', 'FLAG_LIKE_TARGET'],
       ['secret.txt', 'NOT_ALLOWED_FILE_TYPE'],
       ['.env', 'NOT_ALLOWED_FILE_TYPE'],
@@ -644,7 +644,7 @@ describe('parseCliArgs / main（CLI ゲートと終了コード）', () => {
 
   test('未知フラグ・位置引数・URL・サーバー指定を拒否する', () => {
     const rejected = [
-      ['--target', 'package-lock.json', '--server', 'http://127.0.0.1:4954'], secretscan:allow
+      ['--target', 'package-lock.json', '--server', 'http://127.0.0.1:4954'],
       ['--target', 'package-lock.json', '--download-db-only'],
       ['image', 'alpine'],
       ['fs', 'package-lock.json'],

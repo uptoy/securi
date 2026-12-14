@@ -680,6 +680,7 @@
         "verify-cloud-run.test.mjs",
         "web-audit-routes.test.mjs",
         "web-audit.test.mjs",
+        "web-db.test.mjs",
         "web-dynamic.test.mjs",
         "web-mode-projection.test.mjs",
         "web-offline-revocation.test.mjs",
@@ -1170,7 +1171,7 @@
       "path_mts": "poc/src/web-audit-routes.mts",
       "path_mjs": "poc/src/web-audit-routes.mjs",
       "pair_status": "paired",
-      "lines": 1189,
+      "lines": 1267,
       "responsibility": "診断ルート（入力画面・診断の受付・結果の表示）。実行時動作は従来の web-audit-routes.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:dns/promises / node:buffer は文字列指定子の 動的読込で最小型に絞る（同期APIのため top-level await で初期化時に読む。web-signals.mts と同じ作法）。 未移行の web-audit.mjs は文字列指定子の動的読込で最小型に絞る （web-dynamic.mts と同じ作法）。移行済みの own-host.mjs / web-ui.mjs",
       "exports": [
         "ACTOR_ROLES",
@@ -1193,6 +1194,7 @@
         "./web-consent-store.mjs",
         "./web-consent-watch.mjs",
         "./web-consent.mjs",
+        "./web-db.mjs",
         "./web-passive.mjs",
         "./web-report.mjs",
         "./web-types.mjs",
@@ -1218,6 +1220,7 @@
         "three-tier-gating.test.mjs",
         "ux-f2-runtime.test.mjs",
         "web-audit-routes.test.mjs",
+        "web-db.test.mjs",
         "web-offline-revocation.test.mjs",
         "web-ui-three-tier.test.mjs"
       ]
@@ -1387,7 +1390,7 @@
       "path_mjs": "poc/src/web-check-bridge.mjs",
       "pair_status": "paired",
       "lines": 791,
-      "responsibility": "Web-Check 2.4.7（ローカル起動分）へのブリッジ。本体は変更せず、 web-check-adapter.mts 経由で web-audit の詳細診断に既定OFFで接続済み （PORTFOLIO_WEB_CHECK=1 のみ有効。ADR-002。sidecar は未同梱）。  前提（V01 監査）: - Web-Check は 127.0.0.1 にだけ束縛して使うローカル専用。対象URLは外部へ送らない。 - 採用は A 級のローカル受動チェックだけ（ALLOWED_WEB_CHECK_HANDLERS）。 - 集約エンドポイント GET /api は絶対に呼ばない。各チェックを", secretscan:allow
+      "responsibility": "Web-Check 2.4.7（ローカル起動分）へのブリッジ。本体は変更せず、 web-check-adapter.mts 経由で web-audit の詳細診断に既定OFFで接続済み （PORTFOLIO_WEB_CHECK=1 のみ有効。ADR-002。sidecar は未同梱）。  前提（V01 監査）: - Web-Check は 127.0.0.1 にだけ束縛して使うローカル専用。対象URLは外部へ送らない。 - 採用は A 級のローカル受動チェックだけ（ALLOWED_WEB_CHECK_HANDLERS）。 - 集約エンドポイント GET /api は絶対に呼ばない。各チェックを",
       "exports": [
         "ALLOWED_WEB_CHECK_HANDLERS",
         "MapWebCheckPayloadOptions",
@@ -1478,6 +1481,26 @@
       ]
     },
     {
+      "id": "poc/src/web-consent-db.mts",
+      "path_mts": "poc/src/web-consent-db.mts",
+      "path_mjs": "poc/src/web-consent-db.mjs",
+      "pair_status": "paired",
+      "lines": 34,
+      "responsibility": "同意台帳の SQLite バックエンド (注入 I/O)。  台帳の検証・署名・書込み直列化は web-consent-store が担い、本モジュールは ConsentLedgerIO / ConsentAppendSinkIO の保存先を SQLite へ差し替えるだけ。 DB が空で seedText が渡された場合はファイル台帳からの一度だけの取り込み として seed を返す (初回の書込みで DB へ移行する)。 分離ヘッド (Tier B) は DB モードでは付けない (台帳内ヘッドの Tier A)。",
+      "exports": [
+        "createDbConsentAppendSinkIO",
+        "createDbConsentLedgerIO"
+      ],
+      "imports": [
+        "./web-consent-store.mjs",
+        "./web-db.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-db.test.mjs"
+      ]
+    },
+    {
       "id": "poc/src/web-consent-store.mts",
       "path_mts": "poc/src/web-consent-store.mts",
       "path_mjs": "poc/src/web-consent-store.mjs",
@@ -1546,7 +1569,8 @@
         "web-consent-anomaly.test.mjs",
         "web-consent-cross-process.test.mjs",
         "web-consent-ledger-chain.test.mjs",
-        "web-consent-store.test.mjs"
+        "web-consent-store.test.mjs",
+        "web-db.test.mjs"
       ]
     },
     {
@@ -1679,6 +1703,7 @@
         "web-consent-watch.test.mjs",
         "web-consent.test.mjs",
         "web-crawl.test.mjs",
+        "web-db.test.mjs",
         "web-revoke-stop.test.mjs"
       ]
     },
@@ -1741,6 +1766,30 @@
       ],
       "tests_direct": [
         "web-data-freshness.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-db.mts",
+      "path_mts": "poc/src/web-db.mts",
+      "path_mjs": "poc/src/web-db.mjs",
+      "pair_status": "paired",
+      "lines": 355,
+      "responsibility": "SQLite 永続化基盤 (同意台帳・診断ジョブ)。  設計方針 (docs/additional-design-20261214/01-database.md 等): - Node 標準の node:sqlite (DatabaseSync) を使う。追加依存なし。   利用できない実行環境では openAuditDatabaseIfAvailable が null を返し、   呼び出し側は従来のファイル台帳 + インメモリジョブへフォールバックする。 - WAL モード + busy_timeout。書き込み主体は単一プロセスを前提とする。 - 所有者は生文字列を保存せず SHA-256",
+      "exports": [
+        "AUDIT_DB_SCHEMA_VERSION",
+        "AuditDatabase",
+        "PersistedAuditJob",
+        "StoredAuditJob",
+        "hashAuditOwner",
+        "openAuditDatabaseIfAvailable"
+      ],
+      "imports": [
+        "node:crypto",
+        "node:sqlite"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-db.test.mjs"
       ]
     },
     {
@@ -1824,7 +1873,7 @@
       "path_mjs": "poc/src/web-dnssec-unbound.mjs",
       "pair_status": "paired",
       "lines": 205,
-      "responsibility": "ローカル Unbound（127.0.0.1:15353）の検証応答を UDP で照合し、DNSSEC の状態を分類する。実行時動作は従来の web-dnssec-unbound.mjs と同一に保つ。 node:crypto / node:dgram / node:buffer は静的 import し、利用箇所では最小形だけを使う。", secretscan:allow
+      "responsibility": "ローカル Unbound（127.0.0.1:15353）の検証応答を UDP で照合し、DNSSEC の状態を分類する。実行時動作は従来の web-dnssec-unbound.mjs と同一に保つ。 node:crypto / node:dgram / node:buffer は静的 import し、利用箇所では最小形だけを使う。",
       "exports": [
         "DnssecClassification",
         "validateUnboundDnssec"
@@ -2026,13 +2075,11 @@
       "path_mts": "poc/src/web-history-sink.mts",
       "path_mjs": "poc/src/web-history-sink.mjs",
       "pair_status": "paired",
-      "lines": 690,
+      "lines": 713,
       "responsibility": "",
       "exports": [
         "AppendLineFn",
         "DiagnosisHistoryEntry",
-        "HISTORY_KINDS",
-        "HISTORY_OUTCOMES",
         "HistoryEndInput",
         "HistoryKind",
         "HistoryLineError",
@@ -2053,7 +2100,11 @@
         "verifyHistoryLines",
         "verifyHistoryText"
       ],
-      "imports": [],
+      "imports": [
+        "./normalize/common.mjs",
+        "./web-assets.mjs",
+        "./web-js-analysis.mjs"
+      ],
       "effects_candidates": [],
       "tests_direct": [
         "web-history-sink.test.mjs",
@@ -2065,7 +2116,7 @@
       "path_mts": "poc/src/web-js-analysis.mts",
       "path_mjs": "poc/src/web-js-analysis.mjs",
       "pair_status": "paired",
-      "lines": 1163,
+      "lines": 1179,
       "responsibility": "",
       "exports": [
         "Confidence",
@@ -2090,7 +2141,10 @@
         "identifyLibraries",
         "maskSecretValues"
       ],
-      "imports": [],
+      "imports": [
+        "./normalize/common.mjs",
+        "./web-assets.mjs"
+      ],
       "effects_candidates": [],
       "tests_direct": [
         "precision-guard.test.mjs",
@@ -2102,7 +2156,7 @@
       "path_mts": "poc/src/web-lab-result.mts",
       "path_mjs": "poc/src/web-lab-result.mjs",
       "pair_status": "paired",
-      "lines": 572,
+      "lines": 647,
       "responsibility": "",
       "exports": [
         "LAB_RESULT_STATUSES",
@@ -2118,7 +2172,10 @@
         "redactSecrets"
       ],
       "imports": [
+        "./normalize/common.mjs",
+        "./web-assets.mjs",
         "./web-diagnostic-convert.mjs",
+        "./web-js-analysis.mjs",
         "./web-types.mjs",
         "./web-types.mts"
       ],
@@ -3084,7 +3141,7 @@
       "path_mjs": "poc/bin/diagnose.mjs",
       "pair_status": "standalone",
       "lines": 361,
-      "responsibility": "診断ツールの入口。モードを選んで、結果を out/<実行名>/ に出す。   node bin/diagnose.mjs --mode simple   --target ${SECURI_OWN_HOST}   node bin/diagnose.mjs --mode tls      --target ${SECURI_OWN_HOST}   node bin/diagnose.mjs --mode detail   --target http://127.0.0.1:3000/ [--tools nuclei,wapiti,zap,nikto]   node bin/diagnose.m", secretscan:allow
+      "responsibility": "診断ツールの入口。モードを選んで、結果を out/<実行名>/ に出す。   node bin/diagnose.mjs --mode simple   --target ${SECURI_OWN_HOST}   node bin/diagnose.mjs --mode tls      --target ${SECURI_OWN_HOST}   node bin/diagnose.mjs --mode detail   --target http://127.0.0.1:3000/ [--tools nuclei,wapiti,zap,nikto]   node bin/diagnose.m",
       "exports": [],
       "imports": [
         "../src/exec.mjs",
@@ -3297,7 +3354,7 @@
       "path_mts": null,
       "path_mjs": "poc/bin/portfolio.mjs",
       "pair_status": "standalone",
-      "lines": 822,
+      "lines": 848,
       "responsibility": "",
       "exports": [
         "buildConsentStore",
@@ -3312,8 +3369,10 @@
       "imports": [
         "../src/tls-reference.mjs",
         "../src/web-audit-routes.mjs",
+        "../src/web-consent-db.mjs",
         "../src/web-consent-store.mjs",
         "../src/web-crawl.mjs",
+        "../src/web-db.mjs",
         "../src/web-dnssec-unbound.mjs",
         "../src/web-feodo-cache.mjs",
         "../src/web-passive.mjs",
@@ -3753,7 +3812,7 @@
       "path_mjs": "poc/tools/bench-synth/run-loopback.mjs",
       "pair_status": "standalone",
       "lines": 601,
-      "responsibility": "run-loopback.mjs — loopback-HTTP production-path bench (companion to run-production.mjs). Serves the synthetic fixtures from serve.mjs over real loopback HTTP (127.0.0.1, ephemeral port), then runs the production passive pipeline over those live responses: runPassiveAudit (poc/src/web-passive.mjs, d", secretscan:allow
+      "responsibility": "run-loopback.mjs — loopback-HTTP production-path bench (companion to run-production.mjs). Serves the synthetic fixtures from serve.mjs over real loopback HTTP (127.0.0.1, ephemeral port), then runs the production passive pipeline over those live responses: runPassiveAudit (poc/src/web-passive.mjs, d",
       "exports": [],
       "imports": [
         "../../src/web-bench-metrics.mjs",
@@ -3825,7 +3884,7 @@
       "path_mjs": "poc/tools/bench-synth/serve.mjs",
       "pair_status": "standalone",
       "lines": 209,
-      "responsibility": "serve.mjs — loopback-only HTTP server for the synthetic bench fixtures. Serves vulnerable/ and healthy/ (pages and assets) on 127.0.0.1 with an ephemeral port, adding per-site response headers. This is the transport layer that poc/src/web-passive.mjs cannot use directly: its target validator only ac", secretscan:allow
+      "responsibility": "serve.mjs — loopback-only HTTP server for the synthetic bench fixtures. Serves vulnerable/ and healthy/ (pages and assets) on 127.0.0.1 with an ephemeral port, adding per-site response headers. This is the transport layer that poc/src/web-passive.mjs cannot use directly: its target validator only ac",
       "exports": [
         "BENCH_SITES",
         "PAGE_CONTENT_TYPE_OVERRIDES",
@@ -3957,7 +4016,7 @@
       "path_mjs": "poc/tools/lab/nuclei-runner.mjs",
       "pair_status": "standalone",
       "lines": 684,
-      "responsibility": "Nuclei conditional runner for lab use only. Runs Nuclei only when every target host is loopback (127.0.0.1 / localhost / ::1) and explicitly allowlisted, only with explicitly selected template tags/ids, serially, with timeout. Tag deny-list and -ni mirror poc/src/modes.mjs; dns/ssl/javascript templa", secretscan:allow
+      "responsibility": "Nuclei conditional runner for lab use only. Runs Nuclei only when every target host is loopback (127.0.0.1 / secretscan:allow localhost / ::1) and explicitly allowlisted, only with explicitly selected template tags/ids, serially, with timeout. Tag deny-list and -ni mirror poc/src/modes.mjs; dns/ssl/",
       "exports": [
         "DEFAULT_RATE_LIMIT",
         "DEFAULT_TEMPLATES_DIR",

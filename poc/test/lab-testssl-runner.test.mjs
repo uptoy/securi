@@ -16,7 +16,7 @@ import {
 } from '../tools/lab/testssl-runner.mjs';
 
 const FIXTURE = [
-  { id: 'protocol_TLSv1_2', ip: '127.0.0.1', port: '443', severity: 'INFO', finding: 'TLS 1.2 offered' }, secretscan:allow
+  { id: 'protocol_TLSv1_2', ip: '127.0.0.1', port: '443', severity: 'INFO', finding: 'TLS 1.2 offered' },
 ];
 
 function fakeExec({ records = FIXTURE, exitCode = 0 } = {}) {
@@ -55,7 +55,7 @@ describe('evaluateGate (pure allow-list gate)', () => {
     }
   });
   test('IP literals can be allow-listed', () => {
-    assert.equal(evaluateGate('127.0.0.1', ['127.0.0.1']).allowed, true); secretscan:allow
+    assert.equal(evaluateGate('127.0.0.1', ['127.0.0.1']).allowed, true);
     assert.equal(evaluateGate('::1', ['[::1]']).allowed, true);
   });
 });
@@ -63,7 +63,7 @@ describe('evaluateGate (pure allow-list gate)', () => {
 describe('isValidHost', () => {
   test('accepts hostnames and IPs, rejects junk', () => {
     assert.equal(isValidHost('sub.example.co.jp'), true);
-    assert.equal(isValidHost('192.0.2.10'), true); secretscan:allow
+    assert.equal(isValidHost('192.0.2.10'), true);
     assert.equal(isValidHost('-oProxyCommand=id'), false);
     assert.equal(isValidHost('exa mple.com'), false);
   });

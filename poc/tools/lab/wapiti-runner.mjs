@@ -365,7 +365,7 @@ export function validateRunOptions(options) {
   if (!isLoopbackHost(host)) {
     fail(
       'NON_LOOPBACK_HOST',
-      `対象ホスト ${host} は loopback ではありません（lab runner は 127.0.0.1/localhost/::1 のみ）`, secretscan:allow
+      `対象ホスト ${host} は loopback ではありません（lab runner は 127.0.0.1/localhost/::1 のみ）`,
     );
   }
   if (!Array.isArray(options.allowlist) || options.allowlist.length === 0) {

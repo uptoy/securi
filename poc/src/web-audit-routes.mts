@@ -15,6 +15,8 @@ import type { ConsentWatchReason } from './web-consent-watch.mjs';
 import type { ConsentDenialLog } from './web-consent-store.mjs';
 import { isRecord } from './web-types.mjs';
 import { parsePublicAuditTarget, validatePassiveTarget } from './web-passive.mjs';
+import { hashAuditOwner } from './web-db.mjs';
+import type { AuditDatabase } from './web-db.mjs';
 
 /** バイト列（実行時は node:buffer の Buffer。toString('utf8') が utf8 として働く）。 */
 type BufferBytes = Uint8Array & { toString(encoding: string): string };
@@ -26,6 +28,13 @@ interface HmacLike {
 type CreateHmacFn = (algorithm: string, key: string | BufferBytes) => HmacLike;
 type RandomBytesFn = (size: number) => BufferBytes;
 type RandomUuidFn = () => string;
+
+function isAuditDatabaseLike(value: unknown): value is AuditDatabase {
+  return isRecord(value)
+    && typeof value['saveJob'] === 'function'
+    && typeof value['loadJobs'] === 'function'
+    && typeof value['purgeExpiredJobs'] === 'function';
+}
 
 function isCreateHmacFn(value: unknown): value is CreateHmacFn {
   return typeof value === 'function';
@@ -189,6 +198,8 @@ export type JobState = 'queued' | 'running' | 'completed' | 'failed';
 interface AuditJobRecord {
   id: string;
   owner: string;
+  /** 永続化時に算出した所有者ハッシュ。復旧レコードは owner が空でこちらで照合する。 */
+  ownerHash?: string;
   target: string;
   mode?: string;
   state: JobState;
@@ -198,7 +209,7 @@ interface AuditJobRecord {
   consentId?: string;
   phase?: string;
   error?: string;
-  pdf?: BufferBytes;
+  pdf?: Uint8Array;
   report?: unknown;
 }
 
@@ -294,6 +305,8 @@ export interface CreateAuditRoutesOptions {
   readonly consentTtlMs?: number;
   readonly roleByOwner?: Readonly<Record<string, ActorRole>>;
   readonly publicAccess?: boolean;
+  /** SQLite 永続化 (任意)。未設定時は従来どおりインメモリのみ。 */
+  readonly database?: AuditDatabase;
 }
 
 export type AuditRouteHandler = (
@@ -528,7 +541,7 @@ export function auditMetricsSnapshot(): Record<AuditMetricEvent, Record<string, 
 export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup = false, proofSecret, reportAudience = 'internal', verificationOrigin, inspectOwnScripts = false, validateDnssec, inspectModernTls = false, inspectCrawl = false, crawlMaxPages, replayOwnPage, tlsReference, offlineRevocation,
   inspectWebCheck = false, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs,
   beginDiagnosticLease, makeProofResolver = () => new Resolver(), allowedHosts, origin, audit, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian,
-  consentStore, consentIntervalMs, consentTtlMs, roleByOwner, publicAccess = false }: CreateAuditRoutesOptions): AuditRouteHandler {
+  consentStore, consentIntervalMs, consentTtlMs, roleByOwner, publicAccess = false, database }: CreateAuditRoutesOptions): AuditRouteHandler {
   assertValidRoleByOwner(roleByOwner);
   if (reportAudience !== 'internal' && reportAudience !== 'external') throw new Error('Unknown report audience.');
   const effectiveAudience: string = publicAccess ? 'external' : reportAudience;
@@ -542,6 +555,9 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
   const consentStoreCandidate: unknown = consentStore;
   if (consentStoreCandidate !== undefined && !isConsentStoreCandidate(consentStoreCandidate)) {
     throw new TypeError('Invalid consent store configuration.');
+  }
+  if (database !== undefined && !isAuditDatabaseLike(database)) {
+    throw new TypeError('Invalid audit database configuration.');
   }
   if (consentTtlMs !== undefined && (!Number.isInteger(consentTtlMs) || consentTtlMs < 1)) {
     throw new TypeError('Invalid consent TTL configuration.');
@@ -569,8 +585,67 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
   // An injected audit bypasses every forwarded flag below, Web-Check included.
   const runAudit: RunAuditFn = audit ?? createWebAudit({ allowedHosts, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian, inspectOwnScripts, validateDnssec, inspectModernTls, inspectCrawl, crawlMaxPages, replayOwnPage, tlsReference, offlineRevocation, inspectWebCheck, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, consentIntervalMs });
   const jobs = new Map<string, AuditJobRecord>();
+  // SQLite 永続化: 作成・完了・終了処理の各地点から upsert する。保存に失敗
+  // しても診断は壊さない (インメモリの状態が正本のまま)。
+  const persistRecord = (record: AuditJobRecord): void => {
+    if (database === undefined) return;
+    try {
+      database.saveJob({
+        id: record.id,
+        owner: record.owner,
+        ...(record.ownerHash !== undefined ? { ownerHash: record.ownerHash } : {}),
+        target: record.target,
+        ...(record.mode !== undefined ? { mode: record.mode } : {}),
+        state: record.state,
+        ...(record.phase !== undefined ? { phase: record.phase } : {}),
+        ...(record.error !== undefined ? { error: record.error } : {}),
+        ...(record.consentId !== undefined ? { consentId: record.consentId } : {}),
+        createdAt: record.createdAt,
+        expires: record.expires,
+        ...(record.report !== undefined ? { reportJson: JSON.stringify(record.report) } : {}),
+        ...(record.pdf !== undefined ? { pdf: record.pdf } : {}),
+      });
+    } catch { /* 永続化の失敗は診断結果の表示を妨げない */ }
+  };
+  const ownerMatches = (record: AuditJobRecord, owner: string): boolean =>
+    record.owner === owner
+    || (record.ownerHash !== undefined && hashAuditOwner(owner) === record.ownerHash);
+  const restartInterruptedError = 'サーバーの再起動により診断が中断されました。時間をおいて最初からお試しください。';
+  if (database !== undefined) {
+    // 再起動時は完了済みジョブだけを復旧する。実行中だったものは中断として
+    // 失敗に倒し、期限切れは読み込まない。所有者はハッシュで照合するため
+    // 生の所有者文字列 (公開モードでは署名済みトークン) は復元できない。
+    const restoreNow: number = Date.now();
+    for (const stored of database.loadJobs()) {
+      if (stored.expires < restoreNow) continue;
+      const interrupted: boolean = stored.state === 'queued' || stored.state === 'running';
+      let restoredReport: unknown;
+      if (stored.reportJson !== undefined) {
+        try { restoredReport = JSON.parse(stored.reportJson); } catch { restoredReport = undefined; }
+      }
+      jobs.set(stored.id, {
+        id: stored.id,
+        owner: '',
+        ownerHash: stored.ownerHash,
+        target: stored.target,
+        ...(stored.mode !== undefined ? { mode: stored.mode } : {}),
+        state: interrupted || stored.state !== 'completed' ? 'failed' : 'completed',
+        expires: stored.expires,
+        createdAt: stored.createdAt,
+        ...(stored.consentId !== undefined ? { consentId: stored.consentId } : {}),
+        ...(stored.phase !== undefined ? { phase: stored.phase } : {}),
+        ...(interrupted
+          ? { error: restartInterruptedError }
+          : stored.error !== undefined ? { error: stored.error } : {}),
+        ...(restoredReport !== undefined ? { report: restoredReport } : {}),
+        ...(stored.pdf !== undefined ? { pdf: stored.pdf } : {}),
+      });
+    }
+    database.purgeExpiredJobs(restoreNow);
+  }
   const finishRecord = (record: AuditJobRecord, state: 'completed' | 'failed'): void => {
     record.state = state;
+    persistRecord(record);
     bumpAuditMetric(state, record.mode);
   };
   // IP単位の受付制限 (一般公開時): 直前1分あたりの診断受付を上限で抑える。
@@ -788,6 +863,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         try { await lease.release(); } catch { /* The prepared report remains readable. */ }
       }
       record.expires = Date.now() + retentionMs;
+      persistRecord(record);
       running = false;
     }
   }
@@ -858,7 +934,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
   function recentJobsFor(owner: string): NonNullable<AuditPageProps['recentJobs']> {
     const now: number = Date.now();
     return [...jobs.values()]
-      .filter(record => record.owner === owner && (record.state === 'running' || record.expires >= now))
+      .filter(record => ownerMatches(record, owner) && (record.state === 'running' || record.expires >= now))
       .sort((a, b) => b.createdAt - a.createdAt)
       .map(record => ({
         id: record.id, target: record.target, state: record.state, createdAt: record.createdAt,
@@ -895,7 +971,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         return true;
       }
       const record: AuditJobRecord | undefined = jobs.get(id);
-      if (!record || record.owner !== owner || (record.state !== 'running' && record.expires < Date.now())) {
+      if (!record || !ownerMatches(record, owner) || (record.state !== 'running' && record.expires < Date.now())) {
         html(response, 404, auditPage({ error: '診断結果が見つかりません。' }), request.method === 'HEAD');
         return true;
       }
@@ -985,7 +1061,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         const accessNow = Date.now();
         let owned = 0;
         for (const record of jobs.values()) {
-          if (record.owner === owner && record.expires >= accessNow) owned += 1;
+          if (ownerMatches(record, owner) && record.expires >= accessNow) owned += 1;
         }
         if (owned >= 4) {
           dashboard(response, 'この接続からの診断結果の保存枠が埋まっています。保存期限を過ぎてからお試しください。', 429, validatedInput());
@@ -1179,7 +1255,9 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
       return true;
     }
     const id: string = randomUUID();
-    jobs.set(id, { id, owner, target, ...(mode !== undefined ? { mode } : {}), state: 'queued', expires: now + retentionMs, createdAt: now, ...(consentId !== undefined ? { consentId } : {}) });
+    const newRecord: AuditJobRecord = { id, owner, target, ...(mode !== undefined ? { mode } : {}), state: 'queued', expires: now + retentionMs, createdAt: now, ...(consentId !== undefined ? { consentId } : {}), ...(database !== undefined ? { ownerHash: hashAuditOwner(owner) } : {}) };
+    jobs.set(id, newRecord);
+    persistRecord(newRecord);
     bumpAuditMetric('started', mode);
     scheduleProcessor();
     redirect(response, id);

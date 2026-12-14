@@ -2,7 +2,7 @@
 /**
  * serve.mjs — loopback-only HTTP server for the synthetic bench fixtures.
  *
- * Serves vulnerable/ and healthy/ (pages and assets) on 127.0.0.1 with an secretscan:allow
+ * Serves vulnerable/ and healthy/ (pages and assets) on 127.0.0.1 with an
  * ephemeral port, adding per-site response headers. This is the transport
  * layer that poc/src/web-passive.mjs cannot use directly: its target
  * validator only accepts public HTTPS hostnames and its pinned-address
@@ -40,7 +40,7 @@
  *
  * Routes are an allowlist: /<site>/<relative path> with site in
  * {vulnerable, healthy}, no parent traversal, extension allowlist.
- * The server binds 127.0.0.1 only. Fixture URLs that point outside secretscan:allow
+ * The server binds 127.0.0.1 only. Fixture URLs that point outside
  * (cdn.example.com etc.) are never fetched by anything in this bench.
  *
  * Usage as a library:
@@ -123,7 +123,7 @@ async function handleRequest(req, res) {
   const siteHeaders = (pathnameSite) => SITE_HEADERS[pathnameSite] ?? {};
   let pathname;
   try {
-    pathname = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname); secretscan:allow
+    pathname = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
   } catch {
     res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('bad request\n');
@@ -162,11 +162,11 @@ async function handleRequest(req, res) {
 }
 
 /**
- * Start the bench server on 127.0.0.1. Port 0 (default) asks the OS for secretscan:allow
+ * Start the bench server on 127.0.0.1. Port 0 (default) asks the OS for
  * an ephemeral port. Returns { origin, host, port, close }.
  */
-export async function startBenchServer({ host = '127.0.0.1', port = 0 } = {}) { secretscan:allow
-  if (host !== '127.0.0.1') { secretscan:allow
+export async function startBenchServer({ host = '127.0.0.1', port = 0 } = {}) {
+  if (host !== '127.0.0.1') {
     throw new Error(`bench server binds loopback only (got ${host})`);
   }
   const server = createServer((req, res) => {
