@@ -10,15 +10,33 @@
 // 最小型に絞る（同期 API のため top-level await で初期化時に読む。tls-reference.mts と同じ作法）。
 import { verifyOcspRevocation } from './web-revocation.mjs';
 import { isRecord } from './web-types.mjs';
+/** node:crypto の createHash（関数であるもの）を判定する型述語。 */
+function isCreateHashFn(value) {
+    return typeof value === 'function';
+}
+/** node:crypto の verify（関数であるもの）を判定する型述語。 */
+function isVerifyFn(value) {
+    return typeof value === 'function';
+}
+/** node:crypto の X509Certificate コンストラクタ（関数であるもの）を判定する型述語。 */
+function isX509CertificateCtor(value) {
+    return typeof value === 'function';
+}
+/** node:buffer の Buffer（isBuffer と from を関数として持つもの）を判定する型述語。 */
+function isBufferLike(value) {
+    return typeof value === 'function'
+        && typeof Reflect.get(value, 'isBuffer') === 'function'
+        && typeof Reflect.get(value, 'from') === 'function';
+}
 const cryptoSpecifier = 'node:crypto';
 const cryptoModule = await import(cryptoSpecifier);
 const createHashValue = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (typeof createHashValue !== 'function') {
+if (!isCreateHashFn(createHashValue)) {
     throw new TypeError('node:crypto の createHash を取得できませんでした');
 }
 const createHash = createHashValue;
 const verifyValue = isRecord(cryptoModule) ? cryptoModule['verify'] : undefined;
-if (typeof verifyValue !== 'function') {
+if (!isVerifyFn(verifyValue)) {
     throw new TypeError('node:crypto の verify を取得できませんでした');
 }
 const cryptoVerify = verifyValue;
@@ -33,7 +51,7 @@ const constants = {
     RSA_PKCS1_PSS_PADDING: constantsValue['RSA_PKCS1_PSS_PADDING'],
 };
 const x509Value = isRecord(cryptoModule) ? cryptoModule['X509Certificate'] : undefined;
-if (typeof x509Value !== 'function') {
+if (!isX509CertificateCtor(x509Value)) {
     throw new TypeError('node:crypto の X509Certificate を取得できませんでした');
 }
 const X509Certificate = x509Value;
@@ -43,8 +61,7 @@ const bufferValue = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
 if (typeof bufferValue !== 'function') {
     throw new TypeError('node:buffer の Buffer を取得できませんでした');
 }
-const bufferRecord = bufferValue;
-if (typeof bufferRecord['isBuffer'] !== 'function' || typeof bufferRecord['from'] !== 'function') {
+if (!isBufferLike(bufferValue)) {
     throw new TypeError('node:buffer の Buffer.isBuffer / Buffer.from を取得できませんでした');
 }
 const Buffer = bufferValue;
@@ -170,7 +187,7 @@ function parseDerTime(node) {
     if (month === undefined || day === undefined || hour === undefined || minute === undefined
         || second === undefined || zone === undefined)
         return null;
-    const millis = fraction ? Number((fraction + '000').slice(0, 3)) : 0;
+    const millis = fraction !== undefined ? Number((fraction + '000').slice(0, 3)) : 0;
     let offsetMinutes = 0;
     if (zone !== 'Z') {
         offsetMinutes = Number(zone.slice(1, 3)) * 60 + Number(zone.slice(3, 5));
@@ -311,8 +328,8 @@ function pssHashAlgorithmName(bytes, algIdNode) {
     if (secondPart !== undefined && secondPart.tag !== 0x05)
         return null;
     const oid = oidText(firstPart.content);
-    const mapped = oid ? CERT_ID_HASHES.get(oid) : undefined;
-    return mapped ? mapped.toUpperCase() : null;
+    const mapped = oid !== null ? CERT_ID_HASHES.get(oid) : undefined;
+    return mapped !== undefined ? mapped.toUpperCase() : null;
 }
 // DER INTEGER（最小符号化・非負・実在鍵で足りる範囲）だけを値化する。それ以外は null。
 function pssIntegerValue(node) {
@@ -355,7 +372,7 @@ function parsePssParams(bytes, paramsNode) {
             return null;
         if (field === 0) {
             const hashName = pssHashAlgorithmName(bytes, inner);
-            if (!hashName)
+            if (hashName === null)
                 return null;
             parsed.hashName = hashName;
         }
@@ -369,7 +386,7 @@ function parsePssParams(bytes, paramsNode) {
                 return null;
             const mgfHashNode = mgfParts[1];
             const mgfHashName = pssHashAlgorithmName(bytes, mgfHashNode ?? null);
-            if (!mgfHashName)
+            if (mgfHashName === null)
                 return null;
             parsed.mgfHashName = mgfHashName;
         }
@@ -609,6 +626,8 @@ function parseOcspStaple(staple) {
     };
 }
 function x509OrNull(der) {
+    if (typeof der !== 'string' && !ArrayBuffer.isView(der))
+        return null;
     try {
         return new X509Certificate(der);
     }
@@ -635,7 +654,8 @@ function responderMatches(responder, fields) {
 function hasOcspSigningEku(cert) {
     try {
         const usage = cert.toLegacyObject?.().ext_key_usage;
-        return Array.isArray(usage) && usage.includes(OCSP_SIGNING_EKU);
+        const usageList = Array.isArray(usage) ? usage : [];
+        return usageList.includes(OCSP_SIGNING_EKU);
     }
     catch {
         return false;
@@ -656,16 +676,16 @@ export function assessOcspStaple(input = {}, now = new Date()) {
     if (!leafCert || !issuerCert || !issuerFields) {
         return Object.freeze({
             stapleReceived: true, mustStaple, parseError: 'certificate-unparseable',
-            verification: verifyOcspRevocation(null, null, now),
+            verification: verifyOcspRevocation({ serialNumber: '', issuerName: '' }, null, now),
         });
     }
     const certRef = (hashAlgorithmOid) => {
-        const algorithm = hashAlgorithmOid ? CERT_ID_HASHES.get(hashAlgorithmOid) ?? null : null;
+        const algorithm = hashAlgorithmOid !== null ? CERT_ID_HASHES.get(hashAlgorithmOid) ?? null : null;
         return {
             serialNumber: leafCert.serialNumber,
             issuerName: leafCert.issuer,
-            issuerNameHash: algorithm ? hashHex(algorithm, issuerFields.subjectRaw) : null,
-            issuerKeyHash: algorithm ? hashHex(algorithm, issuerFields.publicKeyBytes) : null,
+            issuerNameHash: algorithm !== null ? hashHex(algorithm, issuerFields.subjectRaw) : null,
+            issuerKeyHash: algorithm !== null ? hashHex(algorithm, issuerFields.publicKeyBytes) : null,
         };
     };
     if (stapleBytes.length > MAX_STAPLE_BYTES) {
@@ -702,16 +722,20 @@ export function assessOcspStaple(input = {}, now = new Date()) {
     const issuerSigned = signatureOk(issuerCert);
     const embeddedSigned = embedded.map((entry) => signatureOk(entry.cert));
     const signatureVerified = issuerSigned || embeddedSigned.some(Boolean);
-    const delegated = embedded.some((entry, index) => embeddedSigned[index]
-        && responderMatches(parsed.responder, entry.fields)
-        && issuedBy(entry.cert, issuerCert)
-        && hasOcspSigningEku(entry.cert)
-        && entry.fields.notBefore && entry.fields.notAfter
-        && parsed.producedAt >= entry.fields.notBefore && parsed.producedAt <= entry.fields.notAfter);
+    const delegated = embedded.some((entry, index) => {
+        const notBefore = entry.fields.notBefore;
+        const notAfter = entry.fields.notAfter;
+        return embeddedSigned[index] === true
+            && responderMatches(parsed.responder, entry.fields)
+            && issuedBy(entry.cert, issuerCert)
+            && hasOcspSigningEku(entry.cert)
+            && notBefore !== null && notAfter !== null
+            && parsed.producedAt >= notBefore && parsed.producedAt <= notAfter;
+    });
     const signerAuthorized = leafBinding
         && ((issuerSigned && responderMatches(parsed.responder, issuerFields)) || delegated);
     const evidence = {
-        serialNumber: selected.serialHex,
+        serialNumber: selected.serialHex ?? '',
         issuerNameHash: selected.issuerNameHash,
         issuerKeyHash: selected.issuerKeyHash,
         status: selected.status,

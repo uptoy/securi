@@ -28,7 +28,7 @@ interface X509CertificateLike {
   verify(publicKey: unknown): boolean;
   toLegacyObject?: () => { readonly ext_key_usage?: unknown };
 }
-type X509CertificateConstructor = new (der: Uint8Array) => X509CertificateLike;
+type X509CertificateConstructor = new (der: ArrayBufferView | string) => X509CertificateLike;
 
 interface CryptoConstantsLike {
   readonly RSA_PKCS1_PADDING: number;
@@ -48,19 +48,41 @@ interface BufferLike {
   from(data: string, encoding: string): BufferBytes;
 }
 
+/** node:crypto の createHash（関数であるもの）を判定する型述語。 */
+function isCreateHashFn(value: unknown): value is CreateHashFn {
+  return typeof value === 'function';
+}
+
+/** node:crypto の verify（関数であるもの）を判定する型述語。 */
+function isVerifyFn(value: unknown): value is VerifyFn {
+  return typeof value === 'function';
+}
+
+/** node:crypto の X509Certificate コンストラクタ（関数であるもの）を判定する型述語。 */
+function isX509CertificateCtor(value: unknown): value is X509CertificateConstructor {
+  return typeof value === 'function';
+}
+
+/** node:buffer の Buffer（isBuffer と from を関数として持つもの）を判定する型述語。 */
+function isBufferLike(value: unknown): value is BufferLike {
+  return typeof value === 'function'
+    && typeof Reflect.get(value, 'isBuffer') === 'function'
+    && typeof Reflect.get(value, 'from') === 'function';
+}
+
 const cryptoSpecifier: string = 'node:crypto';
 const cryptoModule: unknown = await import(cryptoSpecifier);
 const createHashValue: unknown = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (typeof createHashValue !== 'function') {
+if (!isCreateHashFn(createHashValue)) {
   throw new TypeError('node:crypto の createHash を取得できませんでした');
 }
-const createHash: CreateHashFn = createHashValue as CreateHashFn;
+const createHash: CreateHashFn = createHashValue;
 
 const verifyValue: unknown = isRecord(cryptoModule) ? cryptoModule['verify'] : undefined;
-if (typeof verifyValue !== 'function') {
+if (!isVerifyFn(verifyValue)) {
   throw new TypeError('node:crypto の verify を取得できませんでした');
 }
-const cryptoVerify: VerifyFn = verifyValue as VerifyFn;
+const cryptoVerify: VerifyFn = verifyValue;
 
 const constantsValue: unknown = isRecord(cryptoModule) ? cryptoModule['constants'] : undefined;
 if (!isRecord(constantsValue)
@@ -74,10 +96,10 @@ const constants: CryptoConstantsLike = {
 };
 
 const x509Value: unknown = isRecord(cryptoModule) ? cryptoModule['X509Certificate'] : undefined;
-if (typeof x509Value !== 'function') {
+if (!isX509CertificateCtor(x509Value)) {
   throw new TypeError('node:crypto の X509Certificate を取得できませんでした');
 }
-const X509Certificate: X509CertificateConstructor = x509Value as X509CertificateConstructor;
+const X509Certificate: X509CertificateConstructor = x509Value;
 
 const bufferSpecifier: string = 'node:buffer';
 const bufferModule: unknown = await import(bufferSpecifier);
@@ -85,11 +107,10 @@ const bufferValue: unknown = isRecord(bufferModule) ? bufferModule['Buffer'] : u
 if (typeof bufferValue !== 'function') {
   throw new TypeError('node:buffer の Buffer を取得できませんでした');
 }
-const bufferRecord: Record<string, unknown> = bufferValue as unknown as Record<string, unknown>;
-if (typeof bufferRecord['isBuffer'] !== 'function' || typeof bufferRecord['from'] !== 'function') {
+if (!isBufferLike(bufferValue)) {
   throw new TypeError('node:buffer の Buffer.isBuffer / Buffer.from を取得できませんでした');
 }
-const Buffer: BufferLike = bufferValue as unknown as BufferLike;
+const Buffer: BufferLike = bufferValue;
 
 const MAX_STAPLE_BYTES = 64 * 1024;
 const MAX_CERT_BYTES = 64 * 1024;
@@ -270,7 +291,7 @@ function parseDerTime(node: DerNode): Date | null {
   const [, , month, day, hour, minute, second, fraction, zone] = match;
   if (month === undefined || day === undefined || hour === undefined || minute === undefined
     || second === undefined || zone === undefined) return null;
-  const millis: number = fraction ? Number((fraction + '000').slice(0, 3)) : 0;
+  const millis: number = fraction !== undefined ? Number((fraction + '000').slice(0, 3)) : 0;
   let offsetMinutes: number = 0;
   if (zone !== 'Z') {
     offsetMinutes = Number(zone.slice(1, 3)) * 60 + Number(zone.slice(3, 5));
@@ -400,8 +421,8 @@ function pssHashAlgorithmName(bytes: BufferBytes, algIdNode: DerNode | null): st
   if (!parts || parts.length < 1 || parts.length > 2 || firstPart === undefined || firstPart.tag !== 0x06) return null;
   if (secondPart !== undefined && secondPart.tag !== 0x05) return null;
   const oid: string | null = oidText(firstPart.content);
-  const mapped: string | undefined = oid ? CERT_ID_HASHES.get(oid) : undefined;
-  return mapped ? mapped.toUpperCase() : null;
+  const mapped: string | undefined = oid !== null ? CERT_ID_HASHES.get(oid) : undefined;
+  return mapped !== undefined ? mapped.toUpperCase() : null;
 }
 
 // DER INTEGER（最小符号化・非負・実在鍵で足りる範囲）だけを値化する。それ以外は null。
@@ -438,7 +459,7 @@ function parsePssParams(bytes: BufferBytes, paramsNode: DerNode | null): PssPara
     if (!wrapped || wrapped.length !== 1 || inner === undefined) return null;
     if (field === 0) {
       const hashName: string | null = pssHashAlgorithmName(bytes, inner);
-      if (!hashName) return null;
+      if (hashName === null) return null;
       parsed.hashName = hashName;
     } else if (field === 1) {
       const mgfParts: DerNode[] | null = inner.tag === 0x30 ? childrenOf(bytes, inner) : null;
@@ -449,7 +470,7 @@ function parsePssParams(bytes: BufferBytes, paramsNode: DerNode | null): PssPara
       if (!mgfParts || mgfParts.length !== 2 || mgfOid !== MGF1_OID) return null;
       const mgfHashNode: DerNode | undefined = mgfParts[1];
       const mgfHashName: string | null = pssHashAlgorithmName(bytes, mgfHashNode ?? null);
-      if (!mgfHashName) return null;
+      if (mgfHashName === null) return null;
       parsed.mgfHashName = mgfHashName;
     } else {
       if (inner.tag !== 0x02) return null;
@@ -656,8 +677,9 @@ function parseOcspStaple(staple: BufferBytes): ParsedStaple | null {
 }
 
 function x509OrNull(der: unknown): X509CertificateLike | null {
+  if (typeof der !== 'string' && !ArrayBuffer.isView(der)) return null;
   try {
-    return new X509Certificate(der as Uint8Array);
+    return new X509Certificate(der);
   } catch {
     return null;
   }
@@ -681,7 +703,8 @@ function responderMatches(responder: Responder, fields: CertificateFields | null
 function hasOcspSigningEku(cert: X509CertificateLike): boolean {
   try {
     const usage: unknown = cert.toLegacyObject?.().ext_key_usage;
-    return Array.isArray(usage) && (usage as readonly unknown[]).includes(OCSP_SIGNING_EKU);
+    const usageList: readonly unknown[] = Array.isArray(usage) ? usage : [];
+    return usageList.includes(OCSP_SIGNING_EKU);
   } catch {
     return false;
   }
@@ -702,16 +725,16 @@ export function assessOcspStaple(input: OcspStapleInput = {}, now: Date = new Da
   if (!leafCert || !issuerCert || !issuerFields) {
     return Object.freeze({
       stapleReceived: true, mustStaple, parseError: 'certificate-unparseable',
-      verification: verifyOcspRevocation(null as unknown as CertificateRevocationRef, null, now),
+      verification: verifyOcspRevocation({ serialNumber: '', issuerName: '' }, null, now),
     });
   }
   const certRef = (hashAlgorithmOid: string | null): CertificateRevocationRef => {
-    const algorithm: string | null = hashAlgorithmOid ? CERT_ID_HASHES.get(hashAlgorithmOid) ?? null : null;
+    const algorithm: string | null = hashAlgorithmOid !== null ? CERT_ID_HASHES.get(hashAlgorithmOid) ?? null : null;
     return {
       serialNumber: leafCert.serialNumber,
       issuerName: leafCert.issuer,
-      issuerNameHash: algorithm ? hashHex(algorithm, issuerFields.subjectRaw) : null,
-      issuerKeyHash: algorithm ? hashHex(algorithm, issuerFields.publicKeyBytes) : null,
+      issuerNameHash: algorithm !== null ? hashHex(algorithm, issuerFields.subjectRaw) : null,
+      issuerKeyHash: algorithm !== null ? hashHex(algorithm, issuerFields.publicKeyBytes) : null,
     };
   };
   if (stapleBytes.length > MAX_STAPLE_BYTES) {
@@ -749,16 +772,20 @@ export function assessOcspStaple(input: OcspStapleInput = {}, now: Date = new Da
   const issuerSigned: boolean = signatureOk(issuerCert);
   const embeddedSigned: boolean[] = embedded.map((entry): boolean => signatureOk(entry.cert));
   const signatureVerified: boolean = issuerSigned || embeddedSigned.some(Boolean);
-  const delegated: boolean = embedded.some((entry, index: number) => embeddedSigned[index]
-    && responderMatches(parsed.responder, entry.fields)
-    && issuedBy(entry.cert, issuerCert)
-    && hasOcspSigningEku(entry.cert)
-    && entry.fields.notBefore && entry.fields.notAfter
-    && parsed.producedAt >= entry.fields.notBefore && parsed.producedAt <= entry.fields.notAfter);
+  const delegated: boolean = embedded.some((entry, index: number): boolean => {
+    const notBefore: Date | null = entry.fields.notBefore;
+    const notAfter: Date | null = entry.fields.notAfter;
+    return embeddedSigned[index] === true
+      && responderMatches(parsed.responder, entry.fields)
+      && issuedBy(entry.cert, issuerCert)
+      && hasOcspSigningEku(entry.cert)
+      && notBefore !== null && notAfter !== null
+      && parsed.producedAt >= notBefore && parsed.producedAt <= notAfter;
+  });
   const signerAuthorized: boolean = leafBinding
     && ((issuerSigned && responderMatches(parsed.responder, issuerFields)) || delegated);
   const evidence: OcspEvidenceInput = {
-    serialNumber: selected.serialHex as unknown as string,
+    serialNumber: selected.serialHex ?? '',
     issuerNameHash: selected.issuerNameHash,
     issuerKeyHash: selected.issuerKeyHash,
     status: selected.status,
