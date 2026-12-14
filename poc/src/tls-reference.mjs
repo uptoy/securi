@@ -7,63 +7,122 @@ import { isRecord } from './web-types.mjs';
 const hash = /^[a-f0-9]{64}$/;
 const identifiers = ['SSLv2', 'SSLv3', 'TLS1', 'TLS1_1', 'TLS1_2', 'TLS1_3'];
 const states = ['offered', 'not-offered', 'unverified'];
+const protocolStates = new Set(states);
 const revocationStates = new Set(['verified-not-listed', 'verified-revoked']);
 const utc = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 function instant(value) {
-    if (!utc.test((value ?? '')))
+    if (typeof value !== 'string' || !utc.test(value))
         return NaN;
     const parsed = Date.parse(value);
     return Number.isFinite(parsed) && new Date(parsed).toISOString() === value ? parsed : NaN;
 }
+function isProtocolState(value) {
+    return typeof value === 'string' && protocolStates.has(value);
+}
+function isRevocationState(value) {
+    return typeof value === 'string' && revocationStates.has(value);
+}
+/** プロトコル欄の実行時検証。不正な入力は null。 */
+function parseProtocols(value) {
+    if (!isRecord(value))
+        return null;
+    if (Object.keys(value).length !== identifiers.length)
+        return null;
+    const sslv2 = value['SSLv2'];
+    const sslv3 = value['SSLv3'];
+    const tls1 = value['TLS1'];
+    const tls11 = value['TLS1_1'];
+    const tls12 = value['TLS1_2'];
+    const tls13 = value['TLS1_3'];
+    if (!isProtocolState(sslv2) || !isProtocolState(sslv3) || !isProtocolState(tls1)
+        || !isProtocolState(tls11) || !isProtocolState(tls12) || !isProtocolState(tls13))
+        return null;
+    return Object.freeze({
+        SSLv2: sslv2, SSLv3: sslv3, TLS1: tls1, TLS1_1: tls11, TLS1_2: tls12, TLS1_3: tls13,
+    });
+}
+/** CRL 証跡の実行時検証。不正な入力は null。 */
+function parseCrlEvidence(value) {
+    if (!isRecord(value))
+        return null;
+    const status = value['status'];
+    const sha256 = value['sha256'];
+    const verifiedAt = value['verifiedAt'];
+    const expiresAt = value['expiresAt'];
+    if (!isRevocationState(status))
+        return null;
+    if (typeof sha256 !== 'string' || !hash.test(sha256))
+        return null;
+    if (typeof verifiedAt !== 'string' || typeof expiresAt !== 'string')
+        return null;
+    if (!(instant(verifiedAt) < instant(expiresAt)))
+        return null;
+    return Object.freeze({ status, sha256, verifiedAt, expiresAt });
+}
+/** 中間証明書の CRL 証跡の実行時検証。対象証明書がリーフと同一なら不正として null。 */
+function parseIntermediateCrlEvidence(value, leafSha256) {
+    const base = parseCrlEvidence(value);
+    if (base === null || !isRecord(value))
+        return null;
+    const certificateSha256 = value['certificateSha256'];
+    if (typeof certificateSha256 !== 'string' || !hash.test(certificateSha256))
+        return null;
+    if (certificateSha256 === leafSha256)
+        return null;
+    return Object.freeze({ ...base, certificateSha256 });
+}
+function isCrlEvidence(value) {
+    return parseCrlEvidence(value) !== null;
+}
 export function prepareTlsReference(bytes, expectedDigest) {
-    if (!hash.test((expectedDigest ?? '')) || createHash('sha256').update(bytes).digest('hex') !== expectedDigest) {
+    if (typeof expectedDigest !== 'string' || !hash.test(expectedDigest)
+        || createHash('sha256').update(bytes).digest('hex') !== expectedDigest) {
         throw new Error('TLS reference digest mismatch.');
     }
     const parsed = JSON.parse(typeof bytes === 'string' ? bytes : Buffer.from(bytes).toString('utf8'));
     if (!isRecord(parsed)) {
         throw new Error('Invalid TLS reference.');
     }
-    const { host, observedAt, leafSha256, protocols, crl, intermediateCrl } = parsed;
-    if (host !== getOwnHost() || !hash.test((leafSha256 ?? '')) || !Number.isFinite(instant(observedAt))
-        || !protocols || Object.keys(protocols).length !== identifiers.length
-        || identifiers.some((id) => !Object.hasOwn(protocols, id)
-            || !states.includes(protocols[id]))
-        || !isCrlEvidence(crl)
-        || (intermediateCrl !== undefined && (!isCrlEvidence(intermediateCrl)
-            || !hash.test((intermediateCrl.certificateSha256 ?? ''))
-            || intermediateCrl.certificateSha256 === leafSha256))) {
+    const ownHost = getOwnHost();
+    const host = parsed['host'];
+    if (typeof host !== 'string' || host !== ownHost) {
         throw new Error('Invalid TLS reference.');
     }
-    return Object.freeze({ host, observedAt, leafSha256,
-        protocols: Object.freeze(Object.fromEntries(identifiers.map((id) => [id, protocols[id]]))),
-        crl: freezeCrlEvidence(crl),
-        ...(intermediateCrl ? { intermediateCrl: Object.freeze({
-                ...freezeCrlEvidence(intermediateCrl),
-                certificateSha256: intermediateCrl.certificateSha256,
-            }) } : {}),
-    });
-}
-function isCrlEvidence(crl) {
-    if (!isRecord(crl))
-        return false;
-    const view = crl;
-    return revocationStates.has(view.status) && hash.test((view.sha256 ?? ''))
-        && instant(view.verifiedAt) < instant(view.expiresAt);
-}
-function freezeCrlEvidence({ status, sha256, verifiedAt, expiresAt }) {
+    const leafSha256 = parsed['leafSha256'];
+    if (typeof leafSha256 !== 'string' || !hash.test(leafSha256)) {
+        throw new Error('Invalid TLS reference.');
+    }
+    const observedAt = parsed['observedAt'];
+    if (typeof observedAt !== 'string' || !Number.isFinite(instant(observedAt))) {
+        throw new Error('Invalid TLS reference.');
+    }
+    const protocols = parseProtocols(parsed['protocols']);
+    if (protocols === null) {
+        throw new Error('Invalid TLS reference.');
+    }
+    const crl = parseCrlEvidence(parsed['crl']);
+    if (crl === null) {
+        throw new Error('Invalid TLS reference.');
+    }
+    const intermediateRaw = parsed['intermediateCrl'];
+    let intermediateCrl;
+    if (intermediateRaw !== undefined) {
+        const intermediate = parseIntermediateCrlEvidence(intermediateRaw, leafSha256);
+        if (intermediate === null) {
+            throw new Error('Invalid TLS reference.');
+        }
+        intermediateCrl = intermediate;
+    }
     return Object.freeze({
-        status: status,
-        sha256: sha256,
-        verifiedAt: verifiedAt,
-        expiresAt: expiresAt,
+        host, observedAt, leafSha256, protocols, crl,
+        ...(intermediateCrl !== undefined ? { intermediateCrl } : {}),
     });
 }
 export function currentCrlEvidence(crl, now) {
     if (!isCrlEvidence(crl))
         return null;
-    const view = crl;
-    const verifiedAt = instant(view.verifiedAt);
-    const expiresAt = instant(view.expiresAt);
+    const verifiedAt = instant(crl.verifiedAt);
+    const expiresAt = instant(crl.expiresAt);
     // Match the seven-day holding period for the existing TLS evidence.
     if (!(verifiedAt <= now && now - verifiedAt <= 7 * 24 * 60 * 60 * 1000 && now < expiresAt))
         return null;
