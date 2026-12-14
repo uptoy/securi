@@ -57,9 +57,18 @@ export function readCredentialTty() {
   }
 }
 
+function hasControlCharacters(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function basicAuthorization(username, password) {
+  const passwordText = String(password ?? '');
   if (!/^[a-zA-Z0-9_.@-]{1,128}$/.test(username ?? '')
-      || !/^[^\x00-\x1f\x7f]{1,256}$/.test(password ?? '')) {
+      || passwordText.length < 1 || passwordText.length > 256 || hasControlCharacters(passwordText)) {
     throw new Error('Invalid invite credential input.');
   }
   const header = 'Basic ' + Buffer.from(username + ':' + password).toString('base64');
@@ -101,7 +110,7 @@ export function metrics(text, mode) {
   // fraction they would otherwise cut the token and hide a pre-v3 numeric
   // headline behind a second, valid-looking one (AL73, ex-AL64).
   const cleaned = text.replace(
-    /[\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u206A-\u206F\uFE00-\uFE0F\uFEFF\uFFF9-\uFFFB]/g, '');
+    /(?:\u00AD|\u034F|\u061C|\u180E|[\u200B-\u200F]|[\u202A-\u202E]|[\u2060-\u2064]|[\u206A-\u206F]|\uFE00|\uFE01|\uFE02|\uFE03|\uFE04|\uFE05|\uFE06|\uFE07|\uFE08|\uFE09|\uFE0A|\uFE0B|\uFE0C|\uFE0D|\uFE0E|\uFE0F|\uFEFF|[\uFFF9-\uFFFB])/g, '');
   const compact = cleaned.replace(/\s/g, '');
   // Collapse whitespace runs to one space for the headline: PDF-inserted
   // whitespace is tolerated, but a collapsed space still marks the boundary

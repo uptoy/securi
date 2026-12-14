@@ -211,7 +211,7 @@ export function evaluateGate({ target, allowedHosts } = {}) {
   // unset) likewise falls back to the loopback predicate already enforced
   // above rather than widening the gate. 127.0.0.1/localhost classify lab.
   const authority = host.includes(':') ? `[${host}]` : host;
-  let kind = null;
+  let kind;
   try { kind = classifyTarget(`http://${authority}/`).kind; } catch { kind = null; }
   if (kind === 'refused' && host !== '::1') {
     return { allowed: false, host, reason: 'policy-classified-refused' };
@@ -594,7 +594,7 @@ export async function runNuclei(options = {}, deps = {}) {
       perRequestTimeoutMs, rateLimit: options.rateLimit, templatesDir: options.templatesDir,
       passiveTrees: passive.trees,
     });
-    let text = '';
+    let text;
     let failure = null;
     try {
       const out = await execFileFn(binary, args, { shell: false, timeout: execTimeoutMs, maxBuffer: 10 * 1024 * 1024, ...(signal != null ? { signal } : {}) });

@@ -963,9 +963,10 @@ export function summarizeForOutput(summary) {
     const { result, ...rest } = entry;
     if (result === null || typeof result !== 'object') return { ...rest, result: null };
     const {
-      records, trivyJson, data, report, scan, raw, stdout, results, stderr, ...kept
+      records, trivyJson, data, report, scan, raw, results, stderr, ...kept
     } = result;
     const summarized = { ...kept };
+    delete summarized.stdout;
     if (typeof stderr === 'string' && stderr !== '') summarized.stderr = truncateLongStrings(stderr);
     if (Array.isArray(records)) summarized.recordCount = records.length;
     if (trivyJson !== null && trivyJson !== undefined) {
@@ -1015,7 +1016,8 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     writeStdout(`${USAGE}\n`);
     return 0;
   }
-  const { summaryPath, help, ...labOptions } = opts;
+  const { summaryPath, ...labOptions } = opts;
+  delete labOptions.help;
   let summary;
   try {
     summary = await runLab(labOptions, {

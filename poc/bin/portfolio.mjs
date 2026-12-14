@@ -147,6 +147,14 @@ function parseBasicCredentialEntries(credentials) {
   });
 }
 
+function hasControlCharacters(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 function createBasicAuthenticator(credentials) {
   const entries = parseBasicCredentialEntries(credentials);
   if (!entries.length || entries.length > 50
@@ -168,8 +176,13 @@ function createBasicAuthenticator(credentials) {
     if (!match) return false;
     const credential = Buffer.from(match[1], 'base64');
     if (credential.toString('base64') !== match[1]) return false;
-    const fields = /^([a-zA-Z0-9_.@-]{1,128}):([^\x00-\x1f\x7f]{1,256})$/.exec(credential.toString('utf8'));
-    if (!fields) return false;
+    const credentialText = credential.toString('utf8');
+    const separator = credentialText.indexOf(':');
+    const user = separator >= 0 ? credentialText.slice(0, separator) : '';
+    const password = separator >= 0 ? credentialText.slice(separator + 1) : '';
+    if (!/^[a-zA-Z0-9_.@-]{1,128}$/.test(user)
+        || password.length < 1 || password.length > 256 || hasControlCharacters(password)) return false;
+    const fields = [credentialText, user, password];
     const expected = hashes.get(fields[1]);
     const salt = expected?.salt ?? (expected ? null : dummySalt);
     if (salt) {

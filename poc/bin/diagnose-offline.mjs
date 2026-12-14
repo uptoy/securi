@@ -31,7 +31,9 @@ function readBaseline(path) {
     throw new Error('A saved diagnosis of the approved HTTPS root is required.');
   }
   // The fixture result is generated only by the isolated worker in this process.
-  const { offlineReplay: _importedReplay, offlineRevocation: _importedRevocation, ...baseline } = report;
+  const baseline = { ...report };
+  delete baseline.offlineReplay;
+  delete baseline.offlineRevocation;
   return baseline;
 }
 

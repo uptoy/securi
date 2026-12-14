@@ -5,7 +5,7 @@
 //   node bin/diagnose.mjs --mode detail   --target http://127.0.0.1:3000/ [--tools nuclei,wapiti,zap,nikto]
 //   node bin/diagnose.mjs --mode internal --repo /path/to/repo
 // 方針は README.md を参照。1 回の実行で対象は 1 つ。
-import { mkdir, writeFile, readFile, realpath, stat, lstat } from 'node:fs/promises';
+import { mkdir, writeFile, realpath, stat, lstat } from 'node:fs/promises';
 import { claimTargetLock } from '../src/target-lock.mjs';
 import { join, resolve, relative, isAbsolute, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -91,7 +91,7 @@ function slug(text) {
 // そして Juice Shop の版の応答が返るかを見る。どちらかを満たさなければ、実行を拒否する。
 async function assertLabEnvironment(target) {
   const port = String(target.port);
-  let out = '';
+  let out;
   try {
     ({ stdout: out } = await execFileAsync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN']));
   } catch (error) {
@@ -223,9 +223,9 @@ async function main() {
   await mkdir(join(runDir, 'tool-outputs'), { mode: 0o700 });
   const started = performance.now();
 
-  let findings = [];
+  let findings;
   let failedRuns = [];
-  let report = '';
+  let report;
   if (mode === 'simple') {
     const result = await runSimple({ target: args.target, runDir, dkimSelector: args['dkim-selector'], consentStore, consentRecord, consentIntervalMs });
     findings = result.findings;
@@ -319,7 +319,11 @@ async function main() {
   timings.push({ label: 'chrome-pdf', version: '', durationMs: pdf.durationMs, exitCode: pdf.exitCode, timedOut: pdf.timedOut });
   timings.push({ label: 'run（合計）', version: '', durationMs: Math.round(performance.now() - started), exitCode: failedRuns.length > 0 ? 1 : 0 });
   await writeFile(join(runDir, 'egress.json'), JSON.stringify(egress, null, 2));
-  await writeFile(join(runDir, 'timings.json'), JSON.stringify(timings.map(({ egress, ...rest }) => rest), null, 2));
+  await writeFile(join(runDir, 'timings.json'), JSON.stringify(timings.map((t) => {
+    const rest = { ...t };
+    delete rest.egress;
+    return rest;
+  }), null, 2));
   const pdfFailed = pdf.exitCode !== 0 || pdf.timedOut || pdfSize === 0 || Boolean(pdf.failure || pdf.outputTruncated || pdf.streamError);
   console.log(JSON.stringify({
     runDir, mode, findings: findings.length, pdfExit: pdf.exitCode, pdfMs: pdf.durationMs,

@@ -331,7 +331,8 @@ export function parseCliArgs(argv) {
 }
 
 function toEnvelope(result) {
-  const { scan, ...envelope } = result;
+  const envelope = { ...result };
+  delete envelope.scan;
   return envelope;
 }
 

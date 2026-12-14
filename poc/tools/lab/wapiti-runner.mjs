@@ -117,8 +117,12 @@ function isAbortedRun(signal, err) {
 
 function assertNoControlChars(value, label) {
   // 制御文字・空白混入は argv の意図せぬ分割や経路汚染のもとになるため拒否する。
-  if (/[\0-\x1f\x7f]/.test(value)) {
-    fail('INVALID_OPTION', `${label} に制御文字を含めることはできません`);
+  const text = String(value);
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      fail('INVALID_OPTION', `${label} に制御文字を含めることはできません`);
+    }
   }
 }
 
@@ -643,9 +647,9 @@ export async function runWapiti(options, deps = {}) {
         reason: 'aborted',
       };
     }
-    let stdout = '';
-    let stderr = '';
-    let exitCode = null;
+    let stdout;
+    let stderr;
+    let exitCode;
     let exitSignal = null;
     try {
       const result = await execFileFn(normalized.bin, argv, execOptions);
