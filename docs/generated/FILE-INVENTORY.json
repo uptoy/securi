@@ -6,11 +6,11 @@
     "src_mjs": 77,
     "paired": 77,
     "unmigrated_mjs_only": 0,
-    "test_files": 131,
-    "bin_mjs": 27,
+    "test_files": 133,
+    "bin_mjs": 28,
     "tools_lab_mjs": 13,
     "bench_synth_mjs": 6,
-    "extension_modules": 46
+    "extension_modules": 47
   },
   "unmigrated_mjs_only": [],
   "files": [
@@ -185,6 +185,7 @@
     "poc/bin/project-web-advisories.mjs",
     "poc/bin/project-web-carpathian.mjs",
     "poc/bin/project-web-kev.mjs",
+    "poc/bin/prune-consent-ledger.mjs",
     "poc/bin/render-engine-profile.mjs",
     "poc/bin/revocation-process.mjs",
     "poc/bin/stage-engine.mjs",

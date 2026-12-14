@@ -201,7 +201,7 @@
       "path_mts": "poc/src/kev.mts",
       "path_mjs": "poc/src/kev.mjs",
       "pair_status": "paired",
-      "lines": 307,
+      "lines": 228,
       "responsibility": "CISA KEV（Known Exploited Vulnerabilities）の一覧を読む（CLI の内部報告用）。所有：S2。 取得（refreshKev）は人が明示的に指示したときだけ実行する。通常の診断からは呼ばない。 保存済みの一覧は data/kev/known_exploited_vulnerabilities.json。出典・取得日・SHA-256 は data/kev/SOURCE.json に記録する。 利用条件：research/A4-licenses.md は CC0 1.0 と記録。本 PoC の方針として内部用の報告にだけ載せ、営業向けの資料には載せない。 照合に",
       "exports": [
         "KEV_FEED_URL",
@@ -668,6 +668,7 @@
         "portfolio.test.mjs",
         "precision-guard.test.mjs",
         "probe.test.mjs",
+        "public-mode.test.mjs",
         "render.test.mjs",
         "review-fixes.test.mjs",
         "safety-fixes.test.mjs",
@@ -1168,7 +1169,7 @@
       "path_mts": "poc/src/web-audit-routes.mts",
       "path_mjs": "poc/src/web-audit-routes.mjs",
       "pair_status": "paired",
-      "lines": 989,
+      "lines": 1044,
       "responsibility": "診断ルート（入力画面・診断の受付・結果の表示）。実行時動作は従来の web-audit-routes.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:dns/promises / node:buffer は文字列指定子の 動的読込で最小型に絞る（同期APIのため top-level await で初期化時に読む。web-signals.mts と同じ作法）。 未移行の web-audit.mjs は文字列指定子の動的読込で最小型に絞る （web-dynamic.mts と同じ作法）。移行済みの own-host.mjs / web-ui.mjs",
       "exports": [
         "ACTOR_ROLES",
@@ -1222,7 +1223,7 @@
       "path_mts": "poc/src/web-audit.mts",
       "path_mjs": "poc/src/web-audit.mjs",
       "pair_status": "paired",
-      "lines": 1150,
+      "lines": 1131,
       "responsibility": "診断エンジン本体 (web-audit)。トランスポートと各観測ステージを束ね、 モード投影された診断レポートを返す。実行時動作は従来の web-audit.mjs と同一に保つ。 @types/node が無いため node:buffer は文字列指定子の動的読込で最小型に絞る (同期APIのため top-level await で初期化時に読む。web-ocsp-staple.mts と同じ作法)。 型は移行済み兄弟モジュール (.mts) から取り、実行時 import は .mjs のまま使う。",
       "exports": [
         "AssetBudget",
@@ -1277,6 +1278,7 @@
       "tests_direct": [
         "S7-active-scope.test.mjs",
         "S7-web-security.test.mjs",
+        "consent-ledger-e2e.test.mjs",
         "portfolio.test.mjs",
         "precision-guard.test.mjs",
         "r09-consent-gate.test.mjs",
@@ -1531,6 +1533,8 @@
         "cli-consent-watch.test.mjs",
         "consent-ledger-e2e.test.mjs",
         "fuzz-consent-fault.test.mjs",
+        "prune-consent-ledger.test.mjs",
+        "public-mode.test.mjs",
         "r09-consent-gate.test.mjs",
         "spec-v3-matrix.test.mjs",
         "three-tier-gating.test.mjs",
@@ -1658,6 +1662,7 @@
         "lab-consent-watch.test.mjs",
         "lab-run-cli.test.mjs",
         "modes-consent.test.mjs",
+        "prune-consent-ledger.test.mjs",
         "r09-consent-gate.test.mjs",
         "spec-v3-matrix.test.mjs",
         "three-tier-gaps.test.mjs",
@@ -1788,8 +1793,8 @@
       "path_mts": "poc/src/web-dns.mts",
       "path_mjs": "poc/src/web-dns.mjs",
       "pair_status": "paired",
-      "lines": 467,
-      "responsibility": "MX / CAA / A / AAAA / CNAME / NS の公開 DNS 照会（応答の有無と件数だけを観測し、配送先・認証局名・IP・別名や権威サーバーのホスト名は表示しない）。 実行時動作は従来の web-dns.mjs と同一に保つ。 @types/node が無いため、node:dns/promises の Resolver は文字列指定子の動的読込で 最小型に絞る（inspectPublicDns が同期的に Resolver を作るため top-level await で初期化時に読む。 web-dnssec-unbound.mts と同じ作法）。本モジュールは MX / C",
+      "lines": 452,
+      "responsibility": "MX / CAA / A / AAAA / CNAME / NS の公開 DNS 照会（応答の有無と件数だけを観測し、配送先・認証局名・IP・別名や権威サーバーのホスト名は表示しない）。 実行時動作は従来の web-dns.mjs と同一に保つ。 node:dns/promises の Resolver は静的 import し、照会には最小形 (DnsResolverLike) だけを使う。 本モジュールは MX / CAA / A / AAAA / CNAME / NS の照会のみで、接続も IP 固定もしない。",
       "exports": [
         "DnsCheck",
         "DnsErrorKind",
@@ -1816,14 +1821,13 @@
       "path_mts": "poc/src/web-dnssec-unbound.mts",
       "path_mjs": "poc/src/web-dnssec-unbound.mjs",
       "pair_status": "paired",
-      "lines": 239,
-      "responsibility": "ローカル Unbound（127.0.0.1:15353）の検証応答を UDP で照合し、DNSSEC の状態を分類する。実行時動作は従来の web-dnssec-unbound.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:dgram / node:buffer は 文字列指定子の動的読込で最小型に絞る。createQuery は同期処理のため 読込はモジュール初期化時に top-level await で行う（carpathian-projection.mts と同じ作法）。",
+      "lines": 205,
+      "responsibility": "ローカル Unbound（127.0.0.1:15353）の検証応答を UDP で照合し、DNSSEC の状態を分類する。実行時動作は従来の web-dnssec-unbound.mjs と同一に保つ。 node:crypto / node:dgram / node:buffer は静的 import し、利用箇所では最小形だけを使う。",
       "exports": [
         "DnssecClassification",
         "validateUnboundDnssec"
       ],
       "imports": [
-        "./web-types.mjs",
         "node:buffer",
         "node:crypto",
         "node:dgram"
@@ -1907,8 +1911,8 @@
       "path_mts": "poc/src/web-feodo-cache.mts",
       "path_mjs": "poc/src/web-feodo-cache.mjs",
       "pair_status": "paired",
-      "lines": 169,
-      "responsibility": "Feodo のローカルキャッシュを読み込み、整合性を検証する。通信は行わない。 実行時動作は従来の web-feodo-cache.mjs と同一に保つ。 @types/node が無いため、node:fs/promises / node:path / node:url は 文字列指定子の動的読込で最小型に絞る（loadFeodoCache と readMeta は非同期 API のため top-level await で初期化時に読む）。",
+      "lines": 132,
+      "responsibility": "Feodo のローカルキャッシュを読み込み、整合性を検証する。通信は行わない。 実行時動作は従来の web-feodo-cache.mjs と同一に保つ。 node:fs/promises / node:path / node:url は静的 import し、利用箇所では最小形だけを使う。",
       "exports": [
         "DEFAULT_FEODO_DIR",
         "FEODO_DATA_FILE",
@@ -3313,9 +3317,10 @@
       "path_mts": null,
       "path_mjs": "poc/bin/portfolio.mjs",
       "pair_status": "standalone",
-      "lines": 807,
+      "lines": 818,
       "responsibility": "",
       "exports": [
+        "PUBLIC_OWNER",
         "buildConsentStore",
         "createPortfolioServer",
         "isConsentGateEnabled",
@@ -3357,6 +3362,7 @@
         "architecture-fitness.test.mjs",
         "e2e-flow.test.mjs",
         "portfolio.test.mjs",
+        "public-mode.test.mjs",
         "r09-consent-gate.test.mjs",
         "restart-semantics.test.mjs",
         "three-tier-gating.test.mjs",
@@ -3429,6 +3435,31 @@
       ],
       "tests_direct": [],
       "entry_point": false
+    },
+    {
+      "id": "poc/bin/prune-consent-ledger.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/prune-consent-ledger.mjs",
+      "pair_status": "standalone",
+      "lines": 98,
+      "responsibility": "同意台帳の保存期限切れ掃除 (運用者向け単発ツール)。 pruneExpired は本番経路からは呼ばれないため、台帳が 1 MiB 上限に 達して書込みが停止する前に、運用者が本ツールを明示的に実行する。 実行時は診断サーバーを止めるか、書き込みと競合しない運用とする (台帳とヘッドの世代整合は store の書込みロックで保たれるが、 ヘッドファイルの有無の判定は実行前に行うため)。",
+      "exports": [
+        "pruneConsentLedger"
+      ],
+      "imports": [
+        "../src/web-consent-store.mjs",
+        "node:fs",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "env"
+      ],
+      "tests_direct": [
+        "prune-consent-ledger.test.mjs"
+      ],
+      "entry_point": true
     },
     {
       "id": "poc/bin/render-engine-profile.mjs",
