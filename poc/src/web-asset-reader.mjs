@@ -196,7 +196,7 @@ async function readAssetResponse(response, kind, maxBytes, signal) {
         // リダイレクトは追従しない。非 2xx は成功扱いにしない。
         safeDestroy(response);
         const hint = status >= 300 && status < 400 ? " (redirect not followed)" : "";
-        throw new WebAssetReaderError("asset-http-error", `asset request failed with HTTP ${status}${hint}`, { status });
+        throw new WebAssetReaderError("asset-http-error", `asset request failed with HTTP ${String(status)}${hint}`, { status });
     }
     const headersRaw = response.headers;
     if (!isRecord(headersRaw)) {
@@ -276,6 +276,30 @@ function requestFailure(cause) {
     return new WebAssetReaderError("asset-request-failed", trimmed.length > 0 ? `asset request failed: ${trimmed}` : "asset request failed", { cause });
 }
 // --- factory: pinned reader (web-passive.mjs の createPinnedScriptReader と同作法) ---
+/** node:https の request（関数であるもの）を判定する型述語。 */
+function isHttpsRequestFn(value) {
+    return typeof value === "function";
+}
+/** node:tls の checkServerIdentity（関数であるもの）を判定する型述語。 */
+function isCheckServerIdentityFn(value) {
+    return typeof value === "function";
+}
+/** AbortSignal と同じ受け口（aborted・addEventListener・removeEventListener）を持つかを判定する型述語。 */
+function isAbortSignal(value) {
+    if (value === null || typeof value !== "object") {
+        return false;
+    }
+    if (!("aborted" in value) || typeof value.aborted !== "boolean") {
+        return false;
+    }
+    if (!("addEventListener" in value) || typeof value.addEventListener !== "function") {
+        return false;
+    }
+    if (!("removeEventListener" in value) || typeof value.removeEventListener !== "function") {
+        return false;
+    }
+    return true;
+}
 function normalizeFactoryOptions(raw) {
     if (raw === undefined) {
         return {};
@@ -284,30 +308,21 @@ function normalizeFactoryOptions(raw) {
         throw invalidRequest("asset reader options must be an object");
     }
     const httpsRequestRaw = raw["httpsRequest"];
-    if (httpsRequestRaw !== undefined && typeof httpsRequestRaw !== "function") {
+    if (httpsRequestRaw !== undefined && !isHttpsRequestFn(httpsRequestRaw)) {
         throw invalidRequest("asset reader httpsRequest must be a function");
     }
     const checkRaw = raw["checkServerIdentity"];
-    if (checkRaw !== undefined && typeof checkRaw !== "function") {
+    if (checkRaw !== undefined && !isCheckServerIdentityFn(checkRaw)) {
         throw invalidRequest("asset reader checkServerIdentity must be a function");
     }
     const signalRaw = raw["signal"];
-    if (signalRaw !== undefined &&
-        signalRaw !== null &&
-        (typeof signalRaw !== "object" ||
-            typeof signalRaw.aborted !== "boolean" ||
-            typeof signalRaw.addEventListener !== "function" ||
-            typeof signalRaw.removeEventListener !== "function")) {
+    if (signalRaw !== undefined && signalRaw !== null && !isAbortSignal(signalRaw)) {
         throw invalidRequest("asset reader signal must be an AbortSignal");
     }
     return {
-        ...(typeof httpsRequestRaw === "function"
-            ? { httpsRequest: httpsRequestRaw }
-            : {}),
-        ...(typeof checkRaw === "function"
-            ? { checkServerIdentity: checkRaw }
-            : {}),
-        ...(signalRaw != null ? { signal: signalRaw } : {}),
+        ...(isHttpsRequestFn(httpsRequestRaw) ? { httpsRequest: httpsRequestRaw } : {}),
+        ...(isCheckServerIdentityFn(checkRaw) ? { checkServerIdentity: checkRaw } : {}),
+        ...(isAbortSignal(signalRaw) ? { signal: signalRaw } : {}),
     };
 }
 /**

@@ -286,7 +286,7 @@ async function readAssetResponse(
       status >= 300 && status < 400 ? " (redirect not followed)" : "";
     throw new WebAssetReaderError(
       "asset-http-error",
-      `asset request failed with HTTP ${status}${hint}`,
+      `asset request failed with HTTP ${String(status)}${hint}`,
       { status },
     );
   }
@@ -395,6 +395,33 @@ function requestFailure(cause: unknown): WebAssetReaderError {
 
 // --- factory: pinned reader (web-passive.mjs の createPinnedScriptReader と同作法) ---
 
+/** node:https の request（関数であるもの）を判定する型述語。 */
+function isHttpsRequestFn(value: unknown): value is HttpsRequestFn {
+  return typeof value === "function";
+}
+
+/** node:tls の checkServerIdentity（関数であるもの）を判定する型述語。 */
+function isCheckServerIdentityFn(value: unknown): value is CheckServerIdentityFn {
+  return typeof value === "function";
+}
+
+/** AbortSignal と同じ受け口（aborted・addEventListener・removeEventListener）を持つかを判定する型述語。 */
+function isAbortSignal(value: unknown): value is AbortSignal {
+  if (value === null || typeof value !== "object") {
+    return false;
+  }
+  if (!("aborted" in value) || typeof value.aborted !== "boolean") {
+    return false;
+  }
+  if (!("addEventListener" in value) || typeof value.addEventListener !== "function") {
+    return false;
+  }
+  if (!("removeEventListener" in value) || typeof value.removeEventListener !== "function") {
+    return false;
+  }
+  return true;
+}
+
 function normalizeFactoryOptions(
   raw: unknown,
 ): { httpsRequest?: HttpsRequestFn; checkServerIdentity?: CheckServerIdentityFn; signal?: AbortSignal } {
@@ -405,32 +432,21 @@ function normalizeFactoryOptions(
     throw invalidRequest("asset reader options must be an object");
   }
   const httpsRequestRaw: unknown = raw["httpsRequest"];
-  if (httpsRequestRaw !== undefined && typeof httpsRequestRaw !== "function") {
+  if (httpsRequestRaw !== undefined && !isHttpsRequestFn(httpsRequestRaw)) {
     throw invalidRequest("asset reader httpsRequest must be a function");
   }
   const checkRaw: unknown = raw["checkServerIdentity"];
-  if (checkRaw !== undefined && typeof checkRaw !== "function") {
+  if (checkRaw !== undefined && !isCheckServerIdentityFn(checkRaw)) {
     throw invalidRequest("asset reader checkServerIdentity must be a function");
   }
   const signalRaw: unknown = raw["signal"];
-  if (
-    signalRaw !== undefined &&
-    signalRaw !== null &&
-    (typeof signalRaw !== "object" ||
-      typeof (signalRaw as { aborted?: unknown }).aborted !== "boolean" ||
-      typeof (signalRaw as { addEventListener?: unknown }).addEventListener !== "function" ||
-      typeof (signalRaw as { removeEventListener?: unknown }).removeEventListener !== "function")
-  ) {
+  if (signalRaw !== undefined && signalRaw !== null && !isAbortSignal(signalRaw)) {
     throw invalidRequest("asset reader signal must be an AbortSignal");
   }
   return {
-    ...(typeof httpsRequestRaw === "function"
-      ? { httpsRequest: httpsRequestRaw as HttpsRequestFn }
-      : {}),
-    ...(typeof checkRaw === "function"
-      ? { checkServerIdentity: checkRaw as CheckServerIdentityFn }
-      : {}),
-    ...(signalRaw != null ? { signal: signalRaw as AbortSignal } : {}),
+    ...(isHttpsRequestFn(httpsRequestRaw) ? { httpsRequest: httpsRequestRaw } : {}),
+    ...(isCheckServerIdentityFn(checkRaw) ? { checkServerIdentity: checkRaw } : {}),
+    ...(isAbortSignal(signalRaw) ? { signal: signalRaw } : {}),
   };
 }
 
