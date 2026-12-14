@@ -7,11 +7,12 @@ export const EVIDENCE = Object.freeze({
   xGenerator: ['X-Generator ヘッダーの宣言', 'declared', 'declaration'],
   poweredBy: ['X-Powered-By ヘッダーの製品表記', 'declared', 'header'],
   serverToken: ['Server ヘッダーの製品表記', 'declared', 'header'],
-  productHeader: ['製品固有の応答ヘッダー', 'declared', 'header'],
+  productHeader: ['製品固有の応答ヘッダー', 'structural', 'header'],
   versionAttribute: ['ng-version 属性の宣言', 'declared', 'markup'],
   metaMarker: ['製品固有の meta 要素', 'structural', 'markup'],
   marker: ['製品固有の要素属性', 'structural', 'markup'],
   path: ['同一オリジンの製品固有パス', 'structural', 'path'],
+  genericPath: ['同一オリジンの汎用的な製品パス', 'hint', 'path'],
   host: ['製品の配信元ホストからの資産参照', 'hint', 'host'],
   wpContent: ['同一オリジンの wp-content 参照', 'structural', 'path'],
   wpIncludes: ['同一オリジンの wp-includes 参照', 'structural', 'path'],
@@ -67,6 +68,8 @@ export interface PlatformRule {
   readonly meta?: readonly string[];
   /** paths apply to same-origin assets only. */
   readonly paths?: readonly RegExp[];
+  /** genericPaths are weak same-origin hints: hint strength alone, corroboration only from other groups. */
+  readonly genericPaths?: readonly RegExp[];
   /** hosts apply to cross-origin assets only and are weak hints. */
   readonly hosts?: readonly string[];
 }
@@ -76,9 +79,11 @@ export interface PlatformRule {
 export const PLATFORMS: readonly PlatformRule[] = Object.freeze([
   { id: 'drupal', name: 'Drupal', kind: 'cms', generator: /^Drupal(?=\s|$)(?:\s+(\d\S*))?/i,
     headers: ['x-drupal-cache', 'x-drupal-dynamic-cache'], markers: ['drupal-settings'],
-    paths: [/\/sites\/(?:default|all)\/(?:files|themes|modules)\//, /\/(?:core\/)?misc\/drupal(?:\.init)?(?:\.min)?\.js$/] },
+    paths: [/\/sites\/(?:default|all)\/(?:themes|modules)\//, /\/(?:core\/)?misc\/drupal(?:\.init)?(?:\.min)?\.js$/],
+    genericPaths: [/\/sites\/(?:default|all)\/files\//] },
   { id: 'joomla', name: 'Joomla!', kind: 'cms', generator: /^Joomla!(?=\s|$)(?:\s+(\d\S*))?/i,
-    paths: [/\/media\/(?:jui|system\/js|templates\/site)\//, /\/components\/com_[a-z0-9_]+\//] },
+    paths: [/\/media\/(?:jui|templates\/site)\//],
+    genericPaths: [/\/media\/system\/js\//, /\/components\/com_[a-z0-9_]+\//] },
   { id: 'movable-type', name: 'Movable Type', kind: 'cms',
     generator: /^Movable Type(?: Pro| Advanced)?(?=\s|$)(?:\s+(\d\S*))?/i, paths: [/\/mt-static\//] },
   { id: 'a-blog-cms', name: 'a-blog cms', kind: 'cms', generator: /^a-blog cms(?=\s|$)/i },

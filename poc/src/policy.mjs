@@ -1,4 +1,9 @@
-export const OWN_HOSTS = Object.freeze(['aigent-ace.com', 'www.aigent-ace.com']);
+import { getOwnHost, getOwnWwwHost } from './own-host.mjs';
+// Lazy: resolves (and fails closed) only when a caller actually classifies
+// a target, never at import time.
+export function getOwnHosts() {
+    return Object.freeze([getOwnHost(), getOwnWwwHost()]);
+}
 export const LOOPBACK_HOSTS = Object.freeze(['127.0.0.1', 'localhost']);
 // 能動的診断（detail）の対象は、検証環境の 1 つの待ち受けだけ（Juice Shop の既定。README §2）。
 // classifyTarget は loopback を広く lab と分類する（probe の単体試験が一時ポートを使うため）。
@@ -57,7 +62,7 @@ export function classifyTarget(input) {
         return { kind: 'refused', host, reason: '認証情報を含む URL は扱いません' };
     }
     const base = { host, protocol: url.protocol, port: url.port || (url.protocol === 'https:' ? '443' : '80') };
-    if (OWN_HOSTS.includes(host)) {
+    if (getOwnHosts().includes(host)) {
         // WHATWG の URL は既定のポートを空にする。空でなければ、別の待ち受け先なので拒否する。
         if (url.port !== '') {
             return { ...base, kind: 'refused', reason: '自社は既定のポート（http:80、https:443）だけを扱います' };
