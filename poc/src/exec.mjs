@@ -9,19 +9,48 @@
 function isRecord(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
-// process は globalThis 経由で受ける（own-host.mts の作法）。同期 API からも使えるよう、読込はしない。
+// process は globalThis 経由で受ける（modes.mts の作法）。同期 API からも使えるよう、読込はしない。
+function isProcessLike(value) {
+    if (!isRecord(value))
+        return false;
+    const env = value['env'];
+    if (!isRecord(env))
+        return false;
+    if (!Object.values(env).every((entry) => entry === undefined || typeof entry === 'string'))
+        return false;
+    return typeof value['kill'] === 'function'
+        && typeof value['on'] === 'function'
+        && typeof value['once'] === 'function'
+        && typeof value['exit'] === 'function';
+}
 function currentProcess() {
     const proc = globalThis.process;
-    if (proc === undefined) {
+    if (!isProcessLike(proc)) {
         throw new TypeError('process を取得できませんでした');
     }
     return proc;
 }
 // --- node:* の読込（文字列指定子で動的読込し、unknown から最小型へ絞る） ---
+// 取得した値が最小構造型の関数であるかを判定する型述語（modes.mts の isX509CertificateCtor と同形）。
+function isSpawnFn(value) {
+    return typeof value === 'function';
+}
+function isPromisifyFn(value) {
+    return typeof value === 'function';
+}
+function isCreateWriteStreamFn(value) {
+    return typeof value === 'function';
+}
+function isTransformCtor(value) {
+    return typeof value === 'function';
+}
+function isFinishedFn(value) {
+    return typeof value === 'function';
+}
 const childProcessSpecifier = 'node:child_process';
 const childProcessModule = await import(childProcessSpecifier);
 const spawnValue = isRecord(childProcessModule) ? childProcessModule['spawn'] : undefined;
-if (typeof spawnValue !== 'function') {
+if (!isSpawnFn(spawnValue)) {
     throw new TypeError('node:child_process の spawn を取得できませんでした');
 }
 const spawn = spawnValue;
@@ -33,7 +62,7 @@ const execFileRaw = execFileRawValue;
 const utilSpecifier = 'node:util';
 const utilModule = await import(utilSpecifier);
 const promisifyValue = isRecord(utilModule) ? utilModule['promisify'] : undefined;
-if (typeof promisifyValue !== 'function') {
+if (!isPromisifyFn(promisifyValue)) {
     throw new TypeError('node:util の promisify を取得できませんでした');
 }
 const promisifyFn = promisifyValue;
@@ -42,21 +71,21 @@ const execFileAsync = promisifyFn(execFileRaw);
 const fsSpecifier = 'node:fs';
 const fsModule = await import(fsSpecifier);
 const createWriteStreamValue = isRecord(fsModule) ? fsModule['createWriteStream'] : undefined;
-if (typeof createWriteStreamValue !== 'function') {
+if (!isCreateWriteStreamFn(createWriteStreamValue)) {
     throw new TypeError('node:fs の createWriteStream を取得できませんでした');
 }
 const createWriteStream = createWriteStreamValue;
 const streamSpecifier = 'node:stream';
 const streamModule = await import(streamSpecifier);
 const transformValue = isRecord(streamModule) ? streamModule['Transform'] : undefined;
-if (typeof transformValue !== 'function') {
+if (!isTransformCtor(transformValue)) {
     throw new TypeError('node:stream の Transform を取得できませんでした');
 }
 const Transform = transformValue;
 const streamPromisesSpecifier = 'node:stream/promises';
 const streamPromisesModule = await import(streamPromisesSpecifier);
 const finishedValue = isRecord(streamPromisesModule) ? streamPromisesModule['finished'] : undefined;
-if (typeof finishedValue !== 'function') {
+if (!isFinishedFn(finishedValue)) {
     throw new TypeError('node:stream/promises の finished を取得できませんでした');
 }
 const finished = finishedValue;
@@ -192,10 +221,9 @@ function errorMessage(error) {
 function isSignalLike(value) {
     if (value == null || typeof value !== 'object')
         return false;
-    const record = value;
-    return typeof record['aborted'] === 'boolean'
-        && typeof record['addEventListener'] === 'function'
-        && typeof record['removeEventListener'] === 'function';
+    return typeof Reflect.get(value, 'aborted') === 'boolean'
+        && typeof Reflect.get(value, 'addEventListener') === 'function'
+        && typeof Reflect.get(value, 'removeEventListener') === 'function';
 }
 // 指定した PID 群の確立済み接続を lsof で採る。該当なし（終了コード 1・標準エラーなし）は空配列。
 // 採取の失敗（lsof が無い、引数の誤り、権限など）は例外にし、「通信なし」と混同させない。
@@ -248,7 +276,7 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
     }
     // 投入時点で既に中断されていれば、子も出力ファイルも作らずに中断として返す。
     // abort イベントは再発火しないため、リスナーだけではこの場合を拾えない（a13 C2）。
-    if (signal?.aborted) {
+    if (signal?.aborted === true) {
         return {
             label,
             command,

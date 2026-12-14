@@ -7,7 +7,7 @@
 // top-level await とするのは、runTool が実行子の中で同期的にファイルを開き子を起動するため
 // （遅延読込では中断の取りこぼしと未登録 pgid の窓ができる）。installExitHook は従来どおり遅らせる。
 
-// --- node:* 構造型（@types/node 不在のため、最小形だけを持ち、実行時に絞ってキャストする） ---
+// --- node:* 構造型（@types/node 不在のため、最小形だけを持ち、実行時に型述語で絞る） ---
 
 interface WriteStreamLike {
   on(event: 'error', listener: (error: Error) => void): void;
@@ -77,10 +77,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-// process は globalThis 経由で受ける（own-host.mts の作法）。同期 API からも使えるよう、読込はしない。
+// process は globalThis 経由で受ける（modes.mts の作法）。同期 API からも使えるよう、読込はしない。
+function isProcessLike(value: unknown): value is ProcessLike {
+  if (!isRecord(value)) return false;
+  const env: unknown = value['env'];
+  if (!isRecord(env)) return false;
+  if (!Object.values(env).every((entry: unknown) => entry === undefined || typeof entry === 'string')) return false;
+  return typeof value['kill'] === 'function'
+    && typeof value['on'] === 'function'
+    && typeof value['once'] === 'function'
+    && typeof value['exit'] === 'function';
+}
+
 function currentProcess(): ProcessLike {
-  const proc = (globalThis as { process?: ProcessLike }).process;
-  if (proc === undefined) {
+  const proc: unknown = globalThis.process;
+  if (!isProcessLike(proc)) {
     throw new TypeError('process を取得できませんでした');
   }
   return proc;
@@ -88,13 +99,34 @@ function currentProcess(): ProcessLike {
 
 // --- node:* の読込（文字列指定子で動的読込し、unknown から最小型へ絞る） ---
 
+// 取得した値が最小構造型の関数であるかを判定する型述語（modes.mts の isX509CertificateCtor と同形）。
+function isSpawnFn(value: unknown): value is SpawnFn {
+  return typeof value === 'function';
+}
+
+function isPromisifyFn(value: unknown): value is PromisifyFn {
+  return typeof value === 'function';
+}
+
+function isCreateWriteStreamFn(value: unknown): value is CreateWriteStreamFn {
+  return typeof value === 'function';
+}
+
+function isTransformCtor(value: unknown): value is TransformCtor {
+  return typeof value === 'function';
+}
+
+function isFinishedFn(value: unknown): value is FinishedFn {
+  return typeof value === 'function';
+}
+
 const childProcessSpecifier: string = 'node:child_process';
 const childProcessModule: unknown = await import(childProcessSpecifier);
 const spawnValue: unknown = isRecord(childProcessModule) ? childProcessModule['spawn'] : undefined;
-if (typeof spawnValue !== 'function') {
+if (!isSpawnFn(spawnValue)) {
   throw new TypeError('node:child_process の spawn を取得できませんでした');
 }
-const spawn: SpawnFn = spawnValue as SpawnFn;
+const spawn: SpawnFn = spawnValue;
 const execFileRawValue: unknown = isRecord(childProcessModule) ? childProcessModule['execFile'] : undefined;
 if (typeof execFileRawValue !== 'function') {
   throw new TypeError('node:child_process の execFile を取得できませんでした');
@@ -104,36 +136,36 @@ const execFileRaw: unknown = execFileRawValue;
 const utilSpecifier: string = 'node:util';
 const utilModule: unknown = await import(utilSpecifier);
 const promisifyValue: unknown = isRecord(utilModule) ? utilModule['promisify'] : undefined;
-if (typeof promisifyValue !== 'function') {
+if (!isPromisifyFn(promisifyValue)) {
   throw new TypeError('node:util の promisify を取得できませんでした');
 }
-const promisifyFn: PromisifyFn = promisifyValue as PromisifyFn;
+const promisifyFn: PromisifyFn = promisifyValue;
 // 本物の promisify を使う（拒否されたエラーが code / signal / stdout / stderr を持つため。AK251 §2.2）。
 const execFileAsync: ExecFileAsyncFn = promisifyFn(execFileRaw);
 
 const fsSpecifier: string = 'node:fs';
 const fsModule: unknown = await import(fsSpecifier);
 const createWriteStreamValue: unknown = isRecord(fsModule) ? fsModule['createWriteStream'] : undefined;
-if (typeof createWriteStreamValue !== 'function') {
+if (!isCreateWriteStreamFn(createWriteStreamValue)) {
   throw new TypeError('node:fs の createWriteStream を取得できませんでした');
 }
-const createWriteStream: CreateWriteStreamFn = createWriteStreamValue as CreateWriteStreamFn;
+const createWriteStream: CreateWriteStreamFn = createWriteStreamValue;
 
 const streamSpecifier: string = 'node:stream';
 const streamModule: unknown = await import(streamSpecifier);
 const transformValue: unknown = isRecord(streamModule) ? streamModule['Transform'] : undefined;
-if (typeof transformValue !== 'function') {
+if (!isTransformCtor(transformValue)) {
   throw new TypeError('node:stream の Transform を取得できませんでした');
 }
-const Transform: TransformCtor = transformValue as TransformCtor;
+const Transform: TransformCtor = transformValue;
 
 const streamPromisesSpecifier: string = 'node:stream/promises';
 const streamPromisesModule: unknown = await import(streamPromisesSpecifier);
 const finishedValue: unknown = isRecord(streamPromisesModule) ? streamPromisesModule['finished'] : undefined;
-if (typeof finishedValue !== 'function') {
+if (!isFinishedFn(finishedValue)) {
   throw new TypeError('node:stream/promises の finished を取得できませんでした');
 }
-const finished: FinishedFn = finishedValue as FinishedFn;
+const finished: FinishedFn = finishedValue;
 
 // SIGTERM を送ってから SIGKILL を送るまでの猶予（既定）。SIGKILL の後にそれでも閉じない場合の上限。
 const GRACE_MS = 5000;
@@ -334,10 +366,9 @@ function errorMessage(error: unknown): string {
 // 型述語は検証の入口にだけ使い、以降は元の signal 変数で呼ぶ（実行時は同じメソッド呼出しになる）。
 function isSignalLike(value: unknown): value is AbortSignal {
   if (value == null || typeof value !== 'object') return false;
-  const record: Record<string, unknown> = value as Record<string, unknown>;
-  return typeof record['aborted'] === 'boolean'
-    && typeof record['addEventListener'] === 'function'
-    && typeof record['removeEventListener'] === 'function';
+  return typeof Reflect.get(value, 'aborted') === 'boolean'
+    && typeof Reflect.get(value, 'addEventListener') === 'function'
+    && typeof Reflect.get(value, 'removeEventListener') === 'function';
 }
 
 // 指定した PID 群の確立済み接続を lsof で採る。該当なし（終了コード 1・標準エラーなし）は空配列。
@@ -404,7 +435,7 @@ export async function runTool({
   }
   // 投入時点で既に中断されていれば、子も出力ファイルも作らずに中断として返す。
   // abort イベントは再発火しないため、リスナーだけではこの場合を拾えない（a13 C2）。
-  if (signal?.aborted) {
+  if (signal?.aborted === true) {
     return {
       label,
       command,
