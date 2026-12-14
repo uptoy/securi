@@ -36,8 +36,24 @@ function trimmedOrNull(value) {
     const trimmed = value.trim();
     return trimmed === '' ? null : trimmed;
 }
+function isoString(epochMs) {
+    return new Date(epochMs).toISOString();
+}
 function isoOrNull(epochMs) {
-    return epochMs === null ? null : new Date(epochMs).toISOString();
+    return epochMs === null ? null : isoString(epochMs);
+}
+/**
+ * テンプレート埋め込み用に数値を文字列化する。
+ * null / undefined は従来の埋め込み結果 ("null" / "undefined") をそのまま返す。
+ */
+function numberText(value) {
+    if (value === null) {
+        return 'null';
+    }
+    if (value === undefined) {
+        return 'undefined';
+    }
+    return String(value);
 }
 function isValidDuration(value) {
     return value === undefined || (Number.isFinite(value) && value >= 0);
@@ -131,14 +147,14 @@ export function evaluateFreshness(meta, now, options = {}) {
         return unknown(`出典 ${source} の取得日時が欠落または不正なため鮮度を判定できない (unknown)`);
     }
     if (fetchedMs > nowMs + resolved.clockSkewToleranceMs) {
-        return unknown(`出典 ${source} の取得日時 ${isoOrNull(fetchedMs)} が現在時刻 ${isoOrNull(nowMs)} より未来のため判定できない (unknown)`);
+        return unknown(`出典 ${source} の取得日時 ${isoString(fetchedMs)} が現在時刻 ${isoString(nowMs)} より未来のため判定できない (unknown)`);
     }
     const expiresInputPresent = meta.expiresAt !== undefined && meta.expiresAt !== null;
     if (expiresInputPresent && expiresMs === null) {
         return unknown(`出典 ${source} の有効期限が不正なため鮮度を判定できない (unknown)`);
     }
     if (expiresMs !== null && expiresMs <= fetchedMs) {
-        return unknown(`出典 ${source} の有効期限 ${isoOrNull(expiresMs)} が取得日時 ${isoOrNull(fetchedMs)} 以前のためメタ情報として矛盾している (unknown)`);
+        return unknown(`出典 ${source} の有効期限 ${isoString(expiresMs)} が取得日時 ${isoString(fetchedMs)} 以前のためメタ情報として矛盾している (unknown)`);
     }
     const expiredByExpires = expiresMs !== null && nowMs >= expiresMs;
     const expiredByAge = resolved.expiredAfterMs !== undefined &&
@@ -146,8 +162,8 @@ export function evaluateFreshness(meta, now, options = {}) {
         ageMs >= resolved.expiredAfterMs;
     if (expiredByExpires || expiredByAge) {
         const basis = expiredByExpires
-            ? `有効期限 ${isoOrNull(expiresMs)} (現在 ${isoOrNull(nowMs)}, 残り ${remainingMs}ms)`
-            : `取得から ${ageMs}ms 経過し期限 ${resolved.expiredAfterMs}ms 以上 (現在 ${isoOrNull(nowMs)})`;
+            ? `有効期限 ${isoString(expiresMs)} (現在 ${isoString(nowMs)}, 残り ${String(expiresMs - nowMs)}ms)`
+            : `取得から ${numberText(ageMs)}ms 経過し期限 ${numberText(resolved.expiredAfterMs)}ms 以上 (現在 ${isoString(nowMs)})`;
         return buildAssessment('expired', `出典 ${source} は期限切れのため expired: ${basis}`, parts);
     }
     if (expiresMs === null &&
@@ -158,9 +174,9 @@ export function evaluateFreshness(meta, now, options = {}) {
     if (resolved.staleAfterMs !== undefined &&
         ageMs !== null &&
         ageMs > resolved.staleAfterMs) {
-        return buildAssessment('stale', `出典 ${source} は取得から ${ageMs}ms 経過し stale 閾値 ${resolved.staleAfterMs}ms を超えたため stale (期限内: 残り ${remainingMs}ms)`, parts);
+        return buildAssessment('stale', `出典 ${source} は取得から ${String(ageMs)}ms 経過し stale 閾値 ${String(resolved.staleAfterMs)}ms を超えたため stale (期限内: 残り ${numberText(remainingMs)}ms)`, parts);
     }
-    return buildAssessment('fresh', `出典 ${source} は取得日時 ${isoOrNull(fetchedMs)} から ${ageMs}ms 経過したが期限内 (残り ${remainingMs}ms) のため fresh`, parts);
+    return buildAssessment('fresh', `出典 ${source} は取得日時 ${isoString(fetchedMs)} から ${numberText(ageMs)}ms 経過したが期限内 (残り ${numberText(remainingMs)}ms) のため fresh`, parts);
 }
 /** 複数の鮮度から最弱（expired > unknown > stale > fresh）を返す。空なら unknown。 */
 export function weakestStatus(statuses) {
@@ -187,7 +203,7 @@ export function mergeFreshnessAssessments(assessments) {
         reason = '判定対象のソースが無いため鮮度を保証できない (unknown)';
     }
     else if (status === 'fresh') {
-        reason = `全 ${list.length} ソースが fresh のため全体も fresh`;
+        reason = `全 ${String(list.length)} ソースが fresh のため全体も fresh`;
     }
     else {
         const worstEntry = list.find((entry) => entry.status === status);

@@ -95,8 +95,26 @@ function trimmedOrNull(value: unknown): string | null {
   return trimmed === '' ? null : trimmed;
 }
 
+function isoString(epochMs: number): string {
+  return new Date(epochMs).toISOString();
+}
+
 function isoOrNull(epochMs: number | null): string | null {
-  return epochMs === null ? null : new Date(epochMs).toISOString();
+  return epochMs === null ? null : isoString(epochMs);
+}
+
+/**
+ * テンプレート埋め込み用に数値を文字列化する。
+ * null / undefined は従来の埋め込み結果 ("null" / "undefined") をそのまま返す。
+ */
+function numberText(value: number | null | undefined): string {
+  if (value === null) {
+    return 'null';
+  }
+  if (value === undefined) {
+    return 'undefined';
+  }
+  return String(value);
 }
 
 function isValidDuration(value: number | undefined): boolean {
@@ -244,7 +262,7 @@ export function evaluateFreshness(
   }
   if (fetchedMs > nowMs + resolved.clockSkewToleranceMs) {
     return unknown(
-      `出典 ${source} の取得日時 ${isoOrNull(fetchedMs)} が現在時刻 ${isoOrNull(nowMs)} より未来のため判定できない (unknown)`,
+      `出典 ${source} の取得日時 ${isoString(fetchedMs)} が現在時刻 ${isoString(nowMs)} より未来のため判定できない (unknown)`,
     );
   }
   const expiresInputPresent =
@@ -256,7 +274,7 @@ export function evaluateFreshness(
   }
   if (expiresMs !== null && expiresMs <= fetchedMs) {
     return unknown(
-      `出典 ${source} の有効期限 ${isoOrNull(expiresMs)} が取得日時 ${isoOrNull(fetchedMs)} 以前のためメタ情報として矛盾している (unknown)`,
+      `出典 ${source} の有効期限 ${isoString(expiresMs)} が取得日時 ${isoString(fetchedMs)} 以前のためメタ情報として矛盾している (unknown)`,
     );
   }
 
@@ -267,8 +285,8 @@ export function evaluateFreshness(
     ageMs >= resolved.expiredAfterMs;
   if (expiredByExpires || expiredByAge) {
     const basis = expiredByExpires
-      ? `有効期限 ${isoOrNull(expiresMs)} (現在 ${isoOrNull(nowMs)}, 残り ${remainingMs}ms)`
-      : `取得から ${ageMs}ms 経過し期限 ${resolved.expiredAfterMs}ms 以上 (現在 ${isoOrNull(nowMs)})`;
+      ? `有効期限 ${isoString(expiresMs)} (現在 ${isoString(nowMs)}, 残り ${String(expiresMs - nowMs)}ms)`
+      : `取得から ${numberText(ageMs)}ms 経過し期限 ${numberText(resolved.expiredAfterMs)}ms 以上 (現在 ${isoString(nowMs)})`;
     return buildAssessment(
       'expired',
       `出典 ${source} は期限切れのため expired: ${basis}`,
@@ -293,14 +311,14 @@ export function evaluateFreshness(
   ) {
     return buildAssessment(
       'stale',
-      `出典 ${source} は取得から ${ageMs}ms 経過し stale 閾値 ${resolved.staleAfterMs}ms を超えたため stale (期限内: 残り ${remainingMs}ms)`,
+      `出典 ${source} は取得から ${String(ageMs)}ms 経過し stale 閾値 ${String(resolved.staleAfterMs)}ms を超えたため stale (期限内: 残り ${numberText(remainingMs)}ms)`,
       parts,
     );
   }
 
   return buildAssessment(
     'fresh',
-    `出典 ${source} は取得日時 ${isoOrNull(fetchedMs)} から ${ageMs}ms 経過したが期限内 (残り ${remainingMs}ms) のため fresh`,
+    `出典 ${source} は取得日時 ${isoString(fetchedMs)} から ${numberText(ageMs)}ms 経過したが期限内 (残り ${numberText(remainingMs)}ms) のため fresh`,
     parts,
   );
 }
@@ -337,7 +355,7 @@ export function mergeFreshnessAssessments(
   if (list.length === 0) {
     reason = '判定対象のソースが無いため鮮度を保証できない (unknown)';
   } else if (status === 'fresh') {
-    reason = `全 ${list.length} ソースが fresh のため全体も fresh`;
+    reason = `全 ${String(list.length)} ソースが fresh のため全体も fresh`;
   } else {
     const worstEntry = list.find((entry) => entry.status === status);
     reason = `最弱鮮度 ${status} に基づき全体を ${status} とする: ${
