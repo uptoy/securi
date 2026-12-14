@@ -364,7 +364,9 @@ export function appendBridgedBasis(
   existing: readonly WebSignalsDetection[],
   converted: readonly BridgedDetection[],
 ): AppendBridgedBasisResult {
-  const detections: WebSignalsDetection[] = (Array.isArray(existing) ? existing : []).map(
+  // 配列判定は unknown 別名で行う（型付き引数への直接判定は any[] へ狭める）。
+  const rawExisting: unknown = existing;
+  const detections: WebSignalsDetection[] = (Array.isArray(rawExisting) ? existing : []).map(
     (detection: WebSignalsDetection): WebSignalsDetection => ({
       ...detection,
       basis: (Array.isArray(detection.basis) ? detection.basis : []).map(
@@ -373,7 +375,8 @@ export function appendBridgedBasis(
     }),
   );
   const duplicates: BridgedDetection[] = [];
-  for (const item of Array.isArray(converted) ? converted : []) {
+  const rawConverted: unknown = converted;
+  for (const item of Array.isArray(rawConverted) ? converted : []) {
     const target = detections.find(detection => detection.product === item.product)
       ?? detections.find(detection => detection.product === item.sourceProductId);
     if (!target) {

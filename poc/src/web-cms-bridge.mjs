@@ -243,12 +243,15 @@ function describeDetection(detection, reasons) {
  * 入力は書き換えない。
  */
 export function appendBridgedBasis(existing, converted) {
-    const detections = (Array.isArray(existing) ? existing : []).map((detection) => ({
+    // 配列判定は unknown 別名で行う（型付き引数への直接判定は any[] へ狭める）。
+    const rawExisting = existing;
+    const detections = (Array.isArray(rawExisting) ? existing : []).map((detection) => ({
         ...detection,
         basis: (Array.isArray(detection.basis) ? detection.basis : []).map((item) => ({ ...item })),
     }));
     const duplicates = [];
-    for (const item of Array.isArray(converted) ? converted : []) {
+    const rawConverted = converted;
+    for (const item of Array.isArray(rawConverted) ? converted : []) {
         const target = detections.find(detection => detection.product === item.product)
             ?? detections.find(detection => detection.product === item.sourceProductId);
         if (!target) {
