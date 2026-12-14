@@ -135,6 +135,7 @@
         "render.test.mjs",
         "review-fixes.test.mjs",
         "safety-fixes.test.mjs",
+        "ts-skiplist-equivalence.test.mjs",
         "web-passive.test.mjs"
       ]
     },
@@ -243,7 +244,7 @@
       "path_mts": "poc/src/modes.mts",
       "path_mjs": "poc/src/modes.mjs",
       "pair_status": "paired",
-      "lines": 2079,
+      "lines": 2054,
       "responsibility": "モードごとの組み立て。通信と実行はここ、判定と変換は pure な関数（evaluate・normalize）に任せる。 実行時動作は従来の modes.mjs と同一に保つ。モードは簡易 (runSimple)／TLS 詳細 (runTls)／ 詳細 Lab (runDetailLab)／内部 (runInternal)。本格診断（能動診断）にはこのモジュールにも 入口が無い: policy の assertModeAllowed が未知モードを理由付きで拒否し、詳細は loopback 検証環境だけに限る従来のゲートをそのまま守る（型付けで緩めない）。 @types/node が無いため ",
       "exports": [
         "CLI_CONSENT_KIND_BY_MODE",
@@ -302,7 +303,6 @@
         "zapPreflight"
       ],
       "imports": [
-        "../bin/revocation-process.mjs",
         "./evaluate.mjs",
         "./exec.mjs",
         "./html.mjs",
@@ -311,6 +311,7 @@
         "./own-host.mjs",
         "./policy.mjs",
         "./probe.mjs",
+        "./revocation-process.mjs",
         "./web-advisories.mjs",
         "./web-consent-store.mjs",
         "./web-consent-watch.mjs",
@@ -513,7 +514,7 @@
       "path_mts": "poc/src/normalize/retire.mts",
       "path_mjs": "poc/src/normalize/retire.mjs",
       "pair_status": "paired",
-      "lines": 199,
+      "lines": 182,
       "responsibility": "Retire.js の結果（data の中の results）を指摘へ変換する。脆弱性の付いた検出だけを指摘にする。 版の無い検出は脆弱性と照合できないので指摘にしない（評価側で「版不明」として扱う）。 所有：A3（Trivy・testssl・Retire.js）。  型付けメモ: - report は未信頼の Retire.js JSON として unknown で受け、実行時に絞ってから使う（境界の検証）。   欠けた欄や想定外の型は、従来の ?? による既定値と同じ扱いに寄せる。   ただし対象（target）と CVE は文字列だけを採用する（従来は真値の非文字列や入れ子の配列もそのま",
       "exports": [
         "RetireDedupeKeyInput",
@@ -805,6 +806,30 @@
         "review-fixes.test.mjs",
         "safety-fixes.test.mjs",
         "web-finding-labels.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/revocation-process.mts",
+      "path_mts": "poc/src/revocation-process.mts",
+      "path_mjs": "poc/src/revocation-process.mjs",
+      "pair_status": "paired",
+      "lines": 66,
+      "responsibility": "",
+      "exports": [
+        "REVOCATION_RESULT_MAX_BYTES",
+        "RevocationRunResult",
+        "isRevocationKind",
+        "parseRevocationResult",
+        "revocationCommand"
+      ],
+      "imports": [
+        "node:path"
+      ],
+      "effects_candidates": [
+        "subprocess"
+      ],
+      "tests_direct": [
+        "architecture-fitness.test.mjs"
       ]
     },
     {
@@ -1142,8 +1167,8 @@
       "path_mts": "poc/src/web-audit-routes.mts",
       "path_mjs": "poc/src/web-audit-routes.mjs",
       "pair_status": "paired",
-      "lines": 978,
-      "responsibility": "診断ルート（入力画面・診断の受付・結果の表示）。実行時動作は従来の web-audit-routes.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:dns/promises / node:buffer は文字列指定子の 動的読込で最小型に絞る（同期APIのため top-level await で初期化時に読む。web-signals.mts と同じ作法）。 未移行の web-audit.mjs / web-passive.mjs も文字列指定子の動的読込で最小型に絞る （web-dynamic.mts と同じ作法）。移行済みの own-hos",
+      "lines": 957,
+      "responsibility": "診断ルート（入力画面・診断の受付・結果の表示）。実行時動作は従来の web-audit-routes.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:dns/promises / node:buffer は文字列指定子の 動的読込で最小型に絞る（同期APIのため top-level await で初期化時に読む。web-signals.mts と同じ作法）。 未移行の web-audit.mjs は文字列指定子の動的読込で最小型に絞る （web-dynamic.mts と同じ作法）。移行済みの own-host.mjs / web-ui.mjs",
       "exports": [
         "ACTOR_ROLES",
         "ActorRole",
@@ -1195,7 +1220,7 @@
       "path_mts": "poc/src/web-audit.mts",
       "path_mjs": "poc/src/web-audit.mjs",
       "pair_status": "paired",
-      "lines": 1131,
+      "lines": 1150,
       "responsibility": "診断エンジン本体 (web-audit)。トランスポートと各観測ステージを束ね、 モード投影された診断レポートを返す。実行時動作は従来の web-audit.mjs と同一に保つ。 @types/node が無いため node:buffer は文字列指定子の動的読込で最小型に絞る (同期APIのため top-level await で初期化時に読む。web-ocsp-staple.mts と同じ作法)。 型は移行済み兄弟モジュール (.mts) から取り、実行時 import は .mjs のまま使う。",
       "exports": [
         "AssetBudget",
@@ -1649,12 +1674,13 @@
       "path_mts": "poc/src/web-crawl.mts",
       "path_mjs": "poc/src/web-crawl.mjs",
       "pair_status": "paired",
-      "lines": 327,
+      "lines": 371,
       "responsibility": "同一オリジン内の公開ページを予算の範囲でたどり、下層ページのヘッダー有無と robots.txt / sitemap.xml の公開状態を判定材料にする。通信は注入された取得器だけを使い、 ここでは対象判定・予算・重複排除だけを担う。",
       "exports": [
         "CrawlBudget",
         "CrawlResult",
         "CrawledPage",
+        "MAX_CRAWL_PAGES",
         "PageFetchResult",
         "TextFetchResult",
         "crawlBudgetForMode",
@@ -1667,8 +1693,11 @@
       "imports": [
         "./web-types.mts"
       ],
-      "effects_candidates": [],
+      "effects_candidates": [
+        "env"
+      ],
       "tests_direct": [
+        "portfolio.test.mjs",
         "precision-guard.test.mjs",
         "web-crawl.test.mjs"
       ]
@@ -2362,7 +2391,7 @@
       "path_mts": "poc/src/web-report.mts",
       "path_mjs": "poc/src/web-report.mjs",
       "pair_status": "paired",
-      "lines": 1675,
+      "lines": 1700,
       "responsibility": "診断レポート（HTML・PDF）と結果画面の共通部品。表示は buildAuditReportModel の値だけを使い、外部の資源を読み込まない。 実行時動作は従来の web-report.mjs と同一に保つ。 node:* は @types/node の静的 import で型を取る。表示モデルと生成関数は移行済みの web-score.mjs から実行時 import のまま型ごと受ける（web-audit.mts と同じ作法）。 移行済みの web-types.mjs（checkLabel / isRecord）/ web-mode-comparison.mjs も同じ。",
       "exports": [
         "AUDIT_SUMMARY_CSS",
@@ -2858,7 +2887,7 @@
       "path_mts": "poc/src/web-ui.mts",
       "path_mjs": "poc/src/web-ui.mjs",
       "pair_status": "paired",
-      "lines": 602,
+      "lines": 605,
       "responsibility": "入力画面・進捗・結果画面。結果画面は HTML・PDF レポートと同じ表示モデルと本文の部品を使う。 実行時動作は従来の web-ui.mjs と同一に保つ。 移行済みの web-report.mjs / web-score.mjs / web-audit.mjs / own-host.mjs / web-mode-comparison.mjs / web-types.mjs は実行時 import のまま型ごと受ける。",
       "exports": [
         "renderAuditPage"
@@ -3281,7 +3310,7 @@
       "path_mts": null,
       "path_mjs": "poc/bin/portfolio.mjs",
       "pair_status": "standalone",
-      "lines": 779,
+      "lines": 807,
       "responsibility": "",
       "exports": [
         "buildConsentStore",
@@ -3297,6 +3326,7 @@
         "../src/tls-reference.mjs",
         "../src/web-audit-routes.mjs",
         "../src/web-consent-store.mjs",
+        "../src/web-crawl.mjs",
         "../src/web-dnssec-unbound.mjs",
         "../src/web-feodo-cache.mjs",
         "../src/web-passive.mjs",
@@ -3423,8 +3453,8 @@
       "path_mts": null,
       "path_mjs": "poc/bin/revocation-process.mjs",
       "pair_status": "standalone",
-      "lines": 38,
-      "responsibility": "",
+      "lines": 9,
+      "responsibility": "失効検証器の本体は src/revocation-process.mts（src/revocation-process.mjs は生成物）へ移した。 ここは既存の import 先（bin/verify-archived-revocation.mjs など）を保つための再公開だけを行う。",
       "exports": [
         "REVOCATION_RESULT_MAX_BYTES",
         "isRevocationKind",
@@ -3432,7 +3462,7 @@
         "revocationCommand"
       ],
       "imports": [
-        "node:path"
+        "../src/revocation-process.mjs"
       ],
       "effects_candidates": [],
       "tests_direct": [
