@@ -4,10 +4,14 @@
 // 所有：A5（診断精度）。ツール別の変換は src/normalize/<tool>.mjs。
 // 型（Finding / FindingInput など）は ../web-types.mts の共通型を使う。実行時動作は従来の common.mjs と同一に保つ。
 import { isRecord } from '../web-types.mjs';
+/** node:crypto の createHash（関数であるもの）を判定する型述語。 */
+function isCreateHashFn(value) {
+    return typeof value === 'function';
+}
 const cryptoSpecifier = 'node:crypto';
 const cryptoModule = await import(cryptoSpecifier);
 const createHashValue = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (typeof createHashValue !== 'function') {
+if (!isCreateHashFn(createHashValue)) {
     throw new TypeError('node:crypto の createHash を取得できませんでした');
 }
 const createHash = createHashValue;
@@ -17,6 +21,10 @@ export const CONFIDENCE = Object.freeze({
     estimated: '推定',
     unverified: '未確認',
 });
+/** 入力の確度が CONFIDENCE のラベルか。未知値は makeFinding が推定へ寄せる（fail-closed）。 */
+function isConfidenceLabel(value) {
+    return value === CONFIDENCE.confirmed || value === CONFIDENCE.estimated || value === CONFIDENCE.unverified;
+}
 // 'warn' は別名にしない。testssl の WARN は走査の問題（CRL の取得失敗など）を表すので、深刻度として扱わない。
 const SEVERITY_ALIASES = Object.freeze({
     informational: 'info',
@@ -59,10 +67,10 @@ export function pathOf(url) {
 }
 export function joinTarget(base, path) {
     try {
-        return new URL(path || '/', base).href;
+        return new URL(path != null && path !== '' ? path : '/', base).href;
     }
     catch {
-        return path || base || '';
+        return path != null && path !== '' ? path : base != null && base !== '' ? base : '';
     }
 }
 /** 見出し空白: ASCII 空白に加え NBSP 等の Unicode 空白も含める (AL39/AL66、web-assets と同等)。 */
@@ -296,11 +304,11 @@ export function classifyText(text) {
 // 名前と一致箇所を先に見て、タグは最後に使う。タグだけに xss が付く検出テンプレートがあるため（例：addeventlistener-detect）。
 export function classifyParts({ title = '', extra = '', tags = [] } = {}) {
     const primary = classifyKnown(`${title} ${extra}`);
-    if (primary)
+    if (primary !== null)
         return primary;
     const tagList = Array.isArray(tags) ? tags : [];
     const fromTags = classifyKnown(tagList.join(' '));
-    if (fromTags)
+    if (fromTags !== null)
         return fromTags;
     return tagList.some((tag) => tag === 'tech' || tag === 'discovery') ? 'info-leak' : 'web-other';
 }
@@ -337,7 +345,7 @@ function normalizeTitle(title) {
 // 問い合わせを鍵に入れない理由：ツールごとに入れ方が違う（ZAP は URL に含め、Wapiti はパスとパラメータ名に分ける）。
 function parsedTarget(target) {
     try {
-        const text = target ? textValue(target) : '';
+        const text = Boolean(target) ? textValue(target) : '';
         return new URL(text || '/', 'http://localhost/');
     }
     catch {
@@ -349,7 +357,7 @@ function scopeOf(target) {
     if (!url)
         return String(target);
     const route = url.hash.startsWith('#/') ? url.hash.slice(1).split('?')[0] : '';
-    return `${url.pathname}${route ? `#${route}` : ''}`;
+    return `${url.pathname}${route !== undefined && route !== '' ? `#${route}` : ''}`;
 }
 // 注入の欄（パラメータ名）。ツールが出す [param: X] の印を優先する。無ければ対象 URL の問い合わせのキー（値は使わない）。
 function paramOf(evidence, target) {
@@ -374,16 +382,17 @@ function scopeWithParam(category, target, evidence) {
 }
 // 部品名（タイトルの先頭の語。例：「jquery 1.6.1」→ jquery）。依存関係の CVE を部品ごとに分けるために使う。
 function componentOf(title, explicit) {
-    if (explicit)
+    if (Boolean(explicit))
         return textValue(explicit).toLowerCase();
     const match = /^(\S+)\s+\S+/.exec(textValue(title).trim());
     return (match ? match[1] ?? normalizeTitle(title) : normalizeTitle(title)).toLowerCase();
 }
 function dedupeKeyFor({ category, target, cves, title, component, evidence }) {
-    if (cves.length > 0) {
+    const firstCve = cves[0];
+    if (firstCve !== undefined) {
         return DEPENDENCY_CATEGORIES.includes(category)
-            ? `cve|${cves[0]}|${component}`
-            : `cve|${cves[0]}|${scopeWithParam(category, target, evidence)}`;
+            ? `cve|${firstCve}|${component}`
+            : `cve|${firstCve}|${scopeWithParam(category, target, evidence)}`;
     }
     if (DEPENDENCY_CATEGORIES.includes(category)) {
         // CVE が無い依存関係（GHSA だけ）は、対象ファイルとタイトル（部品・版・ID）で分ける。
@@ -415,6 +424,8 @@ export function makeFinding(input) {
         component: componentOf(title, input.component),
         evidence: input.evidence ?? '',
     });
+    const requestedConfidence = input.confidence ?? CONFIDENCE.estimated;
+    const confidence = isConfidenceLabel(requestedConfidence) ? requestedConfidence : CONFIDENCE.estimated;
     const base = {
         tool: input.tool ?? '',
         source: input.source ?? '',
@@ -424,7 +435,7 @@ export function makeFinding(input) {
         severity: normalizeSeverity(input.severity),
         target,
         evidence: short(input.evidence ?? '', 240),
-        confidence: (input.confidence ?? CONFIDENCE.estimated),
+        confidence,
         cve,
         cvss: input.cvss ?? null,
         kev: false,
@@ -518,7 +529,13 @@ export function markKev(findings, kevCveIds) {
     return findings.map((f) => Object.freeze({ ...f, kev: f.cve.some((c) => known.has(c)) }));
 }
 export function summarize(findings) {
-    const bySeverity = Object.fromEntries(SEVERITIES.map((s) => [s, 0]));
+    const bySeverity = {
+        info: 0,
+        low: 0,
+        medium: 0,
+        high: 0,
+        critical: 0,
+    };
     // 確度ごとの件数は、入力の順に依らず CONFIDENCE の定義順で並べる。
     const byConfidence = Object.fromEntries(Object.values(CONFIDENCE).map((c) => [c, 0]));
     for (const f of findings) {

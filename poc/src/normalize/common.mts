@@ -16,13 +16,18 @@ interface HashLike {
 }
 type CreateHashFn = (algorithm: string) => HashLike;
 
+/** node:crypto の createHash（関数であるもの）を判定する型述語。 */
+function isCreateHashFn(value: unknown): value is CreateHashFn {
+  return typeof value === 'function';
+}
+
 const cryptoSpecifier: string = 'node:crypto';
 const cryptoModule: unknown = await import(cryptoSpecifier);
 const createHashValue: unknown = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (typeof createHashValue !== 'function') {
+if (!isCreateHashFn(createHashValue)) {
   throw new TypeError('node:crypto の createHash を取得できませんでした');
 }
-const createHash: CreateHashFn = createHashValue as CreateHashFn;
+const createHash: CreateHashFn = createHashValue;
 
 export const SEVERITIES = Object.freeze(['info', 'low', 'medium', 'high', 'critical'] as const);
 export const CONFIDENCE = Object.freeze({
@@ -30,6 +35,11 @@ export const CONFIDENCE = Object.freeze({
   estimated: '推定',
   unverified: '未確認',
 } as const);
+
+/** 入力の確度が CONFIDENCE のラベルか。未知値は makeFinding が推定へ寄せる（fail-closed）。 */
+function isConfidenceLabel(value: string): value is Confidence {
+  return value === CONFIDENCE.confirmed || value === CONFIDENCE.estimated || value === CONFIDENCE.unverified;
+}
 
 // 'warn' は別名にしない。testssl の WARN は走査の問題（CRL の取得失敗など）を表すので、深刻度として扱わない。
 const SEVERITY_ALIASES: Readonly<Record<string, FindingSeverity>> = Object.freeze({
@@ -76,9 +86,9 @@ export function pathOf(url: string): string {
 
 export function joinTarget(base: string | undefined, path: string | undefined): string {
   try {
-    return new URL(path || '/', base).href;
+    return new URL(path != null && path !== '' ? path : '/', base).href;
   } catch {
-    return path || base || '';
+    return path != null && path !== '' ? path : base != null && base !== '' ? base : '';
   }
 }
 
@@ -340,10 +350,10 @@ export interface ClassifyPartsInput {
 // 名前と一致箇所を先に見て、タグは最後に使う。タグだけに xss が付く検出テンプレートがあるため（例：addeventlistener-detect）。
 export function classifyParts({ title = '', extra = '', tags = [] }: ClassifyPartsInput = {}): string {
   const primary = classifyKnown(`${title} ${extra}`);
-  if (primary) return primary;
+  if (primary !== null) return primary;
   const tagList: readonly string[] = Array.isArray(tags) ? tags : [];
   const fromTags = classifyKnown(tagList.join(' '));
-  if (fromTags) return fromTags;
+  if (fromTags !== null) return fromTags;
   return tagList.some((tag) => tag === 'tech' || tag === 'discovery') ? 'info-leak' : 'web-other';
 }
 
@@ -386,7 +396,7 @@ function normalizeTitle(title: unknown): string {
 // 問い合わせを鍵に入れない理由：ツールごとに入れ方が違う（ZAP は URL に含め、Wapiti はパスとパラメータ名に分ける）。
 function parsedTarget(target: unknown): URL | null {
   try {
-    const text = target ? textValue(target) : '';
+    const text = Boolean(target) ? textValue(target) : '';
     return new URL(text || '/', 'http://localhost/');
   } catch {
     return null;
@@ -397,7 +407,7 @@ function scopeOf(target: unknown): string {
   const url = parsedTarget(target);
   if (!url) return String(target);
   const route = url.hash.startsWith('#/') ? url.hash.slice(1).split('?')[0] : '';
-  return `${url.pathname}${route ? `#${route}` : ''}`;
+  return `${url.pathname}${route !== undefined && route !== '' ? `#${route}` : ''}`;
 }
 
 // 注入の欄（パラメータ名）。ツールが出す [param: X] の印を優先する。無ければ対象 URL の問い合わせのキー（値は使わない）。
@@ -422,7 +432,7 @@ function scopeWithParam(category: string, target: unknown, evidence: unknown): s
 
 // 部品名（タイトルの先頭の語。例：「jquery 1.6.1」→ jquery）。依存関係の CVE を部品ごとに分けるために使う。
 function componentOf(title: unknown, explicit: unknown): string {
-  if (explicit) return textValue(explicit).toLowerCase();
+  if (Boolean(explicit)) return textValue(explicit).toLowerCase();
   const match = /^(\S+)\s+\S+/.exec(textValue(title).trim());
   return (match ? match[1] ?? normalizeTitle(title) : normalizeTitle(title)).toLowerCase();
 }
@@ -437,10 +447,11 @@ interface DedupeKeyParts {
 }
 
 function dedupeKeyFor({ category, target, cves, title, component, evidence }: DedupeKeyParts): string {
-  if (cves.length > 0) {
+  const firstCve = cves[0];
+  if (firstCve !== undefined) {
     return DEPENDENCY_CATEGORIES.includes(category)
-      ? `cve|${cves[0]}|${component}`
-      : `cve|${cves[0]}|${scopeWithParam(category, target, evidence)}`;
+      ? `cve|${firstCve}|${component}`
+      : `cve|${firstCve}|${scopeWithParam(category, target, evidence)}`;
   }
   if (DEPENDENCY_CATEGORIES.includes(category)) {
     // CVE が無い依存関係（GHSA だけ）は、対象ファイルとタイトル（部品・版・ID）で分ける。
@@ -473,6 +484,8 @@ export function makeFinding(input: FindingInput): Finding {
     component: componentOf(title, input.component),
     evidence: input.evidence ?? '',
   });
+  const requestedConfidence = input.confidence ?? CONFIDENCE.estimated;
+  const confidence: Confidence = isConfidenceLabel(requestedConfidence) ? requestedConfidence : CONFIDENCE.estimated;
   const base = {
     tool: input.tool ?? '',
     source: input.source ?? '',
@@ -482,7 +495,7 @@ export function makeFinding(input: FindingInput): Finding {
     severity: normalizeSeverity(input.severity),
     target,
     evidence: short(input.evidence ?? '', 240),
-    confidence: (input.confidence ?? CONFIDENCE.estimated) as Confidence,
+    confidence,
     cve,
     cvss: input.cvss ?? null,
     kev: false,
@@ -581,9 +594,15 @@ export function markKev(findings: readonly Finding[], kevCveIds: Iterable<string
 }
 
 export function summarize(findings: readonly Finding[]): FindingSummary {
-  const bySeverity = Object.fromEntries(SEVERITIES.map((s): readonly [FindingSeverity, number] => [s, 0])) as Record<FindingSeverity, number>;
+  const bySeverity: Record<FindingSeverity, number> = {
+    info: 0,
+    low: 0,
+    medium: 0,
+    high: 0,
+    critical: 0,
+  };
   // 確度ごとの件数は、入力の順に依らず CONFIDENCE の定義順で並べる。
-  const byConfidence = Object.fromEntries(Object.values(CONFIDENCE).map((c): readonly [string, number] => [c, 0])) as Record<Confidence, number>;
+  const byConfidence: Record<string, number> = Object.fromEntries(Object.values(CONFIDENCE).map((c): readonly [string, number] => [c, 0]));
   for (const f of findings) {
     bySeverity[f.severity] += 1;
     byConfidence[f.confidence] = (byConfidence[f.confidence] ?? 0) + 1;
