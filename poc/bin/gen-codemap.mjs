@@ -1,9 +1,14 @@
 #!/usr/bin/env node
 // Generate docs/generated/{FILE-INVENTORY,MODULE-MAP,API-SCHEMA,REQUIREMENTS-TRACEABILITY}.json.
-// FILE-INVENTORY/MODULE-MAP are derived from poc/src. The API-SCHEMA route table and the
-// REQUIREMENTS-TRACEABILITY mappings below are curated: edit them here, never hand-edit the
-// JSON. Regeneration procedure: docs/development/COMMANDS.md (run from repo root, on a
-// committed tree, then review the git diff).
+// FILE-INVENTORY/MODULE-MAP are derived from poc/src (.mts pairs) plus the hand-written
+// extension areas poc/bin/**/*.mjs, poc/tools/lab/**/*.mjs (incl. lib/ helpers) and
+// poc/tools/bench-synth/*.mjs (top-level runners only; payload fixtures excluded).
+// Extension entries reuse the src extraction (head comment, exports, imports, effects,
+// direct tests) and add entry_point (shebang present); pair_status is 'standalone'.
+// The API-SCHEMA route table and the REQUIREMENTS-TRACEABILITY mappings below are curated:
+// edit them here, never hand-edit the JSON. Regeneration procedure:
+// docs/development/COMMANDS.md (run from repo root, on a committed tree, then review the
+// git diff).
 // READ-ONLY w.r.t. poc/src: writes only under docs/generated/. Exit 1 on missing src.
 // Mapping paths missing in this tree warn on stderr (non-fatal; spec tree may be untracked).
 import { readdirSync, readFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -93,12 +98,57 @@ const modules = mts.map(p => {
 });
 const unmigrated = [...mjsStems].filter(s => !mtsStems.has(s)).map(s => rel(s + '.mjs'));
 
+// Extension areas (D16-05): hand-written .mjs CLIs/runners with no .mts pair.
+// bin and lab are walked recursively (lab lib/ helpers are first-class entries);
+// bench-synth contributes top-level .mjs runners only, because its subdirectories
+// are HTML/CSS/JS payload fixtures and ground-truth JSON, not modules.
+// poc/tools/*.mjs top-level checkers are intentionally out of scope here.
+function listMjsRecursive(dir) {
+  if (!existsSync(dir)) { console.error(`gen-codemap: WARNING extension dir not found, treated as empty: ${rel(dir)}`); return []; }
+  return walk(dir).filter(p => p.endsWith('.mjs'));
+}
+function listMjsTopLevel(dir) {
+  if (!existsSync(dir)) { console.error(`gen-codemap: WARNING extension dir not found, treated as empty: ${rel(dir)}`); return []; }
+  return readdirSync(dir, { withFileTypes: true }).filter(e => e.isFile() && e.name.endsWith('.mjs')).map(e => join(dir, e.name));
+}
+function blockHeadComment(text) {
+  const body = text.replace(/^#!.*\n/, '');
+  const m = body.match(/^\s*\/\*\*([\s\S]*?)\*\//);
+  if (!m) return '';
+  return m[1].split('\n').map(l => l.replace(/^\s*\*\s?/, '').trim()).filter(Boolean).join(' ').trim().slice(0, 300);
+}
+const binFiles = listMjsRecursive(join(pocRoot, 'bin'));
+const labFiles = listMjsRecursive(join(pocRoot, 'tools', 'lab'));
+const benchFiles = listMjsTopLevel(join(pocRoot, 'tools', 'bench-synth'));
+const extensionFiles = [...binFiles, ...labFiles, ...benchFiles]
+  .map(p => ({ abs: p, id: rel(p) }))
+  .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+const extensionModules = extensionFiles.map(({ abs: p, id }) => {
+  const text = readFileSync(p, 'utf8');
+  const stemBase = p.replace(/\.mjs$/, '').split('/').pop();
+  const tests = testFiles.filter(f => testText.get(f).includes(`/${stemBase}.mjs`) || testText.get(f).includes(`/${stemBase}.mts`));
+  return {
+    id,
+    path_mts: null,
+    path_mjs: id,
+    pair_status: 'standalone',
+    lines: text.split('\n').length,
+    responsibility: headComment(text) || blockHeadComment(text),
+    exports: exportsOf(text),
+    imports: importsOf(text),
+    effects_candidates: effectsOf(text),
+    tests_direct: tests,
+    entry_point: text.startsWith('#!'),
+  };
+});
+const allModules = [...modules, ...extensionModules];
+
 const inventory = {
   generated_by: 'poc/bin/gen-codemap.mjs',
-  generated_from: 'poc/src/**/*.mts (head comments, exports, imports are candidates; verify before relying)',
-  counts: { src_mts: mts.length, src_mjs: mjs.length, paired: modules.filter(m => m.pair_status === 'paired').length, unmigrated_mjs_only: unmigrated.length, test_files: testFiles.length },
+  generated_from: 'poc/src/**/*.mts (head comments, exports, imports are candidates; verify before relying); extension areas poc/bin/**/*.mjs, poc/tools/lab/**/*.mjs, poc/tools/bench-synth/*.mjs (standalone; entry_point=shebang)',
+  counts: { src_mts: mts.length, src_mjs: mjs.length, paired: modules.filter(m => m.pair_status === 'paired').length, unmigrated_mjs_only: unmigrated.length, test_files: testFiles.length, bin_mjs: binFiles.length, tools_lab_mjs: labFiles.length, bench_synth_mjs: benchFiles.length, extension_modules: extensionModules.length },
   unmigrated_mjs_only: unmigrated,
-  files: srcFiles.map(rel),
+  files: [...srcFiles.map(rel), ...extensionFiles.map(e => e.id)],
 };
 
 const apiSchema = {
@@ -182,7 +232,7 @@ for (const mapping of traceability.mappings) {
 const outDir = join(repoRoot, 'docs', 'generated');
 mkdirSync(outDir, { recursive: true });
 writeFileSync(join(outDir, 'FILE-INVENTORY.json'), JSON.stringify(inventory, null, 2) + '\n');
-writeFileSync(join(outDir, 'MODULE-MAP.json'), JSON.stringify({ generated_by: inventory.generated_by, modules }, null, 2) + '\n');
+writeFileSync(join(outDir, 'MODULE-MAP.json'), JSON.stringify({ generated_by: inventory.generated_by, modules: allModules }, null, 2) + '\n');
 writeFileSync(join(outDir, 'API-SCHEMA.json'), JSON.stringify(apiSchema, null, 2) + '\n');
 writeFileSync(join(outDir, 'REQUIREMENTS-TRACEABILITY.json'), JSON.stringify(traceability, null, 2) + '\n');
-console.log(`gen-codemap: mts=${mts.length} mjs=${mjs.length} paired=${inventory.counts.paired} unmigrated=${unmigrated.length} tests=${testFiles.length} traceability=${traceability.mappings.length}`);
+console.log(`gen-codemap: mts=${mts.length} mjs=${mjs.length} paired=${inventory.counts.paired} unmigrated=${unmigrated.length} tests=${testFiles.length} bin=${binFiles.length} lab=${labFiles.length} bench=${benchFiles.length} traceability=${traceability.mappings.length}`);

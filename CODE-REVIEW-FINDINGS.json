@@ -23,8 +23,8 @@
       "OPEN": 1
     },
     "P1": {
-      "OPEN": 16,
-      "RESOLVED": 105,
+      "OPEN": 15,
+      "RESOLVED": 106,
       "DUPLICATE": 14,
       "OWNER-GATED": 5,
       "DEFERRED-BY-DESIGN": 9,
@@ -50,8 +50,8 @@
       "OPEN": 3
     },
     "TOTAL": {
-      "OPEN": 241,
-      "RESOLVED": 191,
+      "OPEN": 240,
+      "RESOLVED": 192,
       "OWNER-GATED": 11,
       "UNVERIFIED": 5,
       "DUPLICATE": 19,
@@ -59,8 +59,8 @@
       "DEFERRED-BY-DESIGN": 14
     },
     "byStatus": {
-      "OPEN": 241,
-      "RESOLVED": 191,
+      "OPEN": 240,
+      "RESOLVED": 192,
       "OWNER-GATED": 11,
       "UNVERIFIED": 5,
       "DUPLICATE": 19,
@@ -7848,10 +7848,10 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "OPEN",
-      "evidence_updated": "MODULE-MAP still src-only: docs/generated/MODULE-MAP.json 76 src modules (script-verified, zero bin/ modules); generator extension deferred in f6108b9e (parent follow-up). OPEN.",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "Generator extended (worker 274): poc/bin/gen-codemap.mjs covers src 76 pairs + bin/**/*.mjs (27) + tools/lab/**/*.mjs (13) + tools/bench-synth/*.mjs (6) = 122 modules in docs/generated/MODULE-MAP.json; FILE-INVENTORY 198 files; new poc/test/codemap-coverage.test.mjs (4 tests) guards JSON-vs-filesystem; docs/architecture/CODE-MAP.md coverage note rewritten. Parent-verified: test 4/4 pass, lint 0.",
       "updatedAt": "2026-12-14",
-      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
+      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified. codemap extension 2026-12-14"
     },
     {
       "id": "D16-06",

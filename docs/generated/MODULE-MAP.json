@@ -30,9 +30,10 @@
       "path_mts": "poc/src/detect/fingerprints.mts",
       "path_mjs": "poc/src/detect/fingerprints.mjs",
       "pair_status": "paired",
-      "lines": 211,
+      "lines": 242,
       "responsibility": "Public product markers used by web-signals.mjs. Data only; every pattern is anchored. Written for this tool from the products' own public output. No third-party fingerprint data is copied here.",
       "exports": [
+        "DetectionConfidenceLevel",
         "EVIDENCE",
         "EvidenceCode",
         "EvidenceEntry",
@@ -65,7 +66,9 @@
         "ServerProductInfo",
         "VERSIONLESS_PRODUCTS",
         "VERSION_HEADERS",
-        "VersionHeaderEntry"
+        "VersionHeaderEntry",
+        "detectionConfidenceLevel",
+        "downgradeDetectionLevel"
       ],
       "imports": [],
       "effects_candidates": [],
@@ -197,7 +200,7 @@
       "path_mts": "poc/src/kev.mts",
       "path_mjs": "poc/src/kev.mjs",
       "pair_status": "paired",
-      "lines": 325,
+      "lines": 307,
       "responsibility": "CISA KEV（Known Exploited Vulnerabilities）の一覧を読む（CLI の内部報告用）。所有：S2。 取得（refreshKev）は人が明示的に指示したときだけ実行する。通常の診断からは呼ばない。 保存済みの一覧は data/kev/known_exploited_vulnerabilities.json。出典・取得日・SHA-256 は data/kev/SOURCE.json に記録する。 利用条件：research/A4-licenses.md は CC0 1.0 と記録。本 PoC の方針として内部用の報告にだけ載せ、営業向けの資料には載せない。 照合に",
       "exports": [
         "KEV_FEED_URL",
@@ -230,6 +233,7 @@
         "random"
       ],
       "tests_direct": [
+        "fetch-kev.test.mjs",
         "normalize-common.test.mjs",
         "web-kev.test.mjs"
       ]
@@ -413,7 +417,7 @@
       "path_mts": "poc/src/normalize/common.mts",
       "path_mjs": "poc/src/normalize/common.mjs",
       "pair_status": "paired",
-      "lines": 846,
+      "lines": 835,
       "responsibility": "共通の正規化部品：指摘の作成、分類、重複の統合、並び順、要約。 確度：決定的に読めた値（ヘッダの値、TLS の設定値、版の文字列）は「確認済み」。 スキャナの警告や DB の照合は「推定」。確認していない項目は「未確認」（この関数では作らない）。 所有：A5（診断精度）。ツール別の変換は src/normalize/<tool>.mjs。 型（Finding / FindingInput など）は ../web-types.mts の共通型を使う。実行時動作は従来の common.mjs と同一に保つ。",
       "exports": [
         "CONFIDENCE",
@@ -444,7 +448,6 @@
         "summarize"
       ],
       "imports": [
-        "../web-types.mjs",
         "../web-types.mts",
         "node:crypto"
       ],
@@ -669,6 +672,7 @@
         "spec-v3-matrix.test.mjs",
         "three-tier-gaps.test.mjs",
         "three-tier-gating.test.mjs",
+        "ux-f2-runtime.test.mjs",
         "verify-cloud-run.test.mjs",
         "web-audit-routes.test.mjs",
         "web-audit.test.mjs",
@@ -1138,7 +1142,7 @@
       "path_mts": "poc/src/web-audit-routes.mts",
       "path_mjs": "poc/src/web-audit-routes.mjs",
       "pair_status": "paired",
-      "lines": 855,
+      "lines": 978,
       "responsibility": "診断ルート（入力画面・診断の受付・結果の表示）。実行時動作は従来の web-audit-routes.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:dns/promises / node:buffer は文字列指定子の 動的読込で最小型に絞る（同期APIのため top-level await で初期化時に読む。web-signals.mts と同じ作法）。 未移行の web-audit.mjs / web-passive.mjs も文字列指定子の動的読込で最小型に絞る （web-dynamic.mts と同じ作法）。移行済みの own-hos",
       "exports": [
         "ACTOR_ROLES",
@@ -1180,6 +1184,7 @@
         "spec-v3-matrix.test.mjs",
         "three-tier-gaps.test.mjs",
         "three-tier-gating.test.mjs",
+        "ux-f2-runtime.test.mjs",
         "web-audit-routes.test.mjs",
         "web-offline-revocation.test.mjs",
         "web-ui-three-tier.test.mjs"
@@ -1190,7 +1195,7 @@
       "path_mts": "poc/src/web-audit.mts",
       "path_mjs": "poc/src/web-audit.mjs",
       "pair_status": "paired",
-      "lines": 1126,
+      "lines": 1131,
       "responsibility": "診断エンジン本体 (web-audit)。トランスポートと各観測ステージを束ね、 モード投影された診断レポートを返す。実行時動作は従来の web-audit.mjs と同一に保つ。 @types/node が無いため node:buffer は文字列指定子の動的読込で最小型に絞る (同期APIのため top-level await で初期化時に読む。web-ocsp-staple.mts と同じ作法)。 型は移行済み兄弟モジュール (.mts) から取り、実行時 import は .mjs のまま使う。",
       "exports": [
         "AssetBudget",
@@ -1293,8 +1298,8 @@
       "path_mts": "poc/src/web-carpathian-feed.mts",
       "path_mjs": "poc/src/web-carpathian-feed.mjs",
       "pair_status": "paired",
-      "lines": 211,
-      "responsibility": "Carpathian の脅威フィード（マニフェストと IP 一覧）を定期取得し、検証済みスナップショットを供給する。 実行時動作は従来の web-carpathian-feed.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:buffer は文字列指定子の動的読込で最小型に絞り、 未移行の web-reputation.mjs（prepareCarpathianSnapshot / validateReputationSnapshot）は 実行時 import のまま最小の局所型へ絞る（carpathian-projection.mts / w",
+      "lines": 187,
+      "responsibility": "Carpathian の脅威フィード（マニフェストと IP 一覧）を定期取得し、検証済みスナップショットを供給する。 実行時動作は従来の web-carpathian-feed.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:buffer は文字列指定子の動的読込で最小型に絞る。",
       "exports": [
         "CarpathianFeed",
         "CarpathianFeedOptions",
@@ -1415,7 +1420,7 @@
       "path_mts": "poc/src/web-cms-detect.mts",
       "path_mjs": "poc/src/web-cms-detect.mjs",
       "pair_status": "paired",
-      "lines": 626,
+      "lines": 628,
       "responsibility": "NOT-WIRED (quarantine, 監査 G8): web-audit.mjs / web-signals.mjs / ルートからは参照されていない隔離資産。本番 CMS 検出は web-signals.mjs が担う。 公開HTML・応答ヘッダー・資産URL参照から CMS／フレームワーク／サーバー製品を複数証拠で識別する純粋関数。 入力は呼び出し側が集めた素データのみ受け取り、ネットワーク取得はしない。 版は明示宣言（meta generator・製品ヘッダー等）だけを候補とし、資産URLのクエリ（例: ?ver=）は版として扱わない。 HTML走査は軽量なタグ単位スキャンである",
       "exports": [
         "CmsDetectInput",
@@ -1431,7 +1436,9 @@
         "VersionStatus",
         "detectCmsComponents"
       ],
-      "imports": [],
+      "imports": [
+        "./detect/fingerprints.mjs"
+      ],
       "effects_candidates": [],
       "tests_direct": [
         "web-cms-bridge.test.mjs",
@@ -1867,8 +1874,8 @@
       "path_mts": "poc/src/web-feodo-cache.mts",
       "path_mjs": "poc/src/web-feodo-cache.mjs",
       "pair_status": "paired",
-      "lines": 201,
-      "responsibility": "Feodo のローカルキャッシュを読み込み、整合性を検証する。通信は行わない。 実行時動作は従来の web-feodo-cache.mjs と同一に保つ。 @types/node が無いため、node:fs/promises / node:path / node:url は 文字列指定子の動的読込で最小型に絞る（loadFeodoCache と readMeta は非同期 API のため top-level await で初期化時に読む）。未移行の web-reputation.mjs（FEODO_FAILURE_REASONS / prepareFeodoSnapshot / recordF",
+      "lines": 169,
+      "responsibility": "Feodo のローカルキャッシュを読み込み、整合性を検証する。通信は行わない。 実行時動作は従来の web-feodo-cache.mjs と同一に保つ。 @types/node が無いため、node:fs/promises / node:path / node:url は 文字列指定子の動的読込で最小型に絞る（loadFeodoCache と readMeta は非同期 API のため top-level await で初期化時に読む）。",
       "exports": [
         "DEFAULT_FEODO_DIR",
         "FEODO_DATA_FILE",
@@ -2099,8 +2106,8 @@
       "path_mts": "poc/src/web-mail.mts",
       "path_mjs": "poc/src/web-mail.mjs",
       "pair_status": "paired",
-      "lines": 638,
-      "responsibility": "メール認証 DNS（SPF・DMARC・DKIM）の照会と判定。 実行時動作は従来の web-mail.mjs と同一に保つ。 node:crypto（createPublicKey）/ node:dns/promises（Resolver）/ node:net （isIP）/ node:buffer（Buffer.from）は @types/node の静的 import で受ける。 未移行の evaluate.mjs（evaluateSpf / UNCONFIRMED）は従来どおり文字列指定子の 動的読込で最小型に絞り、同期API の reportSpf から使う（初期化時に top-le",
+      "lines": 610,
+      "responsibility": "メール認証 DNS（SPF・DMARC・DKIM）の照会と判定。 実行時動作は従来の web-mail.mjs と同一に保つ。 node:crypto（createPublicKey）/ node:dns/promises（Resolver）/ node:net （isIP）/ node:buffer（Buffer.from）は @types/node の静的 import で受ける。 移行済みの web-dns.mjs は実行時 import のまま使う（classifyDnsError）。",
       "exports": [
         "MailCheck",
         "MailDnsOptions",
@@ -2546,7 +2553,7 @@
       "path_mts": "poc/src/web-score.mts",
       "path_mjs": "poc/src/web-score.mjs",
       "pair_status": "paired",
-      "lines": 2039,
+      "lines": 2057,
       "responsibility": "Web 簡易診断（公開設定評価）の採点。結果画面・HTML・PDF は、この関数の結果だけを使って表示する。 配点・等級・判定不能と上限・除外の規則は WEB_SCORE_METHOD に明文化し、版を付ける。",
       "exports": [
         "AdvisoryRow",
@@ -2654,8 +2661,8 @@
       "path_mts": "poc/src/web-signals.mts",
       "path_mjs": "poc/src/web-signals.mjs",
       "pair_status": "paired",
-      "lines": 1725,
-      "responsibility": "公開 HTML と応答ヘッダーから CMS・フレームワーク・サーバー製品の手がかりと版候補を集め、 静的なページ属性（インラインスクリプト・画像の代替テキスト等）の項目を出す。 実行時動作は従来の web-signals.mjs と同一に保つ。 @types/node が無いため、node:buffer（Buffer.byteLength）は文字列指定子の動的読込で 最小型に絞る（同期 API のため top-level await で初期化時に読む。web-dynamic.mts と同じ作法）。",
+      "lines": 1703,
+      "responsibility": "公開 HTML と応答ヘッダーから CMS・フレームワーク・サーバー製品の手がかりと版候補を集め、 静的なページ属性（インラインスクリプト・画像の代替テキスト等）の項目を出す。 実行時動作は従来の web-signals.mjs と同一に保つ。",
       "exports": [
         "ErrorResponseInput",
         "InspectPublicHtmlOptions",
@@ -2690,8 +2697,8 @@
       "path_mts": "poc/src/web-tls-checks.mts",
       "path_mjs": "poc/src/web-tls-checks.mjs",
       "pair_status": "paired",
-      "lines": 673,
-      "responsibility": "TLS 詳細項目の表示モデル。Web 簡易診断はこのモジュールだけを使う。 実行時動作は従来の web-tls-checks.mjs と同一に保つ。未移行の evaluate.mjs （evaluateCert）は文字列指定子の動的読込で最小型に絞る（同期 API のため top-level await で初期化時に読む。web-tls.mts と同じ作法）。移行済みの web-ocsp-staple.mjs / tls-reference.mjs は実行時 import のまま使う。",
+      "lines": 642,
+      "responsibility": "TLS 詳細項目の表示モデル。Web 簡易診断はこのモジュールだけを使う。 実行時動作は従来の web-tls-checks.mjs と同一に保つ。",
       "exports": [
         "DetailedRevocationObservationLike",
         "DetailedRevocationReferenceLike",
@@ -2716,8 +2723,7 @@
       "imports": [
         "./evaluate.mjs",
         "./tls-reference.mjs",
-        "./web-ocsp-staple.mjs",
-        "./web-types.mjs"
+        "./web-ocsp-staple.mjs"
       ],
       "effects_candidates": [
         "clock"
@@ -2733,7 +2739,7 @@
       "path_mts": "poc/src/web-tls.mts",
       "path_mjs": "poc/src/web-tls.mjs",
       "pair_status": "paired",
-      "lines": 1151,
+      "lines": 1111,
       "responsibility": "TLS の詳細判定。所有：S4。 testssl.sh の JSON（--jsonfile のフラット配列）を読み、次を判定する：提供する SSL・TLS のバージョン、暗号スイート （非推奨の暗号方式）、証明書チェーン、有効期間、ホスト名の一致、失効確認（OCSP・CRL）。 通信しない純粋な関数だけを置く。testssl の実行（通信）は呼び出し側（modes.mjs の runTls）が行う。 結果は Web 簡易診断と同じ形のチェック（id・category・status・observedValue・evidence・criterion・recommendation）で返す。 TLS ",
       "exports": [
         "AssessTestsslOptions",
@@ -2768,11 +2774,12 @@
       "path_mts": "poc/src/web-types.mts",
       "path_mjs": "poc/src/web-types.mjs",
       "pair_status": "paired",
-      "lines": 995,
+      "lines": 1037,
       "responsibility": "Securi共通の診断データ型。表示・判定モジュール間で共有し、重複定義しない。 外部データ（OSS出力・API応答）は unknown で受け取り、このモジュールの検証で絞る。",
       "exports": [
         "Asset",
         "AuditMode",
+        "CHECK_HEADLINES",
         "CHECK_LABELS",
         "CONFIDENCE_KEY_BY_LABEL",
         "CancelledScanJob",
@@ -2811,6 +2818,8 @@
         "WebFinding",
         "WebFindingSeverity",
         "canonicalSeverityKey",
+        "checkDisplayLabel",
+        "checkHeadline",
         "checkLabel",
         "compareSeverityDesc",
         "isAsset",
@@ -2837,6 +2846,7 @@
       "effects_candidates": [],
       "tests_direct": [
         "architecture-fitness.test.mjs",
+        "ux-f2-runtime.test.mjs",
         "web-diagnostic-convert.test.mjs",
         "web-finding-labels.test.mjs",
         "web-finding-types.test.mjs",
@@ -2848,7 +2858,7 @@
       "path_mts": "poc/src/web-ui.mts",
       "path_mjs": "poc/src/web-ui.mjs",
       "pair_status": "paired",
-      "lines": 551,
+      "lines": 602,
       "responsibility": "入力画面・進捗・結果画面。結果画面は HTML・PDF レポートと同じ表示モデルと本文の部品を使う。 実行時動作は従来の web-ui.mjs と同一に保つ。 移行済みの web-report.mjs / web-score.mjs / web-audit.mjs / own-host.mjs / web-mode-comparison.mjs / web-types.mjs は実行時 import のまま型ごと受ける。",
       "exports": [
         "renderAuditPage"
@@ -2865,6 +2875,7 @@
       "tests_direct": [
         "architecture-fitness.test.mjs",
         "portfolio.test.mjs",
+        "ux-f2-runtime.test.mjs",
         "web-finding-labels.test.mjs",
         "web-ui-three-tier.test.mjs"
       ]
@@ -2891,6 +2902,1458 @@
       "tests_direct": [
         "web-wp-detect.test.mjs"
       ]
+    },
+    {
+      "id": "poc/bin/build-portfolio-demo.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/build-portfolio-demo.mjs",
+      "pair_status": "standalone",
+      "lines": 153,
+      "responsibility": "Product renderers fail closed without SECURI_OWN_HOST (src/own-host.mjs, resolved lazily). This synthetic demo targets portfolio.example, so default to the test own-host, as AK261-gen and the package test script do.",
+      "exports": [
+        "demoReport",
+        "renderPortfolioDemo"
+      ],
+      "imports": [
+        "../src/render.mjs",
+        "../src/web-report.mjs",
+        "../src/web-score.mjs",
+        "node:fs",
+        "node:fs/promises",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "env"
+      ],
+      "tests_direct": [
+        "docker-copy-smoke.test.mjs",
+        "portfolio-demo.test.mjs"
+      ],
+      "entry_point": true
+    },
+    {
+      "id": "poc/bin/capture-revocation-peer.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/capture-revocation-peer.mjs",
+      "pair_status": "standalone",
+      "lines": 39,
+      "responsibility": "",
+      "exports": [],
+      "imports": [
+        "../src/own-host.mjs",
+        "../src/web-passive.mjs",
+        "node:crypto",
+        "node:fs/promises",
+        "node:path"
+      ],
+      "effects_candidates": [
+        "fs"
+      ],
+      "tests_direct": [],
+      "entry_point": false
+    },
+    {
+      "id": "poc/bin/check-computed-imports.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/check-computed-imports.mjs",
+      "pair_status": "standalone",
+      "lines": 52,
+      "responsibility": "Computed-import gate (spec 07/10 gap): every dynamic import() in src/ and bin/ must use a string literal or a bare identifier bound to a const string literal in the same file (the const-literal pattern the S7 module graph resolves). Anything else is a blind spot for closure checks. Sole allowlisted ",
+      "exports": [],
+      "imports": [
+        "node:fs",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "env"
+      ],
+      "tests_direct": [],
+      "entry_point": true
+    },
+    {
+      "id": "poc/bin/check-ts-drift.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/check-ts-drift.mjs",
+      "pair_status": "standalone",
+      "lines": 289,
+      "responsibility": "Drift gate for .mts/.mjs sibling pairs under poc/src.  Each committed .mjs that has a .mts sibling must be byte-identical to a fresh build of that .mts. The build runs in a temp dir (a generated tsconfig extends the build config and overrides outDir/rootDir/include), so this script never writes to t",
+      "exports": [
+        "checkDrift",
+        "parseArgs"
+      ],
+      "imports": [
+        "node:child_process",
+        "node:fs/promises",
+        "node:os",
+        "node:path",
+        "node:url",
+        "node:util"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess"
+      ],
+      "tests_direct": [
+        "ts-drift-gate.test.mjs",
+        "ts-skiplist-equivalence.test.mjs"
+      ],
+      "entry_point": false
+    },
+    {
+      "id": "poc/bin/diagnose-offline.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/diagnose-offline.mjs",
+      "pair_status": "standalone",
+      "lines": 190,
+      "responsibility": "",
+      "exports": [],
+      "imports": [
+        "../src/own-host.mjs",
+        "../src/web-report.mjs",
+        "../src/web-score.mjs",
+        "../src/web-ui.mjs",
+        "./tls-archive.mjs",
+        "./verify-archived-revocation.mjs",
+        "node:child_process",
+        "node:crypto",
+        "node:fs",
+        "node:fs/promises",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess",
+        "clock",
+        "random",
+        "env"
+      ],
+      "tests_direct": [],
+      "entry_point": true
+    },
+    {
+      "id": "poc/bin/diagnose-shared.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/diagnose-shared.mjs",
+      "pair_status": "standalone",
+      "lines": 48,
+      "responsibility": "",
+      "exports": [],
+      "imports": [
+        "../src/own-host.mjs",
+        "../src/web-audit.mjs",
+        "../src/web-consent-watch.mjs",
+        "../src/web-report.mjs",
+        "./portfolio.mjs",
+        "node:fs/promises",
+        "node:path"
+      ],
+      "effects_candidates": [
+        "fs",
+        "clock",
+        "env"
+      ],
+      "tests_direct": [
+        "S7-active-scope.test.mjs"
+      ],
+      "entry_point": false
+    },
+    {
+      "id": "poc/bin/diagnose.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/diagnose.mjs",
+      "pair_status": "standalone",
+      "lines": 361,
+      "responsibility": "診断ツールの入口。モードを選んで、結果を out/<実行名>/ に出す。   node bin/diagnose.mjs --mode simple   --target ${SECURI_OWN_HOST}   node bin/diagnose.mjs --mode tls      --target ${SECURI_OWN_HOST}   node bin/diagnose.mjs --mode detail   --target http://127.0.0.1:3000/ [--tools nuclei,wapiti,zap,nikto]   node bin/diagnose.m",
+      "exports": [],
+      "imports": [
+        "../src/exec.mjs",
+        "../src/modes.mjs",
+        "../src/normalize.mjs",
+        "../src/policy.mjs",
+        "../src/render.mjs",
+        "../src/target-lock.mjs",
+        "../src/web-assets.mjs",
+        "../src/web-js-analysis.mjs",
+        "./portfolio.mjs",
+        "node:child_process",
+        "node:crypto",
+        "node:fs/promises",
+        "node:path",
+        "node:url",
+        "node:util"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess",
+        "fetch-candidate",
+        "clock",
+        "random",
+        "env"
+      ],
+      "tests_direct": [
+        "S7-active-scope.test.mjs",
+        "architecture-fitness.test.mjs",
+        "cli-consent-watch.test.mjs",
+        "r09-consent-gate.test.mjs"
+      ],
+      "entry_point": true
+    },
+    {
+      "id": "poc/bin/dnssec-local.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/dnssec-local.mjs",
+      "pair_status": "standalone",
+      "lines": 78,
+      "responsibility": "管理端末用の単発 DNSSEC 検証。Web サーバーからは読み込まない。",
+      "exports": [
+        "classifyUnboundResult",
+        "validateLocalDnssec"
+      ],
+      "imports": [
+        "../src/policy.mjs",
+        "../src/target-lock.mjs",
+        "node:child_process",
+        "node:fs",
+        "node:path",
+        "node:url",
+        "node:util"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess"
+      ],
+      "tests_direct": [
+        "main-guard-symlink.test.mjs"
+      ],
+      "entry_point": false
+    },
+    {
+      "id": "poc/bin/engine-profile.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/engine-profile.mjs",
+      "pair_status": "standalone",
+      "lines": 454,
+      "responsibility": "",
+      "exports": [
+        "estimateCloudRun"
+      ],
+      "imports": [
+        "./trivy-config-evidence.mjs",
+        "node:child_process",
+        "node:crypto",
+        "node:fs",
+        "node:fs/promises",
+        "node:os",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess",
+        "clock",
+        "random",
+        "env"
+      ],
+      "tests_direct": [],
+      "entry_point": true
+    },
+    {
+      "id": "poc/bin/engine-retire.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/engine-retire.mjs",
+      "pair_status": "standalone",
+      "lines": 207,
+      "responsibility": "",
+      "exports": [
+        "isRetireSnapshotFresh",
+        "retireSnapshotFreshness",
+        "runRetireOffline"
+      ],
+      "imports": [
+        "../src/web-advisories.mjs",
+        "node:child_process",
+        "node:crypto",
+        "node:fs",
+        "node:fs/promises",
+        "node:os",
+        "node:path",
+        "node:url",
+        "node:util"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess"
+      ],
+      "tests_direct": [
+        "evaluate-retire.test.mjs"
+      ],
+      "entry_point": false
+    },
+    {
+      "id": "poc/bin/fetch-eol.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/fetch-eol.mjs",
+      "pair_status": "standalone",
+      "lines": 191,
+      "responsibility": "Fetch endoflife.date API v1 products already projected in data/eol-projection.json and rewrite that projection. Operator-run maintenance script only: it is not imported by the diagnosis path and registers no scheduler. Mirrors refreshKev (src/kev.mjs): fetchImpl must be supplied explicitly, only off",
+      "exports": [
+        "EOL_API_BASE_URL",
+        "EOL_MAX_AGE_DAYS",
+        "EOL_PRODUCTS",
+        "eolSourceUrl",
+        "refreshEol",
+        "syncEolDataCopies"
+      ],
+      "imports": [
+        "../src/web-advisories.mjs",
+        "../src/web-eol.mjs",
+        "node:crypto",
+        "node:fs/promises",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "random"
+      ],
+      "tests_direct": [
+        "fetch-eol.test.mjs",
+        "verify-release-feeds.test.mjs"
+      ],
+      "entry_point": true
+    },
+    {
+      "id": "poc/bin/fetch-kev.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/fetch-kev.mjs",
+      "pair_status": "standalone",
+      "lines": 82,
+      "responsibility": "Fetch the CISA KEV catalog through refreshKev (src/kev.mjs) and store it at data/kev/known_exploited_vulnerabilities.json. Operator-run maintenance script only: it is not imported by the diagnosis path and registers no scheduler (data updates stay manual). Mirrors bin/fetch-eol.mjs: the fetch implem",
+      "exports": [
+        "main",
+        "syncKevSource"
+      ],
+      "imports": [
+        "../src/kev.mjs",
+        "node:crypto",
+        "node:fs/promises",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "random"
+      ],
+      "tests_direct": [
+        "fetch-kev.test.mjs"
+      ],
+      "entry_point": true
+    },
+    {
+      "id": "poc/bin/gen-codemap.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/gen-codemap.mjs",
+      "pair_status": "standalone",
+      "lines": 239,
+      "responsibility": "Generate docs/generated/{FILE-INVENTORY,MODULE-MAP,API-SCHEMA,REQUIREMENTS-TRACEABILITY}.json. FILE-INVENTORY/MODULE-MAP are derived from poc/src (.mts pairs) plus the hand-written extension areas poc/bin/**/*.mjs, poc/tools/lab/**/*.mjs (incl. lib/ helpers) and poc/tools/bench-synth/*.mjs (top-leve",
+      "exports": [],
+      "imports": [
+        "node:fs",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess",
+        "random",
+        "env"
+      ],
+      "tests_direct": [],
+      "entry_point": true
+    },
+    {
+      "id": "poc/bin/portfolio.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/portfolio.mjs",
+      "pair_status": "standalone",
+      "lines": 779,
+      "responsibility": "",
+      "exports": [
+        "buildConsentStore",
+        "createPortfolioServer",
+        "isConsentGateEnabled",
+        "loadPortfolioAuditSettings",
+        "portfolioEnvSchema",
+        "startPortfolio",
+        "validatePortfolioEnv",
+        "webCheckFetchJson"
+      ],
+      "imports": [
+        "../src/tls-reference.mjs",
+        "../src/web-audit-routes.mjs",
+        "../src/web-consent-store.mjs",
+        "../src/web-dnssec-unbound.mjs",
+        "../src/web-feodo-cache.mjs",
+        "../src/web-passive.mjs",
+        "../src/web-product-advisories.mjs",
+        "../src/web-reputation.mjs",
+        "node:crypto",
+        "node:fs",
+        "node:fs/promises",
+        "node:http",
+        "node:path",
+        "node:url",
+        "node:util",
+        "valibot"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess",
+        "fetch-candidate",
+        "clock",
+        "env"
+      ],
+      "tests_direct": [
+        "S7-active-scope.test.mjs",
+        "S7-web-security.test.mjs",
+        "architecture-fitness.test.mjs",
+        "e2e-flow.test.mjs",
+        "portfolio.test.mjs",
+        "r09-consent-gate.test.mjs",
+        "restart-semantics.test.mjs",
+        "three-tier-gating.test.mjs",
+        "valibot-env.test.mjs",
+        "web-consent-anomaly.test.mjs",
+        "web-offline-revocation.test.mjs"
+      ],
+      "entry_point": true
+    },
+    {
+      "id": "poc/bin/project-web-advisories.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/project-web-advisories.mjs",
+      "pair_status": "standalone",
+      "lines": 18,
+      "responsibility": "R14-01: GHSA のみの脆弱性も配布データに含める。false だと GHSA のみ87件が落ちる。",
+      "exports": [],
+      "imports": [
+        "../src/web-advisories.mjs",
+        "node:crypto",
+        "node:fs/promises"
+      ],
+      "effects_candidates": [
+        "fs"
+      ],
+      "tests_direct": [
+        "web-advisories-ghsa-coverage.test.mjs"
+      ],
+      "entry_point": false
+    },
+    {
+      "id": "poc/bin/project-web-carpathian.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/project-web-carpathian.mjs",
+      "pair_status": "standalone",
+      "lines": 72,
+      "responsibility": "",
+      "exports": [
+        "projectCarpathian"
+      ],
+      "imports": [
+        "../src/carpathian-projection.mjs",
+        "node:crypto",
+        "node:fs",
+        "node:fs/promises",
+        "node:path",
+        "node:url",
+        "node:util"
+      ],
+      "effects_candidates": [
+        "fs"
+      ],
+      "tests_direct": [],
+      "entry_point": false
+    },
+    {
+      "id": "poc/bin/project-web-kev.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/project-web-kev.mjs",
+      "pair_status": "standalone",
+      "lines": 11,
+      "responsibility": "",
+      "exports": [],
+      "imports": [
+        "../src/web-advisories.mjs",
+        "node:fs/promises"
+      ],
+      "effects_candidates": [
+        "fs"
+      ],
+      "tests_direct": [],
+      "entry_point": false
+    },
+    {
+      "id": "poc/bin/render-engine-profile.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/render-engine-profile.mjs",
+      "pair_status": "standalone",
+      "lines": 522,
+      "responsibility": "",
+      "exports": [],
+      "imports": [
+        "../src/own-host.mjs",
+        "../src/web-report.mjs",
+        "node:fs/promises",
+        "node:path"
+      ],
+      "effects_candidates": [
+        "fs",
+        "env"
+      ],
+      "tests_direct": [],
+      "entry_point": false
+    },
+    {
+      "id": "poc/bin/revocation-process.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/revocation-process.mjs",
+      "pair_status": "standalone",
+      "lines": 38,
+      "responsibility": "",
+      "exports": [
+        "REVOCATION_RESULT_MAX_BYTES",
+        "isRevocationKind",
+        "parseRevocationResult",
+        "revocationCommand"
+      ],
+      "imports": [
+        "node:path"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "architecture-fitness.test.mjs"
+      ],
+      "entry_point": false
+    },
+    {
+      "id": "poc/bin/stage-engine.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/stage-engine.mjs",
+      "pair_status": "standalone",
+      "lines": 232,
+      "responsibility": "product-advisories.json (AF8 stable curated data, poc/data/) is staged beside the retire/kev/eol projections so the bytes ship inside the image, but it stays opt-in at runtime: portfolio.mjs loads it only when PORTFOLIO_AUDIT_PRODUCT_ADVISORIES (+ _SHA256) is set, and no Dockerfile",
+      "exports": [
+        "validateReleaseFeeds"
+      ],
+      "imports": [
+        "../src/web-advisories.mjs",
+        "../src/web-data-freshness.mjs",
+        "../src/web-eol.mjs",
+        "node:crypto",
+        "node:fs",
+        "node:fs/promises",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess",
+        "env"
+      ],
+      "tests_direct": [
+        "stage-engine.test.mjs",
+        "web-advisories-ghsa-coverage.test.mjs"
+      ],
+      "entry_point": false
+    },
+    {
+      "id": "poc/bin/tls-archive.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/tls-archive.mjs",
+      "pair_status": "standalone",
+      "lines": 144,
+      "responsibility": "Local evidence parser. This module reads archived files and performs no network or process operations.",
+      "exports": [
+        "loadTlsArchive",
+        "parseJson",
+        "readBounded"
+      ],
+      "imports": [
+        "../src/own-host.mjs",
+        "../src/web-tls.mjs",
+        "node:crypto",
+        "node:fs",
+        "node:net",
+        "node:path"
+      ],
+      "effects_candidates": [
+        "fs"
+      ],
+      "tests_direct": [],
+      "entry_point": false
+    },
+    {
+      "id": "poc/bin/trivy-config-evidence.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/trivy-config-evidence.mjs",
+      "pair_status": "standalone",
+      "lines": 29,
+      "responsibility": "",
+      "exports": [
+        "TRIVY_IMAGE",
+        "TRIVY_INPUT",
+        "trivyEvidence"
+      ],
+      "imports": [
+        "node:path"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [],
+      "entry_point": false
+    },
+    {
+      "id": "poc/bin/verify-archived-revocation.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/verify-archived-revocation.mjs",
+      "pair_status": "standalone",
+      "lines": 225,
+      "responsibility": "Bind local certificate evidence to a verified archived observation before checking revocation.",
+      "exports": [
+        "verifyArchivedRevocation",
+        "verifyArchivedRevocationWithRunner",
+        "verifyCapturedRevocationWithRunner"
+      ],
+      "imports": [
+        "../src/own-host.mjs",
+        "../src/web-tls.mjs",
+        "./revocation-process.mjs",
+        "./tls-archive.mjs",
+        "node:child_process",
+        "node:crypto",
+        "node:fs/promises",
+        "node:os",
+        "node:path"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess",
+        "random",
+        "env"
+      ],
+      "tests_direct": [],
+      "entry_point": false
+    },
+    {
+      "id": "poc/bin/verify-cloud-run.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/verify-cloud-run.mjs",
+      "pair_status": "standalone",
+      "lines": 343,
+      "responsibility": "",
+      "exports": [
+        "formatText",
+        "metrics",
+        "readCredentialTty",
+        "verifyCloudRun"
+      ],
+      "imports": [
+        "../src/own-host.mjs",
+        "node:child_process",
+        "node:fs",
+        "node:path",
+        "node:timers/promises",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess"
+      ],
+      "tests_direct": [
+        "verify-cloud-run.test.mjs"
+      ],
+      "entry_point": true
+    },
+    {
+      "id": "poc/bin/verify-release-feeds.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/verify-release-feeds.mjs",
+      "pair_status": "standalone",
+      "lines": 162,
+      "responsibility": "fetch-eol.mjs writes each entry with publishedAt/sourceUrl metadata on top of",
+      "exports": [
+        "assertEolProjectionMatches",
+        "verifyEol"
+      ],
+      "imports": [
+        "../src/web-advisories.mjs",
+        "../src/web-eol.mjs",
+        "node:crypto",
+        "node:fs",
+        "node:fs/promises",
+        "node:path",
+        "node:url",
+        "node:util"
+      ],
+      "effects_candidates": [
+        "fs"
+      ],
+      "tests_direct": [
+        "verify-release-feeds.test.mjs"
+      ],
+      "entry_point": false
+    },
+    {
+      "id": "poc/bin/verify-site-sbom.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/verify-site-sbom.mjs",
+      "pair_status": "standalone",
+      "lines": 145,
+      "responsibility": "Offline join of trusted build attribution and separately captured served JS.",
+      "exports": [
+        "verifySiteSbom"
+      ],
+      "imports": [
+        "../src/policy.mjs",
+        "node:crypto",
+        "node:fs",
+        "node:fs/promises",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs"
+      ],
+      "tests_direct": [
+        "main-guard-symlink.test.mjs"
+      ],
+      "entry_point": false
+    },
+    {
+      "id": "poc/bin/verify-tls-archive.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/bin/verify-tls-archive.mjs",
+      "pair_status": "standalone",
+      "lines": 51,
+      "responsibility": "Validate a saved TLS record without executing any probe.",
+      "exports": [],
+      "imports": [
+        "../src/own-host.mjs",
+        "../src/web-assets.mjs",
+        "../src/web-js-analysis.mjs",
+        "./tls-archive.mjs",
+        "node:path"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [],
+      "entry_point": true
+    },
+    {
+      "id": "poc/tools/bench-synth/juice-adapter.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/bench-synth/juice-adapter.mjs",
+      "pair_status": "standalone",
+      "lines": 362,
+      "responsibility": "juice-adapter: Juice Shop ground truth <-> poc findings adapter for the benchmark scorer (poc/src/web-bench-metrics.mjs, computeBenchmarkMetrics). This file is a bench tool. It is NOT part of the diagnostic engine and it never feeds benchmark numbers back into a diagnostic report (PARITY-PROTOCOL se",
+      "exports": [
+        "CHECK_TO_CATEGORY",
+        "CHECK_TO_CATEGORY_VERSION",
+        "DEFAULT_SEVERITY_BY_CATEGORY",
+        "SEVERITY_LEVEL",
+        "checksToPredictions",
+        "findingsToPredictions",
+        "loadGroundTruth",
+        "scopeOf",
+        "scoreRun",
+        "summarizeGroundTruth",
+        "toScorerGroundTruth",
+        "validateGroundTruth"
+      ],
+      "imports": [
+        "../../src/web-bench-metrics.mjs",
+        "node:fs",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs"
+      ],
+      "tests_direct": [],
+      "entry_point": false
+    },
+    {
+      "id": "poc/tools/bench-synth/run-assets.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/bench-synth/run-assets.mjs",
+      "pair_status": "standalone",
+      "lines": 489,
+      "responsibility": "run-assets.mjs — JS/CSS asset-body synthetic benchmark (companion to run.mjs). What this scores: Per-file asset findings over vuln-assets/ and healthy-assets/, checked against ground-truth-assets.json (site-relative path x label id x expect present/absent). Prints raw TP/FP/FN/TN and precision/recal",
+      "exports": [],
+      "imports": [
+        "node:fs",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "env"
+      ],
+      "tests_direct": [],
+      "entry_point": true
+    },
+    {
+      "id": "poc/tools/bench-synth/run-loopback.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/bench-synth/run-loopback.mjs",
+      "pair_status": "standalone",
+      "lines": 601,
+      "responsibility": "run-loopback.mjs — loopback-HTTP production-path bench (companion to run-production.mjs). Serves the synthetic fixtures from serve.mjs over real loopback HTTP (127.0.0.1, ephemeral port), then runs the production passive pipeline over those live responses: runPassiveAudit (poc/src/web-passive.mjs, d",
+      "exports": [],
+      "imports": [
+        "../../src/web-bench-metrics.mjs",
+        "../../src/web-detailed-response.mjs",
+        "../../src/web-dynamic.mjs",
+        "../../src/web-mode-projection.mjs",
+        "../../src/web-passive.mjs",
+        "../../src/web-signals.mjs",
+        "./serve.mjs",
+        "node:events",
+        "node:fs",
+        "node:http",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs"
+      ],
+      "tests_direct": [
+        "e2e-flow.test.mjs"
+      ],
+      "entry_point": true
+    },
+    {
+      "id": "poc/tools/bench-synth/run-production.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/bench-synth/run-production.mjs",
+      "pair_status": "standalone",
+      "lines": 596,
+      "responsibility": "bench-synth production-path runner (AK304 successor): score the synthetic HTML fixtures (ground-truth.json entries; count computed at runtime, currently 63 entries = 18 present + 45 absent) through the PRODUCTION factory poc/src/web-audit.mjs `createWebAudit` in explicit detailed + public mode over ",
+      "exports": [],
+      "imports": [
+        "../../src/web-audit.mjs",
+        "../../src/web-bench-metrics.mjs",
+        "../../src/web-passive.mjs",
+        "./serve.mjs",
+        "node:child_process",
+        "node:events",
+        "node:fs",
+        "node:http",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess",
+        "env"
+      ],
+      "tests_direct": [],
+      "entry_point": true
+    },
+    {
+      "id": "poc/tools/bench-synth/run.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/bench-synth/run.mjs",
+      "pair_status": "standalone",
+      "lines": 383,
+      "responsibility": "bench-synth runner (static, n=63): score the synthetic fixtures in ground-truth.json against the REAL production static analyzers. History (harness gap, AK252 fix): until this rewrite, run.mjs fell back to a built-in regex analyzer because poc/src/web-signals.mjs exports no `analyze`/`diagnose`/`ana",
+      "exports": [],
+      "imports": [
+        "../../src/web-dynamic.mjs",
+        "../../src/web-mode-projection.mjs",
+        "../../src/web-signals.mjs",
+        "./serve.mjs",
+        "node:fs",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs"
+      ],
+      "tests_direct": [],
+      "entry_point": true
+    },
+    {
+      "id": "poc/tools/bench-synth/serve.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/bench-synth/serve.mjs",
+      "pair_status": "standalone",
+      "lines": 248,
+      "responsibility": "serve.mjs — loopback-only HTTP server for the synthetic bench fixtures. Serves vulnerable/ and healthy/ (pages and assets) on 127.0.0.1 with an ephemeral port, adding per-site response headers. This is the transport layer that poc/src/web-passive.mjs cannot use directly: its target validator only ac",
+      "exports": [
+        "BENCH_SITES",
+        "PAGE_CONTENT_TYPE_OVERRIDES",
+        "PAGE_HEADER_OVERRIDES",
+        "SITE_HEADERS",
+        "benchContentType",
+        "headerDeclaresCharset",
+        "startBenchServer"
+      ],
+      "imports": [
+        "./serve.mjs",
+        "node:fs/promises",
+        "node:http",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "fetch-candidate"
+      ],
+      "tests_direct": [
+        "e2e-flow.test.mjs",
+        "precision-guard.test.mjs"
+      ],
+      "entry_point": true
+    },
+    {
+      "id": "poc/tools/lab/consent-watch.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/lab/consent-watch.mjs",
+      "pair_status": "standalone",
+      "lines": 448,
+      "responsibility": "Consent watch for lab runs (I37: 同意の実行中再検証).  Conservative core: while a lab run is in progress, consent is re-verified every `intervalMs`. The first failed recheck aborts the watch signal (and a caller-supplied AbortController) and fires `onConsentLost` exactly once. Fail-closed throughout: a check",
+      "exports": [
+        "ConsentWatchError",
+        "DEFAULT_RECHECK_INTERVAL_MS",
+        "MAX_RECHECK_INTERVAL_MS",
+        "MIN_RECHECK_INTERVAL_MS",
+        "createConsentWatch",
+        "createRecordConsentCheck",
+        "normalizeConsentCheckResult"
+      ],
+      "imports": [
+        "../../src/web-consent.mjs",
+        "./lib/validate-bounded-int.mjs"
+      ],
+      "effects_candidates": [
+        "subprocess",
+        "clock"
+      ],
+      "tests_direct": [
+        "lab-consent-watch.test.mjs"
+      ],
+      "entry_point": false
+    },
+    {
+      "id": "poc/tools/lab/lab-normalize-bridge.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/lab/lab-normalize-bridge.mjs",
+      "pair_status": "standalone",
+      "lines": 270,
+      "responsibility": "Lab normalization bridge: per-tool adapters from runner outputs to the common Finding[] shape produced by poc/src/normalize/*.mjs.  Contract: every adapter returns { findings, rejected, normalizeError } and never throws. `findings` is a common Finding[] (possibly empty), `rejected` counts input item",
+      "exports": [
+        "LAB_NORMALIZE_ADAPTERS",
+        "attachFindings",
+        "normalizeNucleiResult",
+        "normalizeRetireResult",
+        "normalizeSemgrepResult",
+        "normalizeTestsslResult",
+        "normalizeToolResult",
+        "normalizeTrivyResult",
+        "normalizeWapitiResult",
+        "normalizeZapResult"
+      ],
+      "imports": [
+        "../../src/normalize/nuclei.mjs",
+        "../../src/normalize/retire.mjs",
+        "../../src/normalize/semgrep.mjs",
+        "../../src/normalize/testssl.mjs",
+        "../../src/normalize/trivy.mjs",
+        "../../src/normalize/wapiti.mjs",
+        "../../src/normalize/zap.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "lab-normalize-bridge.test.mjs"
+      ],
+      "entry_point": false
+    },
+    {
+      "id": "poc/tools/lab/lib/loopback-host.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/lab/lib/loopback-host.mjs",
+      "pair_status": "standalone",
+      "lines": 32,
+      "responsibility": "Shared loopback-only predicate for the lab runners (securi-oss-audit-v2/LAB-PASSIVE-EXPANSION.md §3.3).  Lab launch entry points must refuse every non-loopback target even when the operator allowlist names it, so an --allow-host typo cannot aim a scanner at a public host. Ingest-only validation (ZAP",
+      "exports": [
+        "LOOPBACK_HOSTS",
+        "isLoopbackHost",
+        "normalizeLoopbackHost"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [],
+      "entry_point": false
+    },
+    {
+      "id": "poc/tools/lab/lib/validate-bounded-int.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/lab/lib/validate-bounded-int.mjs",
+      "pair_status": "standalone",
+      "lines": 39,
+      "responsibility": "Shared bounded-integer validation for the lab runners. Based on trivy-runner.mjs validateTimeoutMs: only integers inside an explicit [min, max] range pass; NaN, Infinity, fractions, and out-of-range values are rejected before any process is spawned.",
+      "exports": [
+        "BoundedIntError",
+        "validateBoundedInt"
+      ],
+      "imports": [],
+      "effects_candidates": [
+        "subprocess"
+      ],
+      "tests_direct": [
+        "lab-consent-watch.test.mjs"
+      ],
+      "entry_point": false
+    },
+    {
+      "id": "poc/tools/lab/nuclei-runner.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/lab/nuclei-runner.mjs",
+      "pair_status": "standalone",
+      "lines": 776,
+      "responsibility": "Nuclei conditional runner for lab use only. Runs Nuclei only when every target host is loopback (127.0.0.1 / localhost / ::1) and explicitly allowlisted, only with explicitly selected template tags/ids, serially, with timeout. Two distinct timeouts (W5-02): per-request `-timeout` argv seconds (perRe",
+      "exports": [
+        "DEFAULT_EXEC_TIMEOUT_MS",
+        "DEFAULT_PER_REQUEST_TIMEOUT_MS",
+        "DEFAULT_RATE_LIMIT",
+        "DEFAULT_TEMPLATES_DIR",
+        "DEFAULT_TIMEOUT_MS",
+        "MAX_PER_REQUEST_TIMEOUT_MS",
+        "MAX_TIMEOUT_MS",
+        "MIN_PER_REQUEST_TIMEOUT_MS",
+        "MIN_TIMEOUT_MS",
+        "NUCLEI_EXCLUDED_TAGS",
+        "PASSIVE_TEMPLATE_TREES",
+        "TEMPLATES_ROOT",
+        "buildNucleiArgs",
+        "evaluateGate",
+        "findNucleiBinary",
+        "loadOptionalNormalize",
+        "main",
+        "normalizeAllowedHosts",
+        "parseCliArgs",
+        "parseNucleiOutput",
+        "parseTargetHost",
+        "passiveTemplateDir",
+        "runNuclei",
+        "validateBoundedInt",
+        "validateNucleiRecords",
+        "validatePassiveTrees",
+        "validateTemplateSelection"
+      ],
+      "imports": [
+        "../../src/policy.mjs",
+        "../../src/web-abort.mjs",
+        "./lib/loopback-host.mjs",
+        "./lib/validate-bounded-int.mjs",
+        "node:child_process",
+        "node:fs",
+        "node:fs/promises",
+        "node:path",
+        "node:url",
+        "node:util"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess",
+        "env"
+      ],
+      "tests_direct": [
+        "lab-abort.test.mjs",
+        "lab-nuclei-runner.test.mjs"
+      ],
+      "entry_point": true
+    },
+    {
+      "id": "poc/tools/lab/osv-offline-matcher.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/lab/osv-offline-matcher.mjs",
+      "pair_status": "standalone",
+      "lines": 526,
+      "responsibility": "OSV offline matcher for verification (lab) environments only.  This module is a pure, offline matcher. It performs no network access, no filesystem access, and has no imports. Callers in a verification environment supply already-parsed structures:   - dependencies:   [{ name, version, ecosystem }]  ",
+      "exports": [
+        "compareVersions",
+        "evaluateAffectedEntry",
+        "evaluateOsvEvents",
+        "evaluateRangeValue",
+        "evaluateSimpleRange",
+        "matchDependencies",
+        "normalizeEcosystem",
+        "normalizePackageName",
+        "parseSimpleRange",
+        "parseVersion"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [
+        "lab-osv-matcher.test.mjs"
+      ],
+      "entry_point": false
+    },
+    {
+      "id": "poc/tools/lab/playwright-replay-runner.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/lab/playwright-replay-runner.mjs",
+      "pair_status": "standalone",
+      "lines": 579,
+      "responsibility": "playwright-replay-runner.mjs — 隔離オフライン再生（保存済みHTML）の実行ゲートと結果収集の枠組み 前提: - 対象はローカル検証用HTMLファイルのみ。外部URLへのアクセスは行わない。 - フォーム送信・認証操作は行わない（設計として固定）。 - 実ブラウザでの収集は再生器（別工程）が担い、本モジュールはその出力JSONの 検証・整形のみを行う。Playwright 未導入環境ではブラウザを起動せず、 「未導入」として正常終了（status: 'not-installed'）する。",
+      "exports": [
+        "GateError",
+        "REPLAY_POLICY",
+        "SUPPORTED_EXTENSIONS",
+        "assertLocalHtmlTarget",
+        "detectPlaywright",
+        "isExternalUrl",
+        "main",
+        "parseArgs",
+        "runReplay",
+        "validateReplayResult"
+      ],
+      "imports": [
+        "node:fs",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs"
+      ],
+      "tests_direct": [
+        "lab-playwright-runner.test.mjs",
+        "lab-run-cli.test.mjs"
+      ],
+      "entry_point": true
+    },
+    {
+      "id": "poc/tools/lab/run-lab.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/lab/run-lab.mjs",
+      "pair_status": "standalone",
+      "lines": 1120,
+      "responsibility": "Lab 統括CLI: 既存の条件付きランナーを import して直列に実行し、結果を集約する。  責務: - 対象ホストの許可リスト共通検証（fail-closed）。共通検証は追加の防御であり、   allowedHosts は各ランナーへそのまま渡し、各ランナー自身のゲートを必ず再適用させる   （統括側がゲートを迂回・弱体化することはない。ランナーが拒否すれば拒否として集約する）。 - 直列実行: ツールは同時1件だけ実行する（runLab 同士が同時実行されてもキューで直列化）。 - 全体タイムアウト: options.timeoutMs（既定 DEFAULT_OVERALL_TIM",
+      "exports": [
+        "DEFAULT_OVERALL_TIMEOUT_MS",
+        "SUPPORTED_TOOLS",
+        "USAGE",
+        "classifyRunnerError",
+        "classifyRunnerResult",
+        "createDefaultRunners",
+        "createSerialQueue",
+        "evaluateCommonGate",
+        "extractHost",
+        "main",
+        "normalizeCommonAllowlist",
+        "parseArgs",
+        "parseCliArgs",
+        "runLab",
+        "summarizeForOutput"
+      ],
+      "imports": [
+        "../../src/web-abort.mjs",
+        "./consent-watch.mjs",
+        "./lab-normalize-bridge.mjs",
+        "./lib/loopback-host.mjs",
+        "./nuclei-runner.mjs",
+        "./playwright-replay-runner.mjs",
+        "./semgrep-runner.mjs",
+        "./testssl-runner.mjs",
+        "./trivy-runner.mjs",
+        "./wapiti-runner.mjs",
+        "./zap-runner.mjs",
+        "node:fs/promises",
+        "node:net",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess",
+        "clock"
+      ],
+      "tests_direct": [
+        "lab-abort.test.mjs",
+        "lab-normalize-bridge.test.mjs",
+        "lab-run-cli.test.mjs",
+        "lab-wapiti-runner.test.mjs"
+      ],
+      "entry_point": true
+    },
+    {
+      "id": "poc/tools/lab/semgrep-runner.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/lab/semgrep-runner.mjs",
+      "pair_status": "standalone",
+      "lines": 391,
+      "responsibility": "Conditional Semgrep runner for the local lab only. Semgrep licensing / ruleset terms are not yet approved, so this runner intentionally supports only user-supplied local rules and targets inside an allowed root. It never fetches external rulesets and never scans production code. See README-semgrep.m",
+      "exports": [
+        "DEFAULT_ALLOWED_ROOTS",
+        "DEFAULT_TIMEOUT_MS",
+        "MAX_TIMEOUT_MS",
+        "MIN_TIMEOUT_MS",
+        "RUNNER_DIR",
+        "buildSemgrepArgs",
+        "canonicalize",
+        "collectGateViolations",
+        "execFileAsync",
+        "findSemgrepExecutable",
+        "isExternalConfigRef",
+        "isInsideDir",
+        "isPathAllowed",
+        "main",
+        "parseCliArgs",
+        "parseSemgrepVersion",
+        "runSemgrep",
+        "validateBoundedInt",
+        "validateSemgrepOutput"
+      ],
+      "imports": [
+        "../../src/web-abort.mjs",
+        "./lib/validate-bounded-int.mjs",
+        "node:child_process",
+        "node:fs",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess",
+        "env"
+      ],
+      "tests_direct": [
+        "lab-abort.test.mjs",
+        "lab-semgrep-runner.test.mjs"
+      ],
+      "entry_point": true
+    },
+    {
+      "id": "poc/tools/lab/testssl-runner.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/lab/testssl-runner.mjs",
+      "pair_status": "standalone",
+      "lines": 422,
+      "responsibility": "Conditional testssl.sh runner: executes ONLY against loopback hosts that are also explicitly allow-listed.  Gate: a target host runs testssl.sh only when it is a loopback host (127.0.0.1 / localhost / ::1, see lib/loopback-host.mjs) AND appears verbatim in the allow-list supplied by the caller (CLI ",
+      "exports": [
+        "DEFAULT_MAX_BUFFER_BYTES",
+        "DEFAULT_PORT",
+        "DEFAULT_TIMEOUT_MS",
+        "MAX_MAX_BUFFER_BYTES",
+        "MAX_PORT",
+        "MAX_TIMEOUT_MS",
+        "MIN_MAX_BUFFER_BYTES",
+        "MIN_PORT",
+        "MIN_TIMEOUT_MS",
+        "buildTestsslArgs",
+        "evaluateGate",
+        "isValidHost",
+        "locateBinary",
+        "normalizeHost",
+        "parseArgs",
+        "runSerial",
+        "runTestssl",
+        "spawnTestssl",
+        "validateBoundedInt",
+        "validateTestsslOutput"
+      ],
+      "imports": [
+        "../../src/web-abort.mjs",
+        "./lib/loopback-host.mjs",
+        "./lib/validate-bounded-int.mjs",
+        "node:child_process",
+        "node:fs",
+        "node:net",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess",
+        "env"
+      ],
+      "tests_direct": [
+        "lab-abort.test.mjs",
+        "lab-testssl-runner.test.mjs"
+      ],
+      "entry_point": false
+    },
+    {
+      "id": "poc/tools/lab/trivy-runner.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/lab/trivy-runner.mjs",
+      "pair_status": "standalone",
+      "lines": 931,
+      "responsibility": "trivy-runner.mjs — Trivy 依存関係スキャンの条件付きランナー（ラボ用） 目的: ローカル検証ディレクトリ内の lockfile / マニフェストだけを対象に、 Trivy の `fs` スキャン（依存関係の脆弱性）を条件付きで実行する。 任意パス・任意ホスト（URL / イメージ名 / レジストリ）へのスキャンは ゲートで拒否する。イメージスキャンとサーバーモードは提供しない。 安全条件（このランナーが明示的に守るもの）: - 対象ゲート: 許可ルート配下の allowlist ファイルのみ。`..` トラバーサル、 URL、`-` 始まり（フラグ注入）、シンボリックリ",
+      "exports": [
+        "ALLOWED_BASENAMES",
+        "DEFAULT_ALLOWED_ROOT",
+        "DEFAULT_MAX_DB_AGE_MS",
+        "DEFAULT_TIMEOUT_MS",
+        "LOCKFILE_BASENAMES",
+        "MANIFEST_BASENAMES",
+        "MAX_TIMEOUT_MS",
+        "MIN_TIMEOUT_MS",
+        "SEVERITIES",
+        "TrivyGateError",
+        "TrivyOutputError",
+        "assertCacheDirAllowed",
+        "assertTargetAllowed",
+        "buildTrivyArgs",
+        "checkDbFreshness",
+        "classifyDbFreshness",
+        "classifyTargetPath",
+        "defaultCacheDir",
+        "defaultExecFileImpl",
+        "findDbFileCandidates",
+        "isRemoteTarget",
+        "main",
+        "parseCliArgs",
+        "parseTrivyJsonOutput",
+        "pickDbCandidate",
+        "resolveLocalTarget",
+        "resolveOutputPath",
+        "resolveTrivyCacheDir",
+        "runSerially",
+        "runTrivyScan",
+        "validateTimeoutMs"
+      ],
+      "imports": [
+        "../../src/web-abort.mjs",
+        "node:child_process",
+        "node:fs",
+        "node:fs/promises",
+        "node:os",
+        "node:path",
+        "node:url"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess",
+        "clock",
+        "env"
+      ],
+      "tests_direct": [
+        "lab-abort.test.mjs",
+        "lab-run-cli.test.mjs",
+        "lab-trivy-runner.test.mjs"
+      ],
+      "entry_point": true
+    },
+    {
+      "id": "poc/tools/lab/wapiti-runner.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/lab/wapiti-runner.mjs",
+      "pair_status": "standalone",
+      "lines": 925,
+      "responsibility": "Wapiti 条件付きランナー（GPL-2.0 ツールは別プロセスとしてのみ実行する）。  方針: - Wapiti 本体は同梱・import・リンクしない。利用者が別途導入した   `wapiti` バイナリを argv 配列で子プロセス起動するだけに留める。 - 対象ホストが引数で明示された許可リストにある場合のみ実行する（fail-closed）。 - 攻撃的モジュールは既定で無効。読み取り中心モジュールだけを明示し、   破壊的・攻撃的モジュールの有効化引数は拒否する。 - 実行は直列（プロセス内キュー）・タイムアウト付き・shell 禁止。 - 未導入環境では例外にせず status",
+      "exports": [
+        "DEFAULT_BIN",
+        "DEFAULT_MODULES",
+        "DEFAULT_OUTPUT_FILE",
+        "DEFAULT_SCOPE",
+        "DEFAULT_TIMEOUT_MS",
+        "FORBIDDEN_MODULES",
+        "MAX_TIMEOUT_MS",
+        "MIN_TIMEOUT_MS",
+        "READ_ONLY_MODULES",
+        "READ_ONLY_SCOPES",
+        "USAGE",
+        "WapitiRunnerError",
+        "buildExecOptions",
+        "buildWapitiArgs",
+        "createSerialQueue",
+        "isHostAllowed",
+        "main",
+        "normalizeHost",
+        "parseCliArgs",
+        "parseTargetUrl",
+        "runWapiti",
+        "toNormalizeInput",
+        "validateExtraArgs",
+        "validateModules",
+        "validateRunOptions",
+        "validateScope"
+      ],
+      "imports": [
+        "../../src/web-abort.mjs",
+        "./lib/loopback-host.mjs",
+        "node:child_process",
+        "node:fs/promises",
+        "node:url",
+        "node:util"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess",
+        "clock"
+      ],
+      "tests_direct": [
+        "lab-abort.test.mjs",
+        "lab-run-cli.test.mjs",
+        "lab-wapiti-runner.test.mjs"
+      ],
+      "entry_point": false
+    },
+    {
+      "id": "poc/tools/lab/zap-runner.mjs",
+      "path_mts": null,
+      "path_mjs": "poc/tools/lab/zap-runner.mjs",
+      "pair_status": "standalone",
+      "lines": 782,
+      "responsibility": "OWASP ZAP JSON 取込ランナー（管理機で実行したレポートの取込検証に限定）  設計上の制約: - ZAP 本体は 2GB VPS への常駐が不適なため、既定では ZAP を起動しない。   起動は明示フラグ (--launch-zap / allowLaunch:true) かつ許可リスト通過時のみ。 - 取込時は JSON の形と対象ホストの許可リスト適合を検証し、不正入力は拒否する。   許可リストが空の場合は fail-closed（全拒否）。 - 純粋部（検証・引数構築・引数解析）は副作用なしで exported し、   ファイル I/O と実行は注入可能な関数経由にする",
+      "exports": [
+        "DEFAULT_ZAP_SCRIPT",
+        "DEFAULT_ZAP_SH_PATH",
+        "NORMALIZE_MODULE_PATH",
+        "USAGE",
+        "WRAPPER_SCRIPT_PATH",
+        "ZapRunnerError",
+        "assertHostAllowed",
+        "buildZapBaselineArgs",
+        "checkZapAvailability",
+        "ingestZapJsonText",
+        "ingestZapReportFile",
+        "isHostAllowed",
+        "launchZapBaseline",
+        "main",
+        "parseAllowlist",
+        "parseArgs",
+        "parseTargetUrl",
+        "resolveZapScript",
+        "validateZapReport"
+      ],
+      "imports": [
+        "../../src/web-abort.mjs",
+        "./lib/loopback-host.mjs",
+        "node:child_process",
+        "node:fs",
+        "node:fs/promises",
+        "node:os",
+        "node:path",
+        "node:url",
+        "node:util"
+      ],
+      "effects_candidates": [
+        "fs",
+        "subprocess"
+      ],
+      "tests_direct": [
+        "lab-abort.test.mjs",
+        "lab-run-cli.test.mjs",
+        "lab-zap-resolve.test.mjs",
+        "lab-zap-runner.test.mjs"
+      ],
+      "entry_point": true
     }
   ]
 }
