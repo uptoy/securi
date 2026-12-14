@@ -27,12 +27,12 @@ const NONPUBLIC_RANGES: readonly (readonly [readonly number[], number])[] = [
 /** 帯域（ドット表記アドレス, プレフィックス長）。NONPUBLIC_RANGES から導く。 */
 export const NONPUBLIC_CIDRS: readonly (readonly [string, number])[] =
   NONPUBLIC_RANGES.map(
-    ([octets, prefix]) => [`${octets.join(".")}`, prefix] as const,
+    ([octets, prefix]): readonly [string, number] => [octets.join("."), prefix],
   );
 
 /** `アドレス/プレフィックス` 表記（guest-egress.sh の一覧と突合する形）。 */
 export const NONPUBLIC_PREFIXES: readonly string[] = NONPUBLIC_CIDRS.map(
-  ([address, prefix]) => `${address}/${prefix}`,
+  ([address, prefix]) => `${address}/${String(prefix)}`,
 );
 
 function parseIPv4(value: string): number | null {
@@ -56,12 +56,12 @@ function parseIPv4(value: string): number | null {
 
 /** 数値組（基底アドレスを 32bit 整数にした形）。NONPUBLIC_CIDRS から導く。 */
 export const NONPUBLIC_SUBNETS: readonly (readonly [number, number])[] =
-  NONPUBLIC_CIDRS.map(([address, prefix]) => {
+  NONPUBLIC_CIDRS.map(([address, prefix]): readonly [number, number] => {
     const base = parseIPv4(address);
     if (base === null) {
       throw new Error(`nonpublic subnet literal is invalid: ${address}`);
     }
-    return [base, prefix] as const;
+    return [base, prefix];
   });
 
 /** 公開 IPv4 なら true。非公開帯域・不正な表記は false（厳格な数値解析）。 */

@@ -23,9 +23,9 @@ const NONPUBLIC_RANGES = [
     [[224, 0, 0, 0], 3],
 ];
 /** 帯域（ドット表記アドレス, プレフィックス長）。NONPUBLIC_RANGES から導く。 */
-export const NONPUBLIC_CIDRS = NONPUBLIC_RANGES.map(([octets, prefix]) => [`${octets.join(".")}`, prefix]);
+export const NONPUBLIC_CIDRS = NONPUBLIC_RANGES.map(([octets, prefix]) => [octets.join("."), prefix]);
 /** `アドレス/プレフィックス` 表記（guest-egress.sh の一覧と突合する形）。 */
-export const NONPUBLIC_PREFIXES = NONPUBLIC_CIDRS.map(([address, prefix]) => `${address}/${prefix}`);
+export const NONPUBLIC_PREFIXES = NONPUBLIC_CIDRS.map(([address, prefix]) => `${address}/${String(prefix)}`);
 function parseIPv4(value) {
     const parts = value.split(".");
     if (parts.length !== 4) {
