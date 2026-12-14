@@ -31,13 +31,17 @@ type EvaluateSpfFn = (records: readonly string[] | null, options: {
   readonly dmarcUnconfirmed?: boolean;
 }) => SpfEvaluationLike;
 
+function isEvaluateSpfFn(value: unknown): value is EvaluateSpfFn {
+  return typeof value === 'function';
+}
+
 const evaluateSpecifier: string = './evaluate.mjs';
 const evaluateModule: unknown = await import(evaluateSpecifier);
 const evaluateSpfValue: unknown = isRecord(evaluateModule) ? evaluateModule['evaluateSpf'] : undefined;
-if (typeof evaluateSpfValue !== 'function') {
+if (!isEvaluateSpfFn(evaluateSpfValue)) {
   throw new TypeError('./evaluate.mjs の evaluateSpf を取得できませんでした');
 }
-const evaluateSpf: EvaluateSpfFn = evaluateSpfValue as EvaluateSpfFn;
+const evaluateSpf: EvaluateSpfFn = evaluateSpfValue;
 const unconfirmedValue: unknown = isRecord(evaluateModule) ? evaluateModule['UNCONFIRMED'] : undefined;
 if (typeof unconfirmedValue !== 'string') {
   throw new TypeError('./evaluate.mjs の UNCONFIRMED を取得できませんでした');
@@ -70,7 +74,7 @@ const SPF_MECHANISMS: ReadonlySet<string> = new Set(['all', 'include', 'a', 'mx'
 const SPF_LOOKUPS: ReadonlySet<string> = new Set(['include', 'a', 'mx', 'ptr', 'exists']);
 const SPF_LOOKUP_LIMIT = 10;
 const DMARC_MAX_QUERIES = 8;
-const RFC = (rfcNumber: number): string => `https://www.rfc-editor.org/rfc/rfc${rfcNumber}.html`;
+const RFC = (rfcNumber: number): string => `https://www.rfc-editor.org/rfc/rfc${String(rfcNumber)}.html`;
 
 function validName(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 253 && value.split('.').every(label => HOST_LABEL.test(label));
@@ -82,7 +86,8 @@ export function validateDkimSelectors(selectors: unknown): string[] {
     || list.some((selector: unknown) => !validName(selector) || selector.length > 127)) {
     throw new Error('DKIM セレクタには小文字の DNS ラベルを最大3件指定できます。');
   }
-  return [...new Set(list as readonly string[])];
+  const validated = list.filter((value): value is string => validName(value));
+  return [...new Set(validated)];
 }
 
 const DNS_FAILED = Object.freeze({
@@ -150,7 +155,8 @@ async function walkDmarc(
     // 同じ名前に複数の記録があれば受信側はすべて破棄し、上位の探索を続ける（§4.10 手順 2）。
     if (matches.length > 1) duplicates.push(domain);
     if (matches.length !== 1) continue;
-    const record = matches[0] as string;
+    const record = matches[0];
+    if (record === undefined) continue;
     if (domain === host) return { state: 'found', domain, record, searched, duplicates };
     const { psd, syntaxError } = interpretDmarc(record, true);
     if (!syntaxError && psd === 'n') return { state: 'found', domain, record, searched, duplicates };
@@ -173,13 +179,15 @@ function dmarcTags(record: string): { tags: Map<string, string>; malformed: bool
   let malformed = false;
   for (const part of record.split(';').map(tag => tag.trim()).filter(Boolean)) {
     const match = /^([A-Za-z]+)\s*=\s*(.*)$/s.exec(part);
-    if (!match) {
+    const rawName = match?.[1];
+    const rawValue = match?.[2];
+    if (rawName === undefined || rawValue === undefined) {
       malformed = true;
       continue;
     }
-    const name = (match[1] as string).toLowerCase();
+    const name = rawName.toLowerCase();
     if (tags.has(name)) malformed = true;
-    tags.set(name, (match[2] as string).trim());
+    tags.set(name, rawValue.trim());
   }
   return { tags, malformed };
 }
@@ -224,7 +232,7 @@ function reportDmarc(walk: DmarcWalk, host: string): DmarcReport {
   const inherited = walk.domain !== host;
   const dmarc = interpretDmarc(walk.record, inherited);
   const value = `${dmarc.tag}=${dmarc.applied}${dmarc.defaulted ? '（省略時の扱い）' : ''}`
-    + `${inherited && dmarc.tag === 'p' ? '（sp なし）' : ''} / t=${dmarc.testMode}${dmarc.pct < 100 ? ` / pct=${dmarc.pct}` : ''}`;
+    + `${inherited && dmarc.tag === 'p' ? '（sp なし）' : ''} / t=${dmarc.testMode}${dmarc.pct < 100 ? ` / pct=${String(dmarc.pct)}` : ''}`;
   const observedValue = inherited ? `${walk.domain} から継承：${value}` : value;
   const scope = inherited
     ? `${host} と親ドメインを照会し、${walk.domain} の記録を適用しました（照会：${searched}。存在するサブドメインには sp、なければ p）。TLD の記録は照会していません。`
@@ -240,7 +248,7 @@ function reportDmarc(walk: DmarcWalk, host: string): DmarcReport {
     evidence: `${walk.domain} は公開接尾辞（psd=y）の記録です。組織ドメインとしての DMARC は見つかりませんでした。`,
     recommendation: '組織ドメインに DMARC レコードを公開してください。',
   };
-  if (inherited && dmarc.np && dmarc.np !== dmarc.applied) return {
+  if (inherited && dmarc.np !== undefined && dmarc.np.length > 0 && dmarc.np !== dmarc.applied) return {
     field, status: 'unverified',
     observedValue: `${walk.domain} に存在するサブドメイン向け ${value}、存在しないサブドメイン向け np=${dmarc.np}`,
     evidence: `${duplicated}親の公開レコードに異なるポリシーが指定されています。このメール認証の照会では DNS 名の存在を確定していないため、適用方針は未確認です（RFC 9989 §4.7）。`,
@@ -272,8 +280,10 @@ interface SpfDmarcView {
 function validSpfNetwork(name: string, rest: string): boolean {
   const match = /^:([^/]+)(?:\/(0|[1-9][0-9]{0,2}))?$/.exec(rest);
   const version = Number(name.at(-1));
-  return match !== null && !(match[1] as string).includes('%') && isIP(match[1] as string) === version
-    && (match[2] === undefined || Number(match[2]) <= (version === 4 ? 32 : 128));
+  const address = match?.[1];
+  const prefix = match?.[2];
+  return address !== undefined && !address.includes('%') && isIP(address) === version
+    && (prefix === undefined || Number(prefix) <= (version === 4 ? 32 : 128));
 }
 
 function validSpfDomainSpec(spec: string): boolean {
@@ -282,7 +292,8 @@ function validSpfDomainSpec(spec: string): boolean {
   const labels = expanded.replace(/\.$/, '').split('.');
   // A domain-spec may end with a macro instead of a static top label.
   const dynamicEnd = /%\{[slodipvh][0-9]*r?[.\-+,/_=]*\}$/i.test(spec);
-  return (dynamicEnd || (labels.length > 1 && /[a-z]/i.test(labels.at(-1) as string)))
+  const lastLabel = labels.at(-1);
+  return (dynamicEnd || (labels.length > 1 && lastLabel !== undefined && /[a-z]/i.test(lastLabel)))
     && labels.every(label => /^[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?$/i.test(label));
 }
 
@@ -305,7 +316,12 @@ function analyzeSpf(record: string): SpfAnalysis {
   for (const term of record.split(/ +/).slice(1).filter(Boolean)) {
     const modifier = /^([A-Za-z][A-Za-z0-9_.-]*)=/.exec(term);
     if (modifier) {
-      const name = (modifier[1] as string).toLowerCase();
+      const rawName = modifier[1];
+      if (rawName === undefined) {
+        result.unknown += 1;
+        continue;
+      }
+      const name = rawName.toLowerCase();
       if (!/^[!-~]*$/.test(term) || (['redirect', 'exp'].includes(name) && modifier[0] === term)) result.unknown += 1;
       if (name === 'redirect') {
         result.redirect += 1;
@@ -335,16 +351,17 @@ function analyzeSpf(record: string): SpfAnalysis {
 function reportSpf(records: readonly string[] | null, dmarc: SpfDmarcView): MailResultFields {
   if (records === null) return DNS_FAILED;
   const matches = records.filter(record => SPF.test(record));
-  if (!matches.length) return {
+  const onlyRecord = matches.at(0);
+  if (onlyRecord === undefined) return {
     status: 'missing', observedValue: '完全一致の名前に SPF1 TXT なし',
     evidence: '入力ホストの公開 TXT に SPF レコードが見つかりませんでした。SPF は親ドメインから継承されません。',
   };
   if (matches.length > 1) return {
-    status: 'review', priority: 'P2', observedValue: `${matches.length}件の SPF1 TXT`,
+    status: 'review', priority: 'P2', observedValue: `${String(matches.length)}件の SPF1 TXT`,
     evidence: '同じ名前に複数の SPF レコードがあり、受信側の評価は permerror になります（RFC 7208 §4.5）。',
   };
-  const spf = analyzeSpf(matches[0] as string);
-  const lookups = `このレコードで DNS 照会が発生し得る項目 ${spf.lookups} 件（受信側の評価上限 ${SPF_LOOKUP_LIMIT}。include・redirect 先の照会数は未確認）。`;
+  const spf = analyzeSpf(onlyRecord);
+  const lookups = `このレコードで DNS 照会が発生し得る項目 ${String(spf.lookups)} 件（受信側の評価上限 ${String(SPF_LOOKUP_LIMIT)}。include・redirect 先の照会数は未確認）。`;
   if (spf.unknown || spf.redirect > 1 || spf.exp > 1) return {
     status: 'review', priority: 'P2', observedValue: 'SPF1 TXT あり（構文・照会数を要確認）',
     evidence: `機構または修飾子の構文不正、あるいは redirect・exp の重複があり、受信側の評価は permerror になります（RFC 7208 §4.6）。${lookups}`,
@@ -353,7 +370,8 @@ function reportSpf(records: readonly string[] | null, dmarc: SpfDmarcView): Mail
     status: 'review', priority: 'P2', observedValue: 'SPF1 TXT あり（構文・照会数を要確認）',
     evidence: `送信元によっては照会上限を超え、permerror になる可能性があります（RFC 7208 §4.6.4）。${lookups}`,
   };
-  const observedValue = spf.all.length === 1 ? `${spf.all[0]}all` : spf.all.length ? 'all が複数'
+  const allHead = spf.all[0];
+  const observedValue = allHead !== undefined && spf.all.length === 1 ? `${allHead}all` : spf.all.length ? 'all が複数'
     : spf.redirect ? 'redirect のみ（all 指定なし）' : 'all 指定なし';
   if (spf.all.length > 1) return {
     status: 'review', observedValue, evidence: '全送信元に対する既定の扱いが複数あり、最初の指定以外は評価されません。',
@@ -384,12 +402,10 @@ function reportSpf(records: readonly string[] | null, dmarc: SpfDmarcView): Mail
 
 // ---- DKIM（RFC 6376、RFC 8301、RFC 8463） ----
 
-/** DKIM 鍵の検査結果。label があるときは有効な鍵種別、reason があるときはその理由。 */
-interface DkimKeyInfo {
-  readonly label?: string;
-  readonly reason?: string;
-  readonly bits?: number | undefined;
-}
+/** DKIM 鍵の検査結果。有効な鍵種別があるときは label、ないときは reason を持つ。 */
+type DkimKeyInfo =
+  | { readonly label: string; readonly bits?: number | undefined }
+  | { readonly reason: string };
 
 /** DKIM 1セレクタ分の判定（kind は採点対象の選出にだけ使う）。 */
 interface DkimOutcome {
@@ -408,13 +424,15 @@ function dkimTags(text: string): { tags: Map<string, string>; first: string | nu
   for (const part of text.split(';').map(tag => tag.trim()).filter(Boolean)) {
     // タグ名は大文字小文字を区別する（RFC 6376 §3.2）。
     const match = /^([A-Za-z][A-Za-z0-9_]*)\s*=\s*([\s\S]*)$/.exec(part);
-    if (!match) {
+    const tagName = match?.[1];
+    const tagValue = match?.[2];
+    if (tagName === undefined || tagValue === undefined) {
       invalid = true;
       continue;
     }
-    first ??= match[1] as string;
-    if (tags.has(match[1] as string)) invalid = true;
-    tags.set(match[1] as string, (match[2] as string).trim());
+    first ??= tagName;
+    if (tags.has(tagName)) invalid = true;
+    tags.set(tagName, tagValue.trim());
   }
   return { tags, first, invalid };
 }
@@ -433,7 +451,7 @@ function inspectDkimKey(type: string, data: string): DkimKeyInfo {
       const key = createPublicKey({ key: der, format: 'der', type: format });
       if (key.asymmetricKeyType !== 'rsa') return { reason: 'k=rsa と公開鍵の種別が一致しません。' };
       const bits: number | undefined = key.asymmetricKeyDetails?.modulusLength;
-      return { label: `RSA ${bits} ビットの公開鍵`, bits };
+      return { label: `RSA ${bits === undefined ? 'undefined' : String(bits)} ビットの公開鍵`, bits };
     } catch {
       // 次の形式を試す。
     }
@@ -446,13 +464,14 @@ function interpretDkimRecord(text: string): DkimOutcome | null {
   const { tags, first, invalid } = dkimTags(text);
   if (tags.has('v') ? first !== 'v' || tags.get('v') !== 'DKIM1' : !tags.has('p')) return null;
   const review = (observedValue: string, evidence: string, priority?: string): DkimOutcome => ({
-    kind: 'review', status: 'review', observedValue, evidence, ...(priority ? { priority } : {}),
+    kind: 'review', status: 'review', observedValue, evidence, ...(priority !== undefined && priority.length > 0 ? { priority } : {}),
   });
-  if (invalid || !tags.has('p')) return review('鍵レコードの構文を要確認', 'タグの区切り・重複が不正か、必須の p タグがありません。');
-  const data = (tags.get('p') as string).replace(/\s+/g, '');
+  const pValue = tags.get('p');
+  if (invalid || pValue === undefined) return review('鍵レコードの構文を要確認', 'タグの区切り・重複が不正か、必須の p タグがありません。');
+  const data = pValue.replace(/\s+/g, '');
   if (!data) return review('公開鍵が失効（p が空）', '空の p タグは鍵の失効を表します（RFC 6376 §3.6.1）。このセレクタの署名は検証できません。');
   const key = inspectDkimKey((tags.get('k') ?? 'rsa').trim().toLowerCase(), data);
-  if (!key.label) return review('公開鍵を解釈できず', key.reason as string);
+  if (!('label' in key)) return review('公開鍵を解釈できず', key.reason);
   const list = (name: string): string[] | undefined => tags.get(name)?.split(':').map(value => value.trim().toLowerCase());
   const hTags = list('h');
   const sTags = list('s');
@@ -460,7 +479,7 @@ function interpretDkimRecord(text: string): DkimOutcome | null {
   const problems = [
     hTags && !hTags.includes('sha256') ? 'h タグが sha256 を含みません（RFC 8301 で sha1 は使用不可）。' : '',
     sTags && !sTags.some(value => value === '*' || value === 'email') ? 's タグがメール用途を含みません。' : '',
-    tTags?.includes('y') ? '試験モード（t=y）です。' : '',
+    tTags !== undefined && tTags.includes('y') ? '試験モード（t=y）です。' : '',
     key.bits !== undefined && key.bits < 1024 ? '1024 ビット未満の RSA 鍵は受信側で検証されません（RFC 8301 §3.2）。'
       : key.bits !== undefined && key.bits < 2048 ? '2048 ビット以上の RSA 鍵が推奨されています（RFC 8301 §3.2）。' : '',
   ].join('');
@@ -474,16 +493,17 @@ function interpretDkimRecord(text: string): DkimOutcome | null {
 function reportDkim(records: readonly string[] | null): DkimOutcome {
   if (records === null) return { kind: 'failed', ...DNS_FAILED };
   const keys = records.map(interpretDkimRecord).filter((record): record is DkimOutcome => record !== null);
-  if (!keys.length) return {
+  const onlyKey = keys.at(0);
+  if (onlyKey === undefined) return {
     kind: 'absent', status: 'review', observedValue: records.length ? 'DKIM の鍵レコードではない TXT のみ' : '指定セレクタに TXT なし',
     evidence: 'このセレクタでは公開鍵を確認できません。セレクタの誤り・変更（ローテーション）と DKIM の未設定は DNS だけでは区別できないため、設定なしとは判定しません。',
     recommendation: '送信メールの DKIM-Signature の s= と d= を確認し、登録したセレクタと DNS の公開鍵を一致させてください。',
   };
   if (keys.length > 1) return {
-    kind: 'review', status: 'review', observedValue: `鍵レコードが ${keys.length} 件`,
+    kind: 'review', status: 'review', observedValue: `鍵レコードが ${String(keys.length)} 件`,
     evidence: '同じセレクタに複数の鍵レコードがあり、受信側がどれを使うかは定まりません（RFC 6376 §3.6.2.2）。',
   };
-  return keys[0] as DkimOutcome;
+  return onlyKey;
 }
 
 // 採点に入れる DKIM は最大1行。検証できた鍵があればそれを、なければ取得失敗、なければ最初の行を使う。
@@ -511,7 +531,8 @@ export async function inspectMailDns(host: string, {
   timeoutMs = 2500,
   signal,
 }: MailDnsOptions = {}): Promise<MailCheck[]> {
-  if (!validName(host) || !host.includes('.') || !/[a-z]/.test(host.split('.').at(-1) as string)) throw new Error('入力ホストが不正です。');
+  const topLabel = host.split('.').at(-1);
+  if (!validName(host) || !host.includes('.') || topLabel === undefined || !/[a-z]/.test(topLabel)) throw new Error('入力ホストが不正です。');
   const configured = validateDkimSelectors(selectors);
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 5000) throw new Error('DNS の期限が不正です。');
   if (signal != null && (typeof signal !== 'object' || typeof signal.aborted !== 'boolean'
@@ -579,15 +600,15 @@ export async function inspectMailDns(host: string, {
     },
   ];
   const dkimRow = (selector: string | null, index: number, result: MailResultFields): MailCheck => ({
-    id: selector ? 'dkim-' + String(index + 1) : 'dkim', title: selector ? `DKIM（公開鍵）— ${selector}` : 'DKIM（公開鍵）',
-    category: 'mail', field: selector ? dkimQueries[index] : undefined, source: [RFC(6376) + '#section-3.6.1', RFC(8301) + '#section-3.2', RFC(8463) + '#section-4'],
+    id: selector !== null && selector.length > 0 ? 'dkim-' + String(index + 1) : 'dkim', title: selector !== null && selector.length > 0 ? `DKIM（公開鍵）— ${selector}` : 'DKIM（公開鍵）',
+    category: 'mail', field: selector !== null && selector.length > 0 ? dkimQueries[index] : undefined, source: [RFC(6376) + '#section-3.6.1', RFC(8301) + '#section-3.2', RFC(8463) + '#section-4'],
     criterion: '管理者が登録したセレクタの TXT だけを照会し、単一の鍵レコードの公開鍵、鍵長、試験モード、ハッシュ・用途の指定を確認します。セレクタの推測はしません。',
     recommendation: '送信メールの DKIM-Signature の s= と d= を確認し、送信ドメインの管理者がセレクタを登録してください。',
     verify: '対象セレクタで再診断してください。実際の署名は、受信側の既存メールで DKIM-Signature の s=・d= と信頼できる Authentication-Results の dkim=pass を照合してください。',
     dkim: {
       signingDomain: host,
       selector,
-      selectorSource: selector ? 'operator-configured' : 'unconfigured',
+      selectorSource: selector !== null && selector.length > 0 ? 'operator-configured' : 'unconfigured',
       messageSignatureVerified: false,
     },
     ...result,
@@ -605,7 +626,9 @@ export async function inspectMailDns(host: string, {
       ...(outcome.recommendation !== undefined ? { recommendation: outcome.recommendation } : {}),
       ...(outcome.priority !== undefined ? { priority: outcome.priority } : {}),
     };
-    return dkimRow(configured[index] as string, index, index === scored ? result : {
+    const selector = configured[index];
+    if (selector === undefined) throw new TypeError('DKIM セレクタの対応が取れませんでした');
+    return dkimRow(selector, index, index === scored ? result : {
       ...result, scoreable: false,
       evidence: result.evidence + (outcomes[scored]?.kind === 'valid' ? '他のセレクタで公開鍵を確認したため、この行は採点に含めません。'
         : '複数のセレクタのうち1行だけを採点に含めます。'),
