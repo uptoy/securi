@@ -68,7 +68,8 @@ export interface OcspEvidenceInput {
   readonly serialNumber: string;
   readonly issuerNameHash: string | null;
   readonly issuerKeyHash: string | null;
-  readonly status: "good" | "revoked" | "unknown" | string;
+  /** 判読できる値は "good" | "revoked" | "unknown"。それ以外は invalid-status として未検証にする。 */
+  readonly status: string;
   readonly producedAt: string | Date | number;
   readonly thisUpdate: string | Date | number;
   readonly nextUpdate: string | Date | number | null;
@@ -123,9 +124,10 @@ export interface RevocationFetchRequest {
   readonly certificate: CertificateRevocationRef;
 }
 
+/** 証跡を直接返すか Promise で返す。戻り値は `unknown` として検証器が判読する。 */
 export type RevocationEvidenceFetcher = (
   request: RevocationFetchRequest,
-) => Promise<unknown> | unknown;
+) => unknown;
 
 export interface FetchAndVerifyCrlInput {
   readonly certificate: CertificateRevocationRef;
