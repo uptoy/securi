@@ -22,10 +22,17 @@ function isRecord(value) {
 function asRecord(value) {
     return isRecord(value) ? value : {};
 }
-// ?? の意味を保ちながら文字列化する。null / undefined のときだけ undefined を返す。
+// 文字列・数値・真理値・bigint だけを文字列にする。オブジェクトや配列は undefined にし、"[object Object]" を作らない。
+function scalarText(value) {
+    if (typeof value === 'string')
+        return value;
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint')
+        return String(value);
+    return undefined;
+}
+// ?? の意味を保ちながら文字列化する。null / undefined や文字列化できない値は undefined を返す。
 function stringField(record, key) {
-    const value = record[key];
-    return value === undefined || value === null ? undefined : String(value);
+    return scalarText(record[key]);
 }
 // 配列の要素をレコードとして取り出す。配列でなければ空の一覧にする。
 function recordList(value) {
@@ -52,7 +59,7 @@ export function niktoErrors(reports) {
 }
 // 文面の比較に使う鍵（英数字だけ、小文字、長さを制限）。
 function messageKey(msg) {
-    return String(msg ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 120);
+    return (scalarText(msg) ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 120);
 }
 export function normalizeNikto(reports, meta) {
     const out = [];
@@ -62,11 +69,11 @@ export function normalizeNikto(reports, meta) {
             if (id === 'FAIL')
                 continue;
             const msg = stringField(v, 'msg') ?? '';
-            const target = joinTarget(meta.target, stringField(v, 'url') ?? '');
+            const target = joinTarget(scalarText(meta.target), stringField(v, 'url') ?? '');
             out.push(makeFinding({
                 tool: 'nikto',
-                source: `nikto ${meta.version}`,
-                mode: meta.mode,
+                source: `nikto ${scalarText(meta.version) ?? ''}`,
+                mode: scalarText(meta.mode) ?? '',
                 category: classifyText(msg),
                 title: `Nikto ${id}: ${short(msg, 120)}`,
                 severity: 'info',
