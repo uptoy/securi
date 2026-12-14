@@ -15,7 +15,7 @@
 | /report.html /report.pdf | GET/HEAD | 静的帳票モード時のみ (portfolio.mjs登録) |
 
 エラー形式は三系統: 診断失敗=HTML、入口失敗=短い平文、進捗成功=JSON。POST+未対応経路は405、GET+未対応は404 (D07-02)。
-認証はBasic/Cloudflare/IAP切替 (portfolio.mjs)。診断設定がある場合はBasic必須。環境変数は下表の58種で、portfolioの起動引数はない。roleは解決されるが権限判定に使われない (D07-08/R08-02)。
+認証はBasic/Cloudflare/IAP切替 (portfolio.mjs)。診断設定がある場合はBasic必須。環境変数は下表の63種で、portfolioの起動引数はない。roleは解決されるが権限判定に使われない (D07-08/R08-02)。
 CLI契約は入口ごとに違う (diagnose/diagnose-shared/diagnose-offline/run-lab)。終了コードと--helpの有無はD07-10/11/12参照。OpenAPI自動生成は不可 (手書き部分スキーマのみ可、D07-13)。
 
 ## フォーム mode の写像 (`/diagnosis`、D07-04)
@@ -46,9 +46,9 @@ Lab には到達方法の異なる2系統があり、混同しない。
 
 Lab の実行には stage-engine の共通イメージを使わない（Lab はツリーから実行する。ADR-008 参照）。
 
-## 環境変数一覧 (58種)
+## 環境変数一覧 (63種)
 
-抽出範囲: `poc/src/` と `poc/bin/` の `.mts` / `.mjs` における `env.*` と `process.env.*` の直接参照 (`poc/bin/portfolio.mjs` の `loadPortfolioAuditSettings(env = process.env)` と `startPortfolio(env = process.env)` を含む)。`poc/src/exec.mjs` の `CHILD_ENV_KEYS` は `process.env[key]` 経由の動的継承であり、本表の直接参照58種には数えない。`SECURi_VERIFIER_PATH` は大文字小文字が異なる別の名前としてコードに現れるため、別行に数える。
+抽出範囲: `poc/src/` と `poc/bin/` の `.mts` / `.mjs` における `env.*`、`env?.*`、`env[...]`、`process.env.*` の直接参照 (`poc/bin/portfolio.mjs` の `loadPortfolioAuditSettings(env = process.env)` と `startPortfolio(env = process.env)` を含む)。直接参照は62種、定数経由の間接参照は1種（`SECURI_CONSENT_INTEGRITY_KEY` は `CONSENT_INTEGRITY_KEY_ENV` 定数を `process.env[...]` で読む）で、合計63種である。コメントだけに現れる名前は数えない。`poc/src/exec.mjs` の `CHILD_ENV_KEYS` は `process.env[key]` 経由の動的継承であり、本表には数えない。`SECURi_VERIFIER_PATH` は大文字小文字が異なる別の名前としてコードに現れるため、別行に数える。
 
 既定値は各参照箇所の分岐から読んだ。真偽系は正確に `'1'` のときだけ有効で、未設定時は無効である。ファイル系は未設定時に設定キー自体が作られないものがある。
 
@@ -65,6 +65,7 @@ Lab の実行には stage-engine の共通イメージを使わない（Lab は�
 | `PORTFOLIO_AUDIT_CARPATHIAN_REFRESH` | 無効 | Carpathian フィードの再取得を許可する | `poc/bin/portfolio.mjs:550` |
 | `PORTFOLIO_AUDIT_CARPATHIAN_SHA256` | なし（検証で不一致） | Carpathian 投影の期待 SHA-256 | `poc/bin/portfolio.mjs:548` |
 | `PORTFOLIO_AUDIT_CRAWL` | 無効 | クロール検査を有効にする | `poc/bin/portfolio.mjs:496` |
+| `PORTFOLIO_AUDIT_CRAWL_MAX_PAGES` | 未設定時は既定の予算のまま | クロールの最大ページ数の運用上限。非負整数だけを受け付け、`MAX_CRAWL_PAGES`（10）を超える値は切り詰める（予算を広げない） | `poc/bin/portfolio.mjs:536`、`poc/bin/portfolio.mjs:457`、`poc/src/web-crawl.mts:52` |
 | `PORTFOLIO_AUDIT_DKIM` | キーなし | ホスト別 DKIM セレクタの JSON 文字列 | `poc/bin/portfolio.mjs:527` |
 | `PORTFOLIO_AUDIT_DNSSEC` | 検証なし | `unbound` のときだけ DNSSEC 検証を有効にする | `poc/bin/portfolio.mjs:522` |
 | `PORTFOLIO_AUDIT_EOL` | キーなし | EOL 投影 JSON のパス（64KiB 上限） | `poc/bin/portfolio.mjs:543` |
@@ -90,6 +91,7 @@ Lab の実行には stage-engine の共通イメージを使わない（Lab は�
 | `PORTFOLIO_CONSENT` | 無効 | 同意台帳ストアを有効にする（正確な `'1'` のみ） | `poc/bin/portfolio.mjs:484` |
 | `PORTFOLIO_CONSENT_DENIAL_FILE` | 同意台帳パス＋`.denials.jsonl` | 拒否行の追記先ファイル | `poc/bin/portfolio.mjs:418` |
 | `PORTFOLIO_CONSENT_FILE` | なし（同意有効時は必須） | 同意台帳ファイルのパス | `poc/bin/portfolio.mjs:410` |
+| `PORTFOLIO_CONSENT_HEAD_FILE` | `<PORTFOLIO_CONSENT_FILE>.head.json` | 同意台帳の先頭記録（head）ファイルのパス。台帳と世代・先頭の整合を読み取りごとに照合する | `poc/bin/portfolio.mjs:482` |
 | `PORTFOLIO_CONSENT_INTERVAL_MS` | キーなし | 同意の再検証間隔の設定値（整数10〜600000以外は起動時エラー） | `poc/bin/portfolio.mjs:414` |
 | `PORTFOLIO_CONSENT_TTL_HOURS` | キーなし | 同意レコードの有効期間の設定値（整数1〜8760時間をmsへ変換） | `poc/bin/portfolio.mjs:415` |
 | `PORTFOLIO_DIAGNOSTIC_LEASE` | 無効 | 診断リース取得を有効にする | `poc/bin/portfolio.mjs:493` |
@@ -109,6 +111,9 @@ Lab の実行には stage-engine の共通イメージを使わない（Lab は�
 | `PORTFOLIO_RUNTIME` | ローカル扱い | `cloud-run` のときだけ Cloud Run 扱い、それ以外の設定値は起動時エラー | `poc/bin/portfolio.mjs:466` |
 | `PORTFOLIO_WEB_CHECK` | 無効 | Web-Check ブリッジを有効にする（既定 OFF、ADR-002） | `poc/bin/portfolio.mjs:502` |
 | `PORTFOLIO_WEB_CHECK_BASE_URL` | ブリッジ既定のループバック宛先 | Web-Check の宛先（ループバック以外は拒否） | `poc/bin/portfolio.mjs:504` |
+| `SECURI_CONSENT_INTEGRITY_KEY` | なし（未設定・空白・デコード後32バイト未満は拒否。fail-closed） | 同意レコード完全性の HMAC 鍵。hex / base64（base64url 可）/ UTF-8 の順に解釈し、明示指定があれば優先する。定数 `CONSENT_INTEGRITY_KEY_ENV` 経由で読む（間接参照） | `poc/src/web-consent.mts:133`、`poc/src/web-consent.mts:1416` |
+| `SECURI_OWN_HOST` | なし（未設定・空白は fail-closed のエラー） | 承認済みの自社ホスト。自ホスト解決（`getOwnHost`）の時点で読み、import 時には読まない。テストの既定は `poc/package.json` の test スクリプトが `example.test` を設定する | `poc/src/own-host.mts:21` |
 | `SECURI_TLS_TARGET_IP` | 空文字列（一致なし、fail closed） | 承認済み TLS 対象 IP の照合値 | `poc/bin/render-engine-profile.mjs:34` |
 | `SECURI_VERIFIER_PATH` | なし（検証器なし） | オフライン失効検証器の実行パス候補 | `poc/bin/portfolio.mjs:350` |
 | `SECURi_VERIFIER_PATH` | なし（検証器なし） | 同上の代替表記の実行パス候補 | `poc/bin/portfolio.mjs:350` |
+| `TRIVY_CACHE_DIR` | `~/.cache/trivy`（homedir 基準） | Trivy キャッシュ先の上書き。絶対パスのときだけ採用し、相対・空白は既定へ落とす | `poc/src/modes.mts:2029`、`poc/src/modes.mjs:1402` |
