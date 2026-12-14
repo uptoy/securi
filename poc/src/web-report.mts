@@ -417,8 +417,46 @@ function withCheckLabels(model: ReportModel): ReportModel {
 
 const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
+// String(value ?? '') と同じ変換（nullish は空文字）。オブジェクトは
+// Symbol.toPrimitive → toString → valueOf の順に呼び、プリミティブでなければ
+// String() と同じ TypeError にする。
+function primitiveToString(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value);
+  if (typeof value === 'symbol') return value.toString();
+  if (value === null) return 'null';
+  return 'undefined';
+}
+
+function displayString(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint' || typeof value === 'symbol') {
+    return primitiveToString(value);
+  }
+  const toPrimitive: unknown = Reflect.get(value, Symbol.toPrimitive);
+  if (toPrimitive !== undefined && toPrimitive !== null) {
+    if (typeof toPrimitive !== 'function') throw new TypeError('Cannot convert object to primitive value');
+    const hinted: unknown = Reflect.apply(toPrimitive, value, ['string']);
+    if ((typeof hinted === 'object' && hinted !== null) || typeof hinted === 'function') {
+      throw new TypeError('Cannot convert object to primitive value');
+    }
+    return primitiveToString(hinted);
+  }
+  for (const key of ['toString', 'valueOf']) {
+    const method: unknown = Reflect.get(value, key);
+    if (typeof method === 'function') {
+      const result: unknown = Reflect.apply(method, value, []);
+      if (typeof result !== 'object' || result === null) {
+        if (typeof result !== 'function') return primitiveToString(result);
+      }
+    }
+  }
+  throw new TypeError('Cannot convert object to primitive value');
+}
+
 export function escapeHtml(value: unknown): string {
-  return String(value ?? '').replace(/[&<>"']/g, (char) => HTML_ESCAPES[char] ?? char);
+  return displayString(value).replace(/[&<>"']/g, (char) => HTML_ESCAPES[char] ?? char);
 }
 
 export const AUDIT_SUMMARY_CSS: string = `
@@ -527,8 +565,8 @@ function table(headers: readonly string[], rows: readonly (readonly string[])[])
     `<td data-label="${escapeHtml(headers[index])}">${cell}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
 
-function radarGeometry(axes: readonly RadarAxisLike[] | null): RadarGeometryLike | null {
-  if (!Array.isArray(axes) || axes.length < 3) return null;
+function radarGeometry(axes: readonly RadarAxisLike[] | null | undefined): RadarGeometryLike | null {
+  if (axes === null || axes === undefined || axes.length < 3) return null;
   const point = (index: number, radius: number): [number, number] => {
     const angle = -Math.PI / 2 + index * Math.PI * 2 / axes.length;
     return [Math.cos(angle) * radius, Math.sin(angle) * radius];
@@ -541,9 +579,9 @@ function radarGeometry(axes: readonly RadarAxisLike[] | null): RadarGeometryLike
   };
 }
 
-function htmlRadar(axes: readonly RadarAxisLike[] | null): string {
+function htmlRadar(axes: readonly RadarAxisLike[] | null | undefined): string {
   const geometry = radarGeometry(axes);
-  if (!geometry || axes === null) return '';
+  if (!geometry || axes === null || axes === undefined) return '';
   const mapPoint = ([x, y]: readonly [number, number]): string[] => [110 + 80 * x, 110 + 80 * y].map((n) => n.toFixed(1));
   const polygon = (points: readonly (readonly [number, number])[]): string => points.map((point) => mapPoint(point).join(',')).join(' ');
   const description = axes.map((axis) => `${axis.index} ${axis.label}`).join('、');
@@ -840,7 +878,7 @@ export function renderReportSections(model: ReportModel, { collapsible = false }
 // 互換用：集計結果（summarizeWebAudit の戻り値）から、総合評価と分野別等級の部分だけを作る。
 // 公開情報の点検（publicLookup、または summary.publicLookup）では総合点・分野別等級・採点内訳を出さない（仕様08）。
 export function renderAuditSummary(summary: unknown, { publicLookup = false }: { publicLookup?: boolean } = {}): string {
-  const isPublic = publicLookup === true || (isRecord(summary) && summary['publicLookup'] === true);
+  const isPublic = publicLookup || (isRecord(summary) && summary['publicLookup'] === true);
   const view = describeSummary(summary, { publicLookup: isPublic });
   const model: OverviewModelLike | undefined = isPublic ? { publicLookup: true, showScores: false, showScore: false, audience: 'internal' } : undefined;
   return `<div aria-label="評価サマリー">${overviewSection(view, model)}${isPublic ? '' : categoriesSection(view)}</div>`;
@@ -896,7 +934,7 @@ function wrappedLines(value: unknown, limit: number): { start: number; character
   let line: string[] = [];
   let width = 0;
   let start = 0;
-  [...String(value ?? '')].forEach((character, index) => {
+  Array.from(displayString(value)).forEach((character, index) => {
     if (character === '\n') {
       lines.push({ start, characters: line });
       line = [];
@@ -934,7 +972,7 @@ function isPdfUrlCharacter(character: string): boolean {
 
 // 印刷される http(s) URL の範囲を、折り返し前の元の文字列基準で返す。
 function findPdfUrls(value: unknown): PdfUrlRangeLike[] {
-  const characters = [...String(value ?? '')];
+  const characters = Array.from(displayString(value));
   const urls: PdfUrlRangeLike[] = [];
   for (let index = 0; index < characters.length; index += 1) {
     if (characters[index] !== 'h') continue;
@@ -1076,7 +1114,7 @@ function maskPdfAnnotationParam(prefix: string, name: string, eq: string, value:
 }
 
 function maskPdfAnnotationUrl(url: string): string {
-  const withoutUserinfo = String(url)
+  const withoutUserinfo = url
     .replace(PDF_ANNOT_USERINFO, '$1[MASKED]@')
     .replace(PDF_ANNOT_USERINFO_ENCODED, '$1[MASKED]@');
   const withKnownTokens = withoutUserinfo
@@ -1114,14 +1152,14 @@ function utf16Hex(value: string): string {
 }
 
 function textLine(value: string, x: number, y: number, size: number, { bold = false }: { bold?: boolean } = {}): string {
-  const runs = String(value).match(/[ -~]+|[^ -~]+/gu) ?? [];
+  const runs = value.match(/[ -~]+|[^ -~]+/gu) ?? [];
   let offset = x;
   return runs.map((run) => {
     // Standard Courier gives ASCII values predictable glyph widths across PDF viewers.
     const ascii = /^[ -~]/.test(run);
     const encoded = ascii ? Buffer.from(run, 'ascii').toString('hex') : utf16Hex(run);
     const command = `BT /${ascii ? 'F2' : 'F1'} ${size} Tf${bold ? ' 2 Tr 0.3 w' : ''} 1 0 0 1 ${offset.toFixed(2)} ${y.toFixed(2)} Tm <${encoded}> Tj${bold ? ' 0 Tr' : ''} ET\n`;
-    offset += [...run].length * size * (ascii ? 0.6 : 1);
+    offset += Array.from(run).length * size * (ascii ? 0.6 : 1);
     return command;
   }).join('');
 }
@@ -1138,7 +1176,10 @@ function createPdfLayout(title: string): PdfLayout {
   const pages: string[] = [];
   const links: PdfLinkLike[][] = [];
   let y = 0;
-  const out = (command: string): void => { pages[pages.length - 1] += command; };
+  const out = (command: string): void => {
+    const lastIndex = pages.length - 1;
+    pages[lastIndex] = (pages[lastIndex] ?? 'undefined') + command;
+  };
   const newPage = ({ cover = false }: { cover?: boolean } = {}): void => {
     pages.push('');
     links.push([]);
@@ -1226,7 +1267,7 @@ function createPdfLayout(title: string): PdfLayout {
   };
 }
 
-function pdfRadar(axes: readonly RadarAxisLike[] | null, centerX: number, centerY: number): string {
+function pdfRadar(axes: readonly RadarAxisLike[] | null | undefined, centerX: number, centerY: number): string {
   const geometry = radarGeometry(axes);
   if (!geometry) return '';
   const mapPoint = ([x, y]: readonly [number, number]): string[] => [centerX + 62 * x, centerY - 62 * y].map((n) => n.toFixed(1));
@@ -1237,7 +1278,7 @@ function pdfRadar(axes: readonly RadarAxisLike[] | null, centerX: number, center
     const [x = 0, y = 0] = mapPoint(point).map(Number);
     return textLine(label, x - label.length * 2.7, y - 3, 9);
   }).join('');
-  return '0.95 0.97 0.97 rg 381 ' + (centerY - 91) + ' 169 182 re f\n'
+  return '0.95 0.97 0.97 rg 381 ' + String(centerY - 91) + ' 169 182 re f\n'
     + '0.77 0.84 0.83 RG 0.6 w\n' + rings + spokes + `0.67 0.84 0.81 rg ${ACCENT} RG 1.4 w\n`
     + path(geometry.plot) + ` B\n${INK} rg ${INK} RG\n` + labels;
 }
@@ -1498,7 +1539,7 @@ function pdfMethod(doc: PdfLayout, model: ReportModel): void {
 
 // 仕様08のフッター: 全ページに対象ホスト・観測日時（JST）・ルール版・ページ番号を置く。
 function pdfFooterHost(target: unknown): string {
-  const raw = String(target ?? '').trim();
+  const raw = displayString(target).trim();
   if (!raw) return '対象ホスト記録なし';
   try {
     const host = new URL(raw).hostname;
@@ -1523,7 +1564,7 @@ function pdfFooterLine(model: ReportModel): string {
   const observed = pdfFooterObserved(model.meta);
   const versionRow = model.meta?.find(([label]) => label === '評価基準')?.[1];
   const version = versionRow ? versionRow.replace(/（[^）]*）$/, '') : WEB_SCORE_METHOD.version;
-  const widthOf = (text: string): number => [...text].reduce((total, character) => total + pdfCharWidth(character, 8), 0);
+  const widthOf = (text: string): number => Array.from(text).reduce((total, character) => total + pdfCharWidth(character, 8), 0);
   const limit = 298;
   const full = `${host} / ${observed} / ${version}`;
   if (widthOf(full) <= limit) return full;
@@ -1566,7 +1607,7 @@ export function renderAuditPdf(report: unknown, { audience }: { audience?: strin
 
 // 証跡 PDF の本文は復号可能な16進文字列で埋め込むだけのため、描画前にマスクする。
 function maskEvidenceText(value: string): string {
-  return maskSecrets(String(value)).maskedText;
+  return maskSecrets(value).maskedText;
 }
 
 export function renderExecutionEvidencePdf(title: string, sections: readonly { readonly heading: string; readonly lines: readonly string[] }[]): BufferBytes {
