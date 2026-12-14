@@ -66,7 +66,13 @@ async function reapStale(directory, isAlive, staleEmptyMs = 60_000) {
     if (error.code === 'ENOENT') return false;
     throw error;
   }
-  await rmdir(directory);
+  try {
+    await rmdir(directory);
+  } catch (error) {
+    if (error.code === 'ENOENT') return true;
+    if (error.code === 'ENOTEMPTY') return false;
+    throw error;
+  }
   return true;
 }
 
@@ -95,8 +101,22 @@ export async function claimTargetLock(outDir, { waitMs = 2 * 60 * 60 * 1000, pol
     try {
       await writeFile(marker, '', { flag: 'wx', mode: 0o600 });
     } catch (error) {
+      if (error.code === 'ENOENT' || error.code === 'EINVAL') {
+        if (signal?.aborted) throw signal.reason ?? new Error('AbortError');
+        if (performance.now() - started >= waitMs) throw new Error('診断ロックの待ち時間が上限を超えました。');
+        continue;
+      }
       await rmdir(directory).catch(() => {});
       throw error;
+    }
+    const ownName = marker.slice(directory.length + 1);
+    const entries = await readdir(directory).catch(() => null);
+    if (entries === null || entries.length !== 1 || entries[0] !== ownName) {
+      await unlink(marker).catch(() => {});
+      await rmdir(directory).catch(() => {});
+      if (signal?.aborted) throw signal.reason ?? new Error('AbortError');
+      if (performance.now() - started >= waitMs) throw new Error('診断ロックの待ち時間が上限を超えました。');
+      continue;
     }
     return () => {
       try {
@@ -105,7 +125,11 @@ export async function claimTargetLock(outDir, { waitMs = 2 * 60 * 60 * 1000, pol
         if (error.code === 'ENOENT') return;
         throw error;
       }
-      rmdirSync(directory);
+      try {
+        rmdirSync(directory);
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+      }
     };
   }
 }
