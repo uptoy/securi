@@ -42,8 +42,8 @@
 import { maskSecrets } from "./web-assets.mjs";
 import { findingToDiagnostic } from "./web-diagnostic-convert.mjs";
 import { maskSecretValues } from "./web-js-analysis.mjs";
-import { parseDiagnosticFinding } from "./web-types.mjs";
-import type { DiagnosticFinding, Finding } from "./web-types.mts";
+import { isRecord, parseDiagnosticFinding } from "./web-types.mjs";
+import type { Confidence, DiagnosticFinding, Finding } from "./web-types.mts";
 
 export const LAB_TOOL_IDS = [
   "testssl",
@@ -95,14 +95,14 @@ export interface LabResult {
 export function isLabToolId(value: unknown): value is LabToolId {
   return (
     typeof value === "string" &&
-    (LAB_TOOL_IDS as readonly string[]).includes(value)
+    LAB_TOOL_IDS.some((toolId) => toolId === value)
   );
 }
 
 export function isLabResultStatus(value: unknown): value is LabResultStatus {
   return (
     typeof value === "string" &&
-    (LAB_RESULT_STATUSES as readonly string[]).includes(value)
+    LAB_RESULT_STATUSES.some((status) => status === value)
   );
 }
 
@@ -426,10 +426,10 @@ function isValidOutputRef(value: string): boolean {
 }
 
 function asRecord(input: unknown): Record<string, unknown> {
-  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+  if (!isRecord(input)) {
     throw new TypeError("lab result must be an object");
   }
-  return input as Record<string, unknown>;
+  return input;
 }
 
 function readStringField(
@@ -516,14 +516,69 @@ function readAssetId(
   return null;
 }
 
+function isUnknownArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
 /** 入力の findings（Finding[] 想定）。欠落時は undefined、配列でない場合は例外。 */
 function readFindings(record: Record<string, unknown>): readonly unknown[] | undefined {
   const value = record["findings"];
   if (value === undefined) return undefined;
-  if (!Array.isArray(value)) {
+  if (!isUnknownArray(value)) {
     throw new TypeError('lab result field "findings" must be an array');
   }
   return value;
+}
+
+/**
+ * findingToDiagnostic が実際に読む欄（confidence / id / category /
+ * remediation）だけを未知要素から取り出し、Finding 形に寄せる。
+ * 読まれない欄は findingToDiagnostic の出力に影響しない既定値で埋める。
+ * 変換に必要な欄が欠けた要素は null（変換時に取り除かれる側に寄せる）。
+ * 欄の検証そのものは findingToDiagnostic 側に残し、受理範囲を変えない。
+ */
+function confidenceForFinding(value: string): Confidence | null {
+  const trimmed = value.trim();
+  if (trimmed === "confirmed" || trimmed === "確認済み") return "確認済み";
+  if (trimmed === "estimated" || trimmed === "推定") return "推定";
+  if (trimmed === "unverified" || trimmed === "未確認") return "未確認";
+  return null;
+}
+
+function toFindingCandidate(item: unknown): Finding | null {
+  if (!isRecord(item)) return null;
+  const confidenceRaw = item["confidence"];
+  const id = item["id"];
+  const category = item["category"];
+  const remediation = item["remediation"];
+  if (
+    typeof confidenceRaw !== "string" ||
+    typeof id !== "string" ||
+    typeof category !== "string" ||
+    typeof remediation !== "string"
+  ) {
+    return null;
+  }
+  const confidence = confidenceForFinding(confidenceRaw);
+  if (confidence === null) return null;
+  return {
+    id,
+    tool: "",
+    source: "",
+    mode: "",
+    category,
+    title: "",
+    severity: "info",
+    target: "",
+    evidence: "",
+    confidence,
+    cve: [],
+    cvss: null,
+    kev: false,
+    remediation,
+    dedupe_key: "",
+    sources: [],
+  };
 }
 
 /**
@@ -538,7 +593,9 @@ function toDiagnosticFindings(
   if (assetId === null) return undefined;
   const converted: DiagnosticFinding[] = [];
   for (const item of findings) {
-    const diagnostic = findingToDiagnostic(item as Finding, { assetId });
+    const candidate = toFindingCandidate(item);
+    if (candidate === null) continue;
+    const diagnostic = findingToDiagnostic(candidate, { assetId });
     if (diagnostic !== null) converted.push(diagnostic);
   }
   return converted.length > 0 ? Object.freeze(converted) : undefined;
@@ -560,8 +617,8 @@ const DIAGNOSTIC_FINDING_KEYS: readonly string[] = [
  */
 function isStrictDiagnosticFinding(value: unknown): boolean {
   const parsed = parseDiagnosticFinding(value);
-  if (parsed === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const record = value as Record<string, unknown>;
+  if (parsed === null || !isRecord(value)) return false;
+  const record = value;
   const keys = Object.keys(record);
   if (
     keys.length !== DIAGNOSTIC_FINDING_KEYS.length ||
@@ -714,10 +771,10 @@ const LAB_RESULT_KEYS: readonly string[] = [
  * 厳密な DiagnosticFinding のときに限り認める（省略形も従来どおり妥当）。
  */
 export function isLabResult(value: unknown): value is LabResult {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return false;
   }
-  const record = value as Record<string, unknown>;
+  const record = value;
   const keys = Object.keys(record);
   if (!LAB_RESULT_KEYS.every((k) => keys.includes(k))) {
     return false;
