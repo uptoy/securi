@@ -343,7 +343,7 @@ export interface WebScoreMethod {
 export interface StandardReference {
   readonly label: string;
   readonly href: string;
-  readonly scope?: string;
+  readonly scope?: string | undefined;
 }
 
 export interface ScoreConflict {
@@ -358,7 +358,7 @@ export interface ScoreCheckInput {
   readonly id?: string;
   readonly category?: unknown;
   readonly status?: unknown;
-  readonly scoreable?: unknown;
+  readonly scoreable?: boolean;
   readonly observedValue?: unknown;
   readonly evidence?: unknown;
   readonly priority?: unknown;
@@ -596,7 +596,7 @@ export const STANDARDS_REFERENCES: readonly StandardReference[] = Object.freeze(
   MIXED_REFERENCE, COOKIE_REFERENCE,
 ]);
 
-const sourceRfc = (number: number, section: string, name: string): StandardReference => ({ label: `RFC ${number} §${section}（${name}）`, href: `https://www.rfc-editor.org/rfc/rfc${number}.html#section-${section}` });
+const sourceRfc = (number: number, section: string, name: string): StandardReference => ({ label: `RFC ${String(number)} §${section}（${name}）`, href: `https://www.rfc-editor.org/rfc/rfc${String(number)}.html#section-${section}` });
 const ITEM_REFERENCES: ReadonlyMap<string, StandardReference> = new Map([
   ...['hsts', 'csp', 'nosniff', 'referrer', 'frame'].map((id): [string, StandardReference] => [id, HTTP_HEADER_REFERENCE]),
   ['tls-protocols', sourceRfc(9325, '3.1', 'TLSのバージョン')],
@@ -617,11 +617,23 @@ const ITEM_REFERENCES: ReadonlyMap<string, StandardReference> = new Map([
   ...['cookie-flags', 'dynamic-cookies'].map((id): [string, StandardReference] => [id, COOKIE_REFERENCE]),
 ]);
 
-export const WEB_STATUSES: readonly WebCheckStatus[] = Object.freeze(['observed', 'missing', 'review', 'unconfirmed', 'not-applicable'] as WebCheckStatus[]);
+export const WEB_STATUSES: readonly WebCheckStatus[] = Object.freeze(['observed', 'missing', 'review', 'unconfirmed', 'not-applicable']);
 export const WEB_STATUS_LABELS: Readonly<Record<WebCheckStatus, string>> = Object.freeze({
   observed: '設定を確認', missing: '設定なし', review: '管理者による確認が必要', unconfirmed: '未確認', 'not-applicable': '対象外',
 });
 const STATUS_ALIASES: ReadonlyMap<string, WebCheckStatus> = new Map([['unverified', 'unconfirmed']]);
+const WEB_STATUS_SET: ReadonlySet<string> = new Set(WEB_STATUSES);
+function isWebCheckStatus(value: string): value is WebCheckStatus {
+  return WEB_STATUS_SET.has(value);
+}
+const SCORE_GRADE_SET: ReadonlySet<string> = new Set(WEB_SCORE_METHOD.thresholds.map(([grade]) => grade));
+function isScoreGrade(value: unknown): value is ScoreGrade {
+  return typeof value === 'string' && SCORE_GRADE_SET.has(value);
+}
+const GRADE_STATUS_SET: ReadonlySet<string> = new Set(['withheld', 'capped', 'final']);
+function isGradeStatus(value: unknown): value is GradeStatus {
+  return typeof value === 'string' && GRADE_STATUS_SET.has(value);
+}
 
 const HEADER_IDS: readonly string[] = ['hsts', 'csp', 'nosniff', 'referrer', 'frame'];
 const GROUPS: readonly GroupSpec[] = [
@@ -655,10 +667,14 @@ const CATEGORY_BY_ID: ReadonlyMap<string, string> = new Map([
   ['cookie-flags', 'cookies'], ['external-scripts', 'external'], ['blacklist', 'blacklist'], ['blacklist-feodo', 'blacklist'],
 ]);
 const PRIORITIES: readonly ScorePriority[] = ['P1', 'P2', 'P3'];
+const PRIORITY_SET: ReadonlySet<string> = new Set(PRIORITIES);
+function isScorePriority(value: unknown): value is ScorePriority {
+  return typeof value === 'string' && PRIORITY_SET.has(value);
+}
 
 export function normalizeWebStatus(status: unknown): WebCheckStatus {
   if (typeof status !== 'string') return 'unconfirmed';
-  if ((WEB_STATUSES as readonly string[]).includes(status)) return status as WebCheckStatus;
+  if (isWebCheckStatus(status)) return status;
   return STATUS_ALIASES.get(status) ?? 'unconfirmed';
 }
 
@@ -671,7 +687,8 @@ function resolveCategory(check: ScoreCheckInput & { readonly id: string }): stri
   if (typeof check.category === 'string' && VALID_GROUPS.has(check.category) && check.category !== 'other') {
     return check.category;
   }
-  if (CATEGORY_BY_ID.has(check.id)) return CATEGORY_BY_ID.get(check.id) as string;
+  const categoryById: string | undefined = CATEGORY_BY_ID.get(check.id);
+  if (categoryById !== undefined) return categoryById;
   return /^dkim-\d{1,2}$/.test(check.id) ? 'mail' : 'other';
 }
 
@@ -686,16 +703,21 @@ function mergeDuplicates(report: ScoreReportInput | null | undefined): { checks:
   let invalid = 0;
   const rawChecks: unknown[] = Array.isArray(report?.checks) ? report.checks : [];
   for (const rawCheck of rawChecks) {
-    if (!rawCheck || typeof rawCheck !== 'object') {
+    if (!isRecord(rawCheck)) {
       invalid += 1;
       continue;
     }
-    const check = rawCheck as ScoreCheckInput;
-    if (typeof check.id !== 'string' || !check.id) {
+    const rawId: unknown = rawCheck['id'];
+    if (typeof rawId !== 'string' || rawId === '') {
       invalid += 1;
       continue;
     }
-    byId.set(check.id, [...(byId.get(check.id) ?? []), check as MergedCheck]);
+    const rawScoreable: unknown = rawCheck['scoreable'];
+    const check: MergedCheck = {
+      ...rawCheck, id: rawId,
+      ...(typeof rawScoreable === 'boolean' ? { scoreable: rawScoreable } : {}),
+    };
+    byId.set(check.id, [...(byId.get(check.id) ?? []), check]);
   }
   const checks: MergedCheck[] = [];
   for (const group of byId.values()) {
@@ -730,23 +752,24 @@ function normalizeCheck(check: MergedCheck): NormalizedCheck {
   const rawStatus = typeof check.status === 'string' ? check.status
     : typeof check.status === 'number' || typeof check.status === 'boolean' || typeof check.status === 'bigint'
       ? String(check.status) : '';
-  return {
+  const normalized: NormalizedCheck = {
     ...check,
     category: resolveCategory(check),
     status,
     ...(check.status !== status ? { rawStatus } : {}),
-  } as NormalizedCheck;
+  };
+  return normalized;
 }
 
 function summarizeCategory(spec: GroupSpec, checks: readonly NormalizedCheck[]): DraftCategory {
   const members = checks.filter((check) => check.category === spec.id);
   const applicable = members.filter((check) => check.status !== 'not-applicable');
-  const scoreable = spec.scored ? applicable.filter((check) => check.scoreable !== false) : [];
+  const scoreable = spec.scored === true ? applicable.filter((check) => check.scoreable !== false) : [];
   const evaluated = scoreable.filter((check) => Object.hasOwn(WEB_SCORE_METHOD.points, check.status));
   const headerShortfall = spec.id === 'headers'
     ? HEADER_IDS.filter((id) => !scoreable.some((check) => check.id === id)).length
     : 0;
-  const planned = spec.scored ? Math.max(spec.minimum as number, scoreable.length + headerShortfall) : 0;
+  const planned = spec.scored === true ? Math.max(spec.minimum ?? 0, scoreable.length + headerShortfall) : 0;
   const complete = planned > 0 && evaluated.length === planned;
   const sum = evaluated.reduce((total, check) => total + (WEB_SCORE_METHOD.points[check.status] ?? 0), 0);
   const score = evaluated.length ? Math.round(sum / evaluated.length) : null;
@@ -783,7 +806,8 @@ function priorityOf(check: NormalizedCheck): ScorePriority | null {
   if (check.status !== 'missing' && check.status !== 'review') return null;
   if (CRAWL_REFERENCE_IDS.has(check.id)) return null;
   if (check.scoreable === false && check.status === 'missing') return null;
-  if ((PRIORITIES as readonly string[]).includes(check['priority'] as string)) return check['priority'] as ScorePriority;
+  const declaredPriority: unknown = check['priority'];
+  if (isScorePriority(declaredPriority)) return declaredPriority;
   if (check.status === 'missing' && ['tls', 'https'].includes(check.category)) return 'P1';
   return check.status === 'missing' ? 'P2' : 'P3';
 }
@@ -804,8 +828,8 @@ function scoreNote(check: NormalizedCheck, category: ScoreCategory): { points: n
 }
 
 function gradeDecision(categories: readonly DraftCategory[]): { status: GradeStatus; cap: ScoreGrade | null; reasons: string[] } {
-  const shortText = (category: DraftCategory): string => `${category.label}：採点対象 ${category.planned} 項目のうち確認 ${category.evaluated} 項目`
-    + `（未確認 ${category.unconfirmed}・所見なし ${category.absent}）`;
+  const shortText = (category: DraftCategory): string => `${category.label}：採点対象 ${String(category.planned)} 項目のうち確認 ${String(category.evaluated)} 項目`
+    + `（未確認 ${String(category.unconfirmed)}・所見なし ${String(category.absent)}）`;
   const noGradedRequired = categories.filter((category) => category.required && category.evaluated === 0);
   if (noGradedRequired.length) {
     return { status: 'withheld', cap: null, reasons: noGradedRequired.map((category) => `${shortText(category)}。必須分野に確認できた項目がないため、総合等級は判定不能です。`) };
@@ -842,12 +866,12 @@ export function summarizeWebAudit(report: ScoreReportInput | null | undefined): 
   const score = includedCount ? Math.round(includedSum / includedCount) : null;
   let rawGrade: ScoreGrade | null = null;
   for (const category of included) {
-    const grade = category.grade as ScoreGrade;
-    if (rawGrade === null || rank(grade) > rank(rawGrade)) rawGrade = grade;
+    const grade: ScoreGrade | null = category.grade;
+    if (grade !== null && (rawGrade === null || rank(grade) > rank(rawGrade))) rawGrade = grade;
   }
   const capApplied = decision.cap !== null && rawGrade !== null && rank(rawGrade) < rank(decision.cap);
   const includedIds = new Set(included.map(({ id }) => id));
-  const categories = drafts.map((draft) => ({
+  const categories: ScoreCategory[] = drafts.map((draft) => ({
     id: draft.id, label: draft.label, score: draft.score, grade: draft.grade,
     evaluated: draft.evaluated, planned: draft.planned, complete: draft.complete,
     included: includedIds.has(draft.id), required: draft.required, scored: draft.scored,
@@ -860,16 +884,21 @@ export function summarizeWebAudit(report: ScoreReportInput | null | undefined): 
   const checks = normalized.map((check) => {
     counts[check.status === 'not-applicable' ? 'notApplicable' : check.status] += 1;
     const priority = priorityOf(check);
-    if (priority) priorityCounts[priority] += 1;
+    if (priority !== null) priorityCounts[priority] += 1;
+    const category = byCategory.get(check.category);
+    if (category === undefined) throw new Error(`Unknown category: ${check.category}`);
     const rest: NormalizedCheck & { priority?: ScorePriority } = { ...check };
     delete rest.priority;
-    return { ...rest, ...(priority ? { priority } : {}), ...scoreNote(check, byCategory.get(check.category) as ScoreCategory) };
+    return { ...rest, ...(priority !== null ? { priority } : {}), ...scoreNote(check, category) };
   });
-  const priorities = checks.filter((check) => check.priority)
-    .map((check) => ({ check, priority: check.priority as ScorePriority }))
-    .sort((a, b) => a.priority.localeCompare(b.priority));
+  const priorities: PriorityEntry[] = [];
+  for (const check of checks) {
+    const checkPriority: unknown = check.priority;
+    if (isScorePriority(checkPriority)) priorities.push({ check, priority: checkPriority });
+  }
+  priorities.sort((a, b) => a.priority.localeCompare(b.priority));
   const scoredCategories = categories.filter((category) => category.scored);
-  const sumOf = (list: readonly ScoreCategory[], key: string): number => list.reduce((total: number, category: ScoreCategory) => total + (category[key] as number), 0);
+  const sumOf = (list: readonly ScoreCategory[], key: 'planned' | 'evaluated' | 'absent'): number => list.reduce((total: number, category: ScoreCategory) => total + category[key], 0);
   const kindCount = (kind: ScoreKind): number => checks.filter((check) => check.scoreKind === kind).length;
   // 診断カバー率（仕様08）：判定済み ÷（対象かつ実行許可された項目 − 対象外）。対象外だけを分母から除き、
   // 未確認・未実施は分母に残す。分母0では割合を出さず null にする（0%とも100%とも言わない）。
@@ -979,13 +1008,13 @@ const BUSINESS_IMPACT: Readonly<Record<string, string>> = Object.freeze({
 });
 const INFERRED_CATEGORIES: ReadonlySet<string> = new Set(['cms', 'js', 'cve', 'kev', 'eol', 'server']);
 // 製品の識別結果（detections）の種別と確度の表示名。未知の種別は項目名で示す。
-const DETECTION_KINDS = Object.freeze({
+const DETECTION_KINDS: Readonly<Record<string, string>> = Object.freeze({
   cms: 'CMS', 'site-builder': 'サイト作成サービス', ec: 'EC プラットフォーム', framework: 'フレームワーク',
   ssg: '静的サイト生成ツール', 'wordpress-theme': 'WordPress テーマ', 'wordpress-plugin': 'WordPress プラグイン',
   server: 'Web サーバー', cdn: '配信経路の CDN・プロキシ', hosting: 'ホスティング', runtime: '実行環境', panel: 'サーバー管理ツール',
 });
-const DETECTION_CONFIDENCE = Object.freeze({ low: '低', medium: '中', high: '高' });
-const VERSION_BASIS = Object.freeze({
+const DETECTION_CONFIDENCE: Readonly<Record<string, string>> = Object.freeze({ low: '低', medium: '中', high: '高' });
+const VERSION_BASIS: Readonly<Record<string, string>> = Object.freeze({
   declared: '宣言された版', 'declared-and-asset': '宣言された版（資産の ver と一致）', asset: '資産の版候補',
   conflict: '版未確認（複数の値）', unparsed: '版未確認（解釈できない表記）', 'core-default': '版未確認（WordPress 本体と同じ ver 値）',
 });
@@ -1018,38 +1047,63 @@ export function isValidScore(value: unknown): boolean {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
 }
 
+function textPair(label: string, value: string): [string, string] {
+  return [label, value];
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0;
+}
+
+function isSafeNonNegativeInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isSha256HexText(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+}
+
+function isIsoUtcMillisText(value: unknown): value is string {
+  return typeof value === 'string'
+    && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)
+    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
+}
+
 function sourceEntry(source: unknown): SourceEntry | null {
   const reference: unknown = typeof source === 'string' ? { url: source } : source;
-  if (!reference || typeof reference !== 'object') return null;
-  const rec = reference as Record<string, unknown>;
-  const url = text(rec['url']);
-  const label = text(rec['label']) || text(rec['title']);
+  if (!isRecord(reference)) return null;
+  const url = text(reference['url']);
+  const label = text(reference['label']) || text(reference['title']);
   const parsed = /^https:\/\/[^\s\\<>"']+$/u.test(url) ? URL.parse(url) : null;
-  const linkable = Boolean(parsed && !parsed.username && !parsed.password
-    && (LINK_ORIGINS.has(parsed.origin) || RETIRE_SOURCE_URL.test(url)));
+  const href = parsed !== null && parsed.username === '' && parsed.password === ''
+    && (LINK_ORIGINS.has(parsed.origin) || RETIRE_SOURCE_URL.test(url)) ? parsed.href : null;
   const display = label && url && label !== url ? `${label} ${url}` : (label || url);
-  return display ? { text: display, label: label || url, href: linkable ? (parsed as URL).href : null } : null;
+  return display ? { text: display, label: label || url, href } : null;
 }
 
 function sourcesOf(check: FindingCheck): SourceEntry[] {
-  return [check['source'], check.sourceUrl].flat().map(sourceEntry).filter(Boolean) as SourceEntry[];
+  return [check['source'], check.sourceUrl].flat().map(sourceEntry)
+    .filter((entry): entry is SourceEntry => entry !== null);
 }
 
 function findingGroup(check: NormalizedCheck): FindingGroupId {
   if (check.status === 'not-applicable') return 'not-applicable';
   if (!['observed', 'missing', 'review'].includes(check.status) || check['evidenceLevel'] === 'unknown') return 'unknown';
-  if (check['evidenceLevel'] === 'inferred' || (!check['evidenceLevel'] && INFERRED_CATEGORIES.has(check.category))) return 'inferred';
+  const evidenceLevel: unknown = check['evidenceLevel'];
+  const evidenceLevelAbsent = evidenceLevel === undefined || evidenceLevel === null
+    || evidenceLevel === '' || evidenceLevel === false || evidenceLevel === 0;
+  if (evidenceLevel === 'inferred' || (evidenceLevelAbsent && INFERRED_CATEGORIES.has(check.category))) return 'inferred';
   return 'verified';
 }
 
 function anchorsFor(checks: readonly { readonly id: string }[]): Map<string, string> {
   const used = new Set<string>();
-  return new Map(checks.map((check) => {
+  return new Map(checks.map((check): [string, string] => {
     const base = 'check-' + (check.id.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 60) || 'item');
     let anchor = base;
-    for (let suffix = 2; used.has(anchor); suffix += 1) anchor = `${base}-${suffix}`;
+    for (let suffix = 2; used.has(anchor); suffix += 1) anchor = `${base}-${String(suffix)}`;
     used.add(anchor);
-    return [check.id, anchor] as [string, string];
+    return [check.id, anchor];
   }));
 }
 
@@ -1060,10 +1114,10 @@ function durationText(durationMs: unknown): string {
 
 export function categoryText(category: CategoryTextInput): string {
   if (!count(category.planned)) return '採点対象外（参考・棚卸し）';
-  const items = `${count(category.evaluated)} / ${count(category.planned)} 項目`;
+  const items = `${String(count(category.evaluated))} / ${String(count(category.planned))} 項目`;
   const grade = text(category.grade);
   if (grade) return `${grade}｜ ${items}`;
-  return `未評価（未確認 ${count(category.unconfirmed)}・所見なし ${count(category.absent)}）｜ ${items}`;
+  return `未評価（未確認 ${String(count(category.unconfirmed))}・所見なし ${String(count(category.absent))}）｜ ${items}`;
 }
 
 // 集計の結果（summarizeWebAudit の戻り値。手で組んだ一部だけの値も許す）から、総合評価の文言と分野の表示を作る。
@@ -1071,34 +1125,36 @@ export function describeSummary(summary: ScoreSummaryInput | null | undefined, {
   const scoring = summary?.scoring ?? {};
   const counts = summary?.counts ?? {};
   const priorities = summary?.priorityCounts ?? {};
+  const gradeText = typeof summary?.grade === 'string' ? summary.grade : '';
   const graded = typeof summary?.grade === 'string' && summary.grade !== '';
   // 公開情報の点検（publicLookup）では総合点・等級を表示しない（仕様08）。算出自体は変えず、表示だけ伏せる。
   const shownGraded = graded && !publicLookup;
-  const status: GradeStatus = shownGraded ? ((summary.gradeStatus ?? 'final') as GradeStatus) : 'withheld';
+  const status: GradeStatus = shownGraded ? (isGradeStatus(summary.gradeStatus) ? summary.gradeStatus : 'final') : 'withheld';
+  const statusLabels: Readonly<Record<GradeStatus, string>> = { withheld: '判定不能', capped: '上限あり', final: '確定' };
   const notes: Record<GradeStatus, string> = {
     withheld: publicLookup
       ? 'この点検は公開情報の範囲です。総合等級を付けず、確認できた設定と見直し方を項目ごとに示します。'
       : '必須分野に確認できた項目がないため、総合等級を付けていません。',
     capped: `採点対象の分野に未確認・不足があるため、総合等級の上限を ${text(summary?.gradeCap) || 'A'} としています`
-      + (summary?.capApplied ? `（算出した等級 ${text(summary?.rawGrade)} を制限）。` : '。'),
+      + (summary?.capApplied === true ? `（算出した等級 ${text(summary.rawGrade)} を制限）。` : '。'),
     final: '採点対象の分野をすべて確認して、総合等級を付けました。',
   };
   const all: NonNullable<ScoreSummaryInput['categories']> = Array.isArray(summary?.categories) ? summary.categories : [];
   // 採点対象の分野は番号付きで点数を示す。採点外の分野は所見の件数だけを1行にまとめ、所見の無い分野は示さない。
-  const categories = all.filter((category) => count(category.planned) > 0).map((category, index) => ({
+  const categories: SummaryCategoryView[] = all.filter((category) => count(category.planned) > 0).map((category, index) => ({
     index: index + 1,
     id: text(category.id),
     label: text(category.label),
     // 公開情報の点検では分野の点数も出さない（仕様08: 項目ごとの配点も同じ規則）。件数だけを示す。
     text: publicLookup
-      ? `${count(category.evaluated)} / ${count(category.planned)} 項目`
+      ? `${String(count(category.evaluated))} / ${String(count(category.planned))} 項目`
       : categoryText(category),
-    score: null as number | null,
+    score: null,
     required: category.required === true,
     included: category.included === true,
     contributors: Array.isArray(category.contributors) ? category.contributors.map(text).filter(Boolean) : [],
   }));
-  const unscoredCategories = all.filter((category) => !count(category.planned) && category.total !== 0)
+  const unscoredCategories: UnscoredCategoryView[] = all.filter((category) => !count(category.planned) && category.total !== 0)
     .map((category) => ({ id: text(category.id), label: text(category.label), total: typeof category.total === 'number' && Number.isInteger(category.total) ? category.total : null }));
   const scored = categories.filter((category) => category.score !== null);
   const numbers = {
@@ -1111,13 +1167,13 @@ export function describeSummary(summary: ScoreSummaryInput | null | undefined, {
     unscored: count(scoring.unscored),
   };
   return {
-    grade: shownGraded ? (summary.grade as ScoreGrade) : null,
+    grade: shownGraded ? (isScoreGrade(gradeText) ? gradeText : null) : null,
     score: null,
     status,
-    headline: shownGraded ? `総合評価：${summary.grade}`
+    headline: shownGraded ? `総合評価：${gradeText}`
       : publicLookup ? '項目ごとの点検結果' : '総合評価：判定不能',
-    statusLabel: ({ withheld: '判定不能', capped: '上限あり', final: '確定' } as Record<string, string>)[status] ?? '判定不能',
-    note: notes[status] ?? notes.withheld,
+    statusLabel: statusLabels[status],
+    note: notes[status],
     reasons: publicLookup ? []
       : (Array.isArray(summary?.gradeReasons) ? summary.gradeReasons : []).map(text).filter(Boolean),
     // 公開情報の点検では採点の内訳（対象・済み・総合に含む）も出さない（仕様08）。
@@ -1127,22 +1183,24 @@ export function describeSummary(summary: ScoreSummaryInput | null | undefined, {
       ['採点外', numbers.unscored],
     ],
     scoringLine: publicLookup ? ''
-      : `採点対象 ${numbers.planned} 項目（採点 ${numbers.evaluated}・未確認 ${numbers.unconfirmed}・所見なし ${numbers.absent}）`
-      + ` ／ 総合に含む ${numbers.included} 項目 ／ 対象外 ${numbers.notApplicable} 項目 ／ 採点外（参考・棚卸し） ${numbers.unscored} 項目`,
-    countsLine: `設定を確認 ${count(counts.observed)} ／ 設定なし ${count(counts.missing)} ／ 管理者による確認が必要 ${count(counts.review)}`
-      + ` ／ 未確認 ${count(counts.unconfirmed)} ／ 対象外 ${count(counts.notApplicable)}`,
-    priorityLine: `改善優先度 P1 ${count(priorities.P1)}件 ／ P2 ${count(priorities.P2)}件 ／ P3 ${count(priorities.P3)}件`,
+      : `採点対象 ${String(numbers.planned)} 項目（採点 ${String(numbers.evaluated)}・未確認 ${String(numbers.unconfirmed)}・所見なし ${String(numbers.absent)}）`
+      + ` ／ 総合に含む ${String(numbers.included)} 項目 ／ 対象外 ${String(numbers.notApplicable)} 項目 ／ 採点外（参考・棚卸し） ${String(numbers.unscored)} 項目`,
+    countsLine: `設定を確認 ${String(count(counts.observed))} ／ 設定なし ${String(count(counts.missing))} ／ 管理者による確認が必要 ${String(count(counts.review))}`
+      + ` ／ 未確認 ${String(count(counts.unconfirmed))} ／ 対象外 ${String(count(counts.notApplicable))}`,
+    priorityLine: `改善優先度 P1 ${String(count(priorities.P1))}件 ／ P2 ${String(count(priorities.P2))}件 ／ P3 ${String(count(priorities.P3))}件`,
     methodLine: `評価基準 ${text(summary?.methodVersion) || WEB_SCORE_METHOD.version}（${WEB_SCORE_METHOD.effectiveDate} 適用）`,
     methodVersion: `${text(summary?.methodVersion) || WEB_SCORE_METHOD.version}（${WEB_SCORE_METHOD.effectiveDate} 適用）`,
-    notesLine: [count(scoring.duplicates) ? `同一内容の重複 ${count(scoring.duplicates)} 件を統合` : '',
-      count(scoring.invalid) ? `項目IDのない結果 ${count(scoring.invalid)} 件を未確認として集計` : ''].filter(Boolean).join(' ／ '),
+    notesLine: [count(scoring.duplicates) !== 0 ? `同一内容の重複 ${String(count(scoring.duplicates))} 件を統合` : '',
+      count(scoring.invalid) !== 0 ? `項目IDのない結果 ${String(count(scoring.invalid))} 件を未確認として集計` : ''].filter(Boolean).join(' ／ '),
     categories,
     unscoredCategories,
     unscoredLine: unscoredCategories.length
       ? `採点対象外の分野（参考・棚卸し。総合等級に含めない）：${unscoredCategories
-        .map(({ label, total }) => (total === null ? label : `${label} ${total}件`)).join('、')}`
+        .map(({ label, total }) => (total === null ? label : `${label} ${String(total)}件`)).join('、')}`
       : '',
-    radar: scored.length >= 3 ? scored.map(({ index, label, score }) => ({ index, label, score: score as number })) : null,
+    radar: scored.length >= 3
+      ? scored.flatMap(({ index, label, score }): { readonly index: number; readonly label: string; readonly score: number }[] => (score === null ? [] : [{ index, label, score }]))
+      : null,
   };
 }
 
@@ -1151,16 +1209,22 @@ function listEntries(value: unknown, separator: string = '、'): string[] {
 }
 
 // 構造化された識別結果（detections）の1件を、製品の行にする。版は候補が一つのときだけ示す。
-function detectionRow(check: FindingCheck, detection: DetectionLike): ProductRow {
-  const version = text(detection?.version);
-  const basisEntries: readonly unknown[] = Array.isArray(detection?.basis) ? detection.basis : [];
+function detectionRow(check: FindingCheck, detection: unknown): ProductRow {
+  const det: Record<string, unknown> = isRecord(detection) ? detection : {};
+  const version = text(det['version']);
+  const basisEntries: readonly unknown[] = Array.isArray(det['basis']) ? det['basis'] : [];
   const basis = basisEntries.map((entry) => text(isRecord(entry) ? entry['label'] : undefined)).filter(Boolean);
-  const confidence = (DETECTION_CONFIDENCE as Record<string, string | undefined>)[detection?.confidence as string];
+  const confidenceKey: unknown = det['confidence'];
+  const confidence = typeof confidenceKey === 'string' ? DETECTION_CONFIDENCE[confidenceKey] : undefined;
+  const kindKey: unknown = det['kind'];
+  const kind = typeof kindKey === 'string' ? DETECTION_KINDS[kindKey] : undefined;
+  const versionBasisKey: unknown = det['versionBasis'];
+  const versionBasis = typeof versionBasisKey === 'string' ? VERSION_BASIS[versionBasisKey] : undefined;
   return {
-    kind: (DETECTION_KINDS as Record<string, string | undefined>)[detection?.kind as string] ?? (text(check.title) || check.id),
-    name: text(detection?.name) || text(detection?.product) || '名称不明',
-    version: version ? `${version}（${(VERSION_BASIS as Record<string, string | undefined>)[detection.versionBasis as string] ?? '版の候補'}）` : ((VERSION_BASIS as Record<string, string | undefined>)[detection?.versionBasis as string] ?? '版未確認'),
-    confidence: confidence ? `推定（確度 ${confidence}）` : '推定',
+    kind: kind ?? (text(check.title) || check.id),
+    name: text(det['name']) || text(det['product']) || '名称不明',
+    version: version !== '' ? `${version}（${versionBasis ?? '版の候補'}）` : (versionBasis ?? '版未確認'),
+    confidence: confidence !== undefined ? `推定（確度 ${confidence}）` : '推定',
     basis: basis.join('、') || '記録なし',
     id: check.id,
   };
@@ -1170,11 +1234,17 @@ function detectionRow(check: FindingCheck, detection: DetectionLike): ProductRow
 function productRows(checks: readonly FindingCheck[]): ProductRow[] {
   const rows: ProductRow[] = [];
   const structured = checks.filter((check) => Array.isArray(check.detections) && check.status === 'observed');
-  for (const check of structured) rows.push(...(check.detections as DetectionLike[]).map((detection) => detectionRow(check, detection)));
+  for (const check of structured) {
+    const detectionValues: readonly unknown[] = Array.isArray(check.detections) ? check.detections : [];
+    for (const detection of detectionValues) rows.push(detectionRow(check, detection));
+  }
   const legacy = (id: string): boolean => !checks.some((check) => check.id === id && Array.isArray(check.detections));
   const js = checks.find((check) => check.id === 'js-inventory');
-  const unique = new Set((Array.isArray(js?.components) ? (js.components as { readonly name?: unknown; readonly version?: unknown }[]) : [])
-    .map((component) => `${text(component?.name)} ${text(component?.version)}`));
+  const componentValues: readonly unknown[] = Array.isArray(js?.components) ? js.components : [];
+  const unique = new Set(componentValues.map((component) => {
+    const componentRecord: Record<string, unknown> = isRecord(component) ? component : {};
+    return `${text(componentRecord['name'])} ${text(componentRecord['version'])}`;
+  }));
   const observed: string = text(js?.observedValue).split('。')[0] ?? '';
   for (const entry of /確認できませんでした/.test(observed) ? [] : listEntries(observed)) {
     const match = /^(.+?) (\S+)$/.exec(entry);
@@ -1217,11 +1287,15 @@ function productRows(checks: readonly FindingCheck[]): ProductRow[] {
 function cveCandidates(check: FindingCheck | null | undefined): { rows: CveCandidateRow[]; truncated: boolean } {
   if (!check || check.status !== 'review') return { rows: [], truncated: false };
   if (Array.isArray(check.candidates)) {
-    return {
-      rows: (check.candidates as { readonly component?: unknown; readonly version?: unknown; readonly cve?: unknown }[]).filter((row) => CVE_ID.test(text(row?.cve)))
-        .map((row) => ({ component: text(row.component), version: text(row.version), cve: row.cve as string })),
-      truncated: false,
-    };
+    const candidateValues: readonly unknown[] = check.candidates;
+    const rows = candidateValues.flatMap((row) => {
+      const rowRecord: Record<string, unknown> = isRecord(row) ? row : {};
+      const rawCve: unknown = rowRecord['cve'];
+      const cveText = text(rawCve);
+      if (!CVE_ID.test(cveText)) return [];
+      return [{ component: text(rowRecord['component']), version: text(rowRecord['version']), cve: typeof rawCve === 'string' ? rawCve : cveText }];
+    });
+    return { rows, truncated: false };
   }
   const value = text(check.observedValue);
   const truncated = /（全\d+件中\d+件表示）$/.test(value);
@@ -1239,7 +1313,13 @@ function cveCandidates(check: FindingCheck | null | undefined): { rows: CveCandi
 function kevListed(check: FindingCheck | null | undefined): Set<string> | null {
   if (!check) return null;
   if (check.status === 'review') {
-    const ids: string[] = Array.isArray(check.listed) ? (check.listed as string[]) : text(check.observedValue).match(/CVE-\d{4}-\d{4,10}/g) ?? [];
+    let ids: string[] = [];
+    if (Array.isArray(check.listed)) {
+      const listedValues: readonly unknown[] = check.listed;
+      ids = listedValues.map((value) => (typeof value === 'string' ? value : ''));
+    } else {
+      ids = text(check.observedValue).match(/CVE-\d{4}-\d{4,10}/g) ?? [];
+    }
     return new Set(ids.filter((id) => CVE_ID.test(id)));
   }
   return /収載を確認した CVE 0件/.test(text(check.observedValue)) ? new Set() : null;
@@ -1248,7 +1328,11 @@ function kevListed(check: FindingCheck | null | undefined): Set<string> | null {
 function eolRows(check: FindingCheck | null | undefined): EolRow[] {
   if (!check || !['observed', 'review'].includes(check.status)) return [];
   if (Array.isArray(check.matches)) {
-    return (check.matches as { readonly name?: unknown; readonly version?: unknown; readonly state?: unknown }[]).map((row) => ({ product: text(row?.name), version: text(row?.version), state: text(row?.state) }));
+    const matchValues: readonly unknown[] = check.matches;
+    return matchValues.map((row) => {
+      const rowRecord: Record<string, unknown> = isRecord(row) ? row : {};
+      return { product: text(rowRecord['name']), version: text(rowRecord['version']), state: text(rowRecord['state']) };
+    });
   }
   return listEntries(check.observedValue, '／').map((entry) => {
     const match = /^([a-z][a-z0-9-]*) (\d+\.\d+\.\d+)：(.+)$/.exec(entry);
@@ -1346,10 +1430,10 @@ function findingView(check: FindingCheck, { anchors, categoryLabels, showScores 
   const conflictRows: readonly ScoreConflict[] = Array.isArray(check.conflicts) ? check.conflicts : [];
   const conflicts = conflictRows.map((row) => `${WEB_STATUS_LABELS[row.status]}：${text(row.observedValue) || text(row.evidence) || '値なし'}`
     + (text(row.source) ? `（${text(row.source)}）` : '')).join(' ／ ');
-  const details = [
+  const detailRows: [string, string][] = [
     ['証跡ID', check.id],
     // 区分は数値の点数を示さず、採点外（参考）の区分は表示可否に依らず示す（a9-4）。
-    ...(showScores || check.scoreKind === 'unscored' ? [['区分', text(check.scoreNote)] as [string, string]] : []),
+    ...(showScores || check.scoreKind === 'unscored' ? [textPair('区分', text(check.scoreNote))] : []),
     ['確度', EVIDENCE_LABELS[group]],
     ['確認した設定・照会先', text(check.field)],
     ['なぜ重要か', impactOf(check) || '公開情報から確認できる範囲と、見直しや追加確認が必要な範囲を区別します。'],
@@ -1359,7 +1443,8 @@ function findingView(check: FindingCheck, { anchors, categoryLabels, showScores 
     [fixLabel, shownRecommendation],
     ['再確認方法', text(check.verify)],
     ['重複した結果', conflicts],
-  ].filter(([, value]) => value) as unknown as [string, string][];
+  ];
+  const details: [string, string][] = detailRows.filter(([, value]) => value !== '');
   const { specStatus, specStatusLabel } = specStatusOf(check);
   return {
     id: check.id, anchor: anchors.get(check.id), title: text(check.title) || check.id,
@@ -1400,30 +1485,63 @@ function methodRows(): [string, string][] {
   ];
 }
 
-export function offlineReplayView(replay: OfflineReplayInput | null | undefined, { counted = false }: { counted?: boolean } = {}): EvidenceTextView | null {
-  if (replay?.schemaVersion !== 1 || replay.mode !== 'offline-fixture-replay' || replay.status !== 'observed') return null;
-  const { observedMsAfterCommit, requestLimit, requests, cookies } = replay;
-  const req = requests as unknown as { document: number; asset: number; scripts: number; runtimeInitiatedScripts: number; crossOrigin: number; missingAsset: number; method: number; navigation: number; webSocket: number; overBudget: boolean; [key: string]: unknown };
-  const cook = cookies as unknown as { total: number; attributes: OfflineReplayCookie[]; truncated: boolean };
-  if (observedMsAfterCommit !== 600 || requestLimit !== 100 || typeof requests?.overBudget !== 'boolean') return null;
-  const keys = ['document', 'asset', 'scripts', 'runtimeInitiatedScripts', 'crossOrigin', 'missingAsset', 'method', 'navigation', 'webSocket'];
-  if (keys.some((key) => !Number.isSafeInteger(req[key]) || (req[key] as number) < 0 || (req[key] as number) > requestLimit)
-      || req.document !== 1
-      || req.document + req.asset + req.crossOrigin + req.missingAsset + req.method + req.navigation > requestLimit) return null;
-  if (!Number.isSafeInteger(cookies?.total) || cook.total < 0 || !Array.isArray(cook.attributes)
-      || cook.attributes.length !== Math.min(cook.total, 32) || cook.truncated !== (cook.total > 32)
-      || cook.attributes.some((cookie) => typeof cookie?.secure !== 'boolean' || typeof cookie.httpOnly !== 'boolean'
-        || typeof cookie.persistent !== 'boolean' || !['Strict', 'Lax', 'None'].includes(cookie.sameSite as string))) return null;
-  const blocked = req.crossOrigin + req.missingAsset + req.method + req.navigation;
-  const sampleSize = cook.attributes.length;
-  const cookieAttributeSummary = sampleSize && [
-    `Secure なし ${cook.attributes.filter(cookie => !cookie.secure).length}/${sampleSize}`,
-    `HttpOnly なし ${cook.attributes.filter(cookie => !cookie.httpOnly).length}/${sampleSize}`,
-    `SameSite=None ${cook.attributes.filter(cookie => cookie.sameSite === 'None').length}/${sampleSize}`,
-  ].join('、');
-  const capabilities = replay.capabilities;
-  const localGuards = capabilities?.processGuard === 'non-root-capabilities-empty-no-new-privileges-seccomp-filter'
-    && capabilities.networkGuard === 'loopback-only-at-start' && capabilities.chromiumSandbox === 'disabled';
+export function offlineReplayView(replay: unknown, { counted = false }: { counted?: boolean } = {}): EvidenceTextView | null {
+  if (!isRecord(replay)) return null;
+  if (replay['schemaVersion'] !== 1 || replay['mode'] !== 'offline-fixture-replay' || replay['status'] !== 'observed') return null;
+  const observedMsAfterCommit: unknown = replay['observedMsAfterCommit'];
+  const requestLimit: unknown = replay['requestLimit'];
+  const requests: unknown = replay['requests'];
+  const cookies: unknown = replay['cookies'];
+  if (observedMsAfterCommit !== 600 || requestLimit !== 100) return null;
+  if (!isRecord(requests)) return null;
+  const overBudget: unknown = requests['overBudget'];
+  if (typeof overBudget !== 'boolean') return null;
+  const replayCount = (value: unknown): number | null => (isSafeNonNegativeInteger(value) && value <= requestLimit ? value : null);
+  const documentCount = replayCount(requests['document']);
+  const assetCount = replayCount(requests['asset']);
+  const scriptsCount = replayCount(requests['scripts']);
+  const runtimeInitiatedScriptsCount = replayCount(requests['runtimeInitiatedScripts']);
+  const crossOriginCount = replayCount(requests['crossOrigin']);
+  const missingAssetCount = replayCount(requests['missingAsset']);
+  const methodCount = replayCount(requests['method']);
+  const navigationCount = replayCount(requests['navigation']);
+  const webSocketCount = replayCount(requests['webSocket']);
+  if (documentCount === null || assetCount === null || scriptsCount === null || runtimeInitiatedScriptsCount === null
+    || crossOriginCount === null || missingAssetCount === null || methodCount === null || navigationCount === null
+    || webSocketCount === null) return null;
+  if (documentCount !== 1
+    || documentCount + assetCount + crossOriginCount + missingAssetCount + methodCount + navigationCount > requestLimit) return null;
+  if (!isRecord(cookies)) return null;
+  const totalValue: unknown = cookies['total'];
+  if (!isSafeNonNegativeInteger(totalValue)) return null;
+  const attributesValue: unknown = cookies['attributes'];
+  if (!Array.isArray(attributesValue)) return null;
+  const truncatedValue: unknown = cookies['truncated'];
+  if (typeof truncatedValue !== 'boolean') return null;
+  if (attributesValue.length !== Math.min(totalValue, 32) || truncatedValue !== (totalValue > 32)) return null;
+  const attributeValues: readonly unknown[] = attributesValue;
+  const cookieAttrs: { secure: boolean; httpOnly: boolean; persistent: boolean; sameSite: string }[] = [];
+  for (const cookie of attributeValues) {
+    if (!isRecord(cookie)) return null;
+    const secure: unknown = cookie['secure'];
+    const httpOnly: unknown = cookie['httpOnly'];
+    const persistent: unknown = cookie['persistent'];
+    const sameSite: unknown = cookie['sameSite'];
+    if (typeof secure !== 'boolean' || typeof httpOnly !== 'boolean' || typeof persistent !== 'boolean'
+      || typeof sameSite !== 'string' || !['Strict', 'Lax', 'None'].includes(sameSite)) return null;
+    cookieAttrs.push({ secure, httpOnly, persistent, sameSite });
+  }
+  const blocked = crossOriginCount + missingAssetCount + methodCount + navigationCount;
+  const sampleSize = cookieAttrs.length;
+  const cookieAttributeSummary = sampleSize > 0 ? [
+    `Secure なし ${String(cookieAttrs.filter((cookie) => !cookie.secure).length)}/${String(sampleSize)}`,
+    `HttpOnly なし ${String(cookieAttrs.filter((cookie) => !cookie.httpOnly).length)}/${String(sampleSize)}`,
+    `SameSite=None ${String(cookieAttrs.filter((cookie) => cookie.sameSite === 'None').length)}/${String(sampleSize)}`,
+  ].join('、') : '';
+  const capabilities: unknown = replay['capabilities'];
+  const localGuards = isRecord(capabilities)
+    && capabilities['processGuard'] === 'non-root-capabilities-empty-no-new-privileges-seccomp-filter'
+    && capabilities['networkGuard'] === 'loopback-only-at-start' && capabilities['chromiumSandbox'] === 'disabled';
   if (counted && !localGuards) return null;
   return {
     title: 'オフラインのブラウザー再生（参考）',
@@ -1431,53 +1549,63 @@ export function offlineReplayView(replay: OfflineReplayInput | null | undefined,
       ? '保存素材を外部通信なしで再生した結果です。再生結果の取得を詳細診断の1項目として記録します。実サイトの動作は未確認で、採点には反映しません。'
       : '保存素材を外部通信なしで再生した結果です。実サイトの動作、今回の診断カバー率、採点には反映しません。',
     details: [
-      ['観測時間・上限', `ページ応答の確定後 ${observedMsAfterCommit} ms、HTTP 要求 ${requestLimit} 件${req.overBudget ? '（上限超過で遮断）' : ''}`],
-      ['再生した素材', `文書 ${req.document} 件、資産 ${req.asset} 件`],
-      ['スクリプト要求', `全 ${req.scripts} 件、実行時のスクリプト起点 ${req.runtimeInitiatedScripts} 件`],
-      ['遮断した HTTP 要求（集計範囲内）', `${blocked} 件（他オリジン ${req.crossOrigin}、素材なし ${req.missingAsset}、メソッド ${req.method}、画面遷移 ${req.navigation}）`],
-      ['遮断した WebSocket', `${req.webSocket} 件`],
-      ['ブラウザーの Cookie', `${cook.total} 件、属性を記録 ${cook.attributes.length} 件${cook.truncated ? '（上限あり）' : ''}。公開応答の Set-Cookie とは別の観測です。`],
-      ...(cookieAttributeSummary ? [['記録した Cookie の属性', `${cookieAttributeSummary}。観測終了時点の集計です。`] as [string, string]] : []),
-      ...(localGuards ? [['起動時の隔離設定', '非 root、Linux capabilities なし、no-new-privileges、seccomp、ループバックのみ。Chromium 内蔵のサンドボックスは無効。'] as [string, string]] : []),
+      ['観測時間・上限', `ページ応答の確定後 ${String(observedMsAfterCommit)} ms、HTTP 要求 ${String(requestLimit)} 件${overBudget ? '（上限超過で遮断）' : ''}`],
+      ['再生した素材', `文書 ${String(documentCount)} 件、資産 ${String(assetCount)} 件`],
+      ['スクリプト要求', `全 ${String(scriptsCount)} 件、実行時のスクリプト起点 ${String(runtimeInitiatedScriptsCount)} 件`],
+      ['遮断した HTTP 要求（集計範囲内）', `${String(blocked)} 件（他オリジン ${String(crossOriginCount)}、素材なし ${String(missingAssetCount)}、メソッド ${String(methodCount)}、画面遷移 ${String(navigationCount)}）`],
+      ['遮断した WebSocket', `${String(webSocketCount)} 件`],
+      ['ブラウザーの Cookie', `${String(totalValue)} 件、属性を記録 ${String(cookieAttrs.length)} 件${truncatedValue ? '（上限あり）' : ''}。公開応答の Set-Cookie とは別の観測です。`],
+      ...(cookieAttributeSummary !== '' ? [textPair('記録した Cookie の属性', `${cookieAttributeSummary}。観測終了時点の集計です。`)] : []),
+      ...(localGuards ? [textPair('起動時の隔離設定', '非 root、Linux capabilities なし、no-new-privileges、seccomp、ループバックのみ。Chromium 内蔵のサンドボックスは無効。')] : []),
     ],
   };
 }
 
-function offlineRevocationView(evidence: OfflineRevocationInput | null | undefined): EvidenceTextView | null {
+
+function offlineRevocationView(evidenceInput: unknown): EvidenceTextView | null {
   const labels = new Map<string, string>([
     ['verified-good', '署名済み OCSP が対象証明書を正常と報告'],
     ['verified-not-listed', '適用可能な署名済み CRL に対象証明書の掲載なし'],
     ['verified-revoked', '署名済み証跡に対象証明書の失効記録あり'],
     ['unverified', '提出された証跡では失効状態を確認できませんでした'],
   ]);
-  const {
-    kind, status, archiveObservedAt, verifiedAt, archiveSha256, leafSha256, responseSha256, rootsSha256, verifierImage,
-  } = evidence ?? {};
-  if (!['ocsp', 'crl'].includes(kind as string) || !labels.has(status as string)
-      || (kind === 'ocsp' && status === 'verified-not-listed') || (kind === 'crl' && status === 'verified-good')
-      || ![archiveSha256, leafSha256, responseSha256, rootsSha256]
-        .every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value))
-      || typeof verifierImage !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(verifierImage)
-      || ![archiveObservedAt, verifiedAt].every(value => typeof value === 'string'
-        && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)
-        && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value)
-      || Date.parse(archiveObservedAt as string) > Date.parse(verifiedAt as string)) return null;
+  const evidenceRecord: Record<string, unknown> = isRecord(evidenceInput) ? evidenceInput : {};
+  const kind: unknown = evidenceRecord['kind'];
+  const status: unknown = evidenceRecord['status'];
+  const archiveObservedAt: unknown = evidenceRecord['archiveObservedAt'];
+  const verifiedAt: unknown = evidenceRecord['verifiedAt'];
+  const archiveSha256: unknown = evidenceRecord['archiveSha256'];
+  const leafSha256: unknown = evidenceRecord['leafSha256'];
+  const responseSha256: unknown = evidenceRecord['responseSha256'];
+  const rootsSha256: unknown = evidenceRecord['rootsSha256'];
+  const verifierImage: unknown = evidenceRecord['verifierImage'];
+  if (typeof kind !== 'string' || (kind !== 'ocsp' && kind !== 'crl')) return null;
+  const statusText = typeof status === 'string' ? status : '';
+  const statusLabel: string | undefined = labels.get(statusText);
+  if (statusLabel === undefined) return null;
+  if ((kind === 'ocsp' && statusText === 'verified-not-listed') || (kind === 'crl' && statusText === 'verified-good')) return null;
+  if (!isSha256HexText(archiveSha256) || !isSha256HexText(leafSha256)
+    || !isSha256HexText(responseSha256) || !isSha256HexText(rootsSha256)) return null;
+  if (typeof verifierImage !== 'string' || !/^sha256:[a-f0-9]{64}$/.test(verifierImage)) return null;
+  if (!isIsoUtcMillisText(archiveObservedAt) || !isIsoUtcMillisText(verifiedAt)) return null;
+  if (Date.parse(archiveObservedAt) > Date.parse(verifiedAt)) return null;
   return {
     title: '対象証明書に対応付けたオフライン失効証跡',
     note: '保存済みの TLS 測定に記録されたサーバー証明書に限る検証です。現在配信中の証明書、中間証明書、元の採点・カバー率は変更しません。',
     details: [
       ['方式', kind === 'ocsp' ? 'OCSP' : 'CRL'],
-      ['証跡の判定', labels.get(status as string) as string],
-      ['TLS 測定時刻', archiveObservedAt as string],
-      ['証跡の検証時刻', verifiedAt as string],
-      ['TLS 原本 SHA-256', archiveSha256 as string],
-      ['対象証明書 SHA-256', leafSha256 as string],
-      ['署名済み証跡 SHA-256', responseSha256 as string],
-      ['信頼ルート束（正規化済み PEM）SHA-256', rootsSha256 as string],
+      ['証跡の判定', statusLabel],
+      ['TLS 測定時刻', archiveObservedAt],
+      ['証跡の検証時刻', verifiedAt],
+      ['TLS 原本 SHA-256', archiveSha256],
+      ['対象証明書 SHA-256', leafSha256],
+      ['署名済み証跡 SHA-256', responseSha256],
+      ['信頼ルート束（正規化済み PEM）SHA-256', rootsSha256],
       ['検証コンテナイメージ ID', verifierImage],
     ],
   };
 }
+
 
 const TLS_REFERENCE_PROTOCOLS = [
   ['SSLv2', 'SSL 2.0'] as const, ['SSLv3', 'SSL 3.0'] as const, ['TLS1', 'TLS 1.0'] as const,
@@ -1498,50 +1626,77 @@ function tlsReferenceTime(value: unknown): number {
   return Number.isFinite(date.getTime()) && date.toISOString() === canonical ? date.getTime() : NaN;
 }
 
-function tlsReferenceView(reference: TlsReferenceInput | null | undefined, target: unknown): EvidenceTextView | null {
-  const { host, observedAt, protocols, leafSha256, crl } = reference ?? {};
-  const proto = protocols as Record<string, string>;
-  const crlSafe = crl as { status: string; sha256: string; verifiedAt: string; expiresAt: string };
-  if (target !== getOwnTarget() || host !== getOwnHost()
-      || !protocols || typeof protocols !== 'object' || Array.isArray(protocols)
-      || Object.keys(protocols).length !== TLS_REFERENCE_PROTOCOLS.length
-      || !TLS_REFERENCE_PROTOCOLS.every(([key]) => {
-        const protoValue: string | undefined = proto[key];
-        return Object.hasOwn(protocols, key) && protoValue !== undefined && TLS_REFERENCE_LABELS.has(protoValue);
-      })
-      || !TLS_REFERENCE_CRL_LABELS.has(crl?.status as string)
-      || ![leafSha256, crlSafe.sha256].every(value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value))) return null;
+function tlsReferenceView(referenceInput: unknown, target: unknown): EvidenceTextView | null {
+  const reference: Record<string, unknown> = isRecord(referenceInput) ? referenceInput : {};
+  const host: unknown = reference['host'];
+  const observedAt: unknown = reference['observedAt'];
+  const protocols: unknown = reference['protocols'];
+  const leafSha256: unknown = reference['leafSha256'];
+  const crl: unknown = reference['crl'];
+  if (target !== getOwnTarget() || host !== getOwnHost()) return null;
+  if (typeof observedAt !== 'string') return null;
+  if (!isRecord(protocols)) return null;
+  if (Object.keys(protocols).length !== TLS_REFERENCE_PROTOCOLS.length) return null;
+  const protocolsOk = TLS_REFERENCE_PROTOCOLS.every(([key]) => {
+    const protoValue: unknown = protocols[key];
+    return Object.hasOwn(protocols, key) && typeof protoValue === 'string' && TLS_REFERENCE_LABELS.has(protoValue);
+  });
+  if (!protocolsOk) return null;
+  if (!isRecord(crl)) return null;
+  const crlStatus: unknown = crl['status'];
+  if (typeof crlStatus !== 'string') return null;
+  const crlLabel: string | undefined = TLS_REFERENCE_CRL_LABELS.get(crlStatus);
+  if (crlLabel === undefined) return null;
+  const crlSha256: unknown = crl['sha256'];
+  const crlVerifiedAt: unknown = crl['verifiedAt'];
+  const crlExpiresAt: unknown = crl['expiresAt'];
+  if (!isSha256HexText(leafSha256) || !isSha256HexText(crlSha256)) return null;
+  if (typeof crlVerifiedAt !== 'string' || typeof crlExpiresAt !== 'string') return null;
   const measured = tlsReferenceTime(observedAt);
-  const verified = tlsReferenceTime(crlSafe.verifiedAt);
-  const expires = tlsReferenceTime(crlSafe.expiresAt);
+  const verified = tlsReferenceTime(crlVerifiedAt);
+  const expires = tlsReferenceTime(crlExpiresAt);
   if (![measured, verified, expires].every(Number.isFinite) || verified >= expires) return null;
   return {
     title: '今回の接続と同じサーバー証明書に対応付けた保存済み TLS 証跡（参考）',
     note: '今回の接続のサーバー証明書と SHA-256 で対応付けた参考情報です。プロトコルの提供状況は記載した観測時点と接続先の結果です。現在の全構成、別の IP、中間証明書の失効状態、採点・カバー率は対象外です。',
     details: [
       ['対象ホスト', host],
-      ['プロトコル観測日時', observedAt as string],
-      ...TLS_REFERENCE_PROTOCOLS.map(([key, label]) => [label, TLS_REFERENCE_LABELS.get(proto[key] ?? '') ?? ''] as [string, string]),
-      ['サーバー証明書 SHA-256', leafSha256 as string],
-      ['保存済み CRL の判定', TLS_REFERENCE_CRL_LABELS.get(crlSafe.status) as string],
-      ['CRL の検証日時', crlSafe.verifiedAt],
-      ['CRL の有効期限', crlSafe.expiresAt],
-      ['CRL SHA-256', crlSafe.sha256],
+      ['プロトコル観測日時', observedAt],
+      ...TLS_REFERENCE_PROTOCOLS.map(([key, label]): [string, string] => {
+        const protoValue: unknown = protocols[key];
+        const protoLabel = typeof protoValue === 'string' ? TLS_REFERENCE_LABELS.get(protoValue) : undefined;
+        return textPair(label, protoLabel ?? '');
+      }),
+      ['サーバー証明書 SHA-256', leafSha256],
+      ['保存済み CRL の判定', crlLabel],
+      ['CRL の検証日時', crlVerifiedAt],
+      ['CRL の有効期限', crlExpiresAt],
+      ['CRL SHA-256', crlSha256],
     ],
   };
 }
 
+
 // 簡易モードの内部検査数の内訳（web-audit の modeProjection）。形と合計が合うときだけ写しを載せる。
 function modeProjectionView(value: unknown): ModeProjection | null {
   if (!isRecord(value)) return null;
-  const { total, displayedCount, withheldCounts } = value;
-  if (!Number.isInteger(total) || (total as number) < 0 || !Number.isInteger(displayedCount) || (displayedCount as number) < 0
-    || !withheldCounts || typeof withheldCounts !== 'object' || Array.isArray(withheldCounts)) return null;
-  const entries = Object.entries(withheldCounts as Record<string, unknown>);
-  if (entries.some(([category, count]) => !category || !Number.isInteger(count) || (count as number) < 0)) return null;
-  if ((displayedCount as number) + entries.reduce((sum, [, count]) => sum + (count as number), 0) !== total) return null;
-  return { total, displayedCount: displayedCount as number, withheldCounts: Object.fromEntries(entries) as Record<string, number> };
+  const total: unknown = value['total'];
+  const displayedCount: unknown = value['displayedCount'];
+  const withheldCountsValue: unknown = value['withheldCounts'];
+  if (!isNonNegativeInteger(total) || !isNonNegativeInteger(displayedCount)) return null;
+  if (!isRecord(withheldCountsValue)) return null;
+  const entries = Object.entries(withheldCountsValue);
+  const withheldCounts: Record<string, number> = {};
+  let withheldSum = 0;
+  for (const [category, countValue] of entries) {
+    if (category === '' || !isNonNegativeInteger(countValue)) return null;
+    withheldCounts[category] = countValue;
+    withheldSum += countValue;
+  }
+  if (displayedCount + withheldSum !== total) return null;
+  return { total, displayedCount, withheldCounts };
 }
+
 
 // モデルが運ぶテキスト（観測値・根拠・推奨・出典など）には対象サイト由来の文字列が
 // 含まれる。機密らしき文字列はこの層で置換し、HTML・PDF 本文・PDF リンク注釈の
@@ -1560,7 +1715,7 @@ function maskReportModel(model: ReportModel): ReportModel {
   model.meta = maskReportPairs(model.meta);
   model.coverageLine = maskReportText(model.coverageLine);
   model.vulnerabilityLine = maskReportText(model.vulnerabilityLine);
-  model.gradeReasons = (model.gradeReasons ?? []).map((reason) => maskReportText(reason));
+  model.gradeReasons = model.gradeReasons.map((reason) => maskReportText(reason));
   // ID 自体が機密らしい文字列の場合がある（AK132）。findings・写し・一覧行・項目別行・製品行の
   // id は本文と同じ maskReportText で伏せる。anchor は元の anchor 文字列のマスクではなく、
   // 伏せた id から anchorsFor と同じ slug+接尾辞で再導出する（異なるIDが同じ伏せ文字列に
@@ -1569,12 +1724,12 @@ function maskReportModel(model: ReportModel): ReportModel {
   const usedAnchors = new Set<string>();
   const anchorByOriginalId = new Map<string, string>();
   const anchoredRows: { id: string; anchor: string | undefined }[] = [
-    ...(model.findings ?? []),
-    ...(model.executive?.actions ?? []),
-    ...(model.unconfirmed ?? []),
-    ...(model.notApplicable ?? []),
-    ...(model.itemScores ?? []).flatMap((group) => group.rows ?? []),
-    ...(model.products ?? []),
+    ...model.findings,
+    ...model.executive.actions,
+    ...model.unconfirmed,
+    ...model.notApplicable,
+    ...model.itemScores.flatMap((group) => group.rows),
+    ...model.products,
   ];
   for (const row of anchoredRows) {
     if (row.anchor !== undefined && maskReportText(row.id) === row.id) {
@@ -1590,7 +1745,7 @@ function maskReportModel(model: ReportModel): ReportModel {
     if (maskedId !== originalId) {
       const base = 'check-' + (maskedId.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 60) || 'item');
       anchor = base;
-      for (let suffix = 2; usedAnchors.has(anchor); suffix += 1) anchor = `${base}-${suffix}`;
+      for (let suffix = 2; usedAnchors.has(anchor); suffix += 1) anchor = `${base}-${String(suffix)}`;
     }
     usedAnchors.add(anchor);
     anchorByOriginalId.set(originalId, anchor);
@@ -1600,8 +1755,8 @@ function maskReportModel(model: ReportModel): ReportModel {
     const originalId = row.id;
     const maskedId = maskReportText(originalId);
     const anchor = resolveMaskedAnchor(originalId, maskedId, row.anchor);
-    (row as { id: string }).id = maskedId;
-    (row as { anchor: string | undefined }).anchor = anchor;
+    row.id = maskedId;
+    row.anchor = anchor;
   };
   const maskFinding = (finding: FindingView): FindingView => {
     maskIdAndAnchor(finding);
@@ -1610,13 +1765,13 @@ function maskReportModel(model: ReportModel): ReportModel {
     finding.recommendation = maskReportText(finding.recommendation);
     finding.fixLabel = maskReportText(finding.fixLabel);
     finding.categoryLabel = maskReportText(finding.categoryLabel);
-    if (finding.impact) finding.impact = maskReportText(finding.impact);
+    if (finding.impact !== undefined) finding.impact = maskReportText(finding.impact);
     finding.details = maskReportPairs(finding.details);
-    finding.sources = (finding.sources ?? []).map((source) => ({
+    finding.sources = finding.sources.map((source) => ({
       ...source,
       text: maskReportText(source.text),
       label: maskReportText(source.label),
-      href: source.href ? maskReportText(source.href) : source.href,
+      href: source.href !== null ? maskReportText(source.href) : source.href,
     }));
     if (finding.reference) {
       finding.reference = {
@@ -1627,10 +1782,10 @@ function maskReportModel(model: ReportModel): ReportModel {
     }
     return finding;
   };
-  (model.findings ?? []).forEach(maskFinding);
+  model.findings.forEach(maskFinding);
   // 優先対応は所見の写しのため、同じ対象に含めてマスクする。
-  (model.executive?.actions ?? []).forEach(maskFinding);
-  for (const row of model.unconfirmed ?? []) {
+  model.executive.actions.forEach(maskFinding);
+  for (const row of model.unconfirmed) {
     maskIdAndAnchor(row);
     row.title = maskReportText(row.title);
     row.reason = maskReportText(row.reason);
@@ -1639,7 +1794,7 @@ function maskReportModel(model: ReportModel): ReportModel {
     row.sourceLabel = maskReportText(row.sourceLabel);
     row.sourceHref = row.sourceHref ? maskReportText(row.sourceHref) : row.sourceHref;
   }
-  for (const row of model.notApplicable ?? []) {
+  for (const row of model.notApplicable) {
     maskIdAndAnchor(row);
     row.title = maskReportText(row.title);
     row.reason = maskReportText(row.reason);
@@ -1648,15 +1803,15 @@ function maskReportModel(model: ReportModel): ReportModel {
     row.sourceLabel = maskReportText(row.sourceLabel);
     row.sourceHref = row.sourceHref ? maskReportText(row.sourceHref) : row.sourceHref;
   }
-  for (const group of model.itemScores ?? []) {
+  for (const group of model.itemScores) {
     group.label = maskReportText(group.label);
-    for (const row of group.rows ?? []) {
+    for (const row of group.rows) {
       maskIdAndAnchor(row);
       row.title = maskReportText(row.title);
-      row.note = maskReportText(row.note as string);
+      row.note = row.note !== undefined ? maskReportText(row.note) : undefined;
     }
   }
-  for (const row of model.products ?? []) {
+  for (const row of model.products) {
     maskIdAndAnchor(row);
     row.kind = maskReportText(row.kind);
     row.name = maskReportText(row.name);
@@ -1664,24 +1819,22 @@ function maskReportModel(model: ReportModel): ReportModel {
     row.confidence = maskReportText(row.confidence);
     row.basis = maskReportText(row.basis);
   }
-  if (model.advisories) {
-    for (const row of model.advisories.rows ?? []) {
-      row.component = maskReportText(row.component);
-      row.version = maskReportText(row.version);
-      row.cve = maskReportText(row.cve);
-      row.href = maskReportText(row.href);
-      if (row.kev) row.kev = maskReportText(row.kev);
-    }
-    for (const row of model.advisories.eol ?? []) {
-      row.product = maskReportText(row.product);
-      row.version = maskReportText(row.version);
-      row.state = maskReportText(row.state);
-    }
-    for (const row of model.advisories.summaries ?? []) {
-      row.title = maskReportText(row.title);
-      row.status = maskReportText(row.status);
-      row.value = maskReportText(row.value);
-    }
+  for (const row of model.advisories.rows) {
+    row.component = maskReportText(row.component);
+    row.version = maskReportText(row.version);
+    row.cve = maskReportText(row.cve);
+    row.href = maskReportText(row.href);
+    if (row.kev !== undefined) row.kev = maskReportText(row.kev);
+  }
+  for (const row of model.advisories.eol) {
+    row.product = maskReportText(row.product);
+    row.version = maskReportText(row.version);
+    row.state = maskReportText(row.state);
+  }
+  for (const row of model.advisories.summaries) {
+    row.title = maskReportText(row.title);
+    row.status = maskReportText(row.status);
+    row.value = maskReportText(row.value);
   }
   for (const evidence of [model.offlineReplay, model.offlineRevocation, model.tlsReference]) {
     if (!evidence) continue;
@@ -1691,30 +1844,34 @@ function maskReportModel(model: ReportModel): ReportModel {
   }
   model.scope = maskReportPairs(model.scope);
   model.method = maskReportPairs(model.method);
-  if (model.standards) {
-    model.standards = {
-      ...model.standards,
-      explanation: maskReportText(model.standards.explanation),
-      references: (model.standards.references ?? []).map((reference) => ({
-        ...reference,
-        label: maskReportText(reference.label),
-        href: maskReportText(reference.href),
-        scope: maskReportText(reference.scope as string),
-      })),
-    };
-  }
+  model.standards = {
+    ...model.standards,
+    explanation: maskReportText(model.standards.explanation),
+    references: model.standards.references.map((reference) => ({
+      ...reference,
+      label: maskReportText(reference.label),
+      href: maskReportText(reference.href),
+      scope: reference.scope !== undefined ? maskReportText(reference.scope) : undefined,
+    })),
+  };
   if (model.summary) {
     const view = model.summary;
-    for (const key of ['headline', 'statusLabel', 'note', 'scoringLine', 'countsLine', 'priorityLine', 'methodLine', 'notesLine', 'unscoredLine']) {
-      (view as unknown as Record<string, unknown>)[key] = maskReportText((view as unknown as Record<string, string>)[key] as string);
-    }
-    view.reasons = (view.reasons ?? []).map((reason) => maskReportText(reason));
-    for (const category of view.categories ?? []) {
+    view.headline = maskReportText(view.headline);
+    view.statusLabel = maskReportText(view.statusLabel);
+    view.note = maskReportText(view.note);
+    view.scoringLine = maskReportText(view.scoringLine);
+    view.countsLine = maskReportText(view.countsLine);
+    view.priorityLine = maskReportText(view.priorityLine);
+    view.methodLine = maskReportText(view.methodLine);
+    view.notesLine = maskReportText(view.notesLine);
+    view.unscoredLine = maskReportText(view.unscoredLine);
+    view.reasons = view.reasons.map((reason) => maskReportText(reason));
+    for (const category of view.categories) {
       category.label = maskReportText(category.label);
       category.text = maskReportText(category.text);
-      category.contributors = (category.contributors ?? []).map((id) => maskReportText(id));
+      category.contributors = category.contributors.map((id) => maskReportText(id));
     }
-    for (const category of view.unscoredCategories ?? []) category.label = maskReportText(category.label);
+    for (const category of view.unscoredCategories) category.label = maskReportText(category.label);
   }
   // withheldCounts のキー（category 名）も対象サイト由来でありうるため伏せる。
   // 伏せたキーが衝突する場合は件数を合計する（合計件数の不変条件を保つ）。
@@ -1735,7 +1892,8 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
   const internal = audience === 'internal';
   const publicLookup = report?.publicLookup === true;
   const audienceLabel = publicLookup && internal ? '公開情報の点検結果（ログイン利用者向け）' : REPORT_AUDIENCES[audience] ?? audience;
-  const mode: string | null = ['simple', 'detailed'].includes(report?.auditMode as string) ? (report?.auditMode as string) : null;
+  const auditMode: unknown = report?.auditMode;
+  const mode: string | null = auditMode === 'simple' || auditMode === 'detailed' ? auditMode : null;
   // ラベルは実行された監査モードから決める（フォームの選択値は使わない）。
   // public-simple/public-detailed は実行系で simple/detailed と記録されるが、素の値でも同じティアに寄せる。
   // モードの無い旧形式（verified 等）は詳細側の実行になるため詳細診断に寄せ、未実装ティアの名称は出さない。
@@ -1744,17 +1902,25 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
     ? AUDIT_MODE_LABELS['simple'] ?? '簡易診断'
     : AUDIT_MODE_LABELS['detailed'] ?? '詳細診断';
   const modeProjection = modeProjectionView(report?.modeProjection);
-  const checks: ScoreCheckInput[] = Array.isArray(report?.checks) ? (report.checks as ScoreCheckInput[]) : [];
+  const checks: readonly unknown[] = Array.isArray(report?.checks) ? report.checks : [];
   // 外部提示用は CISA KEV の結果を入力の段階で除く（KEV は採点外のため、点数と等級は変わらない）。
-  const visible = internal ? checks : checks.filter((check) => check?.['category'] !== 'kev' && check?.['id'] !== 'kev-correlation');
+  const visible = internal ? checks : checks.filter((check) => !(isRecord(check) && (check['category'] === 'kev' || check['id'] === 'kev-correlation')));
   // 外部提示用は伏せた KEV の未実施件数もカバー率の分母に残さない（表示項目と同じ範囲に揃える）。
-  const summaryProjection = !internal && modeProjection?.withheldCounts?.['kev']
-    ? {
-      total: modeProjection.total - modeProjection.withheldCounts['kev'],
-      displayedCount: modeProjection.displayedCount,
-      withheldCounts: Object.fromEntries(
-        Object.entries(modeProjection.withheldCounts).filter(([name]) => name !== 'kev')) as Record<string, number>,
-    } : modeProjection;
+  let summaryProjection: ModeProjection | null = modeProjection;
+  if (!internal && modeProjection !== null) {
+    const kevWithheldCount: number | undefined = modeProjection.withheldCounts['kev'];
+    if (kevWithheldCount !== undefined && kevWithheldCount !== 0) {
+      const filteredWithheldCounts: Record<string, number> = {};
+      for (const [name, withheldCount] of Object.entries(modeProjection.withheldCounts)) {
+        if (name !== 'kev') filteredWithheldCounts[name] = withheldCount;
+      }
+      summaryProjection = {
+        total: modeProjection.total - kevWithheldCount,
+        displayedCount: modeProjection.displayedCount,
+        withheldCounts: filteredWithheldCounts,
+      };
+    }
+  }
   const summary = summarizeWebAudit({
     ...(report ?? {}), checks: visible, ...(summaryProjection ? { modeProjection: summaryProjection } : {}),
   });
@@ -1768,7 +1934,7 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
     .sort((left, right) => (left.priority ?? 'P4').localeCompare(right.priority ?? 'P4'));
   const listOf = (status: WebCheckStatus): FindingListRow[] => findings.filter((finding) => finding.status === status)
     .map(({ id, anchor, title, summary: reason, fixLabel, recommendation, specStatus, specStatusLabel, sources }) => {
-      const primary = sources.find((source) => source.href) ?? sources[0];
+      const primary = sources.find((source) => source.href !== null && source.href !== '') ?? sources[0];
       return {
         id, anchor, title, reason: reason || '理由の記録なし', fixLabel, recommendation, specStatus, specStatusLabel,
         sourceLabel: primary?.label ?? '', sourceHref: primary?.href ?? '',
@@ -1784,16 +1950,19 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
   } = summary.coverage;
   // カバー率は全モード共通の定義（分母 = 対象かつ実行許可された項目 − 対象外。未確認・未実施・IDなし結果は分母に残す）。
   // 分母0（percent null）では % を出さず件数だけを示す。
-  const coverageLine = `診断結果 ${total} 項目 ／ 判定済み ${determined} 項目 ／ 未確認 ${unconfirmed} 項目 ／ 対象外 ${notApplicable} 項目`
-    + (notRun ? ` ／ 未実施 ${notRun} 項目` : '')
-    + (invalid ? ` ／ 項目IDなし ${invalid} 項目` : '')
+  const coverageLine = `診断結果 ${String(total)} 項目 ／ 判定済み ${String(determined)} 項目 ／ 未確認 ${String(unconfirmed)} 項目 ／ 対象外 ${String(notApplicable)} 項目`
+    + (notRun !== 0 ? ` ／ 未実施 ${String(notRun)} 項目` : '')
+    + (invalid !== 0 ? ` ／ 項目IDなし ${String(invalid)} 項目` : '')
     + (percent === null ? ''
-      : ` ／ 診断カバー率 ${percent.toFixed(1)}%（判定済み ${determined} ÷ 対象 ${denominator} 項目）`)
+      : ` ／ 診断カバー率 ${percent.toFixed(1)}%（判定済み ${String(determined)} ÷ 対象 ${String(denominator)} 項目）`)
     + (publicLookup ? '。確認できた割合で、安全性の点数ではありません。' : '');
   const advisories = advisoryView(summary.checks, internal);
   const securityEnded = advisories.eol.filter((row) => row.state.startsWith('セキュリティサポート終了')).length;
   // 照合の未完了は表示用サマリではなく元の所見（全観測）で判定する（KEVは外部表示の集計から除外されるため）。
-  const correlationStatus = (id: string): unknown => checks.find((check) => check?.id === id)?.status;
+  const correlationStatus = (id: string): unknown => {
+    const found = checks.find((check) => isRecord(check) && check['id'] === id);
+    return isRecord(found) ? found['status'] : undefined;
+  };
   const advisoryUnconfirmed = correlationStatus('cve-correlation') === 'unconfirmed'
     || correlationStatus('cve-correlation') === undefined
     || normalizeWebStatus(correlationStatus('product-cve-correlation')) === 'unconfirmed'
@@ -1801,8 +1970,8 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
     || correlationStatus('eol') === 'unconfirmed'
     || correlationStatus('eol') === undefined;
   const vulnerabilityLine = [
-    advisories.rows.length ? `既知の脆弱性候補 ${advisories.rows.length}${advisories.truncated ? '件以上' : '件'}（製品・版の一致による候補です。実際に影響があるかは管理側の確認が必要です${advisories.truncated ? '。候補が多いため一覧は一部を表示しています' : ''}）` : '',
-    securityEnded ? `セキュリティサポート終了の製品 ${securityEnded}件` : '',
+    advisories.rows.length !== 0 ? `既知の脆弱性候補 ${String(advisories.rows.length)}${advisories.truncated ? '件以上' : '件'}（製品・版の一致による候補です。実際に影響があるかは管理側の確認が必要です${advisories.truncated ? '。候補が多いため一覧は一部を表示しています' : ''}）` : '',
+    securityEnded !== 0 ? `セキュリティサポート終了の製品 ${String(securityEnded)}件` : '',
     advisoryUnconfirmed
       ? '脆弱性情報の照合が未完了の項目があり、脆弱性が無いことを確認したものではありません' : '',
     !advisories.rows.length && advisories.summaries.length && !advisoryUnconfirmed
@@ -1837,11 +2006,11 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
     meta: [
       ['対象', text(report?.target) || '記録なし'],
       ['診断日時（取得日時）', observedAt],
-      ['HTTPS 応答', Number.isInteger(report?.httpStatus) ? `HTTP ${(report as ScoreReportInput).httpStatus}` : '未確認'],
+      ['HTTPS 応答', typeof report?.httpStatus === 'number' && Number.isInteger(report.httpStatus) ? `HTTP ${String(report.httpStatus)}` : '未確認'],
       ['診断処理の所要時間', durationText(report?.durationMs)],
-      ...(modeLabel ? [['診断モード', modeLabel] as [string, string]] : []),
-      ...(publicLookup ? [['診断範囲', mode === 'detailed' ? '公開ルートのHTTPS応答と公開DNS（詳細診断では同一オリジン内の追加確認を行う場合があります）' : '公開ルートのHTTPS応答と公開DNS'] as [string, string]] : []),
-      ...(view ? [['評価基準', view.methodVersion] as [string, string]] : []),
+      ...(modeLabel !== '' ? [textPair('診断モード', modeLabel)] : []),
+      ...(publicLookup ? [textPair('診断範囲', mode === 'detailed' ? '公開ルートのHTTPS応答と公開DNS（詳細診断では同一オリジン内の追加確認を行う場合があります）' : '公開ルートのHTTPS応答と公開DNS')] : []),
+      ...(view !== null ? [textPair('評価基準', view.methodVersion)] : []),
       ['報告の区分', audienceLabel],
     ],
     summary: view,
@@ -1853,11 +2022,11 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
         recommendation: finding.recommendation || '担当者が判定根拠を確認し、必要な対応を決めてください。',
       })),
     },
-    offlineReplay: internal ? offlineReplayView(report?.offlineReplay as OfflineReplayInput | undefined, { counted: summary.checks.some(
+    offlineReplay: internal ? offlineReplayView(report?.offlineReplay, { counted: summary.checks.some(
       ({ id, status }) => id === 'offline-isolated-browser' && status === 'observed',
     ) }) : null,
-    offlineRevocation: internal ? offlineRevocationView(report?.offlineRevocation as OfflineRevocationInput | undefined) : null,
-    tlsReference: internal ? tlsReferenceView(report?.tlsReference as TlsReferenceInput | undefined, report?.target) : null,
+    offlineRevocation: internal ? offlineRevocationView(report?.offlineRevocation) : null,
+    tlsReference: internal ? tlsReferenceView(report?.tlsReference, report?.target) : null,
     coverage: {
       total, applicable, denominator, determined, percent, unconfirmed, notApplicable,
       eligible, attempted, unknown, excluded, notRun, invalid, evaluated, planned, included,
@@ -1866,7 +2035,7 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
     specStatusLabels: SPEC_STATUS_LABELS,
     coverageLine,
     vulnerabilityLine,
-    gradeReasons: publicLookup ? [] : (summary.gradeReasons ?? []),
+    gradeReasons: publicLookup ? [] : summary.gradeReasons,
     riskCards: PRIORITY_CARDS.map(([key, label, description]) => ({ key, label, description, count: count(summary.priorityCounts[key]) })),
     statusCards: WEB_STATUSES.map((status) => ({
       key: status, label: WEB_STATUS_LABELS[status],
