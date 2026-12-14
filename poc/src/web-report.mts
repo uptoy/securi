@@ -10,7 +10,7 @@ import { MODE_COMPARISON_NOTE, MODE_COMPARISON_ROWS, PUBLIC_MODE_COMPARISON_NOTE
 import { WEB_SCORE_METHOD, buildAuditReportModel, describeSummary } from './web-score.mjs';
 import { checkLabel, isRecord } from './web-types.mjs';
 import { maskSecrets } from './web-assets.mjs';
-import type { EvidenceTextView, FindingGroupView, FindingListRow, FindingView, ItemScoreRow, ModeProjection, ReportModel, ScoreReportInput, ScoreSummaryInput, SourceEntry, SummaryView } from './web-score.mjs';
+import type { EvidenceTextView, FindingGroupView, FindingListRow, FindingView, ModeProjection, ReportModel, ScoreReportInput, ScoreSummaryInput, SourceEntry, SummaryView } from './web-score.mjs';
 
 /** バイト列（実行時は node:buffer の Buffer。swap16 と toString(encoding) を持つ）。公開戻り値の形は移行前と変えない。 */
 type BufferBytes = Uint8Array & {
@@ -146,7 +146,7 @@ function buildReportModel(report: unknown, audience: string | undefined): Report
 // 所見タイトルが項目IDのまま（タイトル欠落時の表示フォールバック）なら、項目ラベル辞書の日本語名に置く。
 // 件数・判定・順序には触れない。モデルは表示用に組み立てたばかりのため、その場で直してよい。
 function withCheckLabels(model: ReportModel): ReportModel {
-  const fix = (row: FindingView | FindingListRow | ItemScoreRow): void => {
+  const fix = (row: { readonly id: string; title: string }): void => {
     if (row.title === row.id) row.title = checkLabel(row.id, row.title);
   };
   for (const finding of model.findings) fix(finding);
@@ -157,6 +157,7 @@ function withCheckLabels(model: ReportModel): ReportModel {
   for (const group of model.itemScores) for (const row of group.rows) fix(row);
   for (const row of model.unconfirmed) fix(row);
   for (const row of model.notApplicable) fix(row);
+  for (const item of model.modeProjection?.withheldItems ?? []) fix(item);
   return model;
 }
 
@@ -361,6 +362,41 @@ function modeProjectionLine(modeProjection: ModeProjection | undefined): string 
   return `内部検査 ${String(total)} 項目中 ${String(displayedCount)} 項目を表示 ／ 非表示 ${String(withheld)} 項目${detail}`;
 }
 
+// 未実施の項目一覧。件数の内訳として検証済みの写しがある場合は項目名を、無い場合は分類別の件数を出す。
+function notRunHtml(model: ReportModel): string {
+  if (model.coverage.notRun === 0) return '';
+  const items = model.modeProjection?.withheldItems;
+  if (items !== undefined && items.length) {
+    return `<p><strong>未実施の項目（${String(items.length)}件）</strong></p><ul>${items.map((item) =>
+      `<li>${escapeHtml(item.title || item.id || item.category)} <span class="rpt-trace">${escapeHtml(item.id)}</span></li>`).join('')}</ul>`;
+  }
+  const counts = model.modeProjection?.withheldCounts;
+  if (counts === undefined) return '';
+  const entries = Object.entries(counts).filter(([, count]) => count > 0)
+    .sort(([left], [right]) => left.localeCompare(right));
+  if (!entries.length) return '';
+  return `<p>未実施の内訳：${escapeHtml(entries.map(([category, count]) => `${category} ${String(count)} 件`).join('・'))}</p>`;
+}
+
+function pdfNotRunList(doc: PdfLayout, model: ReportModel): void {
+  if (model.coverage.notRun === 0) return;
+  const items = model.modeProjection?.withheldItems;
+  if (items !== undefined && items.length) {
+    doc.write(`未実施の項目（${String(items.length)}件）`, { size: 10, bold: true });
+    for (const item of items) {
+      doc.write(`${item.title || item.id || item.category}（${item.id}）`, { indent: 8 });
+    }
+    return;
+  }
+  const counts = model.modeProjection?.withheldCounts;
+  if (counts === undefined) return;
+  const entries = Object.entries(counts).filter(([, count]) => count > 0)
+    .sort(([left], [right]) => left.localeCompare(right));
+  if (entries.length) {
+    doc.write(`未実施の内訳：${entries.map(([category, count]) => `${category} ${String(count)} 件`).join('・')}`, { size: 9 });
+  }
+}
+
 function overviewSection(view: SummaryView, model: OverviewModelLike | undefined, collapsible = false): string {
   const projectionLine = modeProjectionLine(model?.modeProjection);
   // 公開情報の点検（publicLookup かつ内訳非表示）では採点の行と内訳カードを出さない（仕様08）。
@@ -442,6 +478,7 @@ function riskSection(model: ReportModel): string {
   <dl class="rpt-coverage">${coverage.map(([label, count]) =>
     `<div><dt>${label}</dt><dd><span class="rpt-n">${String(count)}</span> 項目</dd></div>`).join('')}</dl>
   <p>${escapeHtml(model.coverageLine)}</p>
+  ${notRunHtml(model)}
   ${cards(model.statusCards, false)}
 </section>`;
 }
@@ -1053,10 +1090,11 @@ function pdfCover(doc: PdfLayout, model: ReportModel): void {
   doc.write(coverageLine, { size: 10.5, bold: true, gap: 6 });
   const projectionLine = modeProjectionLine(model.modeProjection);
   if (projectionLine) doc.write(projectionLine, { size: 10, gap: 6 });
+  pdfNotRunList(doc, model);
   doc.write(model.intro, { size: 10 });
   doc.write(model.disclaimer, { size: 9 });
   if (model.vulnerabilityLine) doc.write(model.vulnerabilityLine, { size: 9 });
-  if (!model.showScores && !model.publicLookup) {
+  if (model.audience === 'internal' && !model.showScores && !model.publicLookup) {
     for (const reason of model.gradeReasons) doc.write(reason, { size: 9 });
   }
   doc.heading('優先する改善');
@@ -1111,6 +1149,7 @@ function pdfSummary(doc: PdfLayout, model: ReportModel): void {
   doc.cards(model.riskCards.map((card) => ({ key: card.key, title: `${card.key} ${card.label}`, count: card.count })), 3);
   for (const card of model.riskCards) doc.write(`${card.key} ${card.label}：${card.description}`, { size: 9 });
   doc.write(model.coverageLine);
+  pdfNotRunList(doc, model);
   doc.cards(model.statusCards.map((card) => ({ key: card.key, title: card.label, count: card.count })), 5);
   if (!model.showScores) {
     // 公開情報の点検では採点の理由・カード・行を出さない。件数と優先度の行だけを示す（仕様08）。

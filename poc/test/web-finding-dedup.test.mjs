@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   deduplicateFindings,
   normalizeUrl,
+  severityRank,
 } from "../src/web-finding-dedup.mjs";
 
 test("CVE重複を統合し出典を集約し信頼度は最大を採用する", () => {
@@ -318,4 +319,17 @@ test("R14-09: 同一CVEでも項目IDや位置要約が違えば統合しない"
   const merged = out.find((f) => f.count === 2);
   assert.ok(merged);
   assert.deepEqual(merged.tools, ["zap"]);
+});
+
+// D05-08: 統合用尺度は表示用尺度（web-types の severityRank、critical 4〜info 0・
+// 未知一律 -1）と別物である。絶対値と none > unknown の順序をここで固定する。
+test("severityRank は統合用尺度（critical 5〜none 0、unknown -1）を固定する", () => {
+  assert.equal(severityRank("critical"), 5);
+  assert.equal(severityRank("high"), 4);
+  assert.equal(severityRank("medium"), 3);
+  assert.equal(severityRank("low"), 2);
+  assert.equal(severityRank("info"), 1);
+  assert.equal(severityRank("none"), 0);
+  assert.equal(severityRank("unknown"), -1);
+  assert.ok(severityRank("none") > severityRank("unknown"), "評価して深刻度なしは情報なしより上位");
 });

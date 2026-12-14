@@ -221,6 +221,15 @@ export function normalizeSeverity(raw) {
         return undefined;
     return SEVERITY_ALIASES[t] ?? "unknown";
 }
+/**
+ * 深刻度の順位（重複排除・採用判定用の尺度。critical 5 〜 none 0、unknown -1）。
+ *
+ * 契約: 入力は正規化済みの Severity のみ。none は「評価して深刻度なし」
+ * （CVSS 0 や "なし" 等の別名から来る）で、情報なしの unknown より上位に置く。
+ * adoptSeverity は unknown を採用候補から除くため、none が候補として残る。
+ * web-types.mts の表示用尺度（critical 4 〜 info 0、未知一律 -1 で none を持たない）
+ * とは別物であり、絶対値を混用しないこと。絶対値は web-finding-dedup テストで固定する。
+ */
 export function severityRank(severity) {
     switch (severity) {
         case "critical":

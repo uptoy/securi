@@ -135,7 +135,8 @@ test('web-audit simple mode retains total and withheld counts in modeProjection'
   const report = await makeProjectionAudit()(getOwnTarget(), { auditMode: 'simple' });
   assert.ok(report.checks.some(check => check.id === 'hsts'));
   assert.ok(!report.checks.some(check => check.id === 'robots-txt'));
-  assert.deepEqual(Object.keys(report.modeProjection).sort(), ['displayedCount', 'total', 'withheldCounts']);
+  assert.deepEqual(Object.keys(report.modeProjection).sort(), ['displayedCount', 'total', 'withheldCounts', 'withheldItems']);
+  assert.ok(report.modeProjection.withheldItems.some((item) => item.id === 'robots-txt' && item.category === 'other'), 'withheld item names are retained');
   assert.equal(report.modeProjection.displayedCount, report.checks.length);
   assert.ok(report.modeProjection.total > report.checks.length);
   assert.equal(
@@ -184,7 +185,8 @@ test('web-audit aborted simple report shows only displayed checks and retains mo
   assert.equal(report.httpStatus, 200);
   assert.ok(report.checks.some(check => check.id === 'hsts'));
   assert.ok(!report.checks.some(check => check.id === 'robots-txt'));
-  assert.deepEqual(Object.keys(report.modeProjection).sort(), ['displayedCount', 'total', 'withheldCounts']);
+  assert.deepEqual(Object.keys(report.modeProjection).sort(), ['displayedCount', 'total', 'withheldCounts', 'withheldItems']);
+  assert.ok(report.modeProjection.withheldItems.some((item) => item.id === 'robots-txt'), 'aborted report retains withheld item names');
   assert.equal(report.modeProjection.displayedCount, report.checks.length);
   assert.equal(
     report.modeProjection.displayedCount + withheldSum(report.modeProjection.withheldCounts),

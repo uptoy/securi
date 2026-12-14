@@ -298,7 +298,7 @@ test('executed tier label appears in the HTML header and on the PDF first page',
     const firstPage = firstPageContent(pdf.toString('latin1'));
     assert.ok(firstPage);
     const cover = pdfText(Buffer.from(firstPage, 'latin1'));
-    assert.ok(cover.includes(`診断モード\u3000${label}`), `PDF 1ページ目に ${label}: ${cover.slice(0, 200)}`);
+    assert.ok(cover.includes(`診断モード　${label}`), `PDF 1ページ目に ${label}: ${cover.slice(0, 200)}`);
     const all = pdfText(pdf);
     assert.ok(all.includes(model.coverageLine));
     assert.doesNotMatch(all, /本格診断/);
@@ -1037,5 +1037,58 @@ test('PDF footer carries target host, JST observed date and rule version on ever
     assert.equal(all.split('2026-12-12 10:02 JST').length - 1, pages, 'observed JST footer');
     assert.ok(all.split('synthetic.example').length - 1 >= pages, 'target host footer');
     assert.ok(all.split('公開設定評価 v3').length - 1 >= pages, 'rule version footer');
+  }
+});
+
+// R19-02/R19-03/D14-02: 外部提示用モデルは等級理由と KEV の投影件数・項目を持たず、
+// 未実施の一覧は検証済みの写しがある場合だけ項目名で示す。自社ホストは従来どおり。
+test('external model hides grade reasons and KEV projection; not-run items are listed by name', () => {
+  const projection = {
+    total: full.checks.length + 2,
+    displayedCount: full.checks.length,
+    withheldCounts: { kev: 1, other: 1 },
+    withheldItems: [
+      { id: 'kev-correlation', category: 'kev', title: 'KEV照合（内部）' },
+      { id: 'robots-txt', category: 'other', title: 'robots.txt の公開' },
+    ],
+  };
+  const simple = { ...full, auditMode: 'simple', modeProjection: projection };
+  const own = buildAuditReportModel(simple);
+  assert.ok(own.gradeReasons.length > 0, 'own-host model keeps grade reasons');
+  assert.equal(own.modeProjection.withheldCounts.kev, 1);
+  assert.equal(own.modeProjection.withheldItems.length, 2);
+  assert.equal(own.specStatusCounts.NOT_RUN, 2);
+  assert.equal(own.coverage.notRun, 2);
+
+  const external = buildAuditReportModel(simple, { audience: 'external' });
+  assert.deepEqual(external.gradeReasons, [], 'external model carries no grade reasons');
+  assert.equal(external.modeProjection.withheldCounts.kev, undefined);
+  assert.equal(external.modeProjection.total, full.checks.length + 1);
+  assert.deepEqual(external.modeProjection.withheldItems.map((item) => item.id), ['robots-txt']);
+  assert.equal(external.specStatusCounts.NOT_RUN, 1);
+  assert.equal(external.coverage.notRun, 1);
+
+  const ownHtml = htmlText(renderAuditHtml(simple));
+  const ownPdf = pdfText(renderAuditPdf(simple));
+  for (const output of [ownHtml, ownPdf]) {
+    assert.ok(output.includes('未実施の項目（2件）'), 'internal list heading with count');
+    assert.ok(output.includes('robots.txt の公開'), 'internal list shows withheld item name');
+  }
+  const extHtml = htmlText(renderAuditHtml(simple, { audience: 'external' }));
+  const extPdf = pdfText(renderAuditPdf(simple, { audience: 'external' }));
+  for (const output of [extHtml, extPdf]) {
+    assert.ok(output.includes('未実施の項目（1件）'), 'external list heading excludes KEV');
+    assert.ok(output.includes('robots.txt の公開'), 'external list keeps non-KEV item name');
+    assert.doesNotMatch(output, /KEV照合/, 'external list hides KEV item');
+    assert.doesNotMatch(output, /kev \d+ 件/, 'external projection line hides KEV count');
+    assert.ok(!output.includes(own.gradeReasons[0]), 'external output hides grade reasons');
+  }
+
+  const countsOnly = {
+    ...full, auditMode: 'simple',
+    modeProjection: { total: full.checks.length + 2, displayedCount: full.checks.length, withheldCounts: { other: 2 } },
+  };
+  for (const output of [htmlText(renderAuditHtml(countsOnly)), pdfText(renderAuditPdf(countsOnly))]) {
+    assert.ok(output.includes('未実施の内訳：other 2 件'), 'counts-only fallback lists the category breakdown');
   }
 });

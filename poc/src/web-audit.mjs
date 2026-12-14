@@ -420,6 +420,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
                         total: projection.total,
                         displayedCount: projection.displayed.length,
                         withheldCounts: projection.withheldCounts,
+                        ...(projection.withheldItems.length ? { withheldItems: projection.withheldItems } : {}),
                     } } : {}),
                 durationMs: Math.round(performance.now() - started),
             };
@@ -929,6 +930,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
                         total: projection.total,
                         displayedCount: projection.displayed.length,
                         withheldCounts: projection.withheldCounts,
+                        ...(projection.withheldItems.length ? { withheldItems: projection.withheldItems } : {}),
                     } } : {}),
                 ...(explicitMode ? { auditMode } : {}),
                 ...(publicHtml ? { publicLookup: true } : {}),

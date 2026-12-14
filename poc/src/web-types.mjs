@@ -413,7 +413,15 @@ export function severityLabel(value) {
         return SEVERITY_LABELS[key];
     return typeof value === 'string' && value.trim() !== '' ? value.trim() : '不明';
 }
-/** 深刻度の順位（critical が最大で 4、未知は -1）。 */
+/**
+ * 深刻度の順位（表示用尺度。critical が最大で 4、未知は -1）。
+ *
+ * 契約: 入力は未知値（表記のゆれ・別名・日本語を含む）を受け付け、5キー
+ * （critical/high/medium/low/info）へ寄せて順位を返す。寄せられない値
+ * （none・unknown・非文字列を含む）はすべて -1。none を独立した値として
+ * 持たない点が web-finding-dedup.mts の統合用尺度（none 0 > unknown -1）との
+ * 違いであり、絶対値を混用しないこと。絶対値は web-finding-labels テストで固定する。
+ */
 export function severityRank(value) {
     const key = canonicalSeverityKey(value);
     return key === null ? -1 : SEVERITY_RANK[key];

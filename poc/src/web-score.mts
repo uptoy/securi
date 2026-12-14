@@ -517,10 +517,18 @@ export interface ScoreReportInput {
   readonly [key: string]: unknown;
 }
 
+/** 未実施（簡易表示で伏せた項目）1件の表示用写し。検証済みの写しだけを載せる。 */
+export interface WithheldItemView {
+  readonly id: string;
+  readonly category: string;
+  title: string;
+}
+
 export interface ModeProjection {
   readonly total: number;
   readonly displayedCount: number;
   readonly withheldCounts: Readonly<Record<string, number>>;
+  readonly withheldItems?: readonly WithheldItemView[];
 }
 
 export interface SourceEntry {
@@ -1678,6 +1686,7 @@ function tlsReferenceView(referenceInput: unknown, target: unknown): EvidenceTex
 
 
 // 簡易モードの内部検査数の内訳（web-audit の modeProjection）。形と合計が合うときだけ写しを載せる。
+// withheldItems がある場合は項目ごとの分類件数が withheldCounts と一致するときだけ載せる（推測しない）。
 function modeProjectionView(value: unknown): ModeProjection | null {
   if (!isRecord(value)) return null;
   const total: unknown = value['total'];
@@ -1687,14 +1696,63 @@ function modeProjectionView(value: unknown): ModeProjection | null {
   if (!isRecord(withheldCountsValue)) return null;
   const entries = Object.entries(withheldCountsValue);
   const withheldCounts: Record<string, number> = {};
+  const countEntries = new Map<string, number>();
   let withheldSum = 0;
   for (const [category, countValue] of entries) {
     if (category === '' || !isNonNegativeInteger(countValue)) return null;
     withheldCounts[category] = countValue;
+    countEntries.set(category, countValue);
     withheldSum += countValue;
   }
   if (displayedCount + withheldSum !== total) return null;
-  return { total, displayedCount, withheldCounts };
+  const withheldItemsValue: unknown = value['withheldItems'];
+  if (withheldItemsValue === undefined) return { total, displayedCount, withheldCounts };
+  if (!Array.isArray(withheldItemsValue)) return null;
+  const withheldItems: WithheldItemView[] = [];
+  const itemCounts = new Map<string, number>();
+  for (const entry of withheldItemsValue) {
+    if (!isRecord(entry)) return null;
+    const id: unknown = entry['id'];
+    const category: unknown = entry['category'];
+    const title: unknown = entry['title'];
+    if (typeof id !== 'string' || typeof category !== 'string' || category === '' || typeof title !== 'string') return null;
+    withheldItems.push({ id, category, title });
+    itemCounts.set(category, (itemCounts.get(category) ?? 0) + 1);
+  }
+  if (withheldItems.length !== withheldSum) return null;
+  if (itemCounts.size !== countEntries.size) return null;
+  for (const [category, count] of itemCounts) {
+    if (countEntries.get(category) !== count) return null;
+  }
+  return { total, displayedCount, withheldCounts, withheldItems };
+}
+
+// 外部提示用は内部専用の KEV 件数と項目を除く（表示項目とカバー率の分母を同じ範囲に揃える）。
+function externalModeProjection(projection: ModeProjection): ModeProjection {
+  if (projection.withheldItems !== undefined) {
+    const withheldItems = projection.withheldItems.filter((item) => item.category !== 'kev' && item.id !== 'kev-correlation');
+    const counts = new Map<string, number>();
+    for (const item of withheldItems) counts.set(item.category, (counts.get(item.category) ?? 0) + 1);
+    return {
+      total: projection.displayedCount + withheldItems.length,
+      displayedCount: projection.displayedCount,
+      withheldCounts: Object.fromEntries(counts),
+      withheldItems,
+    };
+  }
+  const kevWithheldCount: number | undefined = projection.withheldCounts['kev'];
+  if (kevWithheldCount === undefined || kevWithheldCount === 0) {
+    return { total: projection.total, displayedCount: projection.displayedCount, withheldCounts: projection.withheldCounts };
+  }
+  const filteredWithheldCounts: Record<string, number> = {};
+  for (const [name, withheldCount] of Object.entries(projection.withheldCounts)) {
+    if (name !== 'kev') filteredWithheldCounts[name] = withheldCount;
+  }
+  return {
+    total: projection.total - kevWithheldCount,
+    displayedCount: projection.displayedCount,
+    withheldCounts: filteredWithheldCounts,
+  };
 }
 
 
@@ -1706,23 +1764,15 @@ function maskReportText(value: string): string {
   return maskSecretValues(maskSecrets(value).maskedText);
 }
 
-function maskReportPairs(rows: readonly (readonly [string, string])[] | null | undefined): [string, string][] {
-  return (rows ?? []).map(([label, value]): [string, string] => [maskReportText(label), maskReportText(value)]);
-}
-
+// 構造マスク: 列挙でなくモデル全体を辿り、文字列値と記録キーを1回だけ伏せる。
+// maskReportText は冪等でない（伏せた `key=[MASKED]` を再処理すると `]` が増える）ため、
+// 共有オブジェクトは visited で1回だけ処理する。凍結した共有定数（標準ラベル・参照・範囲外）
+// は対象サイト由来の文字列を持たないため辿らない。
+// ID 自体が機密らしい文字列の場合がある（AK132）。anchor は元の文字列のマスクではなく、
+// 伏せた id から anchorsFor と同じ slug+接尾辞で再導出する（異なるIDが同じ伏せ文字列に
+// なっても衝突しないよう一意化する）。元の id が変わらない行は既存 anchor を保持し、
+// 写し同士は元の id で対応づけて同じ anchor を共有する（リンク先の維持）。
 function maskReportModel(model: ReportModel): ReportModel {
-  model.target = maskReportText(model.target);
-  model.meta = maskReportPairs(model.meta);
-  model.coverageLine = maskReportText(model.coverageLine);
-  model.vulnerabilityLine = maskReportText(model.vulnerabilityLine);
-  model.gradeReasons = model.gradeReasons.map((reason) => maskReportText(reason));
-  // ID 自体が機密らしい文字列の場合がある（AK132）。findings・写し・一覧行・項目別行・製品行の
-  // id は本文と同じ maskReportText で伏せる。anchor は元の anchor 文字列のマスクではなく、
-  // 伏せた id から anchorsFor と同じ slug+接尾辞で再導出する（異なるIDが同じ伏せ文字列に
-  // なっても衝突しないよう一意化する）。元の id が変わらない行は既存 anchor を保持し、
-  // 写し同士は元の id で対応づけて同じ anchor を共有する（リンク先の維持）。
-  const usedAnchors = new Set<string>();
-  const anchorByOriginalId = new Map<string, string>();
   const anchoredRows: { id: string; anchor: string | undefined }[] = [
     ...model.findings,
     ...model.executive.actions,
@@ -1731,160 +1781,78 @@ function maskReportModel(model: ReportModel): ReportModel {
     ...model.itemScores.flatMap((group) => group.rows),
     ...model.products,
   ];
-  for (const row of anchoredRows) {
-    if (row.anchor !== undefined && maskReportText(row.id) === row.id) {
-      usedAnchors.add(row.anchor);
-      if (!anchorByOriginalId.has(row.id)) anchorByOriginalId.set(row.id, row.anchor);
+  const originalAnchors = anchoredRows.map((row) => ({ row, id: row.id, anchor: row.anchor }));
+  const usedAnchors = new Set<string>();
+  const anchorByOriginalId = new Map<string, string>();
+  for (const original of originalAnchors) {
+    if (original.anchor !== undefined && maskReportText(original.id) === original.id) {
+      usedAnchors.add(original.anchor);
+      if (!anchorByOriginalId.has(original.id)) anchorByOriginalId.set(original.id, original.anchor);
     }
   }
-  const resolveMaskedAnchor = (originalId: string, maskedId: string, currentAnchor: string | undefined): string | undefined => {
-    const known = anchorByOriginalId.get(originalId);
-    if (known !== undefined) return known;
-    if (currentAnchor === undefined) return undefined;
-    let anchor = currentAnchor;
-    if (maskedId !== originalId) {
-      const base = 'check-' + (maskedId.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 60) || 'item');
-      anchor = base;
+  const seen = new WeakSet();
+  const walk = (value: unknown): unknown => {
+    if (typeof value === 'string') return maskReportText(value);
+    if (value === null || typeof value !== 'object') return value;
+    if (seen.has(value)) return value;
+    seen.add(value);
+    if (Object.isFrozen(value)) return value;
+    if (Array.isArray(value)) {
+      for (let index = 0; index < value.length; index += 1) {
+        const item: unknown = value[index];
+        value[index] = walk(item);
+      }
+      return value;
+    }
+    if (!isRecord(value)) return value;
+    for (const key of Object.keys(value)) value[key] = walk(value[key]);
+    const entries = Object.entries(value);
+    if (!entries.some(([key]) => maskReportText(key) !== key)) return value;
+    const merged = new Map<string, unknown>();
+    for (const [key, entryValue] of entries) {
+      const maskedKey = maskReportText(key);
+      if (!merged.has(maskedKey)) {
+        merged.set(maskedKey, entryValue);
+      } else {
+        const existing = merged.get(maskedKey);
+        if (typeof existing === 'number' && typeof entryValue === 'number') merged.set(maskedKey, existing + entryValue);
+        else if (Array.isArray(existing) && Array.isArray(entryValue)) {
+          const mergedArray: unknown[] = [];
+          for (const item of existing) {
+            const entry: unknown = item;
+            mergedArray.push(entry);
+          }
+          for (const item of entryValue) {
+            const entry: unknown = item;
+            mergedArray.push(entry);
+          }
+          merged.set(maskedKey, mergedArray);
+        }
+      }
+    }
+    return Object.fromEntries(merged);
+  };
+  walk(model);
+  for (const original of originalAnchors) {
+    const known = anchorByOriginalId.get(original.id);
+    if (known !== undefined) {
+      original.row.anchor = known;
+      continue;
+    }
+    if (original.row.anchor === undefined) continue;
+    if (original.row.id !== original.id) {
+      const base = 'check-' + (original.row.id.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').slice(0, 60) || 'item');
+      let anchor = base;
       for (let suffix = 2; usedAnchors.has(anchor); suffix += 1) anchor = `${base}-${String(suffix)}`;
+      original.row.anchor = anchor;
+      usedAnchors.add(anchor);
     }
-    usedAnchors.add(anchor);
-    anchorByOriginalId.set(originalId, anchor);
-    return anchor;
-  };
-  const maskIdAndAnchor = (row: { id: string; anchor: string | undefined }): void => {
-    const originalId = row.id;
-    const maskedId = maskReportText(originalId);
-    const anchor = resolveMaskedAnchor(originalId, maskedId, row.anchor);
-    row.id = maskedId;
-    row.anchor = anchor;
-  };
-  const maskFinding = (finding: FindingView): FindingView => {
-    maskIdAndAnchor(finding);
-    finding.title = maskReportText(finding.title);
-    finding.summary = maskReportText(finding.summary);
-    finding.recommendation = maskReportText(finding.recommendation);
-    finding.fixLabel = maskReportText(finding.fixLabel);
-    finding.categoryLabel = maskReportText(finding.categoryLabel);
-    if (finding.impact !== undefined) finding.impact = maskReportText(finding.impact);
-    finding.details = maskReportPairs(finding.details);
-    finding.sources = finding.sources.map((source) => ({
-      ...source,
-      text: maskReportText(source.text),
-      label: maskReportText(source.label),
-      href: source.href !== null ? maskReportText(source.href) : source.href,
-    }));
-    if (finding.reference) {
-      finding.reference = {
-        ...finding.reference,
-        label: maskReportText(finding.reference.label),
-        href: maskReportText(finding.reference.href),
-      };
-    }
-    return finding;
-  };
-  model.findings.forEach(maskFinding);
-  // 優先対応は所見の写しのため、同じ対象に含めてマスクする。
-  model.executive.actions.forEach(maskFinding);
-  for (const row of model.unconfirmed) {
-    maskIdAndAnchor(row);
-    row.title = maskReportText(row.title);
-    row.reason = maskReportText(row.reason);
-    row.recommendation = maskReportText(row.recommendation);
-    row.fixLabel = maskReportText(row.fixLabel);
-    row.sourceLabel = maskReportText(row.sourceLabel);
-    row.sourceHref = row.sourceHref ? maskReportText(row.sourceHref) : row.sourceHref;
-  }
-  for (const row of model.notApplicable) {
-    maskIdAndAnchor(row);
-    row.title = maskReportText(row.title);
-    row.reason = maskReportText(row.reason);
-    row.recommendation = maskReportText(row.recommendation);
-    row.fixLabel = maskReportText(row.fixLabel);
-    row.sourceLabel = maskReportText(row.sourceLabel);
-    row.sourceHref = row.sourceHref ? maskReportText(row.sourceHref) : row.sourceHref;
-  }
-  for (const group of model.itemScores) {
-    group.label = maskReportText(group.label);
-    for (const row of group.rows) {
-      maskIdAndAnchor(row);
-      row.title = maskReportText(row.title);
-      row.note = row.note !== undefined ? maskReportText(row.note) : undefined;
-    }
-  }
-  for (const row of model.products) {
-    maskIdAndAnchor(row);
-    row.kind = maskReportText(row.kind);
-    row.name = maskReportText(row.name);
-    row.version = maskReportText(row.version);
-    row.confidence = maskReportText(row.confidence);
-    row.basis = maskReportText(row.basis);
-  }
-  for (const row of model.advisories.rows) {
-    row.component = maskReportText(row.component);
-    row.version = maskReportText(row.version);
-    row.cve = maskReportText(row.cve);
-    row.href = maskReportText(row.href);
-    if (row.kev !== undefined) row.kev = maskReportText(row.kev);
-  }
-  for (const row of model.advisories.eol) {
-    row.product = maskReportText(row.product);
-    row.version = maskReportText(row.version);
-    row.state = maskReportText(row.state);
-  }
-  for (const row of model.advisories.summaries) {
-    row.title = maskReportText(row.title);
-    row.status = maskReportText(row.status);
-    row.value = maskReportText(row.value);
-  }
-  for (const evidence of [model.offlineReplay, model.offlineRevocation, model.tlsReference]) {
-    if (!evidence) continue;
-    evidence.title = maskReportText(evidence.title);
-    evidence.note = maskReportText(evidence.note);
-    evidence.details = maskReportPairs(evidence.details);
-  }
-  model.scope = maskReportPairs(model.scope);
-  model.method = maskReportPairs(model.method);
-  model.standards = {
-    ...model.standards,
-    explanation: maskReportText(model.standards.explanation),
-    references: model.standards.references.map((reference) => ({
-      ...reference,
-      label: maskReportText(reference.label),
-      href: maskReportText(reference.href),
-      scope: reference.scope !== undefined ? maskReportText(reference.scope) : undefined,
-    })),
-  };
-  if (model.summary) {
-    const view = model.summary;
-    view.headline = maskReportText(view.headline);
-    view.statusLabel = maskReportText(view.statusLabel);
-    view.note = maskReportText(view.note);
-    view.scoringLine = maskReportText(view.scoringLine);
-    view.countsLine = maskReportText(view.countsLine);
-    view.priorityLine = maskReportText(view.priorityLine);
-    view.methodLine = maskReportText(view.methodLine);
-    view.notesLine = maskReportText(view.notesLine);
-    view.unscoredLine = maskReportText(view.unscoredLine);
-    view.reasons = view.reasons.map((reason) => maskReportText(reason));
-    for (const category of view.categories) {
-      category.label = maskReportText(category.label);
-      category.text = maskReportText(category.text);
-      category.contributors = category.contributors.map((id) => maskReportText(id));
-    }
-    for (const category of view.unscoredCategories) category.label = maskReportText(category.label);
-  }
-  // withheldCounts のキー（category 名）も対象サイト由来でありうるため伏せる。
-  // 伏せたキーが衝突する場合は件数を合計する（合計件数の不変条件を保つ）。
-  if (model.modeProjection) {
-    const withheldCounts: Record<string, number> = {};
-    for (const [category, count] of Object.entries(model.modeProjection.withheldCounts)) {
-      const maskedCategory = maskReportText(category);
-      withheldCounts[maskedCategory] = (withheldCounts[maskedCategory] ?? 0) + count;
-    }
-    model.modeProjection = { ...model.modeProjection, withheldCounts };
+    anchorByOriginalId.set(original.id, original.row.anchor);
   }
   return model;
 }
+
+
 
 // 結果画面・HTML・PDF の共通モデル。外部提示用は採点と CISA KEV を伏せる。
 export function buildAuditReportModel(report: ScoreReportInput | null | undefined, { audience = 'internal' }: { audience?: string } = {}): ReportModel {
@@ -1906,20 +1874,12 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
   // 外部提示用は CISA KEV の結果を入力の段階で除く（KEV は採点外のため、点数と等級は変わらない）。
   const visible = internal ? checks : checks.filter((check) => !(isRecord(check) && (check['category'] === 'kev' || check['id'] === 'kev-correlation')));
   // 外部提示用は伏せた KEV の未実施件数もカバー率の分母に残さない（表示項目と同じ範囲に揃える）。
+  // モデルが運ぶ投影も同じ濾過済みにし、表示行と分母が食い違わないようにする。
   let summaryProjection: ModeProjection | null = modeProjection;
+  let modelProjection: ModeProjection | null = modeProjection;
   if (!internal && modeProjection !== null) {
-    const kevWithheldCount: number | undefined = modeProjection.withheldCounts['kev'];
-    if (kevWithheldCount !== undefined && kevWithheldCount !== 0) {
-      const filteredWithheldCounts: Record<string, number> = {};
-      for (const [name, withheldCount] of Object.entries(modeProjection.withheldCounts)) {
-        if (name !== 'kev') filteredWithheldCounts[name] = withheldCount;
-      }
-      summaryProjection = {
-        total: modeProjection.total - kevWithheldCount,
-        displayedCount: modeProjection.displayedCount,
-        withheldCounts: filteredWithheldCounts,
-      };
-    }
+    summaryProjection = externalModeProjection(modeProjection);
+    modelProjection = summaryProjection;
   }
   const summary = summarizeWebAudit({
     ...(report ?? {}), checks: visible, ...(summaryProjection ? { modeProjection: summaryProjection } : {}),
@@ -1979,10 +1939,9 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
   ].filter(Boolean).join(' ／ ');
   const specStatusCounts: Record<string, number> = { OBSERVED_OK: 0, REVIEW: 0, CONFIRMED: 0, UNKNOWN: 0, NOT_APPLICABLE: 0 };
   for (const finding of findings) specStatusCounts[finding.specStatus] = (specStatusCounts[finding.specStatus] ?? 0) + 1;
-  // 投影データは件数だけを持つため、非表示項目の個別 NOT_RUN は特定できない（推測しない）。
-  // 件数として確定できる場合だけ NOT_RUN を集計に含める。
-  if (modeProjection) {
-    specStatusCounts['NOT_RUN'] = Object.values(modeProjection.withheldCounts).reduce((sum, value) => sum + value, 0);
+  // NOT_RUN はモデルの投影（外部提示用は濾過済み）から数える。項目名は withheldItems がある場合だけ載せる。
+  if (modelProjection) {
+    specStatusCounts['NOT_RUN'] = Object.values(modelProjection.withheldCounts).reduce((sum, value) => sum + value, 0);
   }
   const model: ReportModel = {
     title: REPORT_TITLE,
@@ -1990,7 +1949,7 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
     audienceLabel,
     mode,
     modeLabel,
-    ...(modeProjection ? { modeProjection } : {}),
+    ...(modelProjection ? { modeProjection: modelProjection } : {}),
     publicLookup,
     // showScore は総合点・等級の表示可否。showScores は項目・分野の配点と採点内訳の表示可否。
     // 公開情報の点検ではどちらも常に伏せる（仕様08: 項目ごとの配点も同じ規則）。
@@ -2035,7 +1994,8 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
     specStatusLabels: SPEC_STATUS_LABELS,
     coverageLine,
     vulnerabilityLine,
-    gradeReasons: publicLookup ? [] : summary.gradeReasons,
+    // 等級の判定理由は自社ホストの内部モデルだけが運ぶ（公開・外部提示では伏せる）。
+    gradeReasons: showScores ? summary.gradeReasons : [],
     riskCards: PRIORITY_CARDS.map(([key, label, description]) => ({ key, label, description, count: count(summary.priorityCounts[key]) })),
     statusCards: WEB_STATUSES.map((status) => ({
       key: status, label: WEB_STATUS_LABELS[status],
