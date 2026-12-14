@@ -1998,4 +1998,353 @@ test('CODE-3 html: scanHtml classifies scripts, mixed content and inline scripts
   }));
 });
 
+// ---- R20-03 extension 2: normalize/nuclei, normalize/testssl,
+// ---- web-finding-dedup, web-finding-normalize, web-wp-detect, own-host --
+// Same pair-equivalence idiom for the remaining pure modules under
+// src/normalize/ (nuclei, testssl -- completing that directory) and pure
+// helpers under src/. Skipped: the src/normalize barrel (re-exports the
+// submodules above, adds no new surface), web-eol / web-reputation /
+// web-advisories (clock defaults or async evidence collection), and any
+// module performing I/O, network, tool execution or env mutation beyond
+// the pinned SECURI_OWN_HOST read in own-host. Each invoke builds fresh
+// inputs because convertFinding results are frozen.
+
+const R20B_PAIRS = ['normalize/nuclei', 'normalize/testssl', 'web-finding-dedup', 'web-finding-normalize', 'web-wp-detect', 'own-host'];
+
+for (const name of R20B_PAIRS) {
+  test(`R20-03 ${name}: runtime export surface identical (.mjs vs .mts)`, async (t) => {
+    assert.equal(
+      existsSync(fileURLToPath(new URL(`${name}.mts`, SRC_URL))),
+      true,
+      `${name}.mts must exist for pair equivalence`,
+    );
+    const pair = await loadPair(name);
+    assert.deepEqual(Object.keys(pair.mts).sort(), Object.keys(pair.mjs).sort(), `${name} export keys`);
+    for (const key of Object.keys(pair.mjs)) {
+      assert.equal(typeof pair.mts[key], typeof pair.mjs[key], `${name}.${key} typeof`);
+    }
+    comparisons += 1;
+  });
+}
+
+test('R20-03 normalize/nuclei: normalizeNuclei maps JSONL rows, CVE/CVSS and detection tags', async () => {
+  const pair = await loadPair('normalize/nuclei');
+  const meta = { mode: 'detail', version: 'nuclei 3.11.1', target: 'https://example.test/' };
+  const makeJsonl = () => [
+    JSON.stringify({
+      'template-id': 'cve-2021-44228', 'matcher-name': 'word',
+      info: {
+        name: 'Log4Shell Remote Code Execution', severity: 'high', tags: ['cve', 'xss'],
+        classification: { 'cve-id': ['cve-2021-44228', 'bad-id'], 'cvss-score': 10 },
+        remediation: 'Upgrade Log4j to 2.17.0 or later.',
+      },
+      'matched-at': 'https://example.test/search?q=x',
+      'extracted-results': ['hit-1', 'hit-2'],
+    }),
+    JSON.stringify({
+      'template-id': 'tech-detect', 'matcher-name': 'techword',
+      info: { name: 'Nginx Version', severity: 'info', tags: ['tech', 'xss'] },
+      url: 'https://example.test/',
+    }),
+    JSON.stringify({
+      'template-id': 'missing-csp',
+      info: { name: 'Missing Content-Security-Policy Header', severity: 'low', tags: ['header', 'csp'] },
+      'matched-at': 'https://example.test/',
+    }),
+  ].join('\n');
+  await assertEquivalent('nuclei normalizeNuclei representative rows', pair, (mod) => ({
+    result: mod.normalizeNuclei(makeJsonl(), meta),
+  }));
+  await assertEquivalent('nuclei normalizeNuclei version without prefix', pair, (mod) => ({
+    result: mod.normalizeNuclei(makeJsonl(), { ...meta, version: '3.11.1' }),
+  }));
+  await assertEquivalent('nuclei normalizeNuclei empty inputs', pair, (mod) => ({
+    result: [mod.normalizeNuclei('', meta), mod.normalizeNuclei('\n\n', meta)],
+  }));
+});
+
+test('R20-03 normalize/nuclei: broken lines throw in normalizeNuclei but are counted by readNucleiFindings', async () => {
+  const pair = await loadPair('normalize/nuclei');
+  const meta = { mode: 'detail', version: 'nuclei 3.11.1' };
+  const goodLine = JSON.stringify({ 'template-id': 'a', info: { name: 'A', severity: 'info' }, 'matched-at': 'https://example.test/' });
+  await assertEquivalent('nuclei normalizeNuclei broken JSON line', pair, (mod) => ({
+    result: mod.normalizeNuclei(`${goodLine}\n{"broken`, meta),
+  }));
+  await assertEquivalent('nuclei normalizeNuclei non-record line', pair, (mod) => ({
+    result: mod.normalizeNuclei('42', meta),
+  }));
+  await assertEquivalent('nuclei normalizeNuclei non-record info', pair, (mod) => ({
+    result: mod.normalizeNuclei('{"info":"junk"}', meta),
+  }));
+  await assertEquivalent('nuclei normalizeNuclei null text', pair, (mod) => ({
+    result: mod.normalizeNuclei(null, meta),
+  }));
+  await assertEquivalent('nuclei readNucleiFindings counts rejected lines', pair, (mod) => ({
+    result: mod.readNucleiFindings(`${goodLine}\n{"broken\n42\n\n${goodLine}`, meta),
+  }));
+  await assertEquivalent('nuclei readNucleiFindings empty input', pair, (mod) => ({
+    result: mod.readNucleiFindings('', meta),
+  }));
+});
+
+test('R20-03 normalize/testssl: isLocalWarning and testsslScanStatus tables', async () => {
+  const pair = await loadPair('normalize/testssl');
+  const localInputs = [
+    { id: 'engine_problem' }, { id: 'cmdline_fast_depreciation' }, { id: 'clientProblem2' },
+    { id: 'old_fart' }, { id: 'hostname_problem' }, { id: 'cipher_order' },
+    { id: '' }, {}, null, 'junk', { id: 42 },
+  ];
+  await assertEquivalent('testssl isLocalWarning table', pair, (mod) => ({
+    result: localInputs.map((value) => mod.isLocalWarning(value)),
+  }));
+  const completed = [
+    { id: 'BEAST', severity: 'HIGH', finding: 'Vulnerable to BEAST', cve: 'CVE-2011-3389' },
+    { id: 'cipher_order', severity: 'WARN', finding: 'no server order configured' },
+    { id: 'engine_problem', severity: 'WARN', finding: 'local engine problem' },
+    { id: 'scanTime', severity: 'INFO', finding: '23' },
+  ];
+  const interrupted = [
+    { id: 'scanProblem', severity: 'FATAL', finding: "Can't connect to host" },
+    { id: 'scanTime', severity: 'INFO', finding: 'Scan interrupted' },
+  ];
+  const statusInputs = [completed, interrupted, [{ id: 'cipher_order', severity: 'WARN', finding: 'x' }], [], undefined, null, 'x'];
+  await assertEquivalent('testssl testsslScanStatus table', pair, (mod) => ({
+    result: statusInputs.map((value) => mod.testsslScanStatus(value)),
+  }));
+});
+
+test('R20-03 normalize/testssl: normalizeTestssl converts findings and aggregates scan status', async () => {
+  const pair = await loadPair('normalize/testssl');
+  const meta = { mode: 'tls', version: 'testssl.sh 3.3dev', target: 'https://example.test/' };
+  const makeEntries = () => [
+    { id: 'BEAST', severity: 'HIGH', finding: 'Vulnerable to BEAST', cve: 'CVE-2011-3389 CVE-2016-0703' },
+    { id: 'cipher_order', severity: 'WARN', finding: 'no server order configured' },
+    { id: 'TLS1', severity: 'WARN', finding: 'TLS downgraded to STARTTLS plaintext' },
+    { id: 'engine_problem', severity: 'WARN', finding: 'local engine problem' },
+    { id: 'scanTime', severity: 'INFO', finding: '23' },
+  ];
+  await assertEquivalent('testssl normalizeTestssl completed with meta', pair, (mod) => ({
+    result: mod.normalizeTestssl(makeEntries(), meta),
+  }));
+  await assertEquivalent('testssl normalizeTestssl default meta and prefixed version', pair, (mod) => ({
+    result: [
+      mod.normalizeTestssl(makeEntries()),
+      mod.normalizeTestssl(makeEntries(), { ...meta, version: '3.3dev' }),
+    ],
+  }));
+  await assertEquivalent('testssl normalizeTestssl interrupted and unknown severity', pair, (mod) => ({
+    result: [
+      mod.normalizeTestssl([
+        { id: 'scanProblem', severity: 'FATAL', finding: "Can't connect to host" },
+        { id: 'scanTime', severity: 'INFO', finding: 'Scan interrupted' },
+      ], meta),
+      mod.normalizeTestssl([
+        { id: 'cipher_order', severity: 'WARN', finding: 'x' },
+        { id: 'unknown_severity', severity: 'new', finding: 'x' },
+        null,
+      ], meta),
+    ],
+  }));
+  await assertEquivalent('testssl normalizeTestssl empty and non-array inputs', pair, (mod) => ({
+    result: [mod.normalizeTestssl([], meta), mod.normalizeTestssl(null, meta), mod.normalizeTestssl('junk', meta)],
+  }));
+});
+
+test('R20-03 web-finding-dedup: url/severity/location/cve helper tables', async () => {
+  const pair = await loadPair('web-finding-dedup');
+  const urlInputs = [
+    'https://Example.com:443/app/?b=2&a=1#frag',
+    'http://example.com:80/a/?b=2&a=1',
+    'https://example.com/',
+    'https://example.com:8443/a/',
+    'https://user:secret@example.com/login?password=x&next=%2Fhome',
+    'not a url?b=2&a=1&token=x',
+    '',
+    '  https://example.com/a///  ',
+  ];
+  await assertEquivalent('dedup normalizeUrl table', pair, (mod) => ({
+    result: urlInputs.map((value) => mod.normalizeUrl(value)),
+  }));
+  const keyInputs = ['password', 'api_key', 'next', 'session_id', '', ' TOKEN ', 'refresh_token'];
+  await assertEquivalent('dedup isSensitiveQueryKey table', pair, (mod) => ({
+    result: keyInputs.map((value) => mod.isSensitiveQueryKey(value)),
+  }));
+  const severityInputs = ['critical', 'HIGH', 'moderate', 'informational', 'なし', 'banana', '', undefined, 9.8, 7, 4, 0.5, 0, -1, Number.NaN, Number.POSITIVE_INFINITY];
+  await assertEquivalent('dedup normalizeSeverity table', pair, (mod) => ({
+    result: severityInputs.map((value) => mod.normalizeSeverity(value)),
+  }));
+  await assertEquivalent('dedup severityRank and text helpers table', pair, (mod) => ({
+    result: {
+      ranks: ['critical', 'high', 'medium', 'low', 'info', 'none', 'unknown', 'bogus'].map((value) => mod.severityRank(value)),
+      locations: [undefined, '  Form   INPUT ', '', 'x'.repeat(200)].map((value) => mod.summarizeLocation(value)),
+      cves: [undefined, ' cve-2021-44228 ', 'bad', ''].map((value) => mod.normalizeCve(value)),
+    },
+  }));
+});
+
+test('R20-03 web-finding-dedup: deduplicateFindings merges by CVE/location and flags conflicts', async () => {
+  const pair = await loadPair('web-finding-dedup');
+  const makeFindings = () => [
+    {
+      targetUrl: 'https://Example.com:443/app/?b=2&a=1#frag', tool: 'zap',
+      cve: 'cve-2021-44228', severity: 'high', evidence: 'payload confirmed',
+      confidence: 0.8, checkId: 'LOG4SHELL',
+    },
+    {
+      targetUrl: 'https://example.com/app?a=1&b=2', tool: 'nuclei',
+      cve: 'CVE-2021-44228', severity: 'high', confidence: 0.95, checkId: 'log4shell',
+    },
+    {
+      targetUrl: 'https://example.com/search/', checkId: 'XSS-001', location: '  form   input ',
+      tool: 'zap', severity: 'medium', confidence: 0.5,
+    },
+    {
+      targetUrl: 'https://example.com/search#top', itemId: 'xss-001', location: 'form input',
+      tool: 'nuclei', severity: 'low', confidence: '80%',
+    },
+  ];
+  await assertEquivalent('dedup deduplicateFindings merge and conflict', pair, (mod) => ({
+    result: mod.deduplicateFindings(makeFindings()),
+  }));
+  await assertEquivalent('dedup deduplicateFindings empty input', pair, (mod) => ({
+    result: mod.deduplicateFindings([]),
+  }));
+  await assertEquivalent('dedup helpers reject non-string/non-iterable inputs identically', pair, async (mod) => ({
+    result: [
+      await capture(() => mod.normalizeUrl(42)),
+      await capture(() => mod.isSensitiveQueryKey(42)),
+      await capture(() => mod.deduplicateFindings(null)),
+    ],
+  }));
+});
+
+test('R20-03 web-finding-normalize: convertFinding maps legacy findings incl. pending severities', async () => {
+  const pair = await loadPair('web-finding-normalize');
+  const base = (over = {}) => ({
+    id: 'abc123def456', tool: 'zap', source: 'zap 2.14.0', mode: 'passive', category: 'xss',
+    title: 'Cross Site Scripting (Reflected)', severity: 'high',
+    target: 'https://example.com/search?q=test',
+    evidence: '[param: q] reflection confirmed', confidence: '推定',
+    cve: [], cvss: null, kev: false, remediation: 'Escape input values',
+    dedupe_key: 'xss|/search|q', sources: ['zap'],
+    ...over,
+  });
+  await assertEquivalent('web-finding-normalize constants', pair, (mod) => ({
+    result: {
+      FINDING_CLASSIFICATIONS: mod.FINDING_CLASSIFICATIONS,
+      WEB_FINDING_SEVERITIES: mod.WEB_FINDING_SEVERITIES,
+    },
+  }));
+  await assertEquivalent('web-finding-normalize convertFinding full material', pair, (mod) => ({
+    result: mod.convertFinding(base({
+      cve: ['cve-2026-12345'], cwe: ['CWE-79'], cvss: 6.1,
+      references: ['https://owasp.org/www-community/attacks/xss/'],
+      fixedVersion: '2.4.1', scannedAt: '2026-12-13T09:00:00+09:00',
+      classification: '確認された脆弱性',
+    })),
+  }));
+  await assertEquivalent('web-finding-normalize convertFinding severity aliases and pending', pair, (mod) => ({
+    result: [
+      mod.convertFinding(base({ severity: 'moderate' })),
+      mod.convertFinding(base({ severity: 9.8 })),
+      mod.convertFinding(base({ severity: 'WARN' })),
+      mod.convertFinding(base({ severity: 'high', evidence: '' })),
+      mod.convertFinding(base({ severity: undefined })),
+      mod.convertFinding(base({ cwe: '不明な値' })),
+    ],
+  }));
+});
+
+test('R20-03 web-finding-normalize: convertFindings order is input-independent and compare is antisymmetric', async () => {
+  const pair = await loadPair('web-finding-normalize');
+  const make = (over = {}) => ({
+    tool: 'nuclei', source: 'nuclei 3.11.1', mode: 'detail', category: 'tls',
+    title: 'Weak TLS', severity: 'low', target: 'https://example.test/',
+    evidence: 'TLS1.0 offered', confidence: '確認済み', cve: [], cvss: null, kev: false,
+    ...over,
+  });
+  const makeInputs = () => [
+    make({ title: 'Weak TLS', severity: 'low' }),
+    make({ title: 'Critical RCE', severity: 'critical', cve: ['CVE-2021-44228'] }),
+    make({ title: 'Unknown Sev', severity: 'banana' }),
+  ];
+  await assertEquivalent('web-finding-normalize convertFindings deterministic order', pair, (mod) => {
+    const forward = mod.convertFindings(makeInputs());
+    const reversed = mod.convertFindings(makeInputs().reverse());
+    return { result: { forward, reversed } };
+  });
+  await assertEquivalent('web-finding-normalize compareCommonFindings signs', pair, (mod) => {
+    const high = mod.convertFinding(make({ title: 'Critical RCE', severity: 'critical' }));
+    const low = mod.convertFinding(make({ title: 'Weak TLS', severity: 'low' }));
+    const same = mod.convertFinding(make({ title: 'Critical RCE', severity: 'critical' }));
+    return {
+      result: [
+        mod.compareCommonFindings(high, low),
+        mod.compareCommonFindings(low, high),
+        mod.compareCommonFindings(high, same),
+      ],
+    };
+  });
+  await assertEquivalent('web-finding-normalize converters reject null identically', pair, async (mod) => ({
+    result: [
+      await capture(() => mod.convertFinding(null)),
+      await capture(() => mod.convertFindings(null)),
+      await capture(() => mod.compareCommonFindings(null, null)),
+    ],
+  }));
+});
+
+test('R20-03 web-wp-detect: detectWordPress covers generator, assets, unrelated and empty inputs', async () => {
+  const pair = await loadPair('web-wp-detect');
+  const makeDetected = () => ({
+    html: [
+      '<html><head>',
+      '<meta name="generator" content="WordPress 6.5.2" />',
+      '<link rel="stylesheet" href="https://example.com/wp-content/themes/my-theme/style.css?ver=1.4.0" />',
+      '</head><body>',
+      '<script src="https://example.com/wp-includes/js/jquery/jquery.min.js?ver=3.7.1"></script>',
+      '</body></html>',
+    ].join(''),
+  });
+  await assertEquivalent('web-wp-detect detected with versions', pair, (mod) => ({
+    result: mod.detectWordPress(makeDetected()),
+  }));
+  await assertEquivalent('web-wp-detect asset-only hints stay unversioned', pair, (mod) => ({
+    result: mod.detectWordPress({
+      html: '<script src="/wp-includes/js/dist/hooks.min.js"></script>',
+      assetUrls: ['https://example.com/wp-content/plugins/akismet/akismet.js'],
+    }),
+  }));
+  await assertEquivalent('web-wp-detect unrelated and empty inputs', pair, (mod) => ({
+    result: [
+      mod.detectWordPress({
+        html: '<html><head><title>Plain page</title></head><body><script src="https://example.com/_next/static/chunks/main.js"></script></body></html>',
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+        assetUrls: ['https://example.com/_next/static/chunks/main.js'],
+      }),
+      mod.detectWordPress({}),
+      mod.detectWordPress({ html: '', headers: {}, assetUrls: [] }),
+    ],
+  }));
+  await assertEquivalent('web-wp-detect missing input throws identically', pair, async (mod) => ({
+    result: [
+      await capture(() => mod.detectWordPress()),
+      await capture(() => mod.detectWordPress(null)),
+    ],
+  }));
+});
+
+test('R20-03 own-host: getters derive from the pinned SECURI_OWN_HOST', async () => {
+  const pair = await loadPair('own-host');
+  await assertEquivalent('own-host getters', pair, (mod) => ({
+    result: {
+      host: mod.getOwnHost(),
+      wwwHost: mod.getOwnWwwHost(),
+      origin: mod.getOwnOrigin(),
+      target: mod.getOwnTarget(),
+      expectedHost: OWN_HOST,
+    },
+  }));
+});
+
 

@@ -4663,9 +4663,9 @@
       "status": "partial: drift gate in npm test/CI; runtime equivalence still 3 modules only",
       "review": "pending-independent-review",
       "status_updated": "OPEN",
-      "evidence_updated": "Partial only: runtime equivalence now covers 17 modules (skiplist 4 + CODE-3 incl. normalize/semgrep,zap,wapiti + P1SAFE 3 + pure-function 3 + html scanHtml invoke cases); byte-equivalence covered repo-wide by check:drift (77 pairs, 0 diffs). Full runtime coverage remains open.",
+      "evidence_updated": "Partial only, extended 2026-12-14: runtime invoke-equivalence now covers 23 modules (+normalize/nuclei, normalize/testssl, web-finding-dedup, web-finding-normalize, web-wp-detect, own-host; ts-skiplist-equivalence 80 tests pass). Byte-equivalence covered repo-wide by the drift gate (0 diffs). Remaining modules use clock defaults, async evidence collection, or I/O and are not safely invoke-comparable; full runtime comparison coverage remains open.",
       "updatedAt": "2026-12-14",
-      "method": "Integrate HEAD re-verification 2026-12-14: code read + targeted tests pass; prod deployment setting remains operator-side where stated."
+      "method": "HEAD re-verification 2026-12-14: targeted equivalence suite run (80 pass), lint clean."
     },
     {
       "id": "R20-04",
