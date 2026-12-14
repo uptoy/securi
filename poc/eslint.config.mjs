@@ -60,20 +60,30 @@ export default tseslint.config(
     languageOptions: {
       // Node.js runtime globals used by bin/tools/test scripts. Declaring
       // the environment keeps no-undef at error strength; it is not a
-      // suppression. Names measured from actual usage (ESLint remeasure
-      // 2026-12-14); add a name only when a script uses that global.
+      // suppression. Names measured from actual usage (bin/tools remeasure
+      // 2026-12-14; the 8 test-only names added after independent review
+      // 246 verified each is a genuine Node 22 global); add a name only
+      // when a script uses that global.
       globals: {
         AbortController: 'readonly',
         AbortSignal: 'readonly',
         Buffer: 'readonly',
+        DOMException: 'readonly',
+        Response: 'readonly',
+        TextEncoder: 'readonly',
         URL: 'readonly',
         URLSearchParams: 'readonly',
+        clearInterval: 'readonly',
         clearTimeout: 'readonly',
         console: 'readonly',
         fetch: 'readonly',
         performance: 'readonly',
         process: 'readonly',
+        queueMicrotask: 'readonly',
+        setImmediate: 'readonly',
+        setInterval: 'readonly',
         setTimeout: 'readonly',
+        structuredClone: 'readonly',
       },
     },
   },
