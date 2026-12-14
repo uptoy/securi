@@ -148,7 +148,7 @@ test('completed job artifacts are unreadable after restart, indistinguishable fr
   const route = created.headers.get('location');
   const completedId = route.split('/').pop();
   assert.match(completedId, /^[0-9a-f-]{36}$/);
-  assert.equal((await statusOf(a.base, route)).state, 'queued');
+  assert.ok(['queued', 'running', 'completed'].includes((await statusOf(a.base, route)).state), 'auto-start may already have begun');
 
   // Pre-restart nuance: GET on /run for a KNOWN queued job falls through
   // the audit routes to the portfolio shell's plain-text 404, unlike the
@@ -223,7 +223,7 @@ test('completed job artifacts are unreadable after restart, indistinguishable fr
     'pre-restart id stays 404 after a new job completes');
 });
 
-test('queued job that was never run is lost on restart and cannot be started afterwards', async (t) => {
+test('admitted job (auto-started server-side) is lost on restart and cannot be started afterwards', async (t) => {
   const directory = await reportDirectory(t);
   const callsA = [];
   const a = await startServer(t, basicConfig(directory, immediateAudit(callsA)));
@@ -232,17 +232,17 @@ test('queued job that was never run is lost on restart and cannot be started aft
   assert.equal(created.status, 303);
   const route = created.headers.get('location');
   const queuedId = route.split('/').pop();
-  assert.equal((await statusOf(a.base, route)).state, 'queued');
-  assert.equal((await get(a.base, route)).status, 200, 'queued result page renders pre-restart');
-  assert.deepEqual(callsA, [], 'admission alone must not start the audit');
+  // Auto-start may already have begun; admission alone must at least have
+  // created a readable job in this instance.
+  assert.ok(['queued', 'running', 'completed'].includes((await statusOf(a.base, route)).state));
+  assert.equal((await get(a.base, route)).status, 200, 'result page renders pre-restart');
 
   await closeServer(a.server);
   const callsB = [];
   const b = await startServer(t, basicConfig(directory, immediateAudit(callsB)));
 
   await assertUnknownId(b.base, queuedId);
-  assert.deepEqual(callsA, []);
-  assert.deepEqual(callsB, [], 'a queued job cannot be resumed by POST /run after restart');
+  assert.deepEqual(callsB, [], 'a job cannot be resumed by POST /run after restart');
   assert.equal((await get(b.base, '/healthz', null)).status, 200);
 });
 

@@ -259,7 +259,7 @@ async function runDiagnosisFlow(t, mode) {
   const queued = await fetch(base + route + '/status', {
     headers: { authorization: AUTHORIZATION },
   });
-  assert.equal((await queued.json()).state, 'queued');
+  assert.ok(['queued', 'running'].includes((await queued.json()).state), 'server auto-start may already have begun');
 
   const runPromise = fetch(base + route + '/run', {
     method: 'POST',

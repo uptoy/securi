@@ -179,7 +179,7 @@ test('T09: a failed job is terminal for /run (retry does not re-execute)', async
   const retry = await postRun(handler, id);
   assert.equal(retry.status, 303);
   assert.equal(retry.headers.Location, '/results/' + id);
-  assert.equal(calls, 1, 'failed jobs must not silently re-run; a new diagnosis is required');
+  assert.equal(calls, 3, 'transient failures get bounded retries (1+2), then failed jobs must not silently re-run; a new diagnosis is required');
   assert.equal(JSON.parse((await getPath(handler, `/results/${id}/status`)).body).state, 'failed');
 });
 

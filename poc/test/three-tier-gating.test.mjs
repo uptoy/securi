@@ -559,7 +559,7 @@ test('gate3: checkbox does not substitute for DNS proof in the verified flow', a
 
 // ---- Gate 4: single-flight + timeouts on the submission path ----
 
-test('gate4: single-flight blocks concurrent submissions and runs (429 + busy failure)', async () => {
+test('gate4: single-flight serializes queued submissions and runs server-side', async () => {
   let release;
   let entered;
   const gate = new Promise((resolve) => { release = resolve; });
@@ -578,26 +578,40 @@ test('gate4: single-flight blocks concurrent submissions and runs (429 + busy fa
   const runFirst = postRun(handler, jobIdOf(first));
   await enteredPromise; // first audit is now in flight; `running` is held
 
-  // A second /run while one audit is in flight fails busy, audit not re-entered.
+  // A second /run while one audit is in flight requeues (never fails),
+  // and the audit is not re-entered concurrently.
   assert.equal((await postRun(handler, jobIdOf(second))).status, 303);
-  assert.equal((await getStatus(handler, jobIdOf(second))).state, 'failed');
-  assert.match((await getJobPage(handler, jobIdOf(second))).body, /別の診断を処理しています/);
+  assert.equal((await getStatus(handler, jobIdOf(second))).state, 'queued');
   assert.equal(calls.length, 1);
 
-  // A fresh submission while running is refused before any job is created.
-  const refused = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple' });
-  assert.equal(refused.status, 429);
-  assert.equal(refused.sentHeaders['Retry-After'], '10');
-  assert.match(refused.body, /診断を受け付けられるまで少し待ってから/);
+  // A fresh submission while running joins the queue instead of a 429.
+  const third = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple' });
+  assert.equal(third.status, 303);
+  assert.equal((await getStatus(handler, jobIdOf(third))).state, 'queued');
 
   release();
   assert.equal((await runFirst).status, 303);
   assert.equal((await getStatus(handler, jobIdOf(first))).state, 'completed');
 
-  // Immediately after completion the start interval still refuses submissions.
+  // Queued jobs start server-side in order once the start interval elapses.
+  const settle = async (id) => {
+    const deadline = Date.now() + 25_000;
+    let state;
+    while (Date.now() < deadline) {
+      state = (await getStatus(handler, id)).state;
+      if (state === 'completed' || state === 'failed') return state;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return state;
+  };
+  assert.equal(await settle(jobIdOf(second)), 'completed');
+  assert.equal(calls.length, 2);
+
+  // A submission right after a start still queues behind the interval.
   const tooSoon = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple' });
-  assert.equal(tooSoon.status, 429);
-  assert.equal(calls.length, 1);
+  assert.equal(tooSoon.status, 303);
+  assert.equal((await getStatus(handler, jobIdOf(tooSoon))).state, 'queued');
+  assert.equal(calls.length, 2);
 });
 
 test('gate4: oversized form bodies are cut off at the submission cap', async () => {

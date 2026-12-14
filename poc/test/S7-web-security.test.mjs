@@ -348,7 +348,7 @@ test('入力は 2 KiB までの 1 件のフォームだけ。超過・別形式�
   assert.deepEqual(calls, []);
 });
 
-test('同時に動く診断は 1 件。実行中の新規受付は 429、待機中の他人の診断は失敗扱い、終了後も 10 秒は新規を受け付けない', async (t) => {
+test('同時に動く診断は 1 件。実行中の新規受付はキューに入り、待機中の他人の診断も失敗させず、開始間隔は保たれる', async (t) => {
   let entered;
   let release;
   const started = new Promise((resolve) => { entered = resolve; });
@@ -361,21 +361,31 @@ test('同時に動く診断は 1 件。実行中の新規受付は 429、待機�
   const first = (await postForm(base, '/diagnosis', { url: 'https://site.example/' })).headers.location;
   const second = (await postForm(base, '/diagnosis', { url: 'https://site.example/' }, { user: 'other' })).headers.location;
   const running = postForm(base, first + '/run', undefined);
+  const settle = async (route, user) => {
+    const deadline = Date.now() + 25_000;
+    let state;
+    while (Date.now() < deadline) {
+      state = await stateOf(base, route, user);
+      if (state === 'completed' || state === 'failed') return state;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return state;
+  };
   try {
     await started;
     const busy = await postForm(base, '/diagnosis', { url: 'https://site.example/' }, { user: 'other' });
-    assert.equal(busy.status, 429);
-    assert.equal(busy.headers['retry-after'], '10');
+    assert.equal(busy.status, 303);
     assert.equal((await postForm(base, second + '/run', undefined, { user: 'other' })).status, 303);
-    assert.equal(await stateOf(base, second, 'other'), 'failed');
+    assert.equal(await stateOf(base, second, 'other'), 'queued');
   } finally {
     release();
   }
   assert.equal((await running).status, 303);
   assert.equal(await stateOf(base, first), 'completed');
+  assert.equal(await settle(second, 'other'), 'completed');
   const tooSoon = await postForm(base, '/diagnosis', { url: 'https://site.example/' });
-  assert.equal(tooSoon.status, 429);
-  assert.equal(tooSoon.headers['retry-after'], '10');
+  assert.equal(tooSoon.status, 303);
+  assert.equal(await stateOf(base, tooSoon.headers.location), 'queued');
 });
 
 // ---- 認証情報・秘密情報をログと応答に出さない ----
@@ -447,22 +457,26 @@ test('公開チェックを無効にした構成では、登録外のホスト�
   for (const url of ['https://site.example:8443/', 'https://sub.site.example/']) {
     assert.equal((await postForm(base, '/diagnosis', { url })).status, 400, url);
   }
-  // Entry normalization (UX-F1, owner PoC policy 2026-12-14): scheme-less,
-  // http:// and path/query forms normalize to the canonical https origin
-  // BEFORE the registered-host check, so the allowlist still matches the
-  // exact hostname and fetches never leave TLS. Port/subdomain widening
-  // above stays rejected.
-  // http/path forms are admitted (queued) by normalization; execution is
-  // proven once via the scheme-less form below because the global start
-  // interval rejects a second immediate execution with 429.
+  // Entry normalization (UX-F1): http:// and path/query forms normalize to
+  // the canonical https origin before the registered-host check, so the
+  // allowlist still matches the exact hostname. With server-side queueing
+  // these admitted jobs execute in order behind the start interval.
   for (const url of ['http://site.example/', 'https://site.example/path?x=1']) {
     assert.equal((await postForm(base, '/diagnosis', { url })).status, 303, url);
   }
   const job = await runJob(base, { url: 'site.example', mode: 'public' });
-  assert.equal(job.state, 'completed');
-  assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].targetHosts, ['site.example']);
-  assert.equal(calls[0].publicOnly, false);
+  const deadline = Date.now() + 30_000;
+  let state = job.state;
+  while (state !== 'completed' && state !== 'failed' && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    state = await stateOf(base, job.route);
+  }
+  assert.equal(state, 'completed');
+  assert.equal(calls.length, 3);
+  for (const call of calls) {
+    assert.deepEqual(call.targetHosts, ['site.example']);
+    assert.equal(call.publicOnly, false);
+  }
 });
 
 test('DNS TXT の確認コードは利用者ごとに異なり、他人のコードでは通常診断に進めない', async (t) => {
@@ -487,6 +501,6 @@ test('Origin が無い・異なる・null・重複する POST は 403 で、診�
     assert.equal((await postForm(base, '/diagnosis', { url: 'https://site.example/' }, { origin: null, headers })).status, 403, String(origin));
     assert.equal((await postForm(base, route + '/run', undefined, { origin: null, headers })).status, 403, String(origin));
   }
-  assert.deepEqual(calls, []);
-  assert.equal(await stateOf(base, route), 'queued');
+  assert.deepEqual(calls, ['https://site.example/'], 'auto-start runs the admitted job exactly once; rejected origins never execute');
+  assert.equal(await stateOf(base, route), 'completed');
 });

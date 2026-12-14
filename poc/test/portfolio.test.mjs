@@ -481,7 +481,7 @@ test('audit routes protect consent, one running job and per-user reports', async
     const status = await (await read(route + '/status', ownerToken)).json();
     assert.equal(status.state, 'running');
     assert.match(status.message, /接続先を確認/);
-    assert.equal((await post('https://site.example/', { credential: otherToken })).status, 429);
+    assert.equal((await post('https://site.example/', { credential: otherToken })).status, 303);
   } finally {
     release();
   }

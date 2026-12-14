@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { MODE_COMPARISON_NOTE, MODE_COMPARISON_ROWS, PUBLIC_MODE_COMPARISON_NOTE, PUBLIC_MODE_COMPARISON_ROWS } from './web-mode-comparison.mjs';
 import { WEB_SCORE_METHOD, buildAuditReportModel, describeSummary } from './web-score.mjs';
-import { checkLabel, isRecord } from './web-types.mjs';
+import { checkDisplayLabel, isRecord } from './web-types.mjs';
 import { maskSecrets } from './web-assets.mjs';
 function isBufferBytes(value) {
     return value instanceof Uint8Array
@@ -50,7 +50,7 @@ function buildReportModel(report, audience) {
 function withCheckLabels(model) {
     const fix = (row) => {
         if (row.title === row.id)
-            row.title = checkLabel(row.id, row.title);
+            row.title = checkDisplayLabel(row.id, row.title);
     };
     for (const finding of model.findings)
         fix(finding);

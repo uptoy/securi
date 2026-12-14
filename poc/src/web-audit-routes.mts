@@ -204,6 +204,8 @@ interface AuditJobRecord {
   mode?: string;
   state: JobState;
   expires: number;
+  createdAt: number;
+  attempts?: number;
   consentId?: string;
   phase?: string;
   error?: string;
@@ -389,6 +391,10 @@ if (panel) {
 }
 `;
 
+function sleep(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+}
+
 function redirect(response: AuditResponseLike, id: string): void {
   response.writeHead(303, { Location: '/results/' + id });
   response.end();
@@ -536,9 +542,186 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
   }
   let running = false;
   let nextStart = 0;
+  let processorActive = false;
+  let processorTimer: ReturnType<typeof setTimeout> | undefined;
+  // Transient execution failures (lease acquisition, unexpected audit throw)
+  // retry inside the same admitted job: 1 initial attempt + 2 retries.
+  // Consent loss, DNS proof failure and aborted reports are terminal and
+  // never retry (their stop must stay visible and manual).
+  const maxAttempts = 3;
+  const retryBackoffMs: readonly number[] = [150, 450];
+  const terminalRefusalCodes: ReadonlySet<string> = new Set([
+    'invalid-target', 'host-not-allowed', 'address-not-allowed',
+    'script-endpoint-not-allowed', 'script-url-not-allowed', 'page-endpoint-not-allowed',
+  ]);
 
   const auditPage = (props: AuditPageProps = {}): string => renderAuditPage({ allowPublicChecks, allowPublicLookup, consentEnabled: consentStore !== undefined, allowedHosts, audience: reportAudience, ...props });
-  const dashboard = (response: AuditResponseLike, error: string, status = 400): void => { html(response, status, auditPage({ error })); };
+  type PreservedForm = NonNullable<AuditPageProps['preserved']>;
+  const dashboard = (response: AuditResponseLike, error: string, status = 400, preserved?: PreservedForm): void => { html(response, status, auditPage({ error, ...(preserved !== undefined ? { preserved } : {}) })); };
+
+  type ExecOutcome = 'completed' | 'failed' | 'retry';
+
+  // One execution attempt. Assumes the caller already claimed the single
+  // slot (running=true, state='running'). Every execution-time gate of the
+  // former /run path runs here unchanged: lease acquisition, verified-mode
+  // TXT proof, consent getById binding + mid-run watch, allowlist/publicOnly
+  // derivation. The processor path and the /run path share this function.
+  async function executeOnce(record: AuditJobRecord): Promise<ExecOutcome> {
+    const owner: string = record.owner;
+    let lease: DiagnosticLease | undefined;
+    let failureMessage = '診断の実行枠を確保できませんでした。少し時間をおいて再試行してください。';
+    try {
+      if (beginDiagnosticLease) {
+        const leaseCandidate: unknown = await beginDiagnosticLease();
+        if (!isDiagnosticLease(leaseCandidate)) {
+          throw new Error('Diagnostic lease unavailable.');
+        }
+        lease = leaseCandidate;
+      }
+      failureMessage = 'HTTPS 応答を確認できませんでした。時間をおいて再試行してください。';
+      const host = new URL(record.target).hostname;
+      const recordMode: string = record.mode ?? '';
+      if (recordMode === 'verified' && !await hasProof(proofFor(host, owner))) {
+        record.state = 'failed';
+        record.error = 'DNS TXT の確認コードが見つかりません。DNS 設定と反映状況を確認してください。';
+        return 'failed';
+      }
+      const jobConsentId: string | undefined = record.consentId;
+      const report: unknown = await runAudit(record.target, {
+        allowedHosts,
+        targetHosts: ['public', 'public-simple', 'public-detailed', 'verified'].includes(recordMode) ? [host] : allowedHosts,
+        publicOnly: ['public', 'public-simple', 'public-detailed'].includes(recordMode),
+        ...(recordMode === 'public-detailed' ? { auditMode: 'detailed' }
+          : recordMode === 'public-simple' ? { auditMode: 'simple' }
+          : REGISTERED_MODES.has(recordMode) ? { auditMode: recordMode } : {}),
+        ...(lease ? { leaseId: lease.id } : {}),
+        ...(jobConsentId !== undefined && consentStore ? {
+          consentRecord: () => consentStore.getById(jobConsentId),
+        } : {}),
+        onProgress(phase: string) {
+          if (Object.hasOwn(phases, phase)) record.phase = phase;
+        },
+      });
+      record.phase = 'reporting';
+      if (isRecord(report) && report['aborted'] === true) {
+        // 中断した部分結果は完了として扱わない。レポートも保持しないため PDF・HTML も出ない。
+        record.state = 'failed';
+        record.error = '診断が中断されたため、結果を完了できませんでした。時間をおいて最初からお試しください。';
+        return 'failed';
+      }
+      record.pdf = renderAuditPdf(report, { audience: reportAudience });
+      record.report = report;
+      record.state = 'completed';
+      return 'completed';
+    } catch (error) {
+      if (error instanceof ConsentWatchError) {
+        record.state = 'failed';
+        record.error = '同意の確認が取れなくなったため中止しました。管理者に許可を取り直してからお試しください。';
+        const denialReason: ConsentWatchReason | null = error.reason;
+        if (consentStore && typeof consentStore.appendDenial === 'function'
+            && isConsentDenialReason(denialReason)) {
+          try {
+            await consentStore.appendDenial({
+              schemaVersion: 1, id: randomUUID(), deniedAt: new Date().toISOString(),
+              targetHost: new URL(record.target).hostname, reason: denialReason, operator: owner,
+            });
+          } catch { /* Denial logging must never mask the job failure. */ }
+        }
+        return 'failed';
+      }
+      // Deterministic passive-audit refusals (non-public address, target not
+      // allowed, pinned endpoint required) fail the same way on every
+      // attempt, so they are terminal rather than transient retries.
+      const errorCode: unknown = isRecord(error) ? error['code'] : undefined;
+      if (typeof errorCode === 'string' && terminalRefusalCodes.has(errorCode)) {
+        record.state = 'failed';
+        record.error = failureMessage;
+        return 'failed';
+      }
+      record.error = failureMessage;
+      return 'retry';
+    } finally {
+      if (typeof lease?.release === 'function') {
+        try { await lease.release(); } catch { /* The prepared report remains readable. */ }
+      }
+      record.expires = Date.now() + retentionMs;
+      running = false;
+    }
+  }
+
+  // Claim the single slot for a queued job and run it (with bounded
+  // transient retries) to a terminal state. Returns false without touching
+  // the job when the slot is busy, another execution is active, or the
+  // start interval has not elapsed — the job stays queued (contention
+  // requeues, never fails). Consent/proof checks re-run per attempt inside
+  // executeOnce, so a retry never rides on admission-time consent.
+  async function runJob(record: AuditJobRecord): Promise<boolean> {
+    if (record.state !== 'queued' || running || processorActive) return false;
+    const now: number = Date.now();
+    const firstAttempt: boolean = (record.attempts ?? 0) === 0;
+    if (firstAttempt && now < nextStart) return false;
+    processorActive = true;
+    if (firstAttempt) nextStart = now + auditIntervalMs;
+    try {
+      for (;;) {
+        running = true;
+        record.state = 'running';
+        const outcome: ExecOutcome = await executeOnce(record);
+        if (outcome !== 'retry') return true;
+        const attempts: number = (record.attempts ?? 0) + 1;
+        record.attempts = attempts;
+        if (attempts >= maxAttempts) {
+          record.state = 'failed';
+          return true;
+        }
+        record.state = 'queued';
+        delete record.error;
+        await sleep(retryBackoffMs[attempts - 1] ?? 450);
+      }
+    } finally {
+      processorActive = false;
+      // Kick the queue so jobs admitted during this run are picked up
+      // even when this execution was claimed inline by POST /run.
+      scheduleProcessor();
+    }
+  }
+
+  function scheduleProcessor(delayMs = 0): void {
+    if (processorTimer !== undefined) return;
+    processorTimer = setTimeout(() => {
+      processorTimer = undefined;
+      processQueue().catch(() => undefined);
+    }, delayMs);
+    processorTimer.unref();
+  }
+
+  // Server-side queue processor: admitted jobs begin execution without
+  // requiring the browser's POST /run. Single-flight and the start interval
+  // are honored exactly as before; a busy slot leaves jobs queued.
+  async function processQueue(): Promise<void> {
+    if (processorActive) return;
+    const now: number = Date.now();
+    for (const record of jobs.values()) {
+      if (record.state !== 'queued' || record.expires < now) continue;
+      const claimed: boolean = await runJob(record);
+      if (!claimed) {
+        const waitMs: number = Math.max(0, nextStart - Date.now());
+        scheduleProcessor(waitMs > 0 ? waitMs : 100);
+        return;
+      }
+    }
+  }
+
+  function recentJobsFor(owner: string): NonNullable<AuditPageProps['recentJobs']> {
+    const now: number = Date.now();
+    return [...jobs.values()]
+      .filter(record => record.owner === owner && (record.state === 'running' || record.expires >= now))
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map(record => ({
+        id: record.id, target: record.target, state: record.state, createdAt: record.createdAt,
+        ...(record.mode !== undefined ? { mode: record.mode } : {}),
+      }));
+  }
 
   return async (request: AuditRequestLike, response: AuditResponseLike, owner: string): Promise<boolean> => {
     // 役割は当面ゲートでは消費しない（所有者一致のみで判定する。resolveActorRole は設定解決のみで未使用）。
@@ -547,7 +730,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     const match: RegExpExecArray | null = idRoute.exec(path);
     const readMethod: boolean = request.method === 'GET' || request.method === 'HEAD';
     if (readMethod && path === '/') {
-      html(response, 200, auditPage(), request.method === 'HEAD');
+      html(response, 200, auditPage({ recentJobs: recentJobsFor(owner) }), request.method === 'HEAD');
       return true;
     }
     if (readMethod && path === '/assets/audit-progress.js') {
@@ -571,89 +754,18 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
           dashboard(response, 'この画面の診断フォームから実行してください。', 403);
           return true;
         }
+        // Idempotent ensure-started: running/completed/failed jobs are a
+        // no-op redirect. A queued job starts promptly when the single
+        // slot is free (awaited inline, as before); when the slot is busy
+        // or the start interval has not elapsed the job stays queued and
+        // the server-side processor picks it up — contention never fails
+        // the job. All execution-time gates run inside runJob/executeOnce.
         if (record.state !== 'queued') {
           redirect(response, id);
           return true;
         }
-        if (running || Date.now() < nextStart) {
-          record.state = 'failed';
-          record.error = '別の診断を処理しています。少し時間をおいて最初からお試しください。';
-          redirect(response, id);
-          return true;
-        }
-        running = true;
-        nextStart = Date.now() + auditIntervalMs;
-        record.state = 'running';
-        let lease: DiagnosticLease | undefined;
-        let failureMessage = '診断の実行枠を確保できませんでした。少し時間をおいて再試行してください。';
-        try {
-          if (beginDiagnosticLease) {
-            const leaseCandidate: unknown = await beginDiagnosticLease();
-            if (!isDiagnosticLease(leaseCandidate)) {
-              throw new Error('Diagnostic lease unavailable.');
-            }
-            lease = leaseCandidate;
-          }
-          failureMessage = 'HTTPS 応答を確認できませんでした。時間をおいて再試行してください。';
-          const host = new URL(record.target).hostname;
-          const recordMode: string = record.mode ?? '';
-          if (recordMode === 'verified' && !await hasProof(proofFor(host, owner))) {
-            record.state = 'failed';
-            record.error = 'DNS TXT の確認コードが見つかりません。DNS 設定と反映状況を確認してください。';
-            if (response.destroyed !== true) redirect(response, id);
-            return true;
-          }
-          const jobConsentId: string | undefined = record.consentId;
-          const report: unknown = await runAudit(record.target, {
-            allowedHosts,
-            targetHosts: ['public', 'public-simple', 'public-detailed', 'verified'].includes(recordMode) ? [host] : allowedHosts,
-            publicOnly: ['public', 'public-simple', 'public-detailed'].includes(recordMode),
-            ...(recordMode === 'public-detailed' ? { auditMode: 'detailed' }
-              : recordMode === 'public-simple' ? { auditMode: 'simple' }
-              : REGISTERED_MODES.has(recordMode) ? { auditMode: recordMode } : {}),
-            ...(lease ? { leaseId: lease.id } : {}),
-            ...(jobConsentId !== undefined && consentStore ? {
-              consentRecord: () => consentStore.getById(jobConsentId),
-            } : {}),
-            onProgress(phase: string) {
-              if (Object.hasOwn(phases, phase)) record.phase = phase;
-            },
-          });
-          record.phase = 'reporting';
-          if (isRecord(report) && report['aborted'] === true) {
-            // 中断した部分結果は完了として扱わない。レポートも保持しないため PDF・HTML も出ない。
-            record.state = 'failed';
-            record.error = '診断が中断されたため、結果を完了できませんでした。時間をおいて最初からお試しください。';
-          } else {
-            record.pdf = renderAuditPdf(report, { audience: reportAudience });
-            record.report = report;
-            record.state = 'completed';
-          }
-        } catch (error) {
-          if (error instanceof ConsentWatchError) {
-            record.state = 'failed';
-            record.error = '同意の確認が取れなくなったため中止しました。管理者に許可を取り直してからお試しください。';
-            const denialReason: ConsentWatchReason | null = error.reason;
-            if (consentStore && typeof consentStore.appendDenial === 'function'
-                && isConsentDenialReason(denialReason)) {
-              try {
-                await consentStore.appendDenial({
-                  schemaVersion: 1, id: randomUUID(), deniedAt: new Date().toISOString(),
-                  targetHost: new URL(record.target).hostname, reason: denialReason, operator: owner,
-                });
-              } catch { /* Denial logging must never mask the job failure. */ }
-            }
-          } else {
-            record.state = 'failed';
-            record.error = failureMessage;
-          }
-        } finally {
-          if (typeof lease?.release === 'function') {
-            try { await lease.release(); } catch { /* The prepared report remains readable. */ }
-          }
-          record.expires = Date.now() + retentionMs;
-          running = false;
-        }
+        const claimed: boolean = await runJob(record);
+        if (!claimed) scheduleProcessor();
         if (response.destroyed !== true) redirect(response, id);
         return true;
       }
@@ -684,9 +796,20 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     let target: string;
     let mode: string | undefined;
     let consentValues: readonly string[] = [];
+    // The user's own validated input, echoed back into the form only on
+    // the store-full 429 (the one rejection after full validation) so a
+    // retry never costs a retype. Raw invalid submissions are never
+    // reflected: credential-bearing URLs must not be echoed.
+    let preservedUrl: string | undefined;
+    let preservedMode: string | undefined;
+    const preservedInput = (): PreservedForm | undefined => preservedUrl === undefined && preservedMode === undefined
+      ? undefined
+      : { ...(preservedUrl !== undefined ? { url: preservedUrl } : {}), ...(preservedMode !== undefined ? { mode: preservedMode } : {}) };
     try {
       const form: DiagnosisFormLike = await readTarget(request);
       consentValues = form.consent;
+      preservedUrl = form.url;
+      preservedMode = form.mode;
       if (response.destroyed === true) return true;
       if (form.mode !== undefined && !FORM_MODES.has(form.mode)) throw new Error('Invalid diagnosis mode.');
       // 全モード共通の入口正規化の後でモードを振り分ける。公開フラグが
@@ -832,22 +955,22 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         return true;
       }
     }
-    if (running || now < nextStart) {
-      response.setHeader('Retry-After', '10');
-      dashboard(response, '診断を受け付けられるまで少し待ってから、もう一度お試しください。', 429);
-      return true;
-    }
+    // Busy slots no longer reject admission: the job joins the in-memory
+    // queue (bounded by maxJobs) and the server-side processor runs it in
+    // order when the single slot and start interval allow. The store-full
+    // 429 below remains a hard rejection, with the typed input preserved.
     for (const [id, record] of jobs) {
       if (record.expires < now) jobs.delete(id);
     }
     if (jobs.size >= maxJobs) {
       const nextExpiry: number = Math.min(...[...jobs.values()].map(record => record.expires));
       response.setHeader('Retry-After', String(Math.max(1, Math.ceil((nextExpiry - now) / 1000))));
-      dashboard(response, '保存枠が埋まっています。既存の診断結果の保存期限を過ぎてからお試しください。', 429);
+      dashboard(response, '保存枠が埋まっています。既存の診断結果の保存期限を過ぎてからお試しください。', 429, preservedInput());
       return true;
     }
     const id: string = randomUUID();
-    jobs.set(id, { id, owner, target, ...(mode !== undefined ? { mode } : {}), state: 'queued', expires: now + retentionMs, ...(consentId !== undefined ? { consentId } : {}) });
+    jobs.set(id, { id, owner, target, ...(mode !== undefined ? { mode } : {}), state: 'queued', expires: now + retentionMs, createdAt: now, ...(consentId !== undefined ? { consentId } : {}) });
+    scheduleProcessor();
     redirect(response, id);
     return true;
   };

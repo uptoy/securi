@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
 import { MODE_COMPARISON_NOTE, MODE_COMPARISON_ROWS, PUBLIC_MODE_COMPARISON_NOTE, PUBLIC_MODE_COMPARISON_ROWS } from './web-mode-comparison.mjs';
 import { WEB_SCORE_METHOD, buildAuditReportModel, describeSummary } from './web-score.mjs';
-import { checkLabel, isRecord } from './web-types.mjs';
+import { checkDisplayLabel, isRecord } from './web-types.mjs';
 import { maskSecrets } from './web-assets.mjs';
 import type { EvidenceTextView, FindingGroupView, FindingListRow, FindingView, ModeProjection, ReportModel, ScoreReportInput, ScoreSummaryInput, SourceEntry, SummaryView } from './web-score.mjs';
 
@@ -147,7 +147,7 @@ function buildReportModel(report: unknown, audience: string | undefined): Report
 // 件数・判定・順序には触れない。モデルは表示用に組み立てたばかりのため、その場で直してよい。
 function withCheckLabels(model: ReportModel): ReportModel {
   const fix = (row: { readonly id: string; title: string }): void => {
-    if (row.title === row.id) row.title = checkLabel(row.id, row.title);
+    if (row.title === row.id) row.title = checkDisplayLabel(row.id, row.title);
   };
   for (const finding of model.findings) fix(finding);
   for (const action of model.executive.actions) fix(action);

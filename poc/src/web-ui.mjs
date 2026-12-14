@@ -4,7 +4,7 @@
 // web-mode-comparison.mjs / web-types.mjs は実行時 import のまま型ごと受ける。
 import { getOwnHost } from './own-host.mjs';
 import { MODE_COMPARISON_NOTE, MODE_COMPARISON_ROWS, PUBLIC_MODE_COMPARISON_NOTE, PUBLIC_MODE_COMPARISON_ROWS } from './web-mode-comparison.mjs';
-import { checkLabel, isRecord } from './web-types.mjs';
+import { checkDisplayLabel, isRecord } from './web-types.mjs';
 import { AUDIT_SUMMARY_CSS, escapeHtml, renderMetaList, renderReportSections } from './web-report.mjs';
 import { auditScope, buildAuditReportModel } from './web-score.mjs';
 import { WEB_DIAGNOSTIC_PHASES } from './web-audit.mjs';
@@ -72,6 +72,7 @@ const CSS = `
   .feedback { color: #702602; background: #fff4e5; border-left: 4px solid #ad5b11; padding: .65rem .9rem; }
   progress { display: block; accent-color: var(--accent); width: 100%; margin: .85rem 0; height: 1.15rem; }
   .target { overflow-wrap: anywhere; font-weight: 700; }
+  code { overflow-wrap: anywhere; }
   .diagnosis-mode { color: var(--accent); font-size: .9rem; font-weight: 700; }
   .rpt-meta { margin-top: .8rem; font-size: .92rem; }
   .toolbar, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; }
@@ -188,8 +189,8 @@ const CSS = `
     .landing .mode-option .mode-badge { justify-self: start; margin-left: 0; }
     .landing .mode-option .mode-details > * { min-width: 0; overflow-wrap: anywhere; }
     .landing .mode-option .hint { margin: 0; overflow-wrap: anywhere; }
-    .lp-nav-links a { display: inline-flex; align-items: center; min-height: 24px; }
-    .landing a[href="#mode-comparison"] { display: inline-flex; align-items: center; min-height: 24px; }
+    .lp-nav-links a { display: inline-flex; align-items: center; min-height: 44px; }
+    .landing a[href="#mode-comparison"] { display: inline-flex; align-items: center; min-height: 44px; }
   }
   @media (pointer: coarse) {
     .lp-brand, .lp-nav-links a, .landing a[href="#mode-comparison"], .actions a, .rpt-jump a {
@@ -229,16 +230,17 @@ const MODE_LABELS = Object.freeze({ simple: '簡易診断', detailed: '詳細診
 // 送信されても拒否されます。能動診断は管理者向けLab環境でのみ実施します。
 const HONKAKU_LABEL = '本格診断';
 const HONKAKU_REASON = '許可されたサイトへの能動診断は厳格な所有権確認が必要で、現在は管理者向けLab環境でのみ実施し一般公開フォームからは利用できません。';
-function modeChoice(detailedAllowed, consentEnabled = false) {
+function modeChoice(detailedAllowed, consentEnabled = false, selectedMode) {
+    const detailedChecked = selectedMode === 'detailed' && detailedAllowed;
     return `<fieldset class="mode-field">
       <legend>診断方法</legend>
       <div class="mode-options">
         <label class="mode-option" for="mode-simple">
-          <input id="mode-simple" type="radio" name="mode" value="simple" aria-labelledby="mode-simple-title" aria-describedby="mode-simple-summary mode-simple-details" checked>
+          <input id="mode-simple" type="radio" name="mode" value="simple" aria-labelledby="mode-simple-title" aria-describedby="mode-simple-summary mode-simple-details"${detailedChecked ? '' : ' checked'}>
           <span><strong id="mode-simple-title">${MODE_LABELS.simple}</strong><span id="mode-simple-summary" class="hint">迷ったらこちら。通信などの基本を確認</span><span id="mode-simple-details" class="mode-details"><span>費用：無料</span><span>範囲：トップページの公開設定（ヘッダー・証明書の基本・DNSとメール認証・CMSの手がかり）</span><span>時間：数秒〜1分程度の目安（応答時間などによります）</span><span>権限：自分で管理するか、点検の許可を得たサイトのみ</span><span>上限：トップページのみ。資産の本体取得と下層ページの巡回はしません</span></span></span>
         </label>
         <label class="mode-option" for="mode-detailed">
-          <input id="mode-detailed" type="radio" name="mode" value="detailed" aria-labelledby="mode-detailed-title" aria-describedby="mode-detailed-summary mode-detailed-details"${detailedAllowed ? '' : ' disabled'}>
+          <input id="mode-detailed" type="radio" name="mode" value="detailed" aria-labelledby="mode-detailed-title" aria-describedby="mode-detailed-summary mode-detailed-details"${detailedChecked ? ' checked' : ''}${detailedAllowed ? '' : ' disabled'}>
           <span><strong id="mode-detailed-title">${MODE_LABELS.detailed}</strong><span id="mode-detailed-summary" class="hint">${detailedAllowed ? '証明書と公開リソースの追加確認（受動）' : '現在の登録先では利用できません。'}</span><span id="mode-detailed-details" class="mode-details"><span>範囲：簡易に加え、証明書の追加情報と同一オリジン資産の参照（上限内）など受動的な追加確認</span><span>巡回：巡回が有効な環境では、許可範囲と上限の範囲内で同一オリジン内の下層ページの応答ヘッダーを確認する場合があります（最大6〜10ページ・深さ2・robots遵守。初期設定ではトップページ中心で、確認しない場合もあります）</span><span>時間：簡易より長時間（数十秒かかる場合があります）</span><span>権限：自社ドメイン（登録済み）に限ります。公開検索が有効な場合は公開ドメインも対象です。${consentEnabled ? '同意記録がある環境では、自社ドメインの詳細診断にDNS TXT等の所有権の確認記録が必要です。公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。' : '公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。'}</span><span>上限：同一オリジンのみ。ログイン後の画面は対象外です</span></span></span>
         </label>
         <!-- 本格診断は表示専用です。name と value を持たないため送信されません。 -->
@@ -267,11 +269,15 @@ function modeComparison(publicLookup) {
       <dt>OCSP・CRL</dt><dd>サイトの証明書が取り消されていないか確認するための情報です。</dd>
       <dt>Mixed Content</dt><dd>暗号化されたページが、暗号化されていない画像などを参照する状態です。</dd>
       <dt>KEV</dt><dd>実際に悪用が確認された弱点をまとめた公開リストです。</dd>
+      <dt>DKIM・SPF・DMARC</dt><dd>そのドメインから送られたメールが本物らしいか確認する設定です。</dd>
+      <dt>CAA・DNSSEC</dt><dd>証明書を発行してよい業者を絞ったり、DNSの応答が改ざんされていないか確認したりする設定です。</dd>
+      <dt>HSTS・CSP・SRI</dt><dd>暗号化通信を強制したり、ページが読み込む内容や外部ファイルを制限したりする設定です。</dd>
+      <dt>CVE</dt><dd>公表されたソフトウェアの弱点に付けられる番号です。</dd>
     </dl>
   </details>
 </section>`;
 }
-function targetForm(allowedHosts, csrfToken, allowPublicChecks, allowPublicLookup, consentEnabled = false) {
+function targetForm(allowedHosts, csrfToken, allowPublicChecks, allowPublicLookup, consentEnabled = false, preserved) {
     const hosts = Array.from(allowedHosts ?? [], escapeHtml);
     const publicChecks = allowPublicChecks === true;
     const publicLookup = allowPublicLookup === true;
@@ -285,10 +291,10 @@ function targetForm(allowedHosts, csrfToken, allowPublicChecks, allowPublicLooku
     <label for="target-url">調べたいサイトのアドレス</label>
     <input id="target-url" name="url" type="text" inputmode="url" required maxlength="2048"
       autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="targets${publicChecks ? ' diagnosis-estimate' : publicLookup ? '' : ' registered-hosts'}"
-      placeholder="${publicLookup ? '例：example.com' : 'https://' + (hosts[0] ?? '') + '/'}"${!publicChecks && !publicLookup && hosts.length === 1 ? ` value="https://${hosts[0] ?? ''}/"` : ''}${publicChecks || publicLookup ? '' : ' list="registered-urls"'}>
+      placeholder="${publicLookup ? '例：example.com' : 'https://' + (hosts[0] ?? '') + '/'}"${(preserved?.url ?? '') !== '' ? ` value="${escapeHtml(preserved?.url)}"` : !publicChecks && !publicLookup && hosts.length === 1 ? ` value="https://${hosts[0] ?? ''}/"` : ''}${publicChecks || publicLookup ? '' : ' list="registered-urls"'}>
     ${publicChecks || publicLookup ? '' : `<datalist id="registered-urls">${hosts.map(host => `<option value="https://${host}/"></option>`).join('')}</datalist>
     <p id="registered-hosts" class="hint">登録済み　${hosts.join('、')}</p>`}
-    ${publicChecks ? `<p id="diagnosis-estimate" class="hint">${DURATION_ESTIMATE} ${HONKAKU_REASON}</p>` : modeChoice(publicLookup || hosts.includes(getOwnHost()), consentEnabled)}
+    ${publicChecks ? `<p id="diagnosis-estimate" class="hint">${DURATION_ESTIMATE} ${HONKAKU_REASON}</p>` : modeChoice(publicLookup || hosts.includes(getOwnHost()), consentEnabled, preserved?.mode)}
     <label class="lp-consent"><input type="checkbox" name="consent" value="1" required><span>必須　自分で管理するか、点検の許可を得たサイトです。</span></label>
     <details class="lp-consent-details"><summary>同意と診断範囲について</summary><p class="lp-consent-reason">${consentEnabled ? '診断は公開情報の確認のみです。簡易診断と公開ドメインの詳細診断は、このチェックで開始できます。確認できない項目は未確認と表示します。自社ドメインの詳細診断には、DNS TXTなどによる所有権の確認記録が必要です。DNSで所有権を確認する場合は、実行時にDNS TXTで確認します。' : '診断は公開情報の確認のみです。このチェックは、対象サイトを管理しているか点検の許可を得ていることの申告です。'}</p></details>
     <button class="lp-submit" type="submit">診断を開始する</button>
@@ -388,21 +394,49 @@ function challengeSection(challenge, csrfToken) {
   <p><a href="/">別のURLを入力する</a></p>
 </section>`;
 }
+function retryForm(target, mode, csrfToken) {
+    return `<form class="retry-form" method="post" action="/diagnosis">
+      ${csrfField(csrfToken)}
+      <input type="hidden" name="url" value="${escapeHtml(target)}">
+      ${mode !== undefined && mode !== null && mode !== '' ? `<input type="hidden" name="mode" value="${escapeHtml(mode.replace(/^public-(?=simple$|detailed$)/u, ''))}">` : ''}
+      <button type="submit">この URL を再診断</button>
+    </form>`;
+}
 function toolbar(job, jobPath, csrfToken, completed) {
     const canRetry = completed || job.state === 'failed';
-    const mode = job.mode;
     return `<div class="toolbar${completed ? ' toolbar-completed' : ''}">
     <nav class="actions" aria-label="診断ページ">
       ${completed ? `<a class="download-report" href="${jobPath}/report.pdf" download>PDF をダウンロード</a>` : ''}
       <a href="/">新しい診断</a>
     </nav>
-    ${canRetry ? `<form class="retry-form" method="post" action="/diagnosis">
-      ${csrfField(csrfToken)}
-      <input type="hidden" name="url" value="${escapeHtml(job.target)}">
-      ${mode !== undefined && mode !== null && mode !== '' ? `<input type="hidden" name="mode" value="${escapeHtml(mode.replace(/^public-(?=simple$|detailed$)/u, ''))}">` : ''}
-      <button type="submit">この URL を再診断</button>
-    </form>` : ''}
+    ${canRetry ? retryForm(job.target, job.mode, csrfToken) : ''}
   </div>`;
+}
+const RECENT_STATE_LABELS = Object.freeze({
+    queued: '受付済み', running: '診断中', completed: '完了', failed: '失敗',
+});
+function recentModeLabel(mode) {
+    if (mode === undefined || mode === null || mode === '')
+        return '';
+    const normalized = mode.replace(/^public-(?=simple$|detailed$)/u, '');
+    if (normalized === 'simple' || normalized === 'public')
+        return '簡易診断';
+    if (normalized === 'detailed')
+        return '詳細診断';
+    if (normalized === 'verified')
+        return 'DNS所有権の確認';
+    return normalized;
+}
+function recentJobsSection(recentJobs, csrfToken) {
+    if (recentJobs === undefined || recentJobs.length === 0)
+        return '';
+    const rows = recentJobs.map((job) => {
+        const stateLabel = RECENT_STATE_LABELS[job.state] ?? job.state;
+        const modeLabel = recentModeLabel(job.mode);
+        const created = job.createdAt !== undefined ? `<time datetime="${new Date(job.createdAt).toISOString()}">${escapeHtml(new Date(job.createdAt).toLocaleString('ja-JP'))}</time>` : '';
+        return `<li><span class="target">${escapeHtml(job.target)}</span> <span>${escapeHtml(stateLabel)}</span>${modeLabel !== '' ? ` <span>${escapeHtml(modeLabel)}</span>` : ''} ${created} <a href="/results/${encodeURIComponent(job.id)}">診断結果を見る</a> ${retryForm(job.target, job.mode, csrfToken)}</li>`;
+    }).join('');
+    return `<section id="recent-jobs"><h2>最近の診断</h2><p class="hint">保存期限内（30分）のあなたの診断です。</p><ul>${rows}</ul></section>`;
 }
 // 所見タイトルが項目IDのまま（タイトル欠落時の表示フォールバック）なら、項目ラベル辞書の日本語名に置く。
 // HTML・PDF レポート（web-report の withCheckLabels）と同じ条件・対象にそろえる。
@@ -420,7 +454,7 @@ function withoutModeProjection(model) {
 function applyCheckLabels(model) {
     const fix = (row) => {
         if (row.title === row.id)
-            row.title = checkLabel(row.id, row.title);
+            row.title = checkDisplayLabel(row.id, row.title);
     };
     for (const finding of model.findings)
         fix(finding);
@@ -444,7 +478,7 @@ function applyCheckLabels(model) {
         fix(row);
     return model;
 }
-export function renderAuditPage({ job, error, allowedHosts, csrfToken, allowPublicChecks, allowPublicLookup, consentEnabled = false, challenge, audience = 'internal' } = {}) {
+export function renderAuditPage({ job, error, allowedHosts, csrfToken, allowPublicChecks, allowPublicLookup, consentEnabled = false, challenge, audience = 'internal', recentJobs, preserved } = {}) {
     if (!job && !challenge) {
         const internal = audience === 'internal';
         return frame('Securi｜Webサイトセキュリティ診断', `
@@ -460,8 +494,9 @@ ${error !== undefined && error !== '' ? `<p class="feedback" role="alert">${esca
     <p class="lp-lead">ホームページのアドレスから公開設定を確認します。直したい箇所と改善方法を画面で確認し、制作会社にはPDFで伝えられます。</p>
     ${internal ? '<div class="lp-hero-notes"><p>サイト公開後やリニューアル後の確認に使えます。</p><a href="#sample">実際の結果に基づく見本を見る</a></div>' : ''}
   </div>
-  ${targetForm(allowedHosts, csrfToken, allowPublicChecks, allowPublicLookup, consentEnabled)}
+  ${targetForm(allowedHosts, csrfToken, allowPublicChecks, allowPublicLookup, consentEnabled, preserved)}
 </header>
+${recentJobsSection(recentJobs, csrfToken)}
 ${allowPublicLookup === true ? '<p class="lp-outcome">お客様のサイトは誰でも見られるページだけを点検します。結果は項目別で、総合点はありません。</p>' : ''}
 ${internal ? landingSample(allowPublicChecks, allowPublicLookup) : ''}
 ${allowPublicChecks !== true && (allowedHosts?.length ?? 0) > 0 ? modeComparison(allowPublicLookup) : ''}

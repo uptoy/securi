@@ -146,7 +146,7 @@ const labelReport = {
 
 test('web-report はタイトル欠落の所見見出しを項目ラベル辞書に置き、件数行の数値は変えない', () => {
   const html = renderAuditHtml(labelReport);
-  assert.ok(html.includes('<h4>HTTPS の強制（HSTS）</h4>'), 'hsts heading uses dictionary label');
+  assert.ok(html.includes('<h4>暗号化通信の強制（HSTS）</h4>'), 'hsts heading uses the plain headline display');
   assert.doesNotMatch(html, /<h4>hsts<\/h4>/);
   // 明示タイトルと辞書外IDは従来どおり。
   assert.ok(html.includes('<h4>明示タイトル（CSP）</h4>'));
@@ -168,7 +168,7 @@ test('結果画面でもタイトル欠落の所見見出しは項目ラベル�
   const page = renderAuditPage({
     job: { id: 'demo', target: labelReport.target, state: 'completed', report: labelReport },
   });
-  assert.ok(page.includes('<h4>HTTPS の強制（HSTS）</h4>'), 'result page heading uses dictionary label');
+  assert.ok(page.includes('<h4>暗号化通信の強制（HSTS）</h4>'), 'result page heading uses the plain headline display');
   assert.doesNotMatch(page, /<h4>hsts<\/h4>/);
   // 明示タイトルと辞書外IDは従来どおりで、件数行の数値も変えない。
   assert.ok(page.includes('<h4>明示タイトル（CSP）</h4>'));
@@ -178,6 +178,6 @@ test('結果画面でもタイトル欠落の所見見出しは項目ラベル�
 
 test('web-report の PDF でもタイトル欠落の見出しは項目ラベル辞書の名前になる', () => {
   const text = pdfText(renderAuditPdf(labelReport));
-  assert.ok(text.includes('HTTPS の強制（HSTS）'));
+  assert.ok(text.includes('暗号化通信の強制（HSTS）'));
   assert.ok(text.includes('明示タイトル（CSP）'));
 });

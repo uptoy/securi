@@ -818,6 +818,48 @@ export const CHECK_LABELS: Readonly<Record<string, string>> = Object.freeze({
   'wp-themes': 'WordPress テーマの手がかり',
 });
 
+/**
+ * 診断項目ID → 日常の言葉の見出し（表示専用）。
+ *
+ * CHECK_LABELS の語（業者・資料への引き継ぎ語）は変えず、利用者向け表示で
+ * 先に読む plain な見出しを別に持つ。見出しにも略号を併記するので、
+ * 制作会社への依頼文でもそのまま使える。略号の無い項目は載せない。
+ */
+export const CHECK_HEADLINES: Readonly<Record<string, string>> = Object.freeze({
+  'blacklist': '接続先IPが不正リストに載っていないか（PSBL）',
+  'blacklist-carpathian': '接続先IPが不正リストに載っていないか（Carpathian）',
+  'blacklist-feodo': '接続先IPが不正リストに載っていないか（Feodo Tracker）',
+  'cve-correlation': '公表された弱点との照合（CVE）',
+  'dkim': 'メールなりすまし対策（DKIM）',
+  'dmarc': 'なりすましメール対策（DMARC）',
+  'dns-caa': '証明書を発行できる業者の制限（CAA）',
+  'dns-dnssec': 'DNS応答の改ざん防止（DNSSEC）',
+  'hsts': '暗号化通信の強制（HSTS）',
+  'kev-correlation': '実際に悪用された弱点リストへの掲載（KEV）',
+  'product-cve-correlation': '製品に公表された弱点があるか（CVE）',
+  'spf': '送信元メールサーバーの確認（SPF）',
+  'sri-coverage': '外部ファイルの改ざん検知（SRI）',
+  'tls-cert-signature-algorithm': '証明書の署名の方式',
+  'tls-certificate': '証明書の内容と有効期限（TLS）',
+  'tls-negotiated': '接続で選ばれた暗号化の方式（TLS）',
+  'tls-negotiated-cipher-policy': '強い暗号化が選ばれているか（TLS）',
+  'tls-revocation-leaf-ocsp-staple': '証明書の失効確認（OCSP）',
+});
+
+/** 項目IDの日常の言葉の見出し。辞書に無ければ undefined。DKIM のセレクタ付きIDも寄せる。 */
+export function checkHeadline(id: unknown): string | undefined {
+  if (typeof id === 'string' && id !== '') {
+    if (Object.hasOwn(CHECK_HEADLINES, id)) return CHECK_HEADLINES[id];
+    if (/^dkim-\d{1,2}$/.test(id)) return CHECK_HEADLINES['dkim'];
+  }
+  return undefined;
+}
+
+/** 利用者向け表示ラベル。見出しがあれば見出しを、無ければ通常ラベルを返す（表示専用）。 */
+export function checkDisplayLabel(id: unknown, fallback?: string): string {
+  return checkHeadline(id) ?? checkLabel(id, fallback);
+}
+
 /** 項目IDの表示ラベル。辞書にあればそのラベル、無ければ fallback（省略時は項目IDそのもの）。 */
 export function checkLabel(id: unknown, fallback?: string): string {
   if (typeof id === 'string' && id !== '') {

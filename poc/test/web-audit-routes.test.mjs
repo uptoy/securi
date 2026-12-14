@@ -594,7 +594,7 @@ test('consent-watch failure shows the consent message without the watch detail o
   assert.ok(!job.body.includes('CONSENT_LOST'));
 });
 
-test('busy admission is 429 with the wait-and-retry message', async () => {
+test('busy admission queues server-side and runs after the interval (no 429)', async () => {
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
   const handler = createAuditRoutes({
@@ -606,9 +606,21 @@ test('busy admission is 429 with the wait-and-retry message', async () => {
   const running = postRun(handler, id);
   try {
     await new Promise((resolve) => setTimeout(resolve, 30));
-    const busy = await postDiagnosis(handler, { url: getOwnTarget() });
-    assert.equal(busy.status, 429);
-    assert.match(busy.body, /診断を受け付けられるまで少し待ってから、もう一度お試しください。/);
+    const queued = await postDiagnosis(handler, { url: getOwnTarget() });
+    assert.equal(queued.status, 303);
+    const queuedId = queued.headers.Location.split('/').pop();
+    assert.equal(JSON.parse((await getJob(handler, `${queuedId}/status`)).body).state, 'queued');
+    release();
+    await running;
+    // The queued job starts server-side once the start interval elapses.
+    const deadline = Date.now() + 15_000;
+    let state;
+    while (Date.now() < deadline) {
+      state = JSON.parse((await getJob(handler, `${queuedId}/status`)).body).state;
+      if (state === 'completed' || state === 'failed') break;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.equal(state, 'completed');
   } finally {
     release();
     await running;
