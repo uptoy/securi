@@ -69,6 +69,14 @@ function nullableNonEmpty(value) {
     const trimmed = nonEmptyString(value);
     return trimmed === '' ? null : trimmed;
 }
+/** Array.isArray の any[] への狭めを避け、要素型を保ったまま配列判定する。 */
+function isStringOrNumberArray(value) {
+    return Array.isArray(value);
+}
+/** 文字列が FindingClassification の値域に含まれるかを、型アサーションなしで判定する。 */
+function isFindingClassification(value) {
+    return FINDING_CLASSIFICATIONS.some((candidate) => candidate === value);
+}
 /** http / https の絶対URLとして読めたときだけ href を返し、読めなければ null。 */
 function httpUrlOrNull(value) {
     if (value.trim() === '')
@@ -137,7 +145,7 @@ function resolveSeverity(input, evidence, cvssScore) {
         `観測根拠（evidence）: ${evidence}`,
     ];
     if (cvssScore !== null)
-        basisParts.push(`CVSSスコア: ${cvssScore}`);
+        basisParts.push(`CVSSスコア: ${String(cvssScore)}`);
     return { severity: normalized, severityRaw, severityBasis: basisParts.join('。'), holdReason: null };
 }
 /** CWE の生値を数値順ソート済みの 'CWE-NNN' 一覧へ寄せる。読めない値は原文で残す。 */
@@ -172,7 +180,7 @@ function resolveCwes(input) {
     const collect = (value) => {
         if (value === undefined)
             return;
-        if (Array.isArray(value)) {
+        if (isStringOrNumberArray(value)) {
             for (const item of value)
                 push(item);
         }
@@ -183,7 +191,7 @@ function resolveCwes(input) {
     collect(input.cwe);
     collect(input.cweId);
     collect(input.cweid);
-    const cweIds = [...numbers].sort((a, b) => a - b).map((n) => `CWE-${n}`);
+    const cweIds = [...numbers].sort((a, b) => a - b).map((n) => `CWE-${String(n)}`);
     return { cweIds, unparsed: sortedUnique([...unparsed]) };
 }
 /** CVE の生値を大文字化・検証・ソートする。形式の合わない値は原文で残す。 */
@@ -393,7 +401,7 @@ export function convertFinding(input) {
     if (diagnosedAt.missing)
         hold('diagnosedAt未確認');
     const classificationToken = nonEmptyString(input.classification);
-    const classification = FINDING_CLASSIFICATIONS.includes(classificationToken)
+    const classification = isFindingClassification(classificationToken)
         ? classificationToken
         : '未確認';
     if (classification === '未確認' && classificationToken !== '未確認') {

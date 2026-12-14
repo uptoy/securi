@@ -281,6 +281,16 @@ function nullableNonEmpty(value: string | undefined): string | null {
   return trimmed === '' ? null : trimmed;
 }
 
+/** Array.isArray の any[] への狭めを避け、要素型を保ったまま配列判定する。 */
+function isStringOrNumberArray(value: unknown): value is readonly (string | number)[] {
+  return Array.isArray(value);
+}
+
+/** 文字列が FindingClassification の値域に含まれるかを、型アサーションなしで判定する。 */
+function isFindingClassification(value: string): value is FindingClassification {
+  return FINDING_CLASSIFICATIONS.some((candidate) => candidate === value);
+}
+
 /** http / https の絶対URLとして読めたときだけ href を返し、読めなければ null。 */
 function httpUrlOrNull(value: string): string | null {
   if (value.trim() === '') return null;
@@ -356,7 +366,7 @@ function resolveSeverity(
     `検出ツール${toolPart === '' ? '' : ` ${toolPart}`}の深刻度表記「${String(raw).trim()}」を「${normalized}」へ正規化`,
     `観測根拠（evidence）: ${evidence}`,
   ];
-  if (cvssScore !== null) basisParts.push(`CVSSスコア: ${cvssScore}`);
+  if (cvssScore !== null) basisParts.push(`CVSSスコア: ${String(cvssScore)}`);
   return { severity: normalized, severityRaw, severityBasis: basisParts.join('。'), holdReason: null };
 }
 
@@ -390,7 +400,7 @@ function resolveCwes(input: LegacyFindingInput): CweOutcome {
   };
   const collect = (value: string | number | readonly (string | number)[] | undefined): void => {
     if (value === undefined) return;
-    if (Array.isArray(value)) {
+    if (isStringOrNumberArray(value)) {
       for (const item of value) push(item);
     } else if (typeof value === 'string' || typeof value === 'number') {
       push(value);
@@ -399,7 +409,7 @@ function resolveCwes(input: LegacyFindingInput): CweOutcome {
   collect(input.cwe);
   collect(input.cweId);
   collect(input.cweid);
-  const cweIds = [...numbers].sort((a, b) => a - b).map((n) => `CWE-${n}`);
+  const cweIds = [...numbers].sort((a, b) => a - b).map((n) => `CWE-${String(n)}`);
   return { cweIds, unparsed: sortedUnique([...unparsed]) };
 }
 
@@ -623,10 +633,8 @@ export function convertFinding(input: LegacyFindingInput): CommonFinding {
   if (diagnosedAt.missing) hold('diagnosedAt未確認');
 
   const classificationToken = nonEmptyString(input.classification);
-  const classification: FindingClassification = (FINDING_CLASSIFICATIONS as readonly string[]).includes(
-    classificationToken,
-  )
-    ? (classificationToken as FindingClassification)
+  const classification: FindingClassification = isFindingClassification(classificationToken)
+    ? classificationToken
     : '未確認';
   if (classification === '未確認' && classificationToken !== '未確認') {
     hold('classification未確認');
