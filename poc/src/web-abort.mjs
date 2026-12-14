@@ -13,18 +13,23 @@ function timeoutReason() {
 }
 // AbortSignal と同じ受け口（aborted・addEventListener・removeEventListener）を持つかを検査する。
 function assertSignalLike(value, name) {
-    if (value == null ||
-        typeof value !== "object" ||
-        typeof value.aborted !== "boolean" ||
-        typeof value.addEventListener !== "function" ||
-        typeof value.removeEventListener !== "function") {
+    if (value === null || typeof value !== "object") {
+        throw new TypeError(`${name} は AbortSignal を指定してください`);
+    }
+    if (!("aborted" in value) || typeof value.aborted !== "boolean") {
+        throw new TypeError(`${name} は AbortSignal を指定してください`);
+    }
+    if (!("addEventListener" in value) || typeof value.addEventListener !== "function") {
+        throw new TypeError(`${name} は AbortSignal を指定してください`);
+    }
+    if (!("removeEventListener" in value) || typeof value.removeEventListener !== "function") {
         throw new TypeError(`${name} は AbortSignal を指定してください`);
     }
 }
 // 信号が中断されていれば理由をそのまま投げる。中断されていなければ（含、信号が無い場合）何もしない。
 // 工程境界での確認用（a13 C1: 中断しても次の工程へ進まないための受け口）。
 export function throwIfAborted(signal) {
-    if (!signal?.aborted)
+    if (signal?.aborted !== true)
         return;
     if (typeof signal.throwIfAborted === "function")
         signal.throwIfAborted();
@@ -32,9 +37,11 @@ export function throwIfAborted(signal) {
 }
 // 外部中断による失敗かを理由の名前で判定する。タイムアウト（TimeoutError）は含めない。
 export function isAbortError(error) {
-    if (error == null)
+    if (error === null || (typeof error !== "object" && typeof error !== "function"))
         return false;
-    return error.name === "AbortError" || error.code === 20;
+    if ("name" in error && error.name === "AbortError")
+        return true;
+    return "code" in error && error.code === 20;
 }
 // 複数の信号のうちどれかが中断したら中断する信号を返す。最初に中断した信号の理由を保持する。
 // null・undefined の要素は「信号なし」として無視する（任意の信号をそのまま並べられるように）。
@@ -89,6 +96,8 @@ export function combineSignals(signals) {
         };
         pairs.push([source, handler]);
     }
+    // 登録後の再確認は、登録という副作用の後に現在の状態を問い直す。
+    const readAborted = (candidate) => candidate.aborted;
     try {
         for (const [source, handler] of pairs) {
             // 登録の途中で別の信号が中断し合成が確定済みなら、それ以上リスナーを付けない。
@@ -102,7 +111,7 @@ export function combineSignals(signals) {
             // 登録中にソース自身が中断し、ハンドラの保存前に中断が通知されると
             // ハンドラへ届かない場合がある。登録後に再確認し、中断していれば
             // ハンドラ経路で合成を確定する（AK98 P2e）。
-            if (source.aborted) {
+            if (readAborted(source)) {
                 handler();
                 break;
             }
@@ -125,6 +134,7 @@ export function combineSignals(signals) {
 export function withTimeoutSignal(signal, ms) {
     if (signal != null)
         assertSignalLike(signal, "signal");
+    const externalSignal = signal ?? null;
     if (typeof ms !== "number" || Number.isNaN(ms) || ms < 0) {
         throw new TypeError("ms は 0 以上の数で指定してください");
     }
@@ -134,14 +144,15 @@ export function withTimeoutSignal(signal, ms) {
     let cleared = false;
     function onExternalAbort() {
         detach();
-        controller.abort(signal.reason);
+        if (externalSignal !== null)
+            controller.abort(externalSignal.reason);
     }
     const detach = () => {
         if (timer !== null) {
             clearTimeout(timer);
             timer = null;
         }
-        signal?.removeEventListener("abort", onExternalAbort);
+        externalSignal?.removeEventListener("abort", onExternalAbort);
     };
     const clear = () => {
         if (cleared)
@@ -150,12 +161,12 @@ export function withTimeoutSignal(signal, ms) {
         detach();
     };
     const timedOut = () => timedOutFlag;
-    if (signal?.aborted) {
-        controller.abort(signal.reason);
+    if (externalSignal?.aborted === true) {
+        controller.abort(externalSignal.reason);
         return { signal: controller.signal, clear, timedOut };
     }
-    if (signal)
-        signal.addEventListener("abort", onExternalAbort, { once: true });
+    if (externalSignal !== null)
+        externalSignal.addEventListener("abort", onExternalAbort, { once: true });
     if (Number.isFinite(ms)) {
         const deadline = Date.now() + ms;
         const schedule = () => {
@@ -165,7 +176,7 @@ export function withTimeoutSignal(signal, ms) {
                 if (cleared || controller.signal.aborted)
                     return;
                 timedOutFlag = true;
-                signal?.removeEventListener("abort", onExternalAbort);
+                externalSignal?.removeEventListener("abort", onExternalAbort);
                 controller.abort(timeoutReason());
                 return;
             }
