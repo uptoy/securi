@@ -215,3 +215,224 @@ test("候補部分一致: 深刻度1段階差の候補予測は副系列の部�
   assert.equal(result.secondary.candidate.fp, 1);
   assert.equal(result.secondary.candidate.precision, 0);
 });
+
+// 対応付けは入力順ではなく優先順位（rank）順に行う。候補完全一致が先に来ても
+// 確定_exact が正解を奪い、同一予測の候補の中では完全一致が部分一致より優先する。
+test("対応付け順: rank が入力順より優先する（候補が先でも確定完全一致が勝つ）", () => {
+  const result = computeBenchmarkMetrics(
+    [gt("g1", "/a", "x", 3)],
+    [
+      pred("p0", "/a", "x", "candidate", 3),
+      pred("p1", "/a", "x", "confirmed", 3),
+    ],
+  );
+  assert.equal(result.counts.tpMain, 1);
+  assert.equal(result.counts.candidateExactMatches, 0);
+  assert.equal(result.counts.fpMain, 0);
+  assert.equal(result.secondary.candidate.tp, 0);
+  assert.equal(result.secondary.candidate.fp, 1);
+  assert.equal(result.secondary.candidate.precision, 0);
+
+  const within = computeBenchmarkMetrics(
+    [gt("g0", "/a", "x", 5), gt("g1", "/a", "x", 4)],
+    [pred("p0", "/a", "x", "confirmed", 4)],
+  );
+  assert.equal(within.counts.tpMain, 1);
+  assert.equal(within.counts.confirmedPartialMatches, 0);
+  assert.equal(within.counts.fnMain, 1);
+});
+
+// 同一キー（場所＋分類）の正解は複数件とも対応付け候補に残す。
+// 後勝ちで上書きされると先の正解だけが候補から落ちる。
+test("同一キーの正解が複数件: 先の正解も候補に残る", () => {
+  const result = computeBenchmarkMetrics(
+    [gt("g0", "/a", "x", 3), gt("g1", "/a", "x", 5)],
+    [
+      pred("p0", "/a", "x", "confirmed", 3),
+      pred("p1", "/a", "x", "confirmed", 5),
+    ],
+  );
+  assert.equal(result.counts.tpMain, 2);
+  assert.equal(result.counts.fnMain, 0);
+  assert.equal(result.counts.fpMain, 0);
+});
+
+// 深刻度2段階差の候補予測は完全一致にも部分一致にもならない。
+test("候補予測の深刻度2段階差: 副系列のどちらにも数えない", () => {
+  const result = computeBenchmarkMetrics(
+    [gt("g1", "/a", "x", 3)],
+    [pred("p0", "/a", "x", "candidate", 5)],
+  );
+  assert.equal(result.counts.candidateExactMatches, 0);
+  assert.equal(result.counts.candidatePartialMatches, 0);
+  assert.equal(result.counts.fnMain, 1);
+  assert.equal(result.secondary.candidate.tp, 0);
+  assert.equal(result.secondary.candidate.fp, 1);
+  assert.equal(result.secondary.candidate.precision, 0);
+});
+
+// 同一 rank では予測の入力順が決定的に効く。先の候補予測が確認済み正解への
+// 部分一致を先に受け、後続は未確認の正解に届かない。
+test("予測順の同順位: 先の予測が対応付けを先に受ける", () => {
+  const result = computeBenchmarkMetrics(
+    [gt("g0", "/a", "x", 3), gt("g1", "/a", "x", 5, "unconfirmed")],
+    [
+      pred("p0", "/a", "x", "candidate", 4),
+      pred("p1", "/a", "x", "candidate", 2),
+    ],
+  );
+  assert.equal(result.counts.candidatePartialMatches, 1);
+  assert.equal(result.counts.unconfirmedMatched, 0);
+  assert.equal(result.counts.unconfirmedUnmatched, 1);
+  assert.equal(result.secondary.candidate.tp, 0);
+  assert.equal(result.secondary.candidate.fp, 2);
+});
+
+// 同一 rank・同一予測では正解の入力順が決定的に効く（未確認を先に当てると
+// 成功にも失敗にも数えず、確認済みを先に当てると主系列TPになる）。
+test("正解順の同順位: 未確認が先なら未確認対応、確認済みが先なら主系列TP", () => {
+  const unconfirmedFirst = computeBenchmarkMetrics(
+    [gt("g0", "/a", "x", 3, "unconfirmed"), gt("g1", "/a", "x", 3)],
+    [pred("p0", "/a", "x", "confirmed", 3)],
+  );
+  assert.equal(unconfirmedFirst.counts.unconfirmedMatched, 1);
+  assert.equal(unconfirmedFirst.counts.tpMain, 0);
+  assert.equal(unconfirmedFirst.counts.fpMain, 0);
+  assert.equal(unconfirmedFirst.counts.fnMain, 1);
+  assert.equal(unconfirmedFirst.micro.precision, null);
+
+  const confirmedFirst = computeBenchmarkMetrics(
+    [gt("g0", "/a", "x", 3), gt("g1", "/a", "x", 3, "unconfirmed")],
+    [pred("p0", "/a", "x", "confirmed", 3)],
+  );
+  assert.equal(confirmedFirst.counts.tpMain, 1);
+  assert.equal(confirmedFirst.counts.unconfirmedMatched, 0);
+  assert.equal(confirmedFirst.counts.unconfirmedUnmatched, 1);
+  assert.equal(confirmedFirst.counts.fnMain, 0);
+});
+
+// 重複確定予測は、同一キーの正解のいずれかが対応付けられていれば数える
+// （全件一致でなくてよい）。
+test("重複予測: 同一キーの正解1件だけ対応付けられても重複として数える", () => {
+  const result = computeBenchmarkMetrics(
+    [gt("g0", "/a", "x", 3), gt("g1", "/a", "x", 5)],
+    [
+      pred("p0", "/a", "x", "confirmed", 3),
+      pred("p1", "/a", "x", "confirmed", 3),
+    ],
+  );
+  assert.equal(result.counts.tpMain, 1);
+  assert.equal(result.counts.fpMain, 1);
+  assert.equal(result.counts.duplicateConfirmedPredictions, 1);
+});
+
+// 種別別集計は確定予測だけを数え、未確認正解への対応はTPにもFPにも入れず、
+// 対応付けの rank が主系列でない確定予測はFPとして数える。
+test("種別別: 候補予測と未確認対応を除き、部分一致の確定予測はFPとして数える", () => {
+  const candidateOnly = computeBenchmarkMetrics(
+    [gt("g1", "/a", "x", 3)],
+    [pred("p0", "/a", "x", "candidate", 3)],
+  );
+  assert.equal(candidateOnly.byCategory.x.tp, 0);
+  assert.equal(candidateOnly.byCategory.x.fp, 0);
+  assert.equal(candidateOnly.byCategory.x.precision, null);
+  assert.equal(candidateOnly.byCategory.x.recall, 0);
+  assert.equal(candidateOnly.byCategory.x.fn, 1);
+
+  const unconfirmedExact = computeBenchmarkMetrics(
+    [gt("g1", "/a", "x", 3, "unconfirmed")],
+    [pred("p0", "/a", "x", "confirmed", 3)],
+  );
+  assert.equal(unconfirmedExact.byCategory.x.tp, 0);
+  assert.equal(unconfirmedExact.byCategory.x.fp, 0);
+  assert.equal(unconfirmedExact.byCategory.x.precision, null);
+
+  const unconfirmedPartial = computeBenchmarkMetrics(
+    [gt("g1", "/a", "x", 3, "unconfirmed")],
+    [pred("p0", "/a", "x", "confirmed", 2)],
+  );
+  assert.equal(unconfirmedPartial.byCategory.x.tp, 0);
+  assert.equal(unconfirmedPartial.byCategory.x.fp, 0);
+  assert.equal(unconfirmedPartial.byCategory.x.precision, null);
+
+  const partial = computeBenchmarkMetrics(
+    [gt("g1", "/a", "x", 3)],
+    [pred("p0", "/a", "x", "confirmed", 2)],
+  );
+  assert.equal(partial.byCategory.x.tp, 0);
+  assert.equal(partial.byCategory.x.fp, 1);
+  assert.equal(partial.byCategory.x.precision, 0);
+});
+
+// 種別別適合率の分母は tp+fp。TPとFPが同数なら 1/2 になる。
+test("種別別適合率: TP1・FP1 なら 1/2（分母は tp+fp）", () => {
+  const result = computeBenchmarkMetrics(
+    [gt("g1", "/a", "x", 3)],
+    [
+      pred("p0", "/a", "x", "confirmed", 3),
+      pred("p1", "/a", "x", "confirmed", 3),
+    ],
+  );
+  assert.equal(result.byCategory.x.tp, 1);
+  assert.equal(result.byCategory.x.fp, 1);
+  assert.equal(result.byCategory.x.precision, 1 / 2);
+});
+
+// macro 平均は null の指標を持つ種類を分母から除く（precision と recall の両方）。
+test("macro平均: null の適合率・再現率の種類を分母から除く", () => {
+  const precisionNull = computeBenchmarkMetrics(
+    [gt("g1", "/a", "x", 3), gt("g2", "/b", "y", 3)],
+    [pred("p0", "/a", "x", "confirmed", 3)],
+  );
+  assert.equal(precisionNull.byCategory.y.precision, null);
+  assert.equal(precisionNull.macro.precision, 1);
+  assert.equal(precisionNull.macro.recall, 1 / 2);
+  assert.equal(precisionNull.macro.categoryCount, 2);
+
+  const recallNull = computeBenchmarkMetrics(
+    [gt("g1", "/a", "x", 3)],
+    [
+      pred("p0", "/a", "x", "confirmed", 3),
+      pred("p1", "/b", "y", "confirmed", 3),
+    ],
+  );
+  assert.equal(recallNull.byCategory.y.recall, null);
+  assert.equal(recallNull.macro.recall, 1);
+  assert.equal(recallNull.macro.precision, 1 / 2);
+  assert.equal(recallNull.macro.categoryCount, 2);
+});
+
+// 陰性項目への誤り予測は確度別に非対称な件数でも正しく数え、誤検知項目は
+// 確定予測の対象一致だけで判定する（候補だけでは誤検知にしない）。
+test("陰性項目: 確度別の件数と誤検知項目の判定を非対称ケースで固定する", () => {
+  const asymmetric = computeBenchmarkMetrics(
+    [negative("n1", "/ok1"), negative("n2", "/ok2")],
+    [
+      pred("p0", "/ok1", "x", "confirmed", 3),
+      pred("p1", "/ok1", "x", "confirmed", 3),
+      pred("p2", "/ok2", "x", "candidate", 3),
+    ],
+  );
+  assert.equal(asymmetric.negative.confirmedFalsePredictions, 2);
+  assert.equal(asymmetric.negative.candidateFalsePredictions, 1);
+  assert.equal(asymmetric.negative.falseAlarmItems, 1);
+  assert.equal(asymmetric.negative.falsePositiveRate, 1 / 2);
+
+  const candidateOnly = computeBenchmarkMetrics(
+    [negative("n1", "/ok1")],
+    [pred("p0", "/ok1", "x", "candidate", 3)],
+  );
+  assert.equal(candidateOnly.negative.falseAlarmItems, 0);
+  assert.equal(candidateOnly.negative.falsePositiveRate, 0);
+  assert.equal(candidateOnly.negative.confirmedFalsePredictions, 0);
+  assert.equal(candidateOnly.negative.candidateFalsePredictions, 1);
+
+  const confirmedOnly = computeBenchmarkMetrics(
+    [negative("n1", "/ok1")],
+    [pred("p0", "/ok1", "x", "confirmed", 3)],
+  );
+  assert.equal(confirmedOnly.negative.falseAlarmItems, 1);
+  assert.equal(confirmedOnly.negative.falsePositiveRate, 1);
+  assert.equal(confirmedOnly.negative.confirmedFalsePredictions, 1);
+  assert.equal(confirmedOnly.negative.candidateFalsePredictions, 0);
+});

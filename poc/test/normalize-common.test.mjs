@@ -257,6 +257,45 @@ test('NBSP・接頭辞単語の良性PEM様テキストとダッシュ連なり�
   }
 });
 
+// U+205F（中間スペース）と U+FEFF（BOM）も見出し空白として扱い、
+// BEGIN 直後・接頭辞直後・PRIVATE/KEY 区切りの各位置で伏せる。
+test('U+205F と U+FEFF の見出し空白のPEM変種は本文まで伏せる', () => {
+  const canary = 'pemVariantCanaryAL80';
+  const variants = [
+    `before-----BEGIN\u205FPRIVATE KEY-----\n${canary}\n-----END\u205FPRIVATE KEY-----after`,
+    `before-----BEGIN PRIVATE\u205FKEY-----\n${canary}\n-----END PRIVATE\u205FKEY-----after`,
+    `before-----BEGIN FOO\u205FPRIVATE KEY-----\n${canary}\n-----END FOO\u205FPRIVATE KEY-----after`,
+    `before-----BEGIN\uFEFFPRIVATE KEY-----\n${canary}\n-----END\uFEFFPRIVATE KEY-----after`,
+    `before-----BEGIN PRIVATE\uFEFFKEY-----\n${canary}\n-----END PRIVATE\uFEFFKEY-----after`,
+    `before-----BEGIN FOO\uFEFFPRIVATE KEY-----\n${canary}\n-----END FOO\uFEFFPRIVATE KEY-----after`,
+  ];
+  for (const input of variants) {
+    const out = redact(input);
+    assert.equal(out, 'before[redacted]after', out);
+    assert.equal(out.includes(canary), false, out);
+  }
+  assert.equal(redact(`before-----BEGIN\u205FPRIVATE KEY-----\n${canary}\ntail`), 'before[redacted]');
+  assert.equal(redact(`before-----BEGIN\uFEFFPRIVATE KEY-----\n${canary}\ntail`), 'before[redacted]');
+});
+
+// 数字に挟まれた単一 '-'・'_' の接頭辞単語（A1-BAR 等）はブレイカーにしない。
+// 数字を英数字とみなさなければ接頭辞の途中で見出しが切れてしまう。
+test('数字に挟まれたハイフン/アンダースコアの接頭辞単語のPEM変種は本文まで伏せる', () => {
+  const canary = 'pemVariantCanaryAL80';
+  const variants = [
+    `before-----BEGIN A1-BAR PRIVATE KEY-----\n${canary}\n-----END A1-BAR PRIVATE KEY-----after`,
+    `before-----BEGIN FOO-1BAR PRIVATE KEY-----\n${canary}\n-----END FOO-1BAR PRIVATE KEY-----after`,
+    `before-----BEGIN A1_BAR PRIVATE KEY-----\n${canary}\n-----END A1_BAR PRIVATE KEY-----after`,
+    `before-----BEGIN FOO_1BAR PRIVATE KEY-----\n${canary}\n-----END FOO_1BAR PRIVATE KEY-----after`,
+  ];
+  for (const input of variants) {
+    const out = redact(input);
+    assert.equal(out, 'before[redacted]after', out);
+    assert.equal(out.includes(canary), false, out);
+  }
+  assert.equal(redact(`before-----BEGIN A1-BAR PRIVATE KEY-----\n${canary}`), 'before[redacted]');
+});
+
 test('NBSP・FOO-BAR 変種の密集BEGINでも線形時間で決定的（AL80）', () => {
   const canary = 'pemVariantCanaryAL80';
   const denseCases = [

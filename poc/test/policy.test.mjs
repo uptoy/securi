@@ -148,3 +148,32 @@ test('見込み向け文章の検査は KEV への言及も検出する', () => 
   assert.ok(lintProspectText('KEV に掲載されています。').some((issue) => /KEV/.test(issue)));
   assert.ok(lintProspectText('Known Exploited Vulnerabilities の対象です。').length > 0);
 });
+
+// ユーザー名なしでパスワードだけの URL（https://:secret@...）も拒否する。
+// ユーザー名・パスワードの各条件を単独でも効かせるための固定ケース。
+test('パスワードだけの認証情報付き URL も拒否し、値を残さず、モード判定でも拒否する', () => {
+  for (const input of ['https://:secret@example.test/', 'https://:secret@www.example.test/', 'http://:secret@127.0.0.1:3000/']) {
+    const t = classifyTarget(input);
+    assert.equal(t.kind, 'refused', input);
+    assert.equal(t.reason, '認証情報を含む URL は扱いません', input);
+    assert.doesNotMatch(JSON.stringify(t), /secret/, input);
+    assert.throws(() => assertModeAllowed('simple', t), /拒否/, input);
+  }
+});
+
+// detail の kind 検査は、座標（protocol/host/port）だけが lab の対象でも
+// kind が lab でなければ拒否する（座標一致だけでは許可しない）。
+test('detail は lab 以外の種別を専用の理由で拒否する（座標が一致する自己申告でも許可しない）', () => {
+  assert.throws(() => assertModeAllowed('detail', classifyTarget(getOwnTarget())), /自社の本番への能動的診断は別途承認が必要です/);
+  assert.throws(
+    () => assertModeAllowed('detail', { kind: 'own', protocol: 'http:', host: '127.0.0.1', port: '3000', reason: '自己申告' }),
+    /検証環境（loopback）だけで実行します/,
+  );
+  // refused は座標を見る前に最上位の層で拒否される（detail でも同じ）。
+  assert.throws(() => assertModeAllowed('detail', classifyTarget('https://example.com/')), /対象を拒否しました/);
+});
+
+test('simple の種別不一致の理由にはモード名が入る。http 以外の scheme の理由も固定する', () => {
+  assert.throws(() => assertModeAllowed('simple', classifyTarget('http://127.0.0.1:3000/')), /モード simple は自社ドメインだけ許可します/);
+  assert.equal(classifyTarget('ftp://example.test/').reason, 'http と https 以外は扱いません');
+});

@@ -65,3 +65,13 @@ test('every canonical range is non-public at both ends and public addresses pass
   assert.equal(isPublicIPv4('01.2.3.4'), false);
   assert.equal(isPublicIPv4('not-an-ip'), false);
 });
+
+// 255 を超えるオクテットは繰り上がりで公開帯域として解釈せず拒否する。
+// 2〜4 番目のオクテットでも数値が公開アドレスに化けないことを固定する。
+test('octets above 255 are rejected in every position (256 and 999 spellings)', () => {
+  for (const value of ['256.8.8.8', '999.8.8.8', '8.256.8.8', '8.999.8.8', '8.8.256.8', '8.8.999.8', '8.8.8.256', '8.8.8.999', '1.2.3.256']) {
+    assert.equal(isPublicIPv4(value), false, value);
+  }
+  // 255 は境界として公開アドレス側に残る。
+  assert.equal(isPublicIPv4('8.8.8.255'), true);
+});
