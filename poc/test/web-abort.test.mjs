@@ -146,6 +146,177 @@ test('combineSignals: AbortSignal.any が無い環境でも手動合成で理由
   }
 });
 
+test('combineSignals: 信号様フェイクは AbortSignal.any のブランド検査に落ちても手動合成で扱える (L8)', () => {
+  function fakeSignal() {
+    const listeners = new Set();
+    return {
+      aborted: false,
+      reason: undefined,
+      addEventListener(type, handler) {
+        if (type === 'abort')
+          listeners.add(handler);
+      },
+      removeEventListener(type, handler) {
+        listeners.delete(handler);
+      },
+      abort(reason) {
+        this.aborted = true;
+        this.reason = reason;
+        for (const handler of [...listeners])
+          handler();
+      },
+    };
+  }
+
+  const fake = fakeSignal();
+  const combined = combineSignals([fake]);
+  assert.equal(combined.aborted, false);
+  const reason = new Error('フェイクからの中断');
+  fake.abort(reason);
+  assert.equal(combined.aborted, true);
+  assert.equal(combined.reason, reason);
+
+  const preAborted = fakeSignal();
+  preAborted.abort(reason);
+  const combined2 = combineSignals([preAborted]);
+  assert.equal(combined2.aborted, true);
+  assert.equal(combined2.reason, reason);
+});
+
+test('combineSignals: 手動合成では合成が中断すると全ソースのリスナーが外れる (AH3)', () => {
+  const original = AbortSignal.any;
+  AbortSignal.any = undefined;
+  try {
+    const a = new AbortController();
+    const b = new AbortController();
+    const combined = combineSignals([a.signal, b.signal]);
+    // 中断するまではリスナーが保持されるのが手動合成の契約。
+    assert.equal(getEventListeners(a.signal, 'abort').length, 1);
+    assert.equal(getEventListeners(b.signal, 'abort').length, 1);
+    const reason = new Error('手動合成での中断');
+    b.abort(reason);
+    assert.equal(combined.aborted, true);
+    assert.equal(combined.reason, reason);
+    assert.equal(getEventListeners(a.signal, 'abort').length, 0);
+    assert.equal(getEventListeners(b.signal, 'abort').length, 0);
+
+    // 既中断の要素がある合成では、他の信号にリスナーを付けない。
+    const c = new AbortController();
+    const preAborted = new AbortController();
+    preAborted.abort(reason);
+    const combined2 = combineSignals([c.signal, preAborted.signal]);
+    assert.equal(combined2.aborted, true);
+    assert.equal(combined2.reason, reason);
+    assert.equal(getEventListeners(c.signal, 'abort').length, 0);
+  } finally {
+    AbortSignal.any = original;
+  }
+});
+
+test('combineSignals: 手動合成では登録途中に中断しても残りの信号にリスナーを付けない (AH3)', () => {
+  function fakeSignal(onAdd) {
+    const listeners = new Set();
+    return {
+      aborted: false,
+      reason: undefined,
+      listeners,
+      addEventListener(type, handler) {
+        if (type !== 'abort') return;
+        listeners.add(handler);
+        if (onAdd) onAdd();
+      },
+      removeEventListener(type, handler) {
+        listeners.delete(handler);
+      },
+      abort(reason) {
+        this.aborted = true;
+        this.reason = reason;
+        for (const handler of [...listeners]) handler();
+      },
+    };
+  }
+
+  const reason = new Error('登録途中の中断');
+  const first = fakeSignal();
+  const second = fakeSignal(() => first.abort(reason));
+  const third = fakeSignal();
+  const combined = combineSignals([first, second, third]);
+  assert.equal(combined.aborted, true);
+  assert.equal(combined.reason, reason);
+  assert.equal(first.listeners.size, 0);
+  assert.equal(second.listeners.size, 0);
+  assert.equal(third.listeners.size, 0);
+
+  // 信号様フェイク同士でも、どれか1つが中断すれば他のリスナーが外れる。
+  const fakeA = fakeSignal();
+  const fakeB = fakeSignal();
+  const combined2 = combineSignals([fakeA, fakeB]);
+  assert.equal(fakeA.listeners.size, 1);
+  assert.equal(fakeB.listeners.size, 1);
+  fakeB.abort(reason);
+  assert.equal(combined2.aborted, true);
+  assert.equal(combined2.reason, reason);
+  assert.equal(fakeA.listeners.size, 0);
+  assert.equal(fakeB.listeners.size, 0);
+});
+
+test('combineSignals: 手動合成では登録中に自身が中断した信号も登録後に再確認して確定する (AK98)', () => {
+  const original = AbortSignal.any;
+  AbortSignal.any = undefined;
+  try {
+    // selfAbortReasonOnAdd を渡したフェイクは、addEventListener の中で
+    // ハンドラを保存する前に自身を中断する。保存済みリスナーへの通知では
+    // 新規ハンドラに届かず、そのままでは合成が確定しない。
+    function fakeSignal(selfAbortReasonOnAdd) {
+      const listeners = new Set();
+      return {
+        aborted: false,
+        reason: undefined,
+        listeners,
+        addCalls: 0,
+        addEventListener(type, handler) {
+          if (type !== 'abort') return;
+          this.addCalls += 1;
+          if (selfAbortReasonOnAdd !== undefined) {
+            this.aborted = true;
+            this.reason = selfAbortReasonOnAdd;
+            for (const handler of [...listeners]) handler();
+          }
+          listeners.add(handler);
+        },
+        removeEventListener(type, handler) {
+          listeners.delete(handler);
+        },
+        abort(reason) {
+          this.aborted = true;
+          this.reason = reason;
+          for (const handler of [...listeners]) handler();
+        },
+      };
+    }
+
+    const reason = new Error('登録中に自己中断');
+    const normal = fakeSignal();
+    const selfAborting = fakeSignal(reason);
+    const third = fakeSignal();
+    const combined = combineSignals([normal, selfAborting, third]);
+    assert.equal(combined.aborted, true);
+    assert.equal(combined.reason, reason);
+    assert.equal(normal.listeners.size, 0);
+    assert.equal(selfAborting.listeners.size, 0);
+    assert.equal(third.listeners.size, 0);
+    assert.equal(third.addCalls, 0);
+
+    const solo = fakeSignal(reason);
+    const combined2 = combineSignals([solo]);
+    assert.equal(combined2.aborted, true);
+    assert.equal(combined2.reason, reason);
+    assert.equal(solo.listeners.size, 0);
+  } finally {
+    AbortSignal.any = original;
+  }
+});
+
 // ---- withTimeoutSignal ----
 
 test('withTimeoutSignal: タイムアウトが先に来れば TimeoutError で中断し timedOut() は true', { timeout: 10000 }, async () => {

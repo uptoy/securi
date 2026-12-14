@@ -51,7 +51,14 @@ export function combineSignals(signals: readonly (AbortSignal | null | undefined
   }
   const list = signals.filter((signal): signal is AbortSignal => signal != null);
   for (const signal of list) assertSignalLike(signal, "signals の要素");
-  if (typeof AbortSignal.any === "function") return AbortSignal.any(list);
+  if (typeof AbortSignal.any === "function") {
+    try {
+      return AbortSignal.any(list);
+    } catch {
+      // 検証を通った信号様オブジェクトでも AbortSignal.any の
+      // ブランド検査で弾かれることがある。手動合成に落とす（L8）。
+    }
+  }
 
   const controller = new AbortController();
   // 既に中断している信号があれば、リスナーを付ける前に合成を確定する。
@@ -61,15 +68,53 @@ export function combineSignals(signals: readonly (AbortSignal | null | undefined
       return controller.signal;
     }
   }
+  // 確定時の後片付け: 合成信号が中断したら、どの信号が先に来ても全ソースのリスナーを外す。
+  // AbortSignal に「確定」の通知は abort しか無いため、どの信号も中断しない合成では
+  // リスナーはソースが中断するまで保持される（保持は中断まで、というのがこの合成の契約）。
   const pairs: [AbortSignal, () => void][] = [];
+  let settled = false;
+  const detachAll = (): void => {
+    if (settled) return;
+    settled = true;
+    for (const [source, handler] of pairs) {
+      try {
+        source.removeEventListener("abort", handler);
+      } catch {
+        // 片付けに失敗しても他の信号の解除と合成の中断は続ける。
+      }
+    }
+  };
+  controller.signal.addEventListener("abort", detachAll, { once: true });
   for (const source of list) {
     const handler = (): void => {
-      for (const [other, otherHandler] of pairs) other.removeEventListener("abort", otherHandler);
+      detachAll();
       controller.abort(source.reason);
     };
     pairs.push([source, handler]);
   }
-  for (const [source, handler] of pairs) source.addEventListener("abort", handler, { once: true });
+  try {
+    for (const [source, handler] of pairs) {
+      // 登録の途中で別の信号が中断し合成が確定済みなら、それ以上リスナーを付けない。
+      if (controller.signal.aborted) break;
+      if (source.aborted) {
+        handler();
+        break;
+      }
+      source.addEventListener("abort", handler, { once: true });
+      // 登録中にソース自身が中断し、ハンドラの保存前に中断が通知されると
+      // ハンドラへ届かない場合がある。登録後に再確認し、中断していれば
+      // ハンドラ経路で合成を確定する（AK98 P2e）。
+      if (source.aborted) {
+        handler();
+        break;
+      }
+    }
+  } catch (error) {
+    detachAll();
+    throw error;
+  }
+  // 登録中に確定した場合は、付けたリスナーを取り残さない。
+  if (controller.signal.aborted) detachAll();
   return controller.signal;
 }
 
