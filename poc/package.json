@@ -17,6 +17,8 @@
     "check:deps": "depcruise --config .dependency-cruiser.mjs src bin",
     "check:imports": "node bin/check-computed-imports.mjs",
     "check:no-new-violations": "node tools/check-no-new-violations.mjs",
+    "metrics:quality": "node tools/quality-metrics.mjs",
+    "check:ratchet": "node tools/check-quality-ratchet.mjs",
     "check:unused": "knip --include-entry-exports"
   },
   "devDependencies": {

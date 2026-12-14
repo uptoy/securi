@@ -1,0 +1,137 @@
+{
+  "generatedAt": "2026-12-14T02:16:39.137Z",
+  "generator": "node tools/quality-metrics.mjs (fast subset, no --with-tests)",
+  "notes": "Measured in isolated copy /tmp/p2ratchet258/poc from a real fast run; values are counts at generation time. test.* metrics are intentionally absent: the isolated copy lacks sibling checkouts (http-observatory etc.), so its npm test run records 2 environmental failures (tests 2564 / pass 2558 / fail 2, ENOENT on ../http-observatory/docker-compose.yml). Baseline test.* from a full-checkout --with-tests run after review; until then the checker reports them as unbaselined notes and fast runs skip them. loc.* are info-direction drift signals and never gate. Update rule: baseline values only move in a reviewed commit with the new measured run attached (improvements) — never edit a value by hand to make the gate pass.",
+  "metrics": [
+    {
+      "name": "eslint.src.errors",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "eslint.src.warnings",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "eslint.binTools.errors",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "eslint.binTools.warnings",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "eslint.test.errors",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "eslint.test.warnings",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "eslint.deploy.errors",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "eslint.deploy.warnings",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "typecheck.errors",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "drift.pairs",
+      "value": 76,
+      "direction": "higher-better"
+    },
+    {
+      "name": "drift.diffs",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "drift.orphans",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "depcruise.violations",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "depcruise.errors",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "depcruise.warnings",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "unsafe.asAny",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "unsafe.colonAny",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "unsafe.tsIgnore",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "unsafe.tsNocheck",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "unsafe.eslintDisable",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "unsafe.total",
+      "value": 0,
+      "direction": "lower-better"
+    },
+    {
+      "name": "loc.src",
+      "value": 86144,
+      "direction": "info"
+    },
+    {
+      "name": "loc.bin",
+      "value": 4835,
+      "direction": "info"
+    },
+    {
+      "name": "loc.tools",
+      "value": 10831,
+      "direction": "info"
+    },
+    {
+      "name": "loc.test",
+      "value": 49675,
+      "direction": "info"
+    },
+    {
+      "name": "loc.deploy",
+      "value": 1626,
+      "direction": "info"
+    }
+  ]
+}
