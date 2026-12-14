@@ -614,3 +614,45 @@ test('busy admission is 429 with the wait-and-retry message', async () => {
     await running;
   }
 });
+
+// ---- Aborted reports must not end completed (R17-02) ----
+
+test('an aborted (partial) report ends failed, shows the aborted message, and serves no PDF or HTML', async () => {
+  const handler = createAuditRoutes({
+    ...baseSettings,
+    audit: async (target) => ({ ...okReport(target), aborted: true }),
+  });
+  const created = await postDiagnosis(handler, { url: getOwnTarget() });
+  const id = created.headers.Location.split('/').pop();
+  assert.equal((await postRun(handler, id)).status, 303);
+
+  const status = await getJob(handler, `${id}/status`);
+  assert.equal(JSON.parse(status.body).state, 'failed');
+
+  const job = await getJob(handler, id);
+  assert.match(job.body, /診断が中断されたため、結果を完了できませんでした。時間をおいて最初からお試しください。/);
+  assert.doesNotMatch(job.body, /PDF をダウンロード/u);
+
+  for (const artifact of ['report.pdf', 'report.html']) {
+    const res = mockResponse();
+    await handler(
+      { url: `/results/${id}/${artifact}`, method: 'GET', headers: {}, headersDistinct: {} }, res, 'owner');
+    assert.equal(res.status, 404, artifact);
+  }
+});
+
+test('a non-aborted report still ends completed and serves its PDF (R17-02 control)', async () => {
+  const handler = createAuditRoutes({
+    ...baseSettings,
+    audit: async (target) => okReport(target),
+  });
+  const created = await postDiagnosis(handler, { url: getOwnTarget() });
+  const id = created.headers.Location.split('/').pop();
+  assert.equal((await postRun(handler, id)).status, 303);
+  assert.equal(JSON.parse((await getJob(handler, `${id}/status`)).body).state, 'completed');
+  const pdf = mockResponse();
+  await handler(
+    { url: `/results/${id}/report.pdf`, method: 'GET', headers: {}, headersDistinct: {} }, pdf, 'owner');
+  assert.equal(pdf.status, 200);
+  assert.equal(pdf.headers['Content-Type'], 'application/pdf');
+});

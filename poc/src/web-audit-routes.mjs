@@ -248,7 +248,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             && request.headers['host'] === verification.host);
     };
     if (!Array.isArray(allowedHosts) || !allowedHosts.length || allowedHosts.length > 20
-        || allowedHosts.some(host => validatePassiveTarget('https://' + host + '/', [host]) !== 'https://' + host + '/')) {
+        || allowedHosts.some((host) => validatePassiveTarget('https://' + host + '/', [host]) !== 'https://' + host + '/')) {
         throw new Error('An exact diagnosis allowlist is required.');
     }
     // An injected audit bypasses every forwarded flag below, Web-Check included.
@@ -369,9 +369,16 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                         },
                     });
                     record.phase = 'reporting';
-                    record.pdf = renderAuditPdf(report, { audience: reportAudience });
-                    record.report = report;
-                    record.state = 'completed';
+                    if (isRecord(report) && report['aborted'] === true) {
+                        // 中断した部分結果は完了として扱わない。レポートも保持しないため PDF・HTML も出ない。
+                        record.state = 'failed';
+                        record.error = '診断が中断されたため、結果を完了できませんでした。時間をおいて最初からお試しください。';
+                    }
+                    else {
+                        record.pdf = renderAuditPdf(report, { audience: reportAudience });
+                        record.report = report;
+                        record.state = 'completed';
+                    }
                 }
                 catch (error) {
                     if (error instanceof ConsentWatchError) {
@@ -420,7 +427,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             else if (!artifact) {
                 html(response, 200, auditPage({ job: record }), request.method === 'HEAD');
             }
-            else if (!record.report) {
+            else if (!record.report || record.state !== 'completed') {
                 dashboard(response, 'レポートはまだ生成されていません。', 404);
             }
             else if (artifact === 'report.pdf') {
@@ -542,7 +549,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             // admission path here; CLI modes use it directly. The chosen id binds
             // the job and /run re-reads it through getById so revocation between
             // admission and execution (and mid-run, via the audit watch) stops it.
-            let governing = detailedMode
+            const governing = detailedMode
                 ? covered.find(record => hasPassiveCheck(record) && allowsDetailed(record))
                 : covered.find(hasPassiveCheck);
             if (governing !== undefined) {
