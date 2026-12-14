@@ -15,7 +15,7 @@
 | /report.html /report.pdf | GET/HEAD | 静的帳票モード時のみ (portfolio.mjs登録) |
 
 エラー形式は三系統: 診断失敗=HTML、入口失敗=短い平文、進捗成功=JSON。POST+未対応経路は405、GET+未対応は404 (D07-02)。
-認証はBasic/Cloudflare/IAP切替 (portfolio.mjs)。診断設定がある場合はBasic必須。環境変数は下表の58種で、portfolioの起動引数はない。roleは解決されるが権限判定に使われない (D07-08/R08-02)。
+認証はBasic/Cloudflare/IAP切替 (portfolio.mjs)。診断設定がある場合はBasic必須。設定は起動引数ではなく環境変数で行う（正本は各モジュールの `process.env` 読み取り。件数は転記しない）。roleは解決されるが権限判定に使われない (D07-08/R08-02)。
 CLI契約は入口ごとに違う (diagnose/diagnose-shared/diagnose-offline/run-lab)。終了コードと--helpの有無はD07-10/11/12参照。OpenAPI自動生成は不可 (手書き部分スキーマのみ可、D07-13)。
 
 ## フォーム mode の写像 (`/diagnosis`、D07-04)
@@ -46,9 +46,11 @@ Lab には到達方法の異なる2系統があり、混同しない。
 
 Lab の実行には stage-engine の共通イメージを使わない（Lab はツリーから実行する。ADR-008 参照）。
 
-## 環境変数一覧 (58種)
+## 環境変数一覧
 
-抽出範囲: `poc/src/` と `poc/bin/` の `.mts` / `.mjs` における `env.*` と `process.env.*` の直接参照 (`poc/bin/portfolio.mjs` の `loadPortfolioAuditSettings(env = process.env)` と `startPortfolio(env = process.env)` を含む)。`poc/src/exec.mjs` の `CHILD_ENV_KEYS` は `process.env[key]` 経由の動的継承であり、本表の直接参照58種には数えない。`SECURi_VERIFIER_PATH` は大文字小文字が異なる別の名前としてコードに現れるため、別行に数える。
+件数は転記しない（AGENTS.md の数値の扱い）。本表の行数を数えるか、下記の抽出範囲で再照合すること。
+
+抽出範囲: `poc/src/` と `poc/bin/` の `.mts` / `.mjs` における `env.*` と `process.env.*` の直接参照 (`poc/bin/portfolio.mjs` の `loadPortfolioAuditSettings(env = process.env)` と `startPortfolio(env = process.env)` を含む)。`poc/src/exec.mjs` の `CHILD_ENV_KEYS` は `process.env[key]` 経由の動的継承であり、本表の直接参照には数えない。`SECURi_VERIFIER_PATH` は大文字小文字が異なる別の名前としてコードに現れるため、別行に数える。
 
 既定値は各参照箇所の分岐から読んだ。真偽系は正確に `'1'` のときだけ有効で、未設定時は無効である。ファイル系は未設定時に設定キー自体が作られないものがある。
 
