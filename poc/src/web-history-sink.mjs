@@ -45,10 +45,13 @@ function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function isHistoryKind(value) {
-    return HISTORY_KINDS.includes(value);
+    return HISTORY_KINDS.some((kind) => kind === value);
 }
 function isHistoryOutcome(value) {
-    return HISTORY_OUTCOMES.includes(value);
+    return HISTORY_OUTCOMES.some((outcome) => outcome === value);
+}
+function isAppendLineFn(value) {
+    return typeof value === "function";
 }
 function hasControlChar(text) {
     for (let i = 0; i < text.length; i += 1) {
@@ -668,10 +671,11 @@ function describeAppendFailure(error) {
  */
 export function createHistorySink(deps) {
     const candidate = deps;
-    if (!isRecord(candidate) || typeof candidate["appendLine"] !== "function") {
+    const appendLineValue = isRecord(candidate) ? candidate["appendLine"] : undefined;
+    if (!isAppendLineFn(appendLineValue)) {
         throw new TypeError("createHistorySink: appendLine function is required");
     }
-    const appendLine = candidate["appendLine"];
+    const appendLine = appendLineValue;
     const append = async (entry) => {
         const serialized = serializeHistoryEntry(entry);
         if (!serialized.ok) {

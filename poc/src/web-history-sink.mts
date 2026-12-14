@@ -123,11 +123,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isHistoryKind(value: string): value is HistoryKind {
-  return (HISTORY_KINDS as readonly string[]).includes(value);
+  return HISTORY_KINDS.some((kind) => kind === value);
 }
 
 function isHistoryOutcome(value: string): value is HistoryOutcome {
-  return (HISTORY_OUTCOMES as readonly string[]).includes(value);
+  return HISTORY_OUTCOMES.some((outcome) => outcome === value);
+}
+
+function isAppendLineFn(value: unknown): value is AppendLineFn {
+  return typeof value === "function";
 }
 
 function hasControlChar(text: string): boolean {
@@ -790,7 +794,7 @@ export function parseHistoryLine(line: unknown): HistoryValidationResult {
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(trimmed) as unknown;
+    parsed = JSON.parse(trimmed);
   } catch {
     return { ok: false, errors: ["line: invalid JSON"] };
   }
@@ -867,10 +871,11 @@ function describeAppendFailure(error: unknown): string {
  */
 export function createHistorySink(deps: HistorySinkDeps): HistorySink {
   const candidate: unknown = deps;
-  if (!isRecord(candidate) || typeof candidate["appendLine"] !== "function") {
+  const appendLineValue: unknown = isRecord(candidate) ? candidate["appendLine"] : undefined;
+  if (!isAppendLineFn(appendLineValue)) {
     throw new TypeError("createHistorySink: appendLine function is required");
   }
-  const appendLine = candidate["appendLine"] as AppendLineFn;
+  const appendLine: AppendLineFn = appendLineValue;
 
   const append = async (entry: unknown): Promise<HistoryWriteResult> => {
     const serialized = serializeHistoryEntry(entry);
