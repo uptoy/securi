@@ -130,19 +130,33 @@ const normalizeValue: unknown = isRecord(webScoreModule) ? webScoreModule['norma
 if (typeof normalizeValue !== 'function') {
   throw new TypeError('./web-score.mjs の normalizeWebStatus を取得できませんでした');
 }
-const normalizeWebStatus: NormalizeWebStatusFn = normalizeValue as NormalizeWebStatusFn;
+const REQUIRED_STATUSES: readonly WebCheckStatus[] = ['observed', 'missing', 'review', 'unconfirmed', 'not-applicable'];
+function isWebCheckStatus(value: unknown): value is WebCheckStatus {
+  return typeof value === 'string' && REQUIRED_STATUSES.some((status: WebCheckStatus): boolean => status === value);
+}
+// 戻り値が既知の状態値でない関数は信用せず、未確認へ寄せる。
+const normalizeWebStatus: NormalizeWebStatusFn = (status: unknown): WebCheckStatus => {
+  const result: unknown = Reflect.apply(normalizeValue, undefined, [status]);
+  return isWebCheckStatus(result) ? result : 'unconfirmed';
+};
 const webStatusLabelsValue: unknown = isRecord(webScoreModule) ? webScoreModule['WEB_STATUS_LABELS'] : undefined;
 if (!isRecord(webStatusLabelsValue)) {
   throw new TypeError('./web-score.mjs の WEB_STATUS_LABELS を取得できませんでした');
 }
-const REQUIRED_STATUSES: readonly WebCheckStatus[] = ['observed', 'missing', 'review', 'unconfirmed', 'not-applicable'];
-for (const status of REQUIRED_STATUSES) {
-  if (typeof webStatusLabelsValue[status] !== 'string') {
+function requiredWebStatusLabel(labels: Record<string, unknown>, status: WebCheckStatus): string {
+  const label: unknown = labels[status];
+  if (typeof label !== 'string') {
     throw new TypeError(`./web-score.mjs の WEB_STATUS_LABELS.${status} を取得できませんでした`);
   }
+  return label;
 }
-const WEB_STATUS_LABELS: Readonly<Record<WebCheckStatus, string>> =
-  webStatusLabelsValue as Readonly<Record<WebCheckStatus, string>>;
+const WEB_STATUS_LABELS: Readonly<Record<WebCheckStatus, string>> = Object.freeze({
+  observed: requiredWebStatusLabel(webStatusLabelsValue, 'observed'),
+  missing: requiredWebStatusLabel(webStatusLabelsValue, 'missing'),
+  review: requiredWebStatusLabel(webStatusLabelsValue, 'review'),
+  unconfirmed: requiredWebStatusLabel(webStatusLabelsValue, 'unconfirmed'),
+  'not-applicable': requiredWebStatusLabel(webStatusLabelsValue, 'not-applicable'),
+});
 
 export const DISCLAIMER: string = '今回確認した範囲の設定評価であり、安全性を保証するものではない。';
 const OVERALL_STATUS: Readonly<Record<string, string>> =
@@ -157,7 +171,7 @@ function overallDetails(evaluation: {
   const coverage = evaluation.coverage;
   const status = OVERALL_STATUS[evaluation.overallStatus];
   const parts: string[] = [];
-  if (status) parts.push(`<p>判定の状態：<strong>${esc(status)}</strong></p>`);
+  if (status !== undefined && status !== '') parts.push(`<p>判定の状態：<strong>${esc(status)}</strong></p>`);
   if (Array.isArray(evaluation.overallReasons) && evaluation.overallReasons.length) {
     parts.push(`<ul>${evaluation.overallReasons.map((reason: unknown) => `<li>${esc(reason)}</li>`).join('')}</ul>`);
   }
@@ -168,8 +182,46 @@ function overallDetails(evaluation: {
   return parts.join('\n');
 }
 
+// String(value ?? '') と同じ変換（nullish は空文字）。オブジェクトは
+// Symbol.toPrimitive → toString → valueOf の順に呼び、プリミティブでなければ
+// String() と同じ TypeError にする（web-report.mts の displayString と同じ作法）。
+function primitiveToString(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value);
+  if (typeof value === 'symbol') return value.toString();
+  if (value === null) return 'null';
+  return 'undefined';
+}
+
+function displayString(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint' || typeof value === 'symbol') {
+    return primitiveToString(value);
+  }
+  const toPrimitive: unknown = Reflect.get(value, Symbol.toPrimitive);
+  if (toPrimitive !== undefined && toPrimitive !== null) {
+    if (typeof toPrimitive !== 'function') throw new TypeError('Cannot convert object to primitive value');
+    const hinted: unknown = Reflect.apply(toPrimitive, value, ['string']);
+    if ((typeof hinted === 'object' && hinted !== null) || typeof hinted === 'function') {
+      throw new TypeError('Cannot convert object to primitive value');
+    }
+    return primitiveToString(hinted);
+  }
+  for (const key of ['toString', 'valueOf']) {
+    const method: unknown = Reflect.get(value, key);
+    if (typeof method === 'function') {
+      const result: unknown = Reflect.apply(method, value, []);
+      if (typeof result !== 'object' || result === null) {
+        if (typeof result !== 'function') return primitiveToString(result);
+      }
+    }
+  }
+  throw new TypeError('Cannot convert object to primitive value');
+}
+
 export function esc(value: unknown): string {
-  return String(value ?? '')
+  return displayString(value)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -199,17 +251,17 @@ export function radarSvg(axes: readonly RadarAxisLike[], { size = 380 }: { reado
     return [cx + r * Math.cos(angle), cy + r * Math.sin(angle)];
   };
   const parts: string[] = [];
-  parts.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}" role="img" aria-label="項目別評価のレーダーチャート（外側が S、内側が D）">`);
+  parts.push(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${String(size)} ${String(size)}" width="${String(size)}" height="${String(size)}" role="img" aria-label="項目別評価のレーダーチャート（外側が S、内側が D）">`);
   for (const g of ['S', 'A', 'B', 'C', 'D'] as const) {
     const gradeValue = rank[g];
     if (gradeValue === undefined) continue;
     const r = (R * gradeValue) / 5;
-    parts.push(`<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="none" stroke="#c9ced6" stroke-width="1"/>`);
-    parts.push(`<text x="${cx + 3}" y="${(cy - r + 11).toFixed(1)}" font-size="10" fill="#555">${g}</text>`);
+    parts.push(`<circle cx="${String(cx)}" cy="${String(cy)}" r="${r.toFixed(1)}" fill="none" stroke="#c9ced6" stroke-width="1"/>`);
+    parts.push(`<text x="${String(cx + 3)}" y="${(cy - r + 11).toFixed(1)}" font-size="10" fill="#555">${g}</text>`);
   }
   axes.forEach((axis: RadarAxisLike, i: number) => {
     const [x, y] = point(i, 5);
-    parts.push(`<line x1="${cx}" y1="${cy}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#dfe3e8" stroke-width="1"/>`);
+    parts.push(`<line x1="${String(cx)}" y1="${String(cy)}" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#dfe3e8" stroke-width="1"/>`);
     const [lx, ly] = point(i, 5.9);
     const anchor = lx < cx - 5 ? 'end' : lx > cx + 5 ? 'start' : 'middle';
     parts.push(`<text x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" font-size="11" text-anchor="${anchor}" fill="#222">${esc(axis.label)}</text>`);
@@ -290,9 +342,9 @@ ${body}
 
 function egressTable(runs: readonly RunLike[]): { readonly html: string; readonly external: boolean } {
   const rows = runs.flatMap((run: RunLike) =>
-    (run.egress ?? []).map((e: EgressEntryLike) => `<tr><td>${esc(run.label)}</td><td>${esc(e.remote)}</td><td>${esc(e.samples)}</td><td>${e.loopback ? '検証環境（loopback）' : '<span class="ng">観測された外部宛て</span>'}</td></tr>`),
+    (run.egress ?? []).map((e: EgressEntryLike) => `<tr><td>${esc(run.label)}</td><td>${esc(e.remote)}</td><td>${esc(e.samples)}</td><td>${e.loopback === true ? '検証環境（loopback）' : '<span class="ng">観測された外部宛て</span>'}</td></tr>`),
   );
-  const external = runs.some((run: RunLike) => (run.egress ?? []).some((e: EgressEntryLike) => !e.loopback));
+  const external = runs.some((run: RunLike) => (run.egress ?? []).some((e: EgressEntryLike) => e.loopback !== true));
   // 0 件は「通信しなかった」の証明ではない（採取は 1 秒間隔・TCP のみの標本。短い接続は取り逃がす）。A7：D-10。
   const body = rows.length
     ? `<table><tr><th>ツール</th><th>通信先（相手先）</th><th>採取回数</th><th>区分</th></tr>${rows.join('')}</table>`
@@ -306,7 +358,7 @@ function egressTable(runs: readonly RunLike[]): { readonly html: string; readonl
 }
 
 function timingsTable(runs: readonly RunLike[]): string {
-  const rows = runs.map((r: RunLike) => `<tr><td>${esc(r.label)}</td><td>${esc(r.version ?? '')}</td><td>${esc(r.durationMs)} ms</td><td>${esc(r.exitCode ?? '')}${r.timedOut ? '（時間切れ）' : ''}</td></tr>`);
+  const rows = runs.map((r: RunLike) => `<tr><td>${esc(r.label)}</td><td>${esc(r.version ?? '')}</td><td>${esc(r.durationMs)} ms</td><td>${esc(r.exitCode ?? '')}${r.timedOut === true ? '（時間切れ）' : ''}</td></tr>`);
   return `<table><tr><th>ツール</th><th>版</th><th>処理時間</th><th>終了コード</th></tr>${rows.join('')}</table>`;
 }
 
@@ -345,7 +397,7 @@ export function renderSimpleReport({ target, runId, evaluation, findings, hoRefe
   readonly timings: readonly RunLike[];
   readonly egress?: readonly RunLike[];
 }): string {
-  const axes = evaluation.items.filter((it: EvaluationItemLike) => it.radar).map((it: EvaluationItemLike) => ({ label: it.label, grade: it.grade }));
+  const axes = evaluation.items.filter((it: EvaluationItemLike) => it.radar === true).map((it: EvaluationItemLike) => ({ label: it.label, grade: it.grade }));
   const overall = evaluation.overall;
   const areaRows = evaluation.areas.map((a: EvaluationAreaLike) => `<tr><td>${esc(a.name)}</td><td>${gradeBadge(a.grade)}</td><td class="small">S ${esc(a.counts?.['S'])}・A ${esc(a.counts?.['A'])}・B ${esc(a.counts?.['B'])}・C ${esc(a.counts?.['C'])}・D ${esc(a.counts?.['D'])}・未確認 ${esc(a.counts?.[UNCONFIRMED_KEY])}</td></tr>`).join('');
   const itemRows = evaluation.items.map((it: EvaluationItemLike) => `<tr>
@@ -353,7 +405,8 @@ export function renderSimpleReport({ target, runId, evaluation, findings, hoRefe
     <td class="small">${esc(it.basis)}</td><td class="small">${esc(it.scope)}</td>
     <td class="small">${esc(it.notChecked)}</td><td class="small">${esc(it.source)}</td></tr>`).join('');
   const refRows = (evaluation.references ?? []).map((r: { readonly label: unknown; readonly value: unknown }) => `<tr><td>${esc(r.label)}</td><td>${esc(r.value)}</td></tr>`).join('');
-  const hoRows = (hoReference?.tests ?? []).map((t: HoTestLike) => `<tr><td>${esc(t.name)}</td><td class="${t.pass ? 'ok' : 'ng'}">${t.pass ? '合格' : '不合格'}</td><td class="small">${esc(t.result)}</td></tr>`).join('');
+  const hoRows = (hoReference?.tests ?? []).map((t: HoTestLike) => `<tr><td>${esc(t.name)}</td><td class="${t.pass === true ? 'ok' : 'ng'}">${t.pass === true ? '合格' : '不合格'}</td><td class="small">${esc(t.result)}</td></tr>`).join('');
+  const hoError: unknown = hoReference?.error;
   const findingRows = findings.map((f: Finding) => `<tr><td class="sev-${esc(f.severity)}">${esc(f.severity)}</td><td>${esc(f.title)}</td><td>${esc(f.target)}</td><td class="small">${esc(f.evidence)}</td><td>${esc(f.confidence)}</td></tr>`).join('');
   const logRows = log.map((e: LogEntryLike) => `<tr><td class="small">${esc(e.at)}</td><td>${esc(e.kind)}</td><td>${esc(e.method)}</td><td class="small">${esc(e.target)}</td><td>${esc(e.status)}</td><td>${esc(e.bytes)}</td><td>${esc(e.durationMs)} ms</td></tr>`).join('');
   const eg = egressTable(egress ?? []);
@@ -376,7 +429,7 @@ ${overallDetails(evaluation)}
 <h2>参考（等級なし。総合に含めない）</h2>
 <table><tr><th>項目</th><th>内容</th></tr>${refRows}</table>
 <h2>既存の HTTP Observatory 結果（参考。再実行していない）</h2>
-${hoReference?.error ? `<p class="small">読み込めなかった：${esc(hoReference.error)}</p>` : `<p class="small">応答日時（Date ヘッダ）：${esc(hoReference?.responseDate)}。合格 ${esc(hoReference?.testsPassed)}、不合格 ${esc(hoReference?.testsFailed)}。</p><table><tr><th>テスト</th><th>判定</th><th>結果</th></tr>${hoRows}</table>`}
+${hoError !== undefined && hoError !== null && hoError !== '' ? `<p class="small">読み込めなかった：${esc(hoError)}</p>` : `<p class="small">応答日時（Date ヘッダ）：${esc(hoReference?.responseDate)}。合格 ${esc(hoReference?.testsPassed)}、不合格 ${esc(hoReference?.testsFailed)}。</p><table><tr><th>テスト</th><th>判定</th><th>結果</th></tr>${hoRows}</table>`}
 <h2>指摘（取得した範囲）</h2>
 ${findings.length ? `<table><tr><th>深刻度</th><th>指摘</th><th>対象</th><th>証拠（短い抜粋）</th><th>確度</th></tr>${findingRows}</table>` : '<p class="small">指摘はなし。</p>'}
 <h2>通信の記録（読み取りの対象と件数）</h2>
@@ -384,7 +437,7 @@ ${findings.length ? `<table><tr><th>深刻度</th><th>指摘</th><th>対象</th>
 <h2>外部宛ての通信</h2>
 ${eg.html}
 <h2>処理時間</h2>
-${timingsTable(timings ?? [])}
+${timingsTable(timings)}
 <h2>使用した OSS（ライセンス）</h2>
 ${ossTable()}
 <p class="small">確度：確認済み＝決定的に読めた値。推定＝スキャナや DB の照合（手動の検証が必要）。未確認＝確認していない項目。</p>
@@ -404,8 +457,14 @@ function tlsChecksTable(checks: readonly WebCheck[]): string {
     <td>${esc(check['evidence'])}</td>
     <td>${esc(check['criterion'])}</td>
     <td>${esc(check['recommendation'])}</td></tr>`).join('');
-  return `<h2>TLS の判定（${checks.length} 項目）</h2>
+  return `<h2>TLS の判定（${String(checks.length)} 項目）</h2>
 <table class="tls-checks"><thead><tr><th>項目</th><th>判定</th><th>優先度</th><th>観測値</th><th>根拠</th><th>基準</th><th>改善方法</th></tr></thead><tbody>${rows}</tbody></table>`;
+}
+
+/** 文字列配列でなければ fallback。Finding.sources / cve は型上必須だが、実行時は欠落がありうる。 */
+function stringList(value: unknown, fallback: readonly string[]): readonly string[] {
+  if (!Array.isArray(value)) return fallback;
+  return value.filter((item: unknown): item is string => typeof item === 'string');
 }
 
 // 検証環境・内部診断の報告書（指摘の要約、指摘の表、通信、処理時間、OSS）。
@@ -418,9 +477,12 @@ export function renderFindingsReport({ title, target, runId, findings, runs, not
   readonly notes?: readonly string[];
   readonly tlsChecks?: readonly WebCheck[];
 }): string {
-  const counts = Object.fromEntries(SEVERITIES.map((s): readonly [FindingSeverity, number] => [s, 0])) as Record<FindingSeverity, number>;
-  for (const f of findings) if (Object.hasOwn(counts, f.severity)) counts[f.severity] += 1;
-  const sevRows = SEVERITIES.slice().reverse().map((s) => `<tr><td class="sev-${s}">${esc(severityLabel(s))}</td><td>${counts[s]}</td></tr>`).join('');
+  const counts = new Map<FindingSeverity, number>(SEVERITIES.map((s): readonly [FindingSeverity, number] => [s, 0]));
+  for (const f of findings) {
+    const current: number | undefined = counts.get(f.severity);
+    if (current !== undefined) counts.set(f.severity, current + 1);
+  }
+  const sevRows = SEVERITIES.slice().reverse().map((s) => `<tr><td class="sev-${s}">${esc(severityLabel(s))}</td><td>${String(counts.get(s) ?? 0)}</td></tr>`).join('');
   const sorted = [...findings].sort((a: Finding, b: Finding) => compareSeverityDesc(a.severity, b.severity));
   const rows = sorted.map((f: Finding) => `<tr>
     <td class="sev-${esc(f.severity)}">${esc(severityLabel(f.severity))}</td>
@@ -428,8 +490,8 @@ export function renderFindingsReport({ title, target, runId, findings, runs, not
     <td class="small">${esc(f.category)}</td>
     <td class="small">${esc(f.target)}</td>
     <td>${esc(f.confidence)}</td>
-    <td class="small">${esc((f.sources ?? [f.tool]).join(', '))}</td>
-    <td class="small">${esc((f.cve ?? []).join(', '))}${f.kev ? ' <span class="ng">KEV 掲載（内部のみ）</span>' : ''}</td>
+    <td class="small">${esc(stringList(f.sources, [f.tool]).join(', '))}</td>
+    <td class="small">${esc(stringList(f.cve, []).join(', '))}${f.kev ? ' <span class="ng">KEV 掲載（内部のみ）</span>' : ''}</td>
     <td class="small">${esc(f.evidence)}</td>
     <td class="small">${esc(f.remediation)}</td></tr>`).join('');
   const eg = egressTable(runs);
@@ -440,7 +502,7 @@ export function renderFindingsReport({ title, target, runId, findings, runs, not
 ${notes.map((n: string) => `<p class="small">${esc(n)}</p>`).join('')}
 ${tlsChecksTable(tlsChecks)}
 <h2>指摘の件数（深刻度別。統合後）</h2>
-<table><tr><th>深刻度</th><th>件数</th></tr>${sevRows}<tr><th>合計</th><th>${findings.length}</th></tr></table>
+<table><tr><th>深刻度</th><th>件数</th></tr>${sevRows}<tr><th>合計</th><th>${String(findings.length)}</th></tr></table>
 <h2>指摘</h2>
 ${findings.length ? `<table><tr><th>深刻度</th><th>指摘</th><th>分類</th><th>対象</th><th>確度</th><th>出典</th><th>CVE</th><th>証拠（短い抜粋）</th><th>対処</th></tr>${rows}</table>` : '<p class="small">指摘はなし。</p>'}
 <h2>外部宛ての通信（実行ごと）</h2>
@@ -506,7 +568,7 @@ export function renderProspectText({ target, date, evaluation }: {
     '・ログイン後の画面、フォームの動作、攻撃への耐性は確認していません。',
     '・メールの実際の送信結果、ブラックリストへの登録は確認していません。',
     '',
-    `${DISCLAIMER}`,
+    DISCLAIMER,
     '',
   ].join('\n');
   const issues = lintProspectText(text);
