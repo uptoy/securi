@@ -11,58 +11,85 @@ import { renderAuditHtml, renderAuditPdf } from './web-report.mjs';
 import { createConsentRecord } from './web-consent.mjs';
 import { ConsentWatchError } from './web-consent-watch.mjs';
 import { isRecord } from './web-types.mjs';
+function isCreateHmacFn(value) {
+    return typeof value === 'function';
+}
+function isRandomBytesFn(value) {
+    return typeof value === 'function';
+}
+function isRandomUuidFn(value) {
+    return typeof value === 'function';
+}
 const cryptoSpecifier = 'node:crypto';
 const cryptoModule = await import(cryptoSpecifier);
 const createHmacValue = isRecord(cryptoModule) ? cryptoModule['createHmac'] : undefined;
-if (typeof createHmacValue !== 'function') {
+if (!isCreateHmacFn(createHmacValue)) {
     throw new TypeError('node:crypto の createHmac を取得できませんでした');
 }
 const createHmac = createHmacValue;
 const randomBytesValue = isRecord(cryptoModule) ? cryptoModule['randomBytes'] : undefined;
-if (typeof randomBytesValue !== 'function') {
+if (!isRandomBytesFn(randomBytesValue)) {
     throw new TypeError('node:crypto の randomBytes を取得できませんでした');
 }
 const randomBytes = randomBytesValue;
 const randomUuidValue = isRecord(cryptoModule) ? cryptoModule['randomUUID'] : undefined;
-if (typeof randomUuidValue !== 'function') {
+if (!isRandomUuidFn(randomUuidValue)) {
     throw new TypeError('node:crypto の randomUUID を取得できませんでした');
 }
 const randomUUID = randomUuidValue;
+function isResolverCtor(value) {
+    return typeof value === 'function';
+}
 const dnsSpecifier = 'node:dns/promises';
 const dnsModule = await import(dnsSpecifier);
 const resolverValue = isRecord(dnsModule) ? dnsModule['Resolver'] : undefined;
-if (typeof resolverValue !== 'function') {
+if (!isResolverCtor(resolverValue)) {
     throw new TypeError('node:dns/promises の Resolver を取得できませんでした');
 }
 const Resolver = resolverValue;
+function isBufferLike(value) {
+    return typeof value === 'function';
+}
 const bufferSpecifier = 'node:buffer';
 const bufferModule = await import(bufferSpecifier);
 const bufferValue = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (typeof bufferValue !== 'function') {
+if (!isBufferLike(bufferValue)) {
     throw new TypeError('node:buffer の Buffer を取得できませんでした');
 }
 const nodeBuffer = bufferValue;
+function isDiagnosticPhases(value) {
+    return isRecord(value) && Object.values(value).every((label) => typeof label === 'string');
+}
+function isCreateWebAuditFn(value) {
+    return typeof value === 'function';
+}
 const webAuditSpecifier = './web-audit.mjs';
 const webAuditModule = await import(webAuditSpecifier);
 const diagnosticPhasesValue = isRecord(webAuditModule) ? webAuditModule['WEB_DIAGNOSTIC_PHASES'] : undefined;
-if (!isRecord(diagnosticPhasesValue) || !Object.values(diagnosticPhasesValue).every((label) => typeof label === 'string')) {
+if (!isDiagnosticPhases(diagnosticPhasesValue)) {
     throw new TypeError('./web-audit.mjs の WEB_DIAGNOSTIC_PHASES を取得できませんでした');
 }
 const phases = diagnosticPhasesValue;
 const createWebAuditValue = isRecord(webAuditModule) ? webAuditModule['createWebAudit'] : undefined;
-if (typeof createWebAuditValue !== 'function') {
+if (!isCreateWebAuditFn(createWebAuditValue)) {
     throw new TypeError('./web-audit.mjs の createWebAudit を取得できませんでした');
 }
 const createWebAudit = createWebAuditValue;
+function isParsePublicAuditTargetFn(value) {
+    return typeof value === 'function';
+}
+function isValidatePassiveTargetFn(value) {
+    return typeof value === 'function';
+}
 const webPassiveSpecifier = './web-passive.mjs';
 const webPassiveModule = await import(webPassiveSpecifier);
 const parsePublicAuditTargetValue = isRecord(webPassiveModule) ? webPassiveModule['parsePublicAuditTarget'] : undefined;
-if (typeof parsePublicAuditTargetValue !== 'function') {
+if (!isParsePublicAuditTargetFn(parsePublicAuditTargetValue)) {
     throw new TypeError('./web-passive.mjs の parsePublicAuditTarget を取得できませんでした');
 }
 const parsePublicAuditTarget = parsePublicAuditTargetValue;
 const validatePassiveTargetValue = isRecord(webPassiveModule) ? webPassiveModule['validatePassiveTarget'] : undefined;
-if (typeof validatePassiveTargetValue !== 'function') {
+if (!isValidatePassiveTargetFn(validatePassiveTargetValue)) {
     throw new TypeError('./web-passive.mjs の validatePassiveTarget を取得できませんでした');
 }
 const validatePassiveTarget = validatePassiveTargetValue;
@@ -72,17 +99,20 @@ const validatePassiveTarget = validatePassiveTargetValue;
  */
 export const ACTOR_ROLES = ['user', 'operator', 'admin'];
 const actorRoleSet = new Set(ACTOR_ROLES);
+function isActorRole(value) {
+    return typeof value === 'string' && actorRoleSet.has(value);
+}
 /** 設定された役割があればそれを、無ければ最小権限の 'user' を返す。型に合わない設定値は例外にする。 */
 export function resolveActorRole(owner, roleByOwner) {
     if (roleByOwner === undefined)
         return 'user';
-    if (roleByOwner === null || typeof roleByOwner !== 'object' || Array.isArray(roleByOwner)) {
+    if (!isRecord(roleByOwner)) {
         throw new TypeError('Invalid actor role configuration.');
     }
     if (typeof owner !== 'string' || !Object.hasOwn(roleByOwner, owner))
         return 'user';
     const role = roleByOwner[owner];
-    if (typeof role !== 'string' || !actorRoleSet.has(role)) {
+    if (!isActorRole(role)) {
         throw new TypeError('Invalid actor role configuration.');
     }
     return role;
@@ -90,11 +120,11 @@ export function resolveActorRole(owner, roleByOwner) {
 function assertValidRoleByOwner(roleByOwner) {
     if (roleByOwner === undefined)
         return;
-    if (roleByOwner === null || typeof roleByOwner !== 'object' || Array.isArray(roleByOwner)) {
+    if (!isRecord(roleByOwner)) {
         throw new TypeError('Invalid actor role configuration.');
     }
     for (const role of Object.values(roleByOwner)) {
-        if (typeof role !== 'string' || !actorRoleSet.has(role)) {
+        if (!isActorRole(role)) {
             throw new TypeError('Invalid actor role configuration.');
         }
     }
@@ -211,6 +241,19 @@ async function readTarget(request) {
         throw new Error('Invalid form.');
     return { url: urlValue, mode: modes[0], consent: form.getAll('consent') };
 }
+function isConsentStoreCandidate(value) {
+    if (value === null || typeof value !== 'object')
+        return false;
+    const loadByHostValue = Reflect.get(value, 'loadByHost');
+    return typeof loadByHostValue === 'function';
+}
+function isDiagnosticLease(value) {
+    if (value === null || (typeof value !== 'object' && typeof value !== 'function'))
+        return false;
+    const idValue = Reflect.get(value, 'id');
+    const releaseValue = Reflect.get(value, 'release');
+    return typeof idValue === 'string' && idValue.length > 0 && typeof releaseValue === 'function';
+}
 export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup = false, proofSecret, reportAudience = 'internal', verificationOrigin, inspectOwnScripts = false, validateDnssec, inspectModernTls = false, inspectCrawl = false, replayOwnPage, tlsReference, offlineRevocation, inspectWebCheck = false, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, beginDiagnosticLease, makeProofResolver = () => new Resolver(), allowedHosts, origin, audit, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian, consentStore, consentIntervalMs, consentTtlMs, roleByOwner }) {
     assertValidRoleByOwner(roleByOwner);
     if (reportAudience !== 'internal' && reportAudience !== 'external')
@@ -223,8 +266,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     // the run-time getter and the checkbox attestation fail closed through
     // their existing error paths when a store does not provide them.
     const consentStoreCandidate = consentStore;
-    if (consentStoreCandidate !== undefined && (consentStoreCandidate === null || typeof consentStoreCandidate !== 'object'
-        || typeof consentStoreCandidate.loadByHost !== 'function')) {
+    if (consentStoreCandidate !== undefined && !isConsentStoreCandidate(consentStoreCandidate)) {
         throw new TypeError('Invalid consent store configuration.');
     }
     if (consentTtlMs !== undefined && (!Number.isInteger(consentTtlMs) || consentTtlMs < 1)) {
@@ -256,6 +298,9 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     const jobs = new Map();
     const proofKey = allowPublicChecks ? (proofSecret ?? randomBytes(32)) : null;
     function proofFor(host, owner) {
+        if (proofKey === null) {
+            throw new Error('Proof key unavailable.');
+        }
         return {
             name: '_securi-verify.' + host,
             value: 'securi=' + createHmac('sha256', proofKey).update(JSON.stringify([host, owner])).digest('hex'),
@@ -336,10 +381,11 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                 let failureMessage = '診断の実行枠を確保できませんでした。少し時間をおいて再試行してください。';
                 try {
                     if (beginDiagnosticLease) {
-                        lease = await beginDiagnosticLease();
-                        if (typeof lease?.id !== 'string' || !lease.id.length || typeof lease.release !== 'function') {
+                        const leaseCandidate = await beginDiagnosticLease();
+                        if (!isDiagnosticLease(leaseCandidate)) {
                             throw new Error('Diagnostic lease unavailable.');
                         }
+                        lease = leaseCandidate;
                     }
                     failureMessage = 'HTTPS 応答を確認できませんでした。時間をおいて再試行してください。';
                     const host = new URL(record.target).hostname;
@@ -347,7 +393,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                     if (recordMode === 'verified' && !await hasProof(proofFor(host, owner))) {
                         record.state = 'failed';
                         record.error = 'DNS TXT の確認コードが見つかりません。DNS 設定と反映状況を確認してください。';
-                        if (!response.destroyed)
+                        if (response.destroyed !== true)
                             redirect(response, id);
                         return true;
                     }
@@ -411,7 +457,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                     record.expires = Date.now() + retentionMs;
                     running = false;
                 }
-                if (!response.destroyed)
+                if (response.destroyed !== true)
                     redirect(response, id);
                 return true;
             }
@@ -424,10 +470,10 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                     state: record.state, step, message: phases[record.phase ?? ''],
                 }));
             }
-            else if (!artifact) {
+            else if (artifact === undefined) {
                 html(response, 200, auditPage({ job: record }), request.method === 'HEAD');
             }
-            else if (!record.report || record.state !== 'completed') {
+            else if (record.report === undefined || record.report === null || record.state !== 'completed') {
                 dashboard(response, 'レポートはまだ生成されていません。', 404);
             }
             else if (artifact === 'report.pdf') {
@@ -451,7 +497,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         try {
             const form = await readTarget(request);
             consentValues = form.consent;
-            if (response.destroyed)
+            if (response.destroyed === true)
                 return true;
             if (form.mode !== undefined && !FORM_MODES.has(form.mode))
                 throw new Error('Invalid diagnosis mode.');
@@ -489,14 +535,12 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                 mode = form.mode;
         }
         catch {
-            if (!response.destroyed)
+            if (response.destroyed !== true)
                 dashboard(response, allowPublicLookup ? '公開サイトのドメイン名またはURLを入力してください。'
                     : allowPublicChecks ? '公開サイトの HTTP または HTTPS URL を入力してください。'
                         : '一覧にある登録済みドメインの HTTPS URL を入力してください。');
             return true;
         }
-        if (response.destroyed)
-            return true;
         const now = Date.now();
         // Consent gate (only when a store is configured; otherwise admission is
         // exactly as before). Coverage is keyed off stored records for this
