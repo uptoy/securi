@@ -199,7 +199,7 @@ const DOCKERFILE = await readFile(join(POC, 'deploy/cloud-run/Dockerfile.basic')
 // Dockerfile.basic の配置：bin/portfolio.mjs → /app/bin/、src/ 以下 → /app/src/ 以下。
 const inImage = (file) => '/app/' + file;
 
-test('Web 診断（portfolio.mjs）から到達するモジュールに、ツールの起動・CLI・ブラウザー自動化のコードは無く、接続は固定接続の web-passive.mjs と、詳細診断専用の web-asset-reader.mjs だけが行う', async () => {
+test('Web 診断（portfolio.mjs）から到達するモジュールに、ツールの起動・CLI・ブラウザー自動化のコードは無く、接続は固定接続の web-passive.mjs と、詳細診断専用の web-asset-reader.mjs と、固定フィード元の web-carpathian-feed.mjs だけが行う', async () => {
   const { files, builtins } = WEB_GRAPH;
   assert.ok(files.includes('src/web-audit-routes.mjs') && files.includes('src/web-passive.mjs')
     && files.includes('src/web-audit.mjs') && files.includes('src/web-asset-reader.mjs'), '前提：Web 診断の経路を辿れている');
@@ -210,14 +210,16 @@ test('Web 診断（portfolio.mjs）から到達するモジュールに、ツー
     assert.ok(!builtins.has(forbidden), forbidden);
   }
   // 外へ接続できるのは、検証済みの公開 IPv4 に固定して HEAD・GET を送る web-passive.mjs と、
-  // 同じ固定接続で詳細診断のときにだけ同一オリジンの JS/CSS を GET する web-asset-reader.mjs の 2 点だけ。
+  // 同じ固定接続で詳細診断のときにだけ同一オリジンの JS/CSS を GET する web-asset-reader.mjs と、
+  // refreshCarpathian のときだけ web-audit.mjs が動的 import し、固定の提供元オリジンへ
+  // マニフェストと IP 一覧を GET する（転送追従なし・サイズ上限・sha256 照合）web-carpathian-feed.mjs の 3 点だけ。
   // web-audit-routes.mjs の fetch は、ブラウザーへ配る進捗スクリプト（文字列）の中だけなので除いて調べる。
   const connecting = [];
   for (const file of files.filter((name) => name.startsWith('src/'))) {
     const text = (await readFile(join(POC, file), 'utf8')).replace(/const progressScript = `[\s\S]*?`;/, '');
     if (/['"]node:(?:https?|tls)['"]|\bfetch\s*\(|\.connect\s*\(|createConnection\s*\(/.test(text)) connecting.push(file);
   }
-  assert.deepEqual([...connecting].sort(), ['src/web-asset-reader.mjs', 'src/web-passive.mjs']);
+  assert.deepEqual([...connecting].sort(), ['src/web-asset-reader.mjs', 'src/web-carpathian-feed.mjs', 'src/web-passive.mjs']);
   // web-asset-reader.mjs を取り込むのは web-audit.mjs だけで、他の到達モジュールは取り込まない。
   const auditText = await readFile(join(POC, 'src/web-audit.mjs'), 'utf8');
   assert.ok(auditText.includes("from './web-asset-reader.mjs'"), 'web-audit.mjs が web-asset-reader.mjs を取り込む');
@@ -254,6 +256,15 @@ test('Web 診断（portfolio.mjs）から到達するモジュールに、ツー
   assert.ok(readerText.includes('declared > maxBytes') && readerText.includes('total > maxBytes'), '公表サイズと実受信の両方に上限を付ける');
   assert.ok(readerText.includes('redirect not followed'), '転送は追従せず失敗にする');
   assert.ok(!/\bfetch\s*\(/.test(readerText) && !/["']node:http["']/.test(readerText), '平文 HTTP や fetch での任意 URL 取得はしない');
+  // web-carpathian-feed.mjs は対象ホストへ接続せず、固定の提供元オリジンへだけ取得する。
+  assert.ok(auditText.includes("if (!publicHtml && refreshCarpathian && !carpathianFeed)")
+    && auditText.includes("import('./web-carpathian-feed.mjs')"),
+    'フィードの読込は refreshCarpathian のときだけ web-audit.mjs が行う');
+  const feedText = await readFile(join(POC, 'src/web-carpathian-feed.mjs'), 'utf8');
+  assert.ok(feedText.includes("const origin = 'https://api.carpathian.ai/public/threat-intel/';"),
+    'フィードの取得先は固定の提供元オリジンだけ');
+  assert.ok(feedText.includes("redirect: 'error'") && feedText.includes('MAX_MANIFEST_BYTES') && feedText.includes('MAX_LIST_BYTES'),
+    'フィードは転送を追従せず、マニフェストと一覧のサイズに上限を付ける');
 });
 
 test('Cloud Run 用イメージ（Dockerfile.basic）は Web 診断の経路のモジュールだけを同梱し、診断ツールを導入しない', () => {
