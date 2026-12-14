@@ -6,20 +6,65 @@
 // web-revocation.mjs の verifyOcspRevocation に委譲する。判読できない入力は
 // unverified 側に倒れる（決して good にしない）。
 // 実行時動作は従来の web-ocsp-staple.mjs と同一に保つ。
+// @types/node が無いため、node:crypto / node:buffer は文字列指定子の動的読込で
+// 最小型に絞る（同期 API のため top-level await で初期化時に読む。tls-reference.mts と同じ作法）。
 import { verifyOcspRevocation } from './web-revocation.mjs';
-import { constants as nodeCryptoConstants, createHash as nodeCreateHash, verify as nodeVerify, X509Certificate as NodeX509Certificate } from 'node:crypto';
-import { Buffer as NodeBuffer } from 'node:buffer';
-const createHash = (algorithm) => nodeCreateHash(algorithm);
-const cryptoVerify = (algorithm, data, key, signature) => nodeVerify(algorithm, data, key, signature);
+import { isRecord } from './web-types.mjs';
+/** node:crypto の createHash（関数であるもの）を判定する型述語。 */
+function isCreateHashFn(value) {
+    return typeof value === 'function';
+}
+/** node:crypto の verify（関数であるもの）を判定する型述語。 */
+function isVerifyFn(value) {
+    return typeof value === 'function';
+}
+/** node:crypto の X509Certificate コンストラクタ（関数であるもの）を判定する型述語。 */
+function isX509CertificateCtor(value) {
+    return typeof value === 'function';
+}
+/** node:buffer の Buffer（isBuffer と from を関数として持つもの）を判定する型述語。 */
+function isBufferLike(value) {
+    return typeof value === 'function'
+        && typeof Reflect.get(value, 'isBuffer') === 'function'
+        && typeof Reflect.get(value, 'from') === 'function';
+}
+const cryptoSpecifier = 'node:crypto';
+const cryptoModule = await import(cryptoSpecifier);
+const createHashValue = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
+if (!isCreateHashFn(createHashValue)) {
+    throw new TypeError('node:crypto の createHash を取得できませんでした');
+}
+const createHash = createHashValue;
+const verifyValue = isRecord(cryptoModule) ? cryptoModule['verify'] : undefined;
+if (!isVerifyFn(verifyValue)) {
+    throw new TypeError('node:crypto の verify を取得できませんでした');
+}
+const cryptoVerify = verifyValue;
+const constantsValue = isRecord(cryptoModule) ? cryptoModule['constants'] : undefined;
+if (!isRecord(constantsValue)
+    || typeof constantsValue['RSA_PKCS1_PADDING'] !== 'number'
+    || typeof constantsValue['RSA_PKCS1_PSS_PADDING'] !== 'number') {
+    throw new TypeError('node:crypto の constants を取得できませんでした');
+}
 const constants = {
-    RSA_PKCS1_PADDING: nodeCryptoConstants.RSA_PKCS1_PADDING,
-    RSA_PKCS1_PSS_PADDING: nodeCryptoConstants.RSA_PKCS1_PSS_PADDING,
+    RSA_PKCS1_PADDING: constantsValue['RSA_PKCS1_PADDING'],
+    RSA_PKCS1_PSS_PADDING: constantsValue['RSA_PKCS1_PSS_PADDING'],
 };
-const newX509Certificate = (der) => new NodeX509Certificate(der);
-const Buffer = {
-    isBuffer: (value) => NodeBuffer.isBuffer(value),
-    from: (data, encoding) => NodeBuffer.from(data, encoding),
-};
+const x509Value = isRecord(cryptoModule) ? cryptoModule['X509Certificate'] : undefined;
+if (!isX509CertificateCtor(x509Value)) {
+    throw new TypeError('node:crypto の X509Certificate を取得できませんでした');
+}
+const X509Certificate = x509Value;
+const bufferSpecifier = 'node:buffer';
+const bufferModule = await import(bufferSpecifier);
+const bufferValue = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
+if (typeof bufferValue !== 'function') {
+    throw new TypeError('node:buffer の Buffer を取得できませんでした');
+}
+if (!isBufferLike(bufferValue)) {
+    throw new TypeError('node:buffer の Buffer.isBuffer / Buffer.from を取得できませんでした');
+}
+const Buffer = bufferValue;
 const MAX_STAPLE_BYTES = 64 * 1024;
 const MAX_CERT_BYTES = 64 * 1024;
 const MAX_EMBEDDED_CERTS = 8;
@@ -584,7 +629,7 @@ function x509OrNull(der) {
     if (typeof der !== 'string' && !ArrayBuffer.isView(der))
         return null;
     try {
-        return newX509Certificate(der);
+        return new X509Certificate(der);
     }
     catch {
         return null;

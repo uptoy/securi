@@ -1247,7 +1247,7 @@
       "status": "open",
       "review": "open",
       "status_updated": "OPEN",
-      "evidence_updated": "Partial only: 41 import( occurrences in poc/src/**/*.mts at integrate HEAD (grep-counted; was 54 at b2000206, 66 originally). Remaining sites are the intentional lazy/shape-validated loaders; builtin conversions continue module by module.",
+      "evidence_updated": "Partial only: 43 import( occurrences in poc/src/**/*.mts at integrate HEAD (grep-counted; was 54 at b2000206, 66 originally). Remaining sites are intentional lazy/shape-validated loaders; the web-ocsp-staple builtin conversion was reverted because assertion-free static binding was not possible there without casts.",
       "updatedAt": "2026-12-14",
       "method": "Integrate HEAD re-verification 2026-12-14: code read + targeted tests pass; prod deployment setting remains operator-side where stated."
     },
