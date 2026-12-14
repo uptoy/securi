@@ -720,18 +720,21 @@ function mergeDuplicates(report: ScoreReportInput | null | undefined): { checks:
       conflicts: [first, ...rest].map((check) => ({
         status: normalizeWebStatus(check.status), observedValue: check.observedValue, evidence: check.evidence, source: check.source,
       })),
-    } as MergedCheck);
+    });
   }
   return { checks, invalid };
 }
 
 function normalizeCheck(check: MergedCheck): NormalizedCheck {
   const status = normalizeWebStatus(check.status);
+  const rawStatus = typeof check.status === 'string' ? check.status
+    : typeof check.status === 'number' || typeof check.status === 'boolean' || typeof check.status === 'bigint'
+      ? String(check.status) : '';
   return {
     ...check,
     category: resolveCategory(check),
     status,
-    ...(check.status !== status ? { rawStatus: String(check.status ?? '') } : {}),
+    ...(check.status !== status ? { rawStatus } : {}),
   } as NormalizedCheck;
 }
 
@@ -844,7 +847,13 @@ export function summarizeWebAudit(report: ScoreReportInput | null | undefined): 
   }
   const capApplied = decision.cap !== null && rawGrade !== null && rank(rawGrade) < rank(decision.cap);
   const includedIds = new Set(included.map(({ id }) => id));
-  const categories = drafts.map(({ sum, ...category }) => ({ ...category, included: includedIds.has(category.id) }));
+  const categories = drafts.map((draft) => ({
+    id: draft.id, label: draft.label, score: draft.score, grade: draft.grade,
+    evaluated: draft.evaluated, planned: draft.planned, complete: draft.complete,
+    included: includedIds.has(draft.id), required: draft.required, scored: draft.scored,
+    unconfirmed: draft.unconfirmed, absent: draft.absent, notApplicable: draft.notApplicable,
+    unscored: draft.unscored, total: draft.total, contributors: draft.contributors,
+  }));
   const byCategory = new Map(categories.map((category) => [category.id, category]));
   const counts: StatusCounts = { observed: 0, missing: 0, review: 0, unconfirmed: 0, notApplicable: 0 };
   const priorityCounts: PriorityCounts = { P1: 0, P2: 0, P3: 0 };
@@ -852,8 +861,9 @@ export function summarizeWebAudit(report: ScoreReportInput | null | undefined): 
     counts[check.status === 'not-applicable' ? 'notApplicable' : check.status] += 1;
     const priority = priorityOf(check);
     if (priority) priorityCounts[priority] += 1;
-    const { priority: _declared, ...rest } = check;
-    return { ...rest, ...(priority ? { priority } : {}), ...scoreNote(check, byCategory.get(check.category) as ScoreCategory) } as ScoreOutputCheck;
+    const rest: NormalizedCheck & { priority?: ScorePriority } = { ...check };
+    delete rest.priority;
+    return { ...rest, ...(priority ? { priority } : {}), ...scoreNote(check, byCategory.get(check.category) as ScoreCategory) };
   });
   const priorities = checks.filter((check) => check.priority)
     .map((check) => ({ check, priority: check.priority as ScorePriority }))
@@ -1073,7 +1083,7 @@ export function describeSummary(summary: ScoreSummaryInput | null | undefined, {
       + (summary?.capApplied ? `（算出した等級 ${text(summary?.rawGrade)} を制限）。` : '。'),
     final: '採点対象の分野をすべて確認して、総合等級を付けました。',
   };
-  const all = Array.isArray(summary?.categories) ? summary.categories : [];
+  const all: NonNullable<ScoreSummaryInput['categories']> = Array.isArray(summary?.categories) ? summary.categories : [];
   // 採点対象の分野は番号付きで点数を示す。採点外の分野は所見の件数だけを1行にまとめ、所見の無い分野は示さない。
   const categories = all.filter((category) => count(category.planned) > 0).map((category, index) => ({
     index: index + 1,
@@ -1089,7 +1099,7 @@ export function describeSummary(summary: ScoreSummaryInput | null | undefined, {
     contributors: Array.isArray(category.contributors) ? category.contributors.map(text).filter(Boolean) : [],
   }));
   const unscoredCategories = all.filter((category) => !count(category.planned) && category.total !== 0)
-    .map((category) => ({ id: text(category.id), label: text(category.label), total: Number.isInteger(category.total) ? (category.total as number) : null }));
+    .map((category) => ({ id: text(category.id), label: text(category.label), total: typeof category.total === 'number' && Number.isInteger(category.total) ? category.total : null }));
   const scored = categories.filter((category) => category.score !== null);
   const numbers = {
     planned: count(scoring.planned ?? summary?.coverage?.planned),
@@ -1143,7 +1153,8 @@ function listEntries(value: unknown, separator: string = '、'): string[] {
 // 構造化された識別結果（detections）の1件を、製品の行にする。版は候補が一つのときだけ示す。
 function detectionRow(check: FindingCheck, detection: DetectionLike): ProductRow {
   const version = text(detection?.version);
-  const basis = (Array.isArray(detection?.basis) ? detection.basis : []).map((entry) => text(entry?.label)).filter(Boolean);
+  const basisEntries: readonly unknown[] = Array.isArray(detection?.basis) ? detection.basis : [];
+  const basis = basisEntries.map((entry) => text(isRecord(entry) ? entry['label'] : undefined)).filter(Boolean);
   const confidence = (DETECTION_CONFIDENCE as Record<string, string | undefined>)[detection?.confidence as string];
   return {
     kind: (DETECTION_KINDS as Record<string, string | undefined>)[detection?.kind as string] ?? (text(check.title) || check.id),
@@ -1322,7 +1333,7 @@ export function specStatusOf(check: { readonly status?: unknown; readonly scoreK
   }
 }
 
-function findingView(check: FindingCheck, { anchors, categoryLabels, observedAt: _observedAt, showScores }: { anchors: ReadonlyMap<string, string>; categoryLabels: ReadonlyMap<string, string>; observedAt: string; showScores: boolean }): FindingView {
+function findingView(check: FindingCheck, { anchors, categoryLabels, showScores }: { anchors: ReadonlyMap<string, string>; categoryLabels: ReadonlyMap<string, string>; showScores: boolean }): FindingView {
   const recommendation = check.id === 'cookie-flags' && check.status === 'not-applicable'
     ? 'この応答で変更が必要なCookieは確認されませんでした。ログイン後などのCookieを点検するときは、その操作後の応答を確認してください。'
     : text(check.recommendation);
@@ -1332,10 +1343,9 @@ function findingView(check: FindingCheck, { anchors, categoryLabels, observedAt:
   const shownRecommendation = fixLabel ? recommendation : '';
   const group = findingGroup(check);
   const statusLabel = group === 'inferred' && check.status === 'observed' ? '手がかりあり' : WEB_STATUS_LABELS[check.status];
-  const conflicts = Array.isArray(check.conflicts)
-    ? check.conflicts.map((row) => `${WEB_STATUS_LABELS[row.status as WebCheckStatus]}：${text(row.observedValue) || text(row.evidence) || '値なし'}`
-      + (text(row.source) ? `（${text(row.source)}）` : '')).join(' ／ ')
-    : '';
+  const conflictRows: readonly ScoreConflict[] = Array.isArray(check.conflicts) ? check.conflicts : [];
+  const conflicts = conflictRows.map((row) => `${WEB_STATUS_LABELS[row.status]}：${text(row.observedValue) || text(row.evidence) || '値なし'}`
+    + (text(row.source) ? `（${text(row.source)}）` : '')).join(' ／ ');
   const details = [
     ['証跡ID', check.id],
     // 区分は数値の点数を示さず、採点外（参考）の区分は表示可否に依らず示す（a9-4）。
@@ -1397,7 +1407,7 @@ export function offlineReplayView(replay: OfflineReplayInput | null | undefined,
   const cook = cookies as unknown as { total: number; attributes: OfflineReplayCookie[]; truncated: boolean };
   if (observedMsAfterCommit !== 600 || requestLimit !== 100 || typeof requests?.overBudget !== 'boolean') return null;
   const keys = ['document', 'asset', 'scripts', 'runtimeInitiatedScripts', 'crossOrigin', 'missingAsset', 'method', 'navigation', 'webSocket'];
-  if (keys.some((key) => !Number.isSafeInteger((req[key] as number)) || (req[key] as number) < 0 || (req[key] as number) > requestLimit)
+  if (keys.some((key) => !Number.isSafeInteger(req[key]) || (req[key] as number) < 0 || (req[key] as number) > requestLimit)
       || req.document !== 1
       || req.document + req.asset + req.crossOrigin + req.missingAsset + req.method + req.navigation > requestLimit) return null;
   if (!Number.isSafeInteger(cookies?.total) || cook.total < 0 || !Array.isArray(cook.attributes)
@@ -1464,7 +1474,7 @@ function offlineRevocationView(evidence: OfflineRevocationInput | null | undefin
       ['対象証明書 SHA-256', leafSha256 as string],
       ['署名済み証跡 SHA-256', responseSha256 as string],
       ['信頼ルート束（正規化済み PEM）SHA-256', rootsSha256 as string],
-      ['検証コンテナイメージ ID', verifierImage as string],
+      ['検証コンテナイメージ ID', verifierImage],
     ],
   };
 }
@@ -1509,7 +1519,7 @@ function tlsReferenceView(reference: TlsReferenceInput | null | undefined, targe
     title: '今回の接続と同じサーバー証明書に対応付けた保存済み TLS 証跡（参考）',
     note: '今回の接続のサーバー証明書と SHA-256 で対応付けた参考情報です。プロトコルの提供状況は記載した観測時点と接続先の結果です。現在の全構成、別の IP、中間証明書の失効状態、採点・カバー率は対象外です。',
     details: [
-      ['対象ホスト', host as string],
+      ['対象ホスト', host],
       ['プロトコル観測日時', observedAt as string],
       ...TLS_REFERENCE_PROTOCOLS.map(([key, label]) => [label, TLS_REFERENCE_LABELS.get(proto[key] ?? '') ?? ''] as [string, string]),
       ['サーバー証明書 SHA-256', leafSha256 as string],
@@ -1530,7 +1540,7 @@ function modeProjectionView(value: unknown): ModeProjection | null {
   const entries = Object.entries(withheldCounts as Record<string, unknown>);
   if (entries.some(([category, count]) => !category || !Number.isInteger(count) || (count as number) < 0)) return null;
   if ((displayedCount as number) + entries.reduce((sum, [, count]) => sum + (count as number), 0) !== total) return null;
-  return { total: total as number, displayedCount: displayedCount as number, withheldCounts: Object.fromEntries(entries) as Record<string, number> };
+  return { total, displayedCount: displayedCount as number, withheldCounts: Object.fromEntries(entries) as Record<string, number> };
 }
 
 // モデルが運ぶテキスト（観測値・根拠・推奨・出典など）には対象サイト由来の文字列が
@@ -1754,7 +1764,7 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
   const observedAt = text(report?.observedAt) || '記録なし';
   const anchors = anchorsFor(summary.checks);
   const categoryLabels = new Map<string, string>(summary.categories.map(({ id, label }): [string, string] => [id, label]));
-  const findings = summary.checks.map((check) => findingView(check, { anchors, categoryLabels, observedAt, showScores }))
+  const findings = summary.checks.map((check) => findingView(check, { anchors, categoryLabels, showScores }))
     .sort((left, right) => (left.priority ?? 'P4').localeCompare(right.priority ?? 'P4'));
   const listOf = (status: WebCheckStatus): FindingListRow[] => findings.filter((finding) => finding.status === status)
     .map(({ id, anchor, title, summary: reason, fixLabel, recommendation, specStatus, specStatusLabel, sources }) => {

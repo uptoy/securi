@@ -172,11 +172,14 @@ function mergeDuplicates(report) {
 }
 function normalizeCheck(check) {
     const status = normalizeWebStatus(check.status);
+    const rawStatus = typeof check.status === 'string' ? check.status
+        : typeof check.status === 'number' || typeof check.status === 'boolean' || typeof check.status === 'bigint'
+            ? String(check.status) : '';
     return {
         ...check,
         category: resolveCategory(check),
         status,
-        ...(check.status !== status ? { rawStatus: String(check.status ?? '') } : {}),
+        ...(check.status !== status ? { rawStatus } : {}),
     };
 }
 function summarizeCategory(spec, checks) {
@@ -292,7 +295,13 @@ export function summarizeWebAudit(report) {
     }
     const capApplied = decision.cap !== null && rawGrade !== null && rank(rawGrade) < rank(decision.cap);
     const includedIds = new Set(included.map(({ id }) => id));
-    const categories = drafts.map(({ sum, ...category }) => ({ ...category, included: includedIds.has(category.id) }));
+    const categories = drafts.map((draft) => ({
+        id: draft.id, label: draft.label, score: draft.score, grade: draft.grade,
+        evaluated: draft.evaluated, planned: draft.planned, complete: draft.complete,
+        included: includedIds.has(draft.id), required: draft.required, scored: draft.scored,
+        unconfirmed: draft.unconfirmed, absent: draft.absent, notApplicable: draft.notApplicable,
+        unscored: draft.unscored, total: draft.total, contributors: draft.contributors,
+    }));
     const byCategory = new Map(categories.map((category) => [category.id, category]));
     const counts = { observed: 0, missing: 0, review: 0, unconfirmed: 0, notApplicable: 0 };
     const priorityCounts = { P1: 0, P2: 0, P3: 0 };
@@ -301,7 +310,8 @@ export function summarizeWebAudit(report) {
         const priority = priorityOf(check);
         if (priority)
             priorityCounts[priority] += 1;
-        const { priority: _declared, ...rest } = check;
+        const rest = { ...check };
+        delete rest.priority;
         return { ...rest, ...(priority ? { priority } : {}), ...scoreNote(check, byCategory.get(check.category)) };
     });
     const priorities = checks.filter((check) => check.priority)
@@ -534,7 +544,7 @@ export function describeSummary(summary, { publicLookup = false } = {}) {
         contributors: Array.isArray(category.contributors) ? category.contributors.map(text).filter(Boolean) : [],
     }));
     const unscoredCategories = all.filter((category) => !count(category.planned) && category.total !== 0)
-        .map((category) => ({ id: text(category.id), label: text(category.label), total: Number.isInteger(category.total) ? category.total : null }));
+        .map((category) => ({ id: text(category.id), label: text(category.label), total: typeof category.total === 'number' && Number.isInteger(category.total) ? category.total : null }));
     const scored = categories.filter((category) => category.score !== null);
     const numbers = {
         planned: count(scoring.planned ?? summary?.coverage?.planned),
@@ -586,7 +596,8 @@ function listEntries(value, separator = '、') {
 // 構造化された識別結果（detections）の1件を、製品の行にする。版は候補が一つのときだけ示す。
 function detectionRow(check, detection) {
     const version = text(detection?.version);
-    const basis = (Array.isArray(detection?.basis) ? detection.basis : []).map((entry) => text(entry?.label)).filter(Boolean);
+    const basisEntries = Array.isArray(detection?.basis) ? detection.basis : [];
+    const basis = basisEntries.map((entry) => text(isRecord(entry) ? entry['label'] : undefined)).filter(Boolean);
     const confidence = DETECTION_CONFIDENCE[detection?.confidence];
     return {
         kind: DETECTION_KINDS[detection?.kind] ?? (text(check.title) || check.id),
@@ -760,7 +771,7 @@ export function specStatusOf(check) {
         default: return of('UNKNOWN', SPEC_STATUS_LABELS.UNKNOWN);
     }
 }
-function findingView(check, { anchors, categoryLabels, observedAt: _observedAt, showScores }) {
+function findingView(check, { anchors, categoryLabels, showScores }) {
     const recommendation = check.id === 'cookie-flags' && check.status === 'not-applicable'
         ? 'この応答で変更が必要なCookieは確認されませんでした。ログイン後などのCookieを点検するときは、その操作後の応答を確認してください。'
         : text(check.recommendation);
@@ -770,10 +781,9 @@ function findingView(check, { anchors, categoryLabels, observedAt: _observedAt, 
     const shownRecommendation = fixLabel ? recommendation : '';
     const group = findingGroup(check);
     const statusLabel = group === 'inferred' && check.status === 'observed' ? '手がかりあり' : WEB_STATUS_LABELS[check.status];
-    const conflicts = Array.isArray(check.conflicts)
-        ? check.conflicts.map((row) => `${WEB_STATUS_LABELS[row.status]}：${text(row.observedValue) || text(row.evidence) || '値なし'}`
-            + (text(row.source) ? `（${text(row.source)}）` : '')).join(' ／ ')
-        : '';
+    const conflictRows = Array.isArray(check.conflicts) ? check.conflicts : [];
+    const conflicts = conflictRows.map((row) => `${WEB_STATUS_LABELS[row.status]}：${text(row.observedValue) || text(row.evidence) || '値なし'}`
+        + (text(row.source) ? `（${text(row.source)}）` : '')).join(' ／ ');
     const details = [
         ['証跡ID', check.id],
         // 区分は数値の点数を示さず、採点外（参考）の区分は表示可否に依らず示す（a9-4）。
@@ -971,7 +981,7 @@ function modeProjectionView(value) {
         return null;
     if (displayedCount + entries.reduce((sum, [, count]) => sum + count, 0) !== total)
         return null;
-    return { total: total, displayedCount: displayedCount, withheldCounts: Object.fromEntries(entries) };
+    return { total, displayedCount: displayedCount, withheldCounts: Object.fromEntries(entries) };
 }
 // モデルが運ぶテキスト（観測値・根拠・推奨・出典など）には対象サイト由来の文字列が
 // 含まれる。機密らしき文字列はこの層で置換し、HTML・PDF 本文・PDF リンク注釈の
@@ -1200,7 +1210,7 @@ export function buildAuditReportModel(report, { audience = 'internal' } = {}) {
     const observedAt = text(report?.observedAt) || '記録なし';
     const anchors = anchorsFor(summary.checks);
     const categoryLabels = new Map(summary.categories.map(({ id, label }) => [id, label]));
-    const findings = summary.checks.map((check) => findingView(check, { anchors, categoryLabels, observedAt, showScores }))
+    const findings = summary.checks.map((check) => findingView(check, { anchors, categoryLabels, showScores }))
         .sort((left, right) => (left.priority ?? 'P4').localeCompare(right.priority ?? 'P4'));
     const listOf = (status) => findings.filter((finding) => finding.status === status)
         .map(({ id, anchor, title, summary: reason, fixLabel, recommendation, specStatus, specStatusLabel, sources }) => {
