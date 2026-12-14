@@ -8,10 +8,28 @@
 // 文字列指定子の動的読込で最小型に絞る（同期 API のため top-level await で初期化時に読む。kev.mts と同じ作法）。
 import { isRecord } from './web-types.mjs';
 import { isFreshSnapshot } from './web-data-freshness.mjs';
+/** node:crypto の createHash（関数であるもの）を判定する型述語。 */
+function isCreateHashFn(value) {
+    return typeof value === 'function';
+}
+/** node:vm の Script コンストラクタ（関数であるもの）を判定する型述語。 */
+function isVmScriptCtor(value) {
+    return typeof value === 'function';
+}
+/** node:vm の createContext（関数であるもの）を判定する型述語。 */
+function isVmCreateContextFn(value) {
+    return typeof value === 'function';
+}
+/** node:buffer の Buffer（isBuffer と from を関数として持つもの）を判定する型述語。 */
+function isBufferLike(value) {
+    return typeof value === 'function'
+        && typeof Reflect.get(value, 'isBuffer') === 'function'
+        && typeof Reflect.get(value, 'from') === 'function';
+}
 const cryptoSpecifier = 'node:crypto';
 const cryptoModule = await import(cryptoSpecifier);
 const createHashValue = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (typeof createHashValue !== 'function') {
+if (!isCreateHashFn(createHashValue)) {
     throw new TypeError('node:crypto の createHash を取得できませんでした');
 }
 const createHash = createHashValue;
@@ -22,11 +40,11 @@ if (!isRecord(vmDefault)) {
     throw new TypeError('node:vm を取得できませんでした');
 }
 const vmScriptValue = vmDefault['Script'];
-if (typeof vmScriptValue !== 'function') {
+if (!isVmScriptCtor(vmScriptValue)) {
     throw new TypeError('node:vm の Script を取得できませんでした');
 }
 const vmCreateContextValue = vmDefault['createContext'];
-if (typeof vmCreateContextValue !== 'function') {
+if (!isVmCreateContextFn(vmCreateContextValue)) {
     throw new TypeError('node:vm の createContext を取得できませんでした');
 }
 const vm = {
@@ -36,13 +54,30 @@ const vm = {
 const bufferSpecifier = 'node:buffer';
 const bufferModule = await import(bufferSpecifier);
 const bufferValue = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (typeof bufferValue !== 'function') {
+if (!isBufferLike(bufferValue)) {
     throw new TypeError('node:buffer の Buffer を取得できませんでした');
 }
 const Buffer = bufferValue;
 /** WeakMap のキーにできる値か（オブジェクトと関数）。 */
 function isWeakMapKey(value) {
     return value !== null && (typeof value === 'object' || typeof value === 'function');
+}
+/** 記録として読める値（オブジェクト）だけを記録として返す。欄の読み取り専用の境界。 */
+function recordOf(value) {
+    return isRecord(value) ? value : null;
+}
+/** スカラーだけを文字列にして返す（キー・比較用）。オブジェクト等は空文字（一致しない）にする。 */
+function scalarKeyText(value) {
+    if (typeof value === 'string')
+        return value;
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint' || value === null || value === undefined) {
+        return String(value);
+    }
+    return '';
+}
+/** 関数であるものだけを ScriptFetchFn として受ける型述語。 */
+function isScriptFetchFn(value) {
+    return typeof value === 'function';
 }
 const VERSION = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 const MARKUP_COMPONENTS = new Set(['jquery', 'jquery-migrate', 'bootstrap', 'vue', 'react', 'react-dom', 'lodash', 'angularjs']);
@@ -104,7 +139,7 @@ function strings(value) {
 }
 function parseDateOrNaN(value) {
     try {
-        return Date.parse(value);
+        return Date.parse(String(value));
     }
     catch {
         return Number.NaN;
@@ -123,12 +158,21 @@ export function isRetireAtOrAbove(left, right) {
     for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
         const x = comparable(a[index]);
         const y = comparable(b[index]);
-        if (typeof x !== typeof y)
+        if (typeof x === 'number' && typeof y === 'number') {
+            if (x > y)
+                return true;
+            if (x < y)
+                return false;
+        }
+        else if (typeof x === 'string' && typeof y === 'string') {
+            if (x > y)
+                return true;
+            if (x < y)
+                return false;
+        }
+        else {
             return typeof x === 'number';
-        if (x > y)
-            return true;
-        if (x < y)
-            return false;
+        }
     }
     return true;
 }
@@ -140,13 +184,13 @@ export function classifyVersion(raw) {
         return Object.freeze({ kind: 'invalid' });
     const version = raw.toLowerCase().replace(/\+.*$/, '').replace(BUILD_VARIANT, '').replace(/[._-]+$/, '');
     const base = RELEASE_PREFIX.exec(version)?.[0];
-    if (!base)
+    if (base === undefined)
         return Object.freeze({ kind: 'invalid' });
     const kind = RELEASE.test(version) ? 'release' : (PRERELEASE.test(version) ? 'prerelease' : 'distributor');
     return Object.freeze({ kind, version, base });
 }
 export function isContentMethod(method) {
-    return CONTENT_METHODS.has(method);
+    return typeof method === 'string' && CONTENT_METHODS.has(method);
 }
 function inRange(version, rule) {
     if (rule.below !== undefined && isRetireAtOrAbove(version, rule.below))
@@ -156,7 +200,7 @@ function inRange(version, rule) {
 // ---- Legacy projection (stable X.Y.Z ranges of eight libraries, CVE IDs only) ----
 // This projection retains only component names, stable numeric bounds and public CVE identifiers.
 export function projectRetireAdvisories(data, source, digest, publishedAt) {
-    if (!data || typeof data !== 'object' || Array.isArray(data))
+    if (!isRecord(data))
         throw new Error('Invalid Retire.js advisory data.');
     if (typeof source !== 'string' || !SOURCE.test(source) || typeof digest !== 'string' || !SHA256.test(digest))
         throw new Error('Invalid advisory provenance.');
@@ -166,21 +210,24 @@ export function projectRetireAdvisories(data, source, digest, publishedAt) {
     // Count every dropped rule by reason instead of dropping them silently (R14-11).
     const dropped = { excludes: 0, unstableRange: 0, noCve: 0 };
     for (const [name, component] of Object.entries(dataRecord)) {
-        const componentView = component;
-        if (!MARKUP_COMPONENTS.has(name) || !Array.isArray(componentView?.vulnerabilities))
+        const componentRecord = recordOf(component);
+        const vulnerabilitiesValue = componentRecord?.['vulnerabilities'];
+        if (!MARKUP_COMPONENTS.has(name) || !Array.isArray(vulnerabilitiesValue))
             continue;
-        const vulnerabilities = componentView.vulnerabilities;
+        const vulnerabilities = vulnerabilitiesValue;
         for (const item of vulnerabilities) {
-            const itemView = item;
-            const below = itemView?.below;
-            const atOrAbove = itemView?.atOrAbove;
-            const excludes = itemView?.excludes;
-            const cveIds = itemView?.identifiers?.CVE;
+            const itemRecord = recordOf(item);
+            const below = itemRecord?.['below'];
+            const atOrAbove = itemRecord?.['atOrAbove'];
+            const excludes = itemRecord?.['excludes'];
+            const identifiersRecord = recordOf(itemRecord?.['identifiers']);
+            const cveIds = identifiersRecord?.['CVE'];
             if (excludes !== undefined) {
                 dropped.excludes += 1;
                 continue;
             }
-            if (!VERSION.test((below ?? '')) || (atOrAbove !== undefined && !VERSION.test(atOrAbove))) {
+            if (typeof below !== 'string' || !VERSION.test(below)
+                || (atOrAbove !== undefined && (typeof atOrAbove !== 'string' || !VERSION.test(atOrAbove)))) {
                 dropped.unstableRange += 1;
                 continue;
             }
@@ -189,8 +236,10 @@ export function projectRetireAdvisories(data, source, digest, publishedAt) {
                 continue;
             }
             const ids = cveIds.filter(isCve);
-            if (ids.length)
-                rules.push({ name, below: below, from: (atOrAbove ?? null), ids });
+            if (ids.length) {
+                const fromValue = typeof atOrAbove === 'string' ? atOrAbove : null;
+                rules.push({ name, below, from: fromValue, ids });
+            }
             else
                 dropped.noCve += 1;
         }
@@ -198,38 +247,49 @@ export function projectRetireAdvisories(data, source, digest, publishedAt) {
     return prepareRetireCatalog({ source, digest, rules, publishedAt, dropped });
 }
 function prepareLegacyCatalog(snapshot) {
-    const snapshotView = snapshot;
-    if (typeof snapshotView?.source !== 'string' || !SOURCE.test(snapshotView.source) || typeof snapshotView?.digest !== 'string' || !SHA256.test(snapshotView.digest) || !Array.isArray(snapshotView.rules)
-        || snapshotView.rules.length > 2000 || (snapshotView.publishedAt !== undefined && !Number.isFinite(parseDateOrNaN(snapshotView.publishedAt)))) {
+    const snapshotRecord = recordOf(snapshot);
+    const source = snapshotRecord?.['source'];
+    const digest = snapshotRecord?.['digest'];
+    const rulesValue = snapshotRecord?.['rules'];
+    const publishedAt = snapshotRecord?.['publishedAt'];
+    if (typeof source !== 'string' || !SOURCE.test(source) || typeof digest !== 'string' || !SHA256.test(digest) || !Array.isArray(rulesValue)
+        || rulesValue.length > 2000 || (publishedAt !== undefined && !Number.isFinite(parseDateOrNaN(publishedAt)))) {
         throw new Error('Invalid Retire.js advisory projection.');
     }
-    const snapshotRecord = snapshot;
-    const ruleList = snapshotView.rules;
+    const baseRecord = snapshotRecord ?? {};
+    const ruleList = rulesValue;
     const rules = ruleList.map((rule) => {
-        const ruleView = rule;
-        if (!MARKUP_COMPONENTS.has(ruleView?.name) || !VERSION.test((ruleView?.below ?? ''))
-            || (ruleView?.from !== null && !VERSION.test((ruleView?.from ?? '')))
-            || !Array.isArray(ruleView?.ids) || !ruleView.ids.length || ruleView.ids.length > 50 || !ruleView.ids.every(isCve)) {
+        const ruleRecord = recordOf(rule);
+        const name = ruleRecord?.['name'];
+        const below = ruleRecord?.['below'];
+        const from = ruleRecord?.['from'];
+        const ids = ruleRecord?.['ids'];
+        if (typeof name !== 'string' || !MARKUP_COMPONENTS.has(name) || typeof below !== 'string' || !VERSION.test(below)
+            || (from !== null && (typeof from !== 'string' || !VERSION.test(from)))
+            || !Array.isArray(ids) || ids.length === 0 || ids.length > 50 || !ids.every(isCve)) {
             throw new Error('Invalid Retire.js version range.');
         }
-        const idsList = ruleView.ids.filter(isCve);
-        return Object.freeze({ ...ruleView, ids: Object.freeze([...idsList]) });
+        const idsList = ids.filter(isCve);
+        const fromText = typeof from === 'string' ? from : null;
+        return Object.freeze({ ...(ruleRecord ?? {}), name, below, from: fromText, ids: Object.freeze([...idsList]) });
     });
-    return Object.freeze({ ...snapshotRecord, rules: Object.freeze(rules) });
+    return Object.freeze({ ...baseRecord, source, digest, rules: Object.freeze(rules) });
 }
 export function prepareRetireCatalog(snapshot) {
-    const snapshotView = snapshot;
-    return snapshotView?.format !== undefined ? prepareRepository(snapshot) : prepareLegacyCatalog(snapshot);
+    const format = recordOf(snapshot)?.['format'];
+    return format !== undefined ? prepareRepository(snapshot) : prepareLegacyCatalog(snapshot);
 }
 function legacyIndex(snapshot) {
-    const snapshotView = snapshot;
-    const rulesValue = snapshotView?.rules;
+    const snapshotRecord = recordOf(snapshot);
+    const rulesValue = snapshotRecord?.['rules'];
     if (!Array.isArray(rulesValue) || !rulesValue.length)
         return null;
     const ruleList = rulesValue;
     // Present-but-non-string provenance/date metadata makes the whole index unusable (null),
     // instead of throwing on conversion downstream. Absent fields keep the legacy fallbacks.
-    const { publishedAt, source, digest } = snapshotView ?? {};
+    const publishedAt = snapshotRecord?.['publishedAt'];
+    const source = snapshotRecord?.['source'];
+    const digest = snapshotRecord?.['digest'];
     if ((publishedAt !== undefined && typeof publishedAt !== 'string')
         || (source !== undefined && typeof source !== 'string')
         || (digest !== undefined && typeof digest !== 'string'))
@@ -237,13 +297,13 @@ function legacyIndex(snapshot) {
     const byName = new Map();
     let droppedRules = 0;
     for (const rule of ruleList) {
-        const ruleView = rule;
-        const name = ruleView?.name;
-        const below = ruleView?.below;
-        const from = ruleView?.from;
-        const ids = ruleView?.ids;
+        const ruleRecord = recordOf(rule);
+        const name = ruleRecord?.['name'];
+        const below = ruleRecord?.['below'];
+        const from = ruleRecord?.['from'];
+        const ids = ruleRecord?.['ids'];
         if (typeof name !== 'string' || typeof below !== 'string' || !VERSION.test(below)
-            || !(from == null || (typeof from === 'string' && VERSION.test(from))) || !Array.isArray(ids)) {
+            || !(from === null || from === undefined || (typeof from === 'string' && VERSION.test(from))) || !Array.isArray(ids)) {
             droppedRules += 1;
             continue;
         }
@@ -256,8 +316,12 @@ function legacyIndex(snapshot) {
             { below, ...(typeof from === 'string' ? { atOrAbove: from } : {}), excludes: [], cve, ghsa: [] }]);
     }
     // Rules dropped at projection time (snapshot.dropped) plus rules skipped here are surfaced by the caller.
-    const projectedDropped = isRecord(snapshotView?.dropped)
-        ? Object.values(snapshotView.dropped).filter((value) => Number.isSafeInteger(value) && value >= 0).reduce((a, b) => a + b, 0) : 0;
+    const droppedRecord = recordOf(snapshotRecord?.['dropped']);
+    const projectedDropped = droppedRecord !== null
+        ? Object.values(droppedRecord)
+            .filter((value) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)
+            .reduce((sum, value) => sum + value, 0)
+        : 0;
     return byName.size ? { byName, publishedAt, source, digest, legacy: true, droppedRules: droppedRules + projectedDropped } : null;
 }
 // ---- Repository projection v2 (all Retire.js components, extractors, full ranges, CVE and GHSA IDs) ----
@@ -306,21 +370,28 @@ function freezeRule(rule, allowGhsa) {
         || (!allowGhsa && ghsa.length) || (!cve.length && !ghsa.length)) {
         throw invalidRepository();
     }
-    return Object.freeze({
-        ...(atOrAbove !== undefined && { atOrAbove: atOrAbove }), ...(below !== undefined && { below: below }),
-        excludes: Object.freeze([...excludes]), cve: Object.freeze([...cve]), ghsa: Object.freeze([...ghsa]),
+    const frozenRule = Object.freeze({
+        ...(typeof atOrAbove === 'string' && { atOrAbove }), ...(typeof below === 'string' && { below }),
+        excludes: Object.freeze(strings(excludes)), cve: Object.freeze(strings(cve)), ghsa: Object.freeze(strings(ghsa)),
     });
+    return frozenRule;
 }
 function prepareRepository(snapshot) {
-    const snapshotView = snapshot;
-    const { format, source, digest, publishedAt, identifiers, dropped, components } = snapshotView ?? {};
+    const snapshotRecord = recordOf(snapshot);
+    const format = snapshotRecord?.['format'];
+    const source = snapshotRecord?.['source'];
+    const digest = snapshotRecord?.['digest'];
+    const publishedAt = snapshotRecord?.['publishedAt'];
+    const identifiers = snapshotRecord?.['identifiers'];
+    const dropped = snapshotRecord?.['dropped'];
+    const components = snapshotRecord?.['components'];
     if (format !== RETIRE_FORMAT || typeof source !== 'string' || !SOURCE.test(source) || typeof digest !== 'string' || !SHA256.test(digest)
         || typeof publishedAt !== 'string' || !Number.isFinite(Date.parse(publishedAt))
-        || !Array.isArray(identifiers) || !identifiers.includes('CVE') || !identifiers.every((type) => IDENTIFIER_TYPES.has(type))
+        || !Array.isArray(identifiers) || !identifiers.includes('CVE') || !identifiers.every((type) => typeof type === 'string' && IDENTIFIER_TYPES.has(type))
         || !Array.isArray(components) || components.length > LIMITS.components) {
         throw invalidRepository();
     }
-    const identifierList = identifiers;
+    const identifierList = strings(identifiers);
     const componentList = components;
     const allowGhsa = identifierList.includes('GHSA');
     const index = {
@@ -332,8 +403,10 @@ function prepareRepository(snapshot) {
     const names = new Set();
     let totalRules = 0;
     const prepared = componentList.map((component) => {
-        const componentView = component;
-        const { name, extractors, rules } = componentView ?? {};
+        const componentRecord = recordOf(component);
+        const name = componentRecord?.['name'];
+        const extractors = componentRecord?.['extractors'];
+        const rules = componentRecord?.['rules'];
         if (typeof name !== 'string' || !COMPONENT_NAME.test(name) || SKIPPED_COMPONENTS.has(name) || names.has(name)
             || !isRecord(extractors) || !Array.isArray(rules) || rules.length > LIMITS.rules) {
             throw invalidRepository();
@@ -346,22 +419,27 @@ function prepareRepository(snapshot) {
                 throw invalidRepository();
             const rawList = list;
             copy[kind] = Object.freeze(rawList.map((raw) => {
+                const compiled = compilePattern(kind, raw);
+                if (typeof raw !== 'string')
+                    throw invalidRepository();
                 const target = kind === 'filename' || kind === 'uri' ? kind : 'content';
-                (target === 'content' ? index.contentJobs : index.referenceJobs).push({ name, method: kind, target, ...compilePattern(kind, raw) });
+                (target === 'content' ? index.contentJobs : index.referenceJobs).push({ name, method: kind, target, ...compiled });
                 return raw;
             }));
         }
         const hashes = extractors['hashes'] ?? {};
         if (!isRecord(hashes))
             throw invalidRepository();
+        const hashCopy = {};
         for (const [hash, version] of Object.entries(hashes)) {
             if (!SHA1.test(hash) || typeof version !== 'string' || !DETECTED_VERSION.test(version) || index.hashes.size >= LIMITS.hashes) {
                 throw invalidRepository();
             }
+            hashCopy[hash] = version;
             if (!index.hashes.has(hash))
                 index.hashes.set(hash, Object.freeze({ name, version }));
         }
-        copy.hashes = Object.freeze({ ...hashes });
+        copy.hashes = Object.freeze(hashCopy);
         totalRules += rules.length;
         if (totalRules > LIMITS.totalRules)
             throw invalidRepository();
@@ -371,9 +449,17 @@ function prepareRepository(snapshot) {
             index.byName.set(name, frozenRules);
         return Object.freeze({ name, extractors: Object.freeze(copy), rules: frozenRules });
     });
-    const counts = isRecord(dropped)
-        ? Object.fromEntries(Object.entries(dropped).filter(([key, value]) => /^[a-zA-Z]{1,32}$/.test(key) && Number.isSafeInteger(value) && value >= 0))
-        : undefined;
+    const droppedRecord = recordOf(dropped);
+    let counts;
+    if (droppedRecord !== null) {
+        const countsMap = {};
+        for (const [key, value] of Object.entries(droppedRecord)) {
+            if (/^[a-zA-Z]{1,32}$/.test(key) && typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+                countsMap[key] = value;
+            }
+        }
+        counts = countsMap;
+    }
     index.contentScan = index.contentJobs.map(({ source: pattern, replacement }) => [pattern, replacement, 'content']);
     index.referenceScan = index.referenceJobs.map(({ source: pattern, target }) => [pattern, null, target]);
     const result = Object.freeze({
@@ -390,8 +476,8 @@ function prepareRepository(snapshot) {
 // identity in the WeakMap. prepareRetireCatalog stays fail-closed; only inspection is softened.
 function repositoryIndex(snapshot) {
     try {
-        const snapshotView = snapshot;
-        if (snapshotView?.format !== RETIRE_FORMAT)
+        const format = recordOf(snapshot)?.['format'];
+        if (format !== RETIRE_FORMAT)
             return null;
         if (isWeakMapKey(snapshot) && repositories.has(snapshot))
             return repositories.get(snapshot) ?? null;
@@ -427,15 +513,19 @@ export function projectRetireRepository(data, source, digest, publishedAt, optio
     const dropped = { unidentified: 0, ghsaOnly: 0, invalidRange: 0 };
     const components = [];
     for (const [name, component] of Object.entries(data)) {
-        const componentView = component;
-        if (SKIPPED_COMPONENTS.has(name) || !COMPONENT_NAME.test(name) || !isRecord(componentView))
+        const componentRecord = recordOf(component);
+        if (SKIPPED_COMPONENTS.has(name) || !COMPONENT_NAME.test(name) || componentRecord === null)
             continue;
         const rules = [];
-        const vulnerabilityList = Array.isArray(componentView.vulnerabilities) ? componentView.vulnerabilities : [];
+        const vulnerabilitiesValue = componentRecord['vulnerabilities'];
+        const vulnerabilityList = Array.isArray(vulnerabilitiesValue) ? vulnerabilitiesValue : [];
         for (const item of vulnerabilityList) {
-            const itemView = item;
-            const cve = [...new Set(strings(itemView?.identifiers?.CVE).filter(isCve))];
-            const githubId = itemView?.identifiers?.githubID;
+            const itemRecord = recordOf(item);
+            const atOrAboveValue = itemRecord?.['atOrAbove'];
+            const belowValue = itemRecord?.['below'];
+            const identifiersRecord = recordOf(itemRecord?.['identifiers']);
+            const cve = [...new Set(strings(identifiersRecord?.['CVE']).filter(isCve))];
+            const githubId = identifiersRecord?.['githubID'];
             const ghsa = typeof githubId === 'string' && GHSA.test(githubId) ? [githubId] : [];
             if (!cve.length && !ghsa.length) {
                 dropped.unidentified += 1;
@@ -445,25 +535,31 @@ export function projectRetireRepository(data, source, digest, publishedAt, optio
                 dropped.ghsaOnly += 1;
                 continue;
             }
-            const excludesValue = itemView?.excludes ?? [];
-            const bounds = [itemView?.atOrAbove, itemView?.below].filter((bound) => bound !== undefined);
+            const excludesValue = itemRecord?.['excludes'] ?? [];
+            const bounds = [atOrAboveValue, belowValue].filter((bound) => bound !== undefined);
             if (!bounds.every((bound) => typeof bound === 'string' && RULE_VERSION.test(bound))
                 || !Array.isArray(excludesValue) || !excludesValue.every((value) => typeof value === 'string' && RULE_VERSION.test(value))) {
                 dropped.invalidRange += 1;
                 continue;
             }
-            const excludesList = excludesValue;
+            const excludesList = strings(excludesValue);
             rules.push({
-                ...(itemView?.atOrAbove !== undefined && { atOrAbove: itemView.atOrAbove }),
-                ...(itemView?.below !== undefined && { below: itemView.below }),
+                ...(typeof atOrAboveValue === 'string' && { atOrAbove: atOrAboveValue }),
+                ...(typeof belowValue === 'string' && { below: belowValue }),
                 excludes: [...excludesList], cve, ghsa: includeGhsa ? ghsa : [],
             });
         }
-        const extractorsValue = componentView.extractors;
+        const extractorsValue = componentRecord['extractors'];
         const extractors = isRecord(extractorsValue) ? extractorsValue : {};
         const hashesValue = extractors['hashes'];
-        const hashes = Object.fromEntries(Object.entries(isRecord(hashesValue) ? hashesValue : {})
-            .filter((entry) => SHA1.test(entry[0]) && typeof entry[1] === 'string' && DETECTED_VERSION.test(entry[1])));
+        const hashes = {};
+        if (isRecord(hashesValue)) {
+            for (const [hashKey, hashVersion] of Object.entries(hashesValue)) {
+                if (SHA1.test(hashKey) && typeof hashVersion === 'string' && DETECTED_VERSION.test(hashVersion)) {
+                    hashes[hashKey] = hashVersion;
+                }
+            }
+        }
         const projected = {
             filename: strings(extractors['filename']), uri: strings(extractors['uri']), filecontent: strings(extractors['filecontent']),
             filecontentreplace: strings(extractors['filecontentreplace']), hashes,
@@ -505,8 +601,12 @@ function runScanner(jobs, texts, timeoutMs) {
     const results = [];
     const foundRows = Array.isArray(found) ? found : [];
     for (let index = 0; index < foundRows.length && results.length < 4096; index += 1) {
-        const [text, job, value] = foundRows[index];
-        if (Number.isInteger(text) && Number.isInteger(job) && typeof value === 'string' && value.length <= 128) {
+        const rowValue = foundRows[index];
+        const row = Array.isArray(rowValue) ? rowValue : [];
+        const text = row[0];
+        const job = row[1];
+        const value = row[2];
+        if (typeof text === 'number' && Number.isInteger(text) && typeof job === 'number' && Number.isInteger(job) && typeof value === 'string' && value.length <= 128) {
             results.push([text, job, value]);
         }
     }
@@ -515,13 +615,12 @@ function runScanner(jobs, texts, timeoutMs) {
 function boundedInteger(value, fallback, minimum, maximum) {
     if (value === undefined)
         return fallback;
-    if (!Number.isSafeInteger(value) || value < minimum || value > maximum)
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum || value > maximum)
         throw new Error('Invalid script inspection limit.');
     return value;
 }
 function httpReference(reference) {
-    const referenceView = reference;
-    const raw = typeof reference === 'string' ? reference : referenceView?.url;
+    const raw = typeof reference === 'string' ? reference : recordOf(reference)?.['url'];
     if (typeof raw !== 'string' || raw.length > 2048)
         return null;
     try {
@@ -548,13 +647,14 @@ export function detectReferenceComponents(references, snapshot, options = {}) {
     const owners = [];
     const conflictList = Array.isArray(referenceConflicts) ? referenceConflicts : [];
     const conflicts = new Set(conflictList.flatMap((entry) => {
-        const entryView = entry;
-        const { url, name } = entryView ?? {};
+        const entryRecord = recordOf(entry);
+        const url = entryRecord?.['url'];
+        const name = entryRecord?.['name'];
         const parsed = httpReference(url);
         if (!parsed)
             return [];
         parsed.hash = '';
-        return [`${parsed.href}\u0000${name}`];
+        return [`${parsed.href}\u0000${scalarKeyText(name)}`];
     }));
     const urls = new Map();
     list.forEach((reference, position) => {
@@ -578,7 +678,7 @@ export function detectReferenceComponents(references, snapshot, options = {}) {
     const detections = new Map();
     for (const [text, job, value] of found) {
         const version = retireVersion(value);
-        if (!version || HASH_LIKE.test(version))
+        if (version === null || HASH_LIKE.test(version))
             continue;
         const referenceJob = index.referenceJobs[job];
         if (referenceJob === undefined)
@@ -587,9 +687,10 @@ export function detectReferenceComponents(references, snapshot, options = {}) {
         const reference = owners[text];
         if (reference === undefined)
             continue;
-        if (conflicts.has(`${urls.get(reference)}\u0000${name}`))
+        const href = urls.get(reference) ?? '';
+        if (conflicts.has(`${href}\u0000${name}`))
             continue;
-        const key = `${reference}|${name}`;
+        const key = `${String(reference)}|${name}`;
         const previous = detections.get(key);
         if (previous === undefined)
             detections.set(key, Object.freeze({ name, version, method, reference }));
@@ -630,7 +731,7 @@ function licenseBannerDetections(content) {
         if (versionText === undefined)
             continue;
         const version = retireVersion(versionText);
-        if (version)
+        if (version !== null)
             detections.push({ name, version, method: 'license-banner' });
     }
     return detections;
@@ -662,8 +763,11 @@ export function detectContentComponents(body, snapshot, options = {}) {
             continue;
         const { name, method } = contentJob;
         const version = retireVersion(value);
-        if (version)
-            hits[method].push({ name, version, method });
+        if (version !== null) {
+            const bucket = method === 'filecontent' ? hits.filecontent : method === 'filecontentreplace' ? hits.filecontentreplace : null;
+            if (bucket !== null)
+                bucket.push({ name, version, method });
+        }
     }
     let chosen = hits.filecontent.length ? hits.filecontent : hits.filecontentreplace;
     if (!chosen.length) {
@@ -687,14 +791,19 @@ export function detectContentComponents(body, snapshot, options = {}) {
         // Distinct markers in one body can be stale or bundled. They do not establish one served version.
         if (versions.size > 1)
             ambiguous.push(name);
-        else
-            detections.push(Object.freeze(versions.values().next().value));
+        else {
+            const first = versions.values().next().value;
+            if (first !== undefined)
+                detections.push(Object.freeze(first));
+        }
     }
     return { state: 'inspected', detections: detections.slice(0, MATCH_LIMIT), ...(ambiguous.length && { ambiguous }) };
 }
 // Only absolute HTTPS script URLs on the audited origin are eligible for body inspection.
 export function selectSameOriginScripts(target, urls, options = {}) {
     const { maxFiles } = options;
+    if (typeof target !== 'string')
+        throw new TypeError('Invalid URL');
     const page = new URL(target);
     const limit = boundedInteger(maxFiles, SCRIPT_LIMITS.maxFiles, 1, 20);
     const seen = new Set();
@@ -711,9 +820,9 @@ export function selectSameOriginScripts(target, urls, options = {}) {
         if (seen.has(url.href))
             continue;
         seen.add(url.href);
-        const library = KNOWN_SCRIPT_FILE.exec(url.pathname.split('/').at(-1));
+        const library = KNOWN_SCRIPT_FILE.exec(url.pathname.split('/').at(-1) ?? '');
         // Rank exact basenames for body inspection. Query parameters do not establish the version.
-        const priority = library?.[1] ? 0 : library ? 1 : 2;
+        const priority = library !== null && library[1] !== undefined ? 0 : library !== null ? 1 : 2;
         const bucket = ranked[priority];
         if (bucket === undefined)
             continue;
@@ -742,8 +851,7 @@ function distinctReferences(references, include) {
     return [...urls];
 }
 function responseBody(response) {
-    const responseView = response;
-    const bodyValue = responseView?.body;
+    const bodyValue = recordOf(response)?.['body'];
     if (Buffer.isBuffer(bodyValue))
         return bodyValue;
     if (bodyValue instanceof Uint8Array)
@@ -754,6 +862,8 @@ function responseBody(response) {
 // it is called only for same-origin URLs of an allowed HTTPS target. External URLs are read as strings, never fetched.
 export async function collectScriptEvidence(options = {}) {
     const { target, allowedHosts, sameOriginScripts = [], externalScripts = [], referenceHints = [], referenceConflicts = [], fetchScript, snapshot, maxFiles, maxBytes, timeoutMs, budgetMs, } = options;
+    if (typeof target !== 'string')
+        throw new TypeError('Invalid URL');
     const page = new URL(target);
     if (page.protocol !== 'https:' || page.username || page.password
         || !Array.isArray(allowedHosts) || !allowedHosts.includes(page.hostname)) {
@@ -776,18 +886,20 @@ export async function collectScriptEvidence(options = {}) {
     const references = detectReferenceComponents(referenced, snapshot, { referenceConflicts });
     const hints = Array.isArray(referenceHints) ? referenceHints : [];
     for (const hint of hints) {
-        const hintView = hint;
-        const { url, name, version } = hintView ?? {};
+        const hintRecord = recordOf(hint);
+        const url = hintRecord?.['url'];
+        const name = hintRecord?.['name'];
+        const version = hintRecord?.['version'];
         const parsed = httpReference(url);
-        if (!parsed || typeof name !== 'string' || !COMPONENT_NAME.test(name) || classifyVersion(version).kind === 'invalid')
+        if (!parsed || typeof name !== 'string' || !COMPONENT_NAME.test(name) || typeof version !== 'string' || classifyVersion(version).kind === 'invalid')
             continue;
         parsed.hash = '';
         const reference = positions.get(parsed.href);
         if (reference !== undefined)
-            references.push({ name, version: version, method: 'reference', reference });
+            references.push({ name, version, method: 'reference', reference });
     }
     const content = new Map();
-    if (typeof fetchScript !== 'function') {
+    if (!isScriptFetchFn(fetchScript)) {
         summary.notFetched += selected.length;
     }
     else {
@@ -806,19 +918,21 @@ export async function collectScriptEvidence(options = {}) {
                 summary.failed += 1;
                 continue;
             }
-            const responseView = response;
+            const responseRecord = recordOf(response);
             // Non-string contentType is malformed transport output: treat it as an unknown type (rejected below), not as absent.
-            const contentTypeValue = responseView?.contentType;
+            const contentTypeValue = responseRecord?.['contentType'];
+            const statusValue = responseRecord?.['status'];
+            const truncatedValue = responseRecord?.['truncated'];
             const contentTypeText = typeof contentTypeValue === 'string'
                 ? contentTypeValue
                 : contentTypeValue == null ? '' : 'unknown';
             const media = (contentTypeText.split(';')[0] ?? '').trim().toLowerCase();
             const body = responseBody(response);
-            if (responseView?.status !== 200 || !body)
+            if (statusValue !== 200 || !body)
                 summary.failed += 1;
             else if (media && !SCRIPT_MEDIA.has(media))
                 summary.rejectedType += 1;
-            else if (responseView.truncated === true || body.length > bytesLimit)
+            else if (truncatedValue === true || body.length > bytesLimit)
                 summary.tooLarge += 1;
             else {
                 const result = detectContentComponents(body, snapshot, { maxBytes: bytesLimit, timeoutMs: scanLimit });
@@ -846,11 +960,14 @@ export async function collectScriptEvidence(options = {}) {
         const url = new URL(href);
         const body = content.get(href);
         // The served body supersedes the file name for the same component.
-        if (body?.detections.some(({ name }) => name === detection.name) || body?.ambiguous?.includes(detection.name))
+        const superseded = body !== undefined
+            && (body.detections.some(({ name }) => name === detection.name)
+                || (body.ambiguous !== undefined && body.ambiguous.includes(detection.name)));
+        if (superseded)
             continue;
         const classified = classifyVersion(detection.version);
         const normalizedVersion = classified.kind === 'invalid' ? undefined : classified.version;
-        const key = `${detection.reference}|${detection.name}|${normalizedVersion}`;
+        const key = `${String(detection.reference)}|${detection.name}|${normalizedVersion ?? ''}`;
         if (seenReferences.has(key))
             continue;
         seenReferences.add(key);
@@ -871,8 +988,10 @@ function collectEntries(components) {
     const componentList = Array.isArray(components) ? components : [];
     for (const component of componentList) {
         inputs += 1;
-        const componentView = component;
-        const { name, version, method } = componentView ?? {};
+        const componentRecord = recordOf(component);
+        const name = componentRecord?.['name'];
+        const version = componentRecord?.['version'];
+        const method = componentRecord?.['method'];
         const info = classifyVersion(version);
         if (info.kind === 'invalid') {
             invalid += 1;
@@ -882,7 +1001,7 @@ function collectEntries(components) {
             continue;
         const key = `${name}\u0000${info.version}`;
         const entry = entries.get(key) ?? { name, info };
-        if (isContentMethod(method) && (!entry.bodyMethod || entry.bodyMethod === 'license-banner'))
+        if (typeof method === 'string' && isContentMethod(method) && (entry.bodyMethod === undefined || entry.bodyMethod === 'license-banner'))
             entry.bodyMethod = method;
         entries.set(key, entry);
     }
@@ -905,7 +1024,7 @@ function rowsFor(name, version, rules, extra = {}) {
         const [ghsa, ...extraGhsa] = rule.ghsa;
         if (rule.cve.length) {
             for (const cve of rule.cve) {
-                const row = { component: name, version, cve, ...(ghsa && { ghsa }), ...extra };
+                const row = { component: name, version, cve, ...(ghsa !== undefined && { ghsa }), ...extra };
                 rows.push(row);
             }
             // GHSA IDs beyond the first still belong to this rule; report each on its own row (R14-02).
@@ -926,7 +1045,7 @@ function rowsFor(name, version, rules, extra = {}) {
 function uniqueRows(rows) {
     const seen = new Set();
     return rows.filter((row) => {
-        const key = `${row.component}|${row.version}|${row.cve ?? row.ghsa}`;
+        const key = `${row.component}|${row.version}|${row.cve ?? row.ghsa ?? ''}`;
         if (seen.has(key))
             return false;
         seen.add(key);
@@ -941,7 +1060,7 @@ function correlate(entries, byName) {
     let covered = 0;
     for (const { name, info, bodyMethod } of entries) {
         const rules = byName.get(name);
-        if (!rules?.length)
+        if (rules === undefined || rules.length === 0)
             continue;
         covered += 1;
         const matched = [];
@@ -952,12 +1071,15 @@ function correlate(entries, byName) {
                 (rule.excludes.includes(info.version) ? patched : matched).push(rule);
         }
         const matchedIds = new Set(matched.flatMap((rule) => [...rule.cve, ...rule.ghsa]));
-        excluded.push(...rowsFor(name, info.version, patched).filter((row) => !matchedIds.has(row.cve ?? row.ghsa)));
+        excluded.push(...rowsFor(name, info.version, patched).filter((row) => {
+            const rowId = row.cve ?? row.ghsa ?? '';
+            return !matchedIds.has(rowId);
+        }));
         if (!matched.length)
             continue;
         if (info.kind === 'distributor')
             indeterminate.push(...rowsFor(name, info.version, matched));
-        else if (bodyMethod)
+        else if (bodyMethod !== undefined)
             confirmed.push(...rowsFor(name, info.version, matched, {
                 basis: 'confirmed',
                 basisLabel: bodyMethod === 'license-banner' ? '版確認済み（実ファイルのライセンス表記）' : '版確認済み（実ファイルの版）',
@@ -972,23 +1094,23 @@ function correlate(entries, byName) {
 }
 function summarizeMatches(values) {
     const text = values.slice(0, DISPLAY_LIMIT).join('、');
-    return values.length > DISPLAY_LIMIT ? `${text}（全${values.length}件中${DISPLAY_LIMIT}件表示）` : text;
+    return values.length > DISPLAY_LIMIT ? `${text}（全${String(values.length)}件中${String(DISPLAY_LIMIT)}件表示）` : text;
 }
 function pairLabels(rows) {
-    return rows.map((row) => `${row.component} ${row.version} → ${row.cve ?? row.ghsa}`);
+    return rows.map((row) => `${row.component} ${row.version} → ${row.cve ?? row.ghsa ?? ''}`);
 }
 function scriptCoverage(summary) {
     if (!isRecord(summary))
         return '';
     const count = (key) => {
         const value = summary[key];
-        return Number.isSafeInteger(value) && value >= 0 ? value : 0;
+        return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
     };
     const gaps = [['取得失敗', 'failed'], ['対象外の形式', 'rejectedType'], ['上限超過', 'tooLarge'], ['解析時間の上限', 'timedOut'],
         ['同じファイル内で版候補が矛盾', 'ambiguous'], ['未取得', 'notFetched']];
     const gapText = gaps
-        .filter(([, key]) => count(key)).map(([label, key]) => `${label} ${count(key)}件`);
-    return [`同一オリジンの JS ${count('sameOrigin')}件中 実体を確認 ${count('inspected')}件`, ...gapText].join('、');
+        .filter(([, key]) => count(key)).map(([label, key]) => `${label} ${String(count(key))}件`);
+    return [`同一オリジンの JS ${String(count('sameOrigin'))}件中 実体を確認 ${String(count('inspected'))}件`, ...gapText].join('、');
 }
 const CVE_COMMON = {
     id: 'cve-correlation', category: 'cve', title: '既知の CVE 照合', scoreable: false,
@@ -1026,13 +1148,13 @@ function evaluateAdvisories(components, snapshot, options = {}) {
     const coverage = scriptCoverage(scripts);
     const indexSource = index?.source;
     const sourceUrl = SOURCE.test(indexSource ?? '') ? indexSource : undefined;
-    const dataset = sourceUrl ? {
+    const dataset = sourceUrl !== undefined ? {
         sourceUrl,
-        source: `Retire.js（Apache-2.0、影響範囲と公開 ID の抜粋） ${sourceUrl} / 版の日付 ${index?.publishedAt ?? '未設定'} / 元データ SHA-256 ${index?.digest}`,
+        source: `Retire.js（Apache-2.0、影響範囲と公開 ID の抜粋） ${sourceUrl} / 版の日付 ${index?.publishedAt ?? '未設定'} / 元データ SHA-256 ${index?.digest ?? 'undefined'}`,
     } : {};
     if (index && !isFresh(index.publishedAt, now, index.source, index.digest)) {
         return { check: { ...CVE_COMMON, ...dataset, status: 'unverified',
-                evidence: `データの公開日が鮮度の条件（${MAX_DATA_AGE_DAYS}日以内）を満たしません。`,
+                evidence: `データの公開日が鮮度の条件（${String(MAX_DATA_AGE_DAYS)}日以内）を満たしません。`,
                 observedValue: coverage ? `未照合 ／ ${coverage}` : '未照合' }, ...none, cveUnavailable: 'stale' };
     }
     if (!index || !Array.isArray(components) || !components.length) {
@@ -1048,17 +1170,17 @@ function evaluateAdvisories(components, snapshot, options = {}) {
     const result = correlate(entries, index.byName);
     const { confirmed, candidates, indeterminate, excluded } = result;
     const segments = [
-        ...(confirmed.length ? [`版確認済みの照合候補 ${confirmed.length}件：${summarizeMatches(pairLabels(confirmed))}`] : []),
-        ...(candidates.length ? [`推定版の照合候補 ${candidates.length}件：${summarizeMatches(pairLabels(candidates))}`] : []),
-        ...(indeterminate.length ? [`バックポート判定不能（未確認） ${indeterminate.length}件：${summarizeMatches(pairLabels(indeterminate))}`] : []),
-        ...(excluded.length ? [`修正版としてデータで除外 ${excluded.length}件：${summarizeMatches(pairLabels(excluded))}`] : []),
-        ...(!confirmed.length && !candidates.length ? [`同梱データで照合した識別候補 ${result.covered}件 / 検出候補 ${inputs}件`] : []),
-        ...(invalid ? [`解釈できない版 ${invalid}件は未照合`] : []),
-        ...(overflow ? [`照合の上限（${MAX_ENTRIES}件）を超えた ${overflow}件は未照合：${summarizeMatches(overflowLabels)}`] : []),
-        ...(index.legacy && index.droppedRules ? [`旧形式データで読み込めなかった規則 ${index.droppedRules}件は未照合`] : []),
+        ...(confirmed.length ? [`版確認済みの照合候補 ${String(confirmed.length)}件：${summarizeMatches(pairLabels(confirmed))}`] : []),
+        ...(candidates.length ? [`推定版の照合候補 ${String(candidates.length)}件：${summarizeMatches(pairLabels(candidates))}`] : []),
+        ...(indeterminate.length ? [`バックポート判定不能（未確認） ${String(indeterminate.length)}件：${summarizeMatches(pairLabels(indeterminate))}`] : []),
+        ...(excluded.length ? [`修正版としてデータで除外 ${String(excluded.length)}件：${summarizeMatches(pairLabels(excluded))}`] : []),
+        ...(!confirmed.length && !candidates.length ? [`同梱データで照合した識別候補 ${String(result.covered)}件 / 検出候補 ${String(inputs)}件`] : []),
+        ...(invalid ? [`解釈できない版 ${String(invalid)}件は未照合`] : []),
+        ...(overflow ? [`照合の上限（${String(MAX_ENTRIES)}件）を超えた ${String(overflow)}件は未照合：${summarizeMatches(overflowLabels)}`] : []),
+        ...(index.legacy && index.droppedRules ? [`旧形式データで読み込めなかった規則 ${String(index.droppedRules)}件は未照合`] : []),
         ...(coverage ? [coverage] : []),
     ];
-    const usesGhsa = [confirmed, candidates, indeterminate, excluded].some((rows) => rows.some((row) => row.ghsa));
+    const usesGhsa = [confirmed, candidates, indeterminate, excluded].some((rows) => rows.some((row) => row.ghsa !== undefined));
     const cves = (rows) => [...new Set(rows.map((row) => row.cve).filter((value) => Boolean(value)))];
     return {
         check: {
@@ -1066,9 +1188,9 @@ function evaluateAdvisories(components, snapshot, options = {}) {
             status: confirmed.length || candidates.length ? 'review' : 'unverified',
             evidence: cveEvidence(result) + 'この照合データは CVSS 深刻度や提供元が指定した修正版を収録していません。',
             observedValue: segments.join(' ／ '),
-            sourceUrl: usesGhsa && sourceUrl ? [sourceUrl, GHSA_LICENSE_URL] : sourceUrl,
-            source: dataset.source && (dataset.source
-                + (usesGhsa ? ` ／ GHSA ID：GitHub Advisory Database（CC BY 4.0、ID のみ抜粋） ${GHSA_LICENSE_URL}` : '')),
+            sourceUrl: usesGhsa && sourceUrl !== undefined ? [sourceUrl, GHSA_LICENSE_URL] : sourceUrl,
+            source: dataset.source !== undefined && dataset.source !== '' ? dataset.source
+                + (usesGhsa ? ` ／ GHSA ID：GitHub Advisory Database（CC BY 4.0、ID のみ抜粋） ${GHSA_LICENSE_URL}` : '') : dataset.source,
             // Rows for the report tables: matched rows carry basis (confirmed / candidate). Backport-unknown rows stay apart.
             candidates: [...confirmed, ...candidates],
             indeterminate,
@@ -1094,8 +1216,10 @@ export function prepareKevCatalog(catalog) {
         throw new Error('Invalid CISA KEV catalog projection.');
     }
     try {
-        const catalogView = catalog;
-        const { catalogVersion, sha256, ids } = catalogView ?? {};
+        const catalogRecord = recordOf(catalog);
+        const catalogVersion = catalogRecord?.['catalogVersion'];
+        const sha256 = catalogRecord?.['sha256'];
+        const ids = catalogRecord?.['ids'];
         if (typeof catalogVersion !== 'string' || !KEV_VERSION.test(catalogVersion)
             || typeof sha256 !== 'string' || !SHA256.test(sha256) || !Array.isArray(ids) || !ids.length) {
             throw new Error('Invalid CISA KEV catalog projection.');
@@ -1105,7 +1229,8 @@ export function prepareKevCatalog(catalog) {
         if (!entries.every(isCve) || new Set(entries).size !== entries.length) {
             throw new Error('Invalid CISA KEV catalog identifiers.');
         }
-        const prepared = Object.freeze({ catalogVersion, sha256, ids: Object.freeze([...entries]) });
+        const idsValidated = entries.filter(isCve);
+        const prepared = Object.freeze({ catalogVersion, sha256, ids: Object.freeze(idsValidated) });
         if (cacheable)
             kevCatalogs.set(catalog, prepared);
         return prepared;
@@ -1133,15 +1258,16 @@ export function projectKevCatalog(content, expectedSha256) {
     if (sha256 !== expectedSha256)
         throw new Error('CISA KEV catalog digest mismatch.');
     const data = JSON.parse(content.toString('utf8'));
-    const dataView = data;
-    const vulnerabilities = dataView?.vulnerabilities;
-    if (!Array.isArray(vulnerabilities) || dataView?.count !== vulnerabilities.length) {
+    const dataRecord = recordOf(data);
+    const vulnerabilities = dataRecord?.['vulnerabilities'];
+    const countValue = dataRecord?.['count'];
+    if (!Array.isArray(vulnerabilities) || countValue !== vulnerabilities.length) {
         throw new Error('Invalid CISA KEV catalog count.');
     }
     const vulnerabilityList = vulnerabilities;
     return prepareKevCatalog({
-        catalogVersion: dataView?.catalogVersion, sha256,
-        ids: vulnerabilityList.map((entry) => entry?.cveID),
+        catalogVersion: dataRecord?.['catalogVersion'], sha256,
+        ids: vulnerabilityList.map((entry) => recordOf(entry)?.['cveID']),
     });
 }
 // The catalog version (YYYY.MM.DD) must be a real date within the freshness window (one day of clock skew allowed).
@@ -1149,7 +1275,7 @@ export function projectKevCatalog(content, expectedSha256) {
 export function isKevCatalogFresh(catalogVersion, now = new Date(), maxAgeDays = MAX_DATA_AGE_DAYS) {
     const versionText = typeof catalogVersion === 'string' ? catalogVersion : '';
     const match = KEV_VERSION.exec(versionText);
-    if (!match || !Number.isFinite(now?.getTime?.()))
+    if (!match || !Number.isFinite(now.getTime()))
         return false;
     const released = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
     if (new Date(released).getUTCDate() !== Number(match[3]))
@@ -1158,7 +1284,7 @@ export function isKevCatalogFresh(catalogVersion, now = new Date(), maxAgeDays =
 }
 const KEV_COMMON = {
     id: 'kev-correlation', category: 'kev', title: 'CISA KEV 収載状況', scoreable: false,
-    criterion: `版確認済みまたは推定版の照合候補に含まれる CVE ID を、カタログ版の日付から${MAX_DATA_AGE_DAYS}日以内のローカルの CISA KEV カタログと照合します。バックポート判定不能の候補は照合しません。`,
+    criterion: `版確認済みまたは推定版の照合候補に含まれる CVE ID を、カタログ版の日付から${String(MAX_DATA_AGE_DAYS)}日以内のローカルの CISA KEV カタログと照合します。バックポート判定不能の候補は照合しません。`,
     verify: '管理側で配布中の実ファイルの版とパッチ適用状況を確認してください。',
     recommendation: '収載された CVE 候補の影響範囲と提供元の修正情報を優先して確認してください。',
 };
@@ -1173,9 +1299,9 @@ function inspectKev(evaluation, catalog, now) {
     const { catalogVersion, sha256, ids } = prepared;
     const base = { ...KEV_COMMON, source: `CISA KEV ${KEV_SOURCE} / カタログ版 ${catalogVersion} / 元データ SHA-256 ${sha256}`, sourceUrl: KEV_SOURCE };
     if (!isKevCatalogFresh(catalogVersion, now)) {
-        return { ...base, status: 'unconfirmed', evidence: `カタログ版が鮮度の条件（${MAX_DATA_AGE_DAYS}日以内）を満たしません。`, observedValue: '未照合' };
+        return { ...base, status: 'unconfirmed', evidence: `カタログ版が鮮度の条件（${String(MAX_DATA_AGE_DAYS)}日以内）を満たしません。`, observedValue: '未照合' };
     }
-    const skipped = evaluation.indeterminate ? `バックポート判定不能の ${evaluation.indeterminate}件は照合していません。` : '';
+    const skipped = evaluation.indeterminate ? `バックポート判定不能の ${String(evaluation.indeterminate)}件は照合していません。` : '';
     const matched = [...new Set([...evaluation.confirmedCves, ...evaluation.candidateCves])];
     if (!matched.length) {
         // Name the side that actually blocks matching (R14-07): stale/missing CVE data is not "no candidates".
@@ -1196,15 +1322,15 @@ function inspectKev(evaluation, catalog, now) {
         return {
             ...base, status: 'unconfirmed', listed: [],
             evidence: 'このカタログ版に収載された CVE 候補はありません。対象ホストへの影響と悪用の有無は未確認です。' + skipped,
-            observedValue: `収載を確認した CVE 0件 / 照合した CVE 候補 ${matched.length}件`,
+            observedValue: `収載を確認した CVE 0件 / 照合した CVE 候補 ${String(matched.length)}件`,
         };
     }
     return {
         ...base, status: 'review', listed,
         evidence: 'CISA KEV に収載された CVE です。対象ホストへの影響と悪用の有無は未確認です。' + skipped,
         observedValue: [
-            ...(fromConfirmed.length ? [`確認済みの版 ${fromConfirmed.length}件：${summarizeMatches(fromConfirmed)}`] : []),
-            ...(fromCandidates.length ? [`CVE 候補 ${fromCandidates.length}件：${summarizeMatches(fromCandidates)}`] : []),
+            ...(fromConfirmed.length ? [`確認済みの版 ${String(fromConfirmed.length)}件：${summarizeMatches(fromConfirmed)}`] : []),
+            ...(fromCandidates.length ? [`CVE 候補 ${String(fromCandidates.length)}件：${summarizeMatches(fromCandidates)}`] : []),
         ].join(' ／ '),
     };
 }
@@ -1217,7 +1343,7 @@ export function inspectAdvisoryChecks(components, snapshot, kevCatalog, options 
     const evaluation = evaluateAdvisories(components, snapshot, { ...options, now });
     const productCandidateList = Array.isArray(options.productCandidates) ? options.productCandidates : [];
     const productCves = productCandidateList
-        .map((row) => row?.cve).filter(isCve);
+        .map((row) => recordOf(row)?.['cve']).filter(isCve);
     const candidateCves = [...new Set([...evaluation.candidateCves, ...productCves])];
     return [evaluation.check, inspectKev({ ...evaluation, candidateCves }, kevCatalog, now)];
 }
@@ -1226,17 +1352,18 @@ export function classifyRetireResults(report) {
     const groups = new Map();
     let unversioned = 0;
     let unidentified = 0;
-    const reportView = report;
-    const fileList = Array.isArray(reportView?.data) ? reportView.data : [];
+    const dataValue = recordOf(report)?.['data'];
+    const fileList = Array.isArray(dataValue) ? dataValue : [];
     for (const file of fileList) {
-        const fileView = file;
-        const resultList = Array.isArray(fileView?.results) ? fileView.results : [];
+        const resultsValue = recordOf(file)?.['results'];
+        const resultList = Array.isArray(resultsValue) ? resultsValue : [];
         for (const result of resultList) {
-            const resultView = result;
-            const vulnerabilities = Array.isArray(resultView?.vulnerabilities) ? resultView.vulnerabilities : [];
-            const componentName = resultView?.component;
-            const versionValue = resultView?.version;
-            const detectionValue = resultView?.detection;
+            const resultRecord = recordOf(result);
+            const vulnerabilitiesValue = resultRecord?.['vulnerabilities'];
+            const vulnerabilities = Array.isArray(vulnerabilitiesValue) ? vulnerabilitiesValue : [];
+            const componentName = resultRecord?.['component'];
+            const versionValue = resultRecord?.['version'];
+            const detectionValue = resultRecord?.['detection'];
             if (!vulnerabilities.length || typeof componentName !== 'string')
                 continue;
             const info = classifyVersion(typeof versionValue === 'string' ? versionValue.replace(MIN_SUFFIX, '') : undefined);
@@ -1246,9 +1373,9 @@ export function classifyRetireResults(report) {
             }
             const ids = [];
             for (const vulnerability of vulnerabilities) {
-                const identifiers = vulnerability?.identifiers;
-                const cve = strings(identifiers?.CVE).filter(isCve);
-                const githubId = identifiers?.githubID;
+                const identifiersRecord = recordOf(recordOf(vulnerability)?.['identifiers']);
+                const cve = strings(identifiersRecord?.['CVE']).filter(isCve);
+                const githubId = identifiersRecord?.['githubID'];
                 if (cve.length)
                     ids.push(...cve);
                 else if (typeof githubId === 'string' && GHSA.test(githubId))

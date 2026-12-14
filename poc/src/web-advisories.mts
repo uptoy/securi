@@ -40,13 +40,35 @@ interface VmLike {
   readonly createContext: VmCreateContextFn;
 }
 
+/** node:crypto の createHash（関数であるもの）を判定する型述語。 */
+function isCreateHashFn(value: unknown): value is CreateHashFn {
+  return typeof value === 'function';
+}
+
+/** node:vm の Script コンストラクタ（関数であるもの）を判定する型述語。 */
+function isVmScriptCtor(value: unknown): value is VmScriptConstructor {
+  return typeof value === 'function';
+}
+
+/** node:vm の createContext（関数であるもの）を判定する型述語。 */
+function isVmCreateContextFn(value: unknown): value is VmCreateContextFn {
+  return typeof value === 'function';
+}
+
+/** node:buffer の Buffer（isBuffer と from を関数として持つもの）を判定する型述語。 */
+function isBufferLike(value: unknown): value is BufferLike {
+  return typeof value === 'function'
+    && typeof Reflect.get(value, 'isBuffer') === 'function'
+    && typeof Reflect.get(value, 'from') === 'function';
+}
+
 const cryptoSpecifier: string = 'node:crypto';
 const cryptoModule: unknown = await import(cryptoSpecifier);
 const createHashValue: unknown = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (typeof createHashValue !== 'function') {
+if (!isCreateHashFn(createHashValue)) {
   throw new TypeError('node:crypto の createHash を取得できませんでした');
 }
-const createHash: CreateHashFn = createHashValue as CreateHashFn;
+const createHash: CreateHashFn = createHashValue;
 
 const vmSpecifier: string = 'node:vm';
 const vmModule: unknown = await import(vmSpecifier);
@@ -55,29 +77,43 @@ if (!isRecord(vmDefault)) {
   throw new TypeError('node:vm を取得できませんでした');
 }
 const vmScriptValue: unknown = vmDefault['Script'];
-if (typeof vmScriptValue !== 'function') {
+if (!isVmScriptCtor(vmScriptValue)) {
   throw new TypeError('node:vm の Script を取得できませんでした');
 }
 const vmCreateContextValue: unknown = vmDefault['createContext'];
-if (typeof vmCreateContextValue !== 'function') {
+if (!isVmCreateContextFn(vmCreateContextValue)) {
   throw new TypeError('node:vm の createContext を取得できませんでした');
 }
 const vm: VmLike = {
-  Script: vmScriptValue as VmScriptConstructor,
-  createContext: vmCreateContextValue as VmCreateContextFn,
+  Script: vmScriptValue,
+  createContext: vmCreateContextValue,
 };
 
 const bufferSpecifier: string = 'node:buffer';
 const bufferModule: unknown = await import(bufferSpecifier);
 const bufferValue: unknown = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (typeof bufferValue !== 'function') {
+if (!isBufferLike(bufferValue)) {
   throw new TypeError('node:buffer の Buffer を取得できませんでした');
 }
-const Buffer: BufferLike = bufferValue as unknown as BufferLike;
+const Buffer: BufferLike = bufferValue;
 
 /** WeakMap のキーにできる値か（オブジェクトと関数）。 */
 function isWeakMapKey(value: unknown): value is object {
   return value !== null && (typeof value === 'object' || typeof value === 'function');
+}
+
+/** 記録として読める値（オブジェクト）だけを記録として返す。欄の読み取り専用の境界。 */
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return isRecord(value) ? value : null;
+}
+
+/** スカラーだけを文字列にして返す（キー・比較用）。オブジェクト等は空文字（一致しない）にする。 */
+function scalarKeyText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint' || value === null || value === undefined) {
+    return String(value);
+  }
+  return '';
 }
 
 /** 版の分類。配布元独自の表記は distributor（バックポートの有無が判定できない）。 */
@@ -233,6 +269,11 @@ export interface ScriptEvidenceResult {
   readonly summary: Readonly<ScriptEvidenceSummary>;
 }
 type ScriptFetchFn = (url: string) => Promise<unknown>;
+
+/** 関数であるものだけを ScriptFetchFn として受ける型述語。 */
+function isScriptFetchFn(value: unknown): value is ScriptFetchFn {
+  return typeof value === 'function';
+}
 interface CollectScriptEvidenceOptions {
   readonly target?: unknown;
   readonly allowedHosts?: unknown;
@@ -433,7 +474,7 @@ function strings(value: unknown): string[] {
 }
 
 function parseDateOrNaN(value: unknown): number {
-  try { return Date.parse(value as string); } catch { return Number.NaN; }
+  try { return Date.parse(String(value)); } catch { return Number.NaN; }
 }
 
 // ---- Versions (Retire.js semantics) ----
@@ -450,9 +491,15 @@ export function isRetireAtOrAbove(left: unknown, right: unknown): boolean {
   for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
     const x = comparable(a[index]);
     const y = comparable(b[index]);
-    if (typeof x !== typeof y) return typeof x === 'number';
-    if ((x as number) > (y as number)) return true;
-    if ((x as number) < (y as number)) return false;
+    if (typeof x === 'number' && typeof y === 'number') {
+      if (x > y) return true;
+      if (x < y) return false;
+    } else if (typeof x === 'string' && typeof y === 'string') {
+      if (x > y) return true;
+      if (x < y) return false;
+    } else {
+      return typeof x === 'number';
+    }
   }
   return true;
 }
@@ -464,13 +511,13 @@ export function classifyVersion(raw: unknown): ClassifyVersionResult {
   if (typeof raw !== 'string' || !DETECTED_VERSION.test(raw)) return Object.freeze({ kind: 'invalid' as const });
   const version = raw.toLowerCase().replace(/\+.*$/, '').replace(BUILD_VARIANT, '').replace(/[._-]+$/, '');
   const base = RELEASE_PREFIX.exec(version)?.[0];
-  if (!base) return Object.freeze({ kind: 'invalid' as const });
+  if (base === undefined) return Object.freeze({ kind: 'invalid' as const });
   const kind: VersionKind = RELEASE.test(version) ? 'release' : (PRERELEASE.test(version) ? 'prerelease' : 'distributor');
   return Object.freeze({ kind, version, base });
 }
 
 export function isContentMethod(method: unknown): boolean {
-  return CONTENT_METHODS.has(method as string);
+  return typeof method === 'string' && CONTENT_METHODS.has(method);
 }
 
 function inRange(version: string, rule: RuleBounds): boolean {
@@ -484,9 +531,9 @@ function inRange(version: string, rule: RuleBounds): boolean {
 export function projectRetireAdvisories(
   data: unknown, source: unknown, digest: unknown, publishedAt: unknown,
 ): PreparedRetireCatalog {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid Retire.js advisory data.');
+  if (!isRecord(data)) throw new Error('Invalid Retire.js advisory data.');
   if (typeof source !== 'string' || !SOURCE.test(source) || typeof digest !== 'string' || !SHA256.test(digest)) throw new Error('Invalid advisory provenance.');
-  const dataRecord: Record<string, unknown> = data as Record<string, unknown>;
+  const dataRecord: Record<string, unknown> = data;
   interface LegacyProjectedRule {
     name: string;
     below: string;
@@ -498,102 +545,92 @@ export function projectRetireAdvisories(
   // Count every dropped rule by reason instead of dropping them silently (R14-11).
   const dropped = { excludes: 0, unstableRange: 0, noCve: 0 };
   for (const [name, component] of Object.entries(dataRecord)) {
-    const componentView = component as { readonly vulnerabilities?: unknown } | null;
-    if (!MARKUP_COMPONENTS.has(name) || !Array.isArray(componentView?.vulnerabilities)) continue;
-    const vulnerabilities: readonly unknown[] = componentView.vulnerabilities;
+    const componentRecord = recordOf(component);
+    const vulnerabilitiesValue: unknown = componentRecord?.['vulnerabilities'];
+    if (!MARKUP_COMPONENTS.has(name) || !Array.isArray(vulnerabilitiesValue)) continue;
+    const vulnerabilities: readonly unknown[] = vulnerabilitiesValue;
     for (const item of vulnerabilities) {
-      const itemView = item as {
-        readonly below?: unknown;
-        readonly atOrAbove?: unknown;
-        readonly excludes?: unknown;
-        readonly identifiers?: { readonly CVE?: unknown } | null;
-      } | null;
-      const below: unknown = itemView?.below;
-      const atOrAbove: unknown = itemView?.atOrAbove;
-      const excludes: unknown = itemView?.excludes;
-      const cveIds: unknown = itemView?.identifiers?.CVE;
+      const itemRecord = recordOf(item);
+      const below: unknown = itemRecord?.['below'];
+      const atOrAbove: unknown = itemRecord?.['atOrAbove'];
+      const excludes: unknown = itemRecord?.['excludes'];
+      const identifiersRecord = recordOf(itemRecord?.['identifiers']);
+      const cveIds: unknown = identifiersRecord?.['CVE'];
       if (excludes !== undefined) { dropped.excludes += 1; continue; }
-      if (!VERSION.test((below ?? '') as string) || (atOrAbove !== undefined && !VERSION.test(atOrAbove as string))) {
+      if (typeof below !== 'string' || !VERSION.test(below)
+        || (atOrAbove !== undefined && (typeof atOrAbove !== 'string' || !VERSION.test(atOrAbove)))) {
         dropped.unstableRange += 1;
         continue;
       }
       if (!Array.isArray(cveIds)) { dropped.noCve += 1; continue; }
       const ids: string[] = cveIds.filter(isCve);
-      if (ids.length) rules.push({ name, below: below as string, from: (atOrAbove ?? null) as string | null, ids });
-      else dropped.noCve += 1;
+      if (ids.length) {
+        const fromValue: string | null = typeof atOrAbove === 'string' ? atOrAbove : null;
+        rules.push({ name, below, from: fromValue, ids });
+      } else dropped.noCve += 1;
     }
   }
   return prepareRetireCatalog({ source, digest, rules, publishedAt, dropped });
 }
 
 function prepareLegacyCatalog(snapshot: unknown): LegacyCatalog {
-  const snapshotView = snapshot as {
-    readonly source?: unknown;
-    readonly digest?: unknown;
-    readonly rules?: unknown;
-    readonly publishedAt?: unknown;
-  } | null;
-  if (typeof snapshotView?.source !== 'string' || !SOURCE.test(snapshotView.source) || typeof snapshotView?.digest !== 'string' || !SHA256.test(snapshotView.digest) || !Array.isArray(snapshotView.rules)
-    || snapshotView.rules.length > 2000 || (snapshotView.publishedAt !== undefined && !Number.isFinite(parseDateOrNaN(snapshotView.publishedAt)))) {
+  const snapshotRecord = recordOf(snapshot);
+  const source: unknown = snapshotRecord?.['source'];
+  const digest: unknown = snapshotRecord?.['digest'];
+  const rulesValue: unknown = snapshotRecord?.['rules'];
+  const publishedAt: unknown = snapshotRecord?.['publishedAt'];
+  if (typeof source !== 'string' || !SOURCE.test(source) || typeof digest !== 'string' || !SHA256.test(digest) || !Array.isArray(rulesValue)
+    || rulesValue.length > 2000 || (publishedAt !== undefined && !Number.isFinite(parseDateOrNaN(publishedAt)))) {
     throw new Error('Invalid Retire.js advisory projection.');
   }
-  const snapshotRecord: Record<string, unknown> = snapshot as Record<string, unknown>;
-  const ruleList: readonly unknown[] = snapshotView.rules;
+  const baseRecord: Record<string, unknown> = snapshotRecord ?? {};
+  const ruleList: readonly unknown[] = rulesValue;
   const rules: LegacyCatalogRule[] = ruleList.map((rule: unknown): LegacyCatalogRule => {
-    const ruleView = rule as {
-      readonly name?: unknown;
-      readonly below?: unknown;
-      readonly from?: unknown;
-      readonly ids?: unknown;
-    } | null;
-    if (!MARKUP_COMPONENTS.has(ruleView?.name as string) || !VERSION.test((ruleView?.below ?? '') as string)
-      || (ruleView?.from !== null && !VERSION.test((ruleView?.from ?? '') as string))
-      || !Array.isArray(ruleView?.ids) || !ruleView.ids.length || ruleView.ids.length > 50 || !ruleView.ids.every(isCve)) {
+    const ruleRecord = recordOf(rule);
+    const name: unknown = ruleRecord?.['name'];
+    const below: unknown = ruleRecord?.['below'];
+    const from: unknown = ruleRecord?.['from'];
+    const ids: unknown = ruleRecord?.['ids'];
+    if (typeof name !== 'string' || !MARKUP_COMPONENTS.has(name) || typeof below !== 'string' || !VERSION.test(below)
+      || (from !== null && (typeof from !== 'string' || !VERSION.test(from)))
+      || !Array.isArray(ids) || ids.length === 0 || ids.length > 50 || !ids.every(isCve)) {
       throw new Error('Invalid Retire.js version range.');
     }
-    const idsList: readonly string[] = ruleView.ids.filter(isCve);
-    return Object.freeze({ ...ruleView, ids: Object.freeze([...idsList]) }) as LegacyCatalogRule;
+    const idsList: string[] = ids.filter(isCve);
+    const fromText: string | null = typeof from === 'string' ? from : null;
+    return Object.freeze({ ...(ruleRecord ?? {}), name, below, from: fromText, ids: Object.freeze([...idsList]) });
   });
-  return Object.freeze({ ...snapshotRecord, rules: Object.freeze(rules) }) as LegacyCatalog;
+  return Object.freeze({ ...baseRecord, source, digest, rules: Object.freeze(rules) });
 }
 
 export function prepareRetireCatalog(snapshot: unknown): PreparedRetireCatalog {
-  const snapshotView = snapshot as { readonly format?: unknown } | null;
-  return snapshotView?.format !== undefined ? prepareRepository(snapshot) : prepareLegacyCatalog(snapshot);
+  const format: unknown = recordOf(snapshot)?.['format'];
+  return format !== undefined ? prepareRepository(snapshot) : prepareLegacyCatalog(snapshot);
 }
 
 function legacyIndex(snapshot: unknown): LegacyIndex | null {
-  const snapshotView = snapshot as {
-    readonly rules?: unknown;
-    readonly publishedAt?: unknown;
-    readonly source?: unknown;
-    readonly digest?: unknown;
-    readonly dropped?: unknown;
-  } | null;
-  const rulesValue: unknown = snapshotView?.rules;
+  const snapshotRecord = recordOf(snapshot);
+  const rulesValue: unknown = snapshotRecord?.['rules'];
   if (!Array.isArray(rulesValue) || !rulesValue.length) return null;
   const ruleList: readonly unknown[] = rulesValue;
   // Present-but-non-string provenance/date metadata makes the whole index unusable (null),
   // instead of throwing on conversion downstream. Absent fields keep the legacy fallbacks.
-  const { publishedAt, source, digest } = snapshotView ?? {};
+  const publishedAt: unknown = snapshotRecord?.['publishedAt'];
+  const source: unknown = snapshotRecord?.['source'];
+  const digest: unknown = snapshotRecord?.['digest'];
   if ((publishedAt !== undefined && typeof publishedAt !== 'string')
       || (source !== undefined && typeof source !== 'string')
       || (digest !== undefined && typeof digest !== 'string')) return null;
   const byName = new Map<string, RetireRule[]>();
   let droppedRules = 0;
   for (const rule of ruleList) {
-    const ruleView = rule as {
-      readonly name?: unknown;
-      readonly below?: unknown;
-      readonly from?: unknown;
-      readonly ids?: unknown;
-    } | null;
-    const name: unknown = ruleView?.name;
-    const below: unknown = ruleView?.below;
-    const from: unknown = ruleView?.from;
-    const ids: unknown = ruleView?.ids;
+    const ruleRecord = recordOf(rule);
+    const name: unknown = ruleRecord?.['name'];
+    const below: unknown = ruleRecord?.['below'];
+    const from: unknown = ruleRecord?.['from'];
+    const ids: unknown = ruleRecord?.['ids'];
     if (typeof name !== 'string' || typeof below !== 'string' || !VERSION.test(below)
-        || !(from == null || (typeof from === 'string' && VERSION.test(from))) || !Array.isArray(ids)) {
+        || !(from === null || from === undefined || (typeof from === 'string' && VERSION.test(from))) || !Array.isArray(ids)) {
       droppedRules += 1;
       continue;
     }
@@ -603,8 +640,12 @@ function legacyIndex(snapshot: unknown): LegacyIndex | null {
       { below, ...(typeof from === 'string' ? { atOrAbove: from } : {}), excludes: [], cve, ghsa: [] }]);
   }
   // Rules dropped at projection time (snapshot.dropped) plus rules skipped here are surfaced by the caller.
-  const projectedDropped = isRecord(snapshotView?.dropped)
-    ? Object.values(snapshotView.dropped).filter((value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0).reduce((a: number, b: unknown) => a + (b as number), 0) : 0;
+  const droppedRecord = recordOf(snapshotRecord?.['dropped']);
+  const projectedDropped = droppedRecord !== null
+    ? Object.values(droppedRecord)
+      .filter((value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0)
+      .reduce((sum: number, value: number) => sum + value, 0)
+    : 0;
   return byName.size ? { byName, publishedAt, source, digest, legacy: true as const, droppedRules: droppedRules + projectedDropped } : null;
 }
 
@@ -652,30 +693,29 @@ function freezeRule(rule: unknown, allowGhsa: boolean): RetireRule {
       || (!allowGhsa && ghsa.length) || (!cve.length && !ghsa.length)) {
     throw invalidRepository();
   }
-  return Object.freeze({
-    ...(atOrAbove !== undefined && { atOrAbove: atOrAbove as string }), ...(below !== undefined && { below: below as string }),
-    excludes: Object.freeze([...(excludes as readonly string[])]), cve: Object.freeze([...(cve as readonly string[])]), ghsa: Object.freeze([...(ghsa as readonly string[])]),
+  const frozenRule: RetireRule = Object.freeze({
+    ...(typeof atOrAbove === 'string' && { atOrAbove }), ...(typeof below === 'string' && { below }),
+    excludes: Object.freeze(strings(excludes)), cve: Object.freeze(strings(cve)), ghsa: Object.freeze(strings(ghsa)),
   });
+  return frozenRule;
 }
 
 function prepareRepository(snapshot: unknown): PreparedRepository {
-  const snapshotView = snapshot as {
-    readonly format?: unknown;
-    readonly source?: unknown;
-    readonly digest?: unknown;
-    readonly publishedAt?: unknown;
-    readonly identifiers?: unknown;
-    readonly dropped?: unknown;
-    readonly components?: unknown;
-  } | null;
-  const { format, source, digest, publishedAt, identifiers, dropped, components } = snapshotView ?? {};
+  const snapshotRecord = recordOf(snapshot);
+  const format: unknown = snapshotRecord?.['format'];
+  const source: unknown = snapshotRecord?.['source'];
+  const digest: unknown = snapshotRecord?.['digest'];
+  const publishedAt: unknown = snapshotRecord?.['publishedAt'];
+  const identifiers: unknown = snapshotRecord?.['identifiers'];
+  const dropped: unknown = snapshotRecord?.['dropped'];
+  const components: unknown = snapshotRecord?.['components'];
   if (format !== RETIRE_FORMAT || typeof source !== 'string' || !SOURCE.test(source) || typeof digest !== 'string' || !SHA256.test(digest)
       || typeof publishedAt !== 'string' || !Number.isFinite(Date.parse(publishedAt))
-      || !Array.isArray(identifiers) || !identifiers.includes('CVE') || !identifiers.every((type: unknown) => IDENTIFIER_TYPES.has(type as string))
+      || !Array.isArray(identifiers) || !identifiers.includes('CVE') || !identifiers.every((type: unknown) => typeof type === 'string' && IDENTIFIER_TYPES.has(type))
       || !Array.isArray(components) || components.length > LIMITS.components) {
     throw invalidRepository();
   }
-  const identifierList: readonly string[] = identifiers as readonly string[];
+  const identifierList: string[] = strings(identifiers);
   const componentList: readonly unknown[] = components;
   const allowGhsa = identifierList.includes('GHSA');
   const index: RepositoryIndex = {
@@ -687,12 +727,10 @@ function prepareRepository(snapshot: unknown): PreparedRepository {
   const names = new Set<string>();
   let totalRules = 0;
   const prepared: PreparedComponent[] = componentList.map((component: unknown): PreparedComponent => {
-    const componentView = component as {
-      readonly name?: unknown;
-      readonly extractors?: unknown;
-      readonly rules?: unknown;
-    } | null;
-    const { name, extractors, rules } = componentView ?? {};
+    const componentRecord = recordOf(component);
+    const name: unknown = componentRecord?.['name'];
+    const extractors: unknown = componentRecord?.['extractors'];
+    const rules: unknown = componentRecord?.['rules'];
     if (typeof name !== 'string' || !COMPONENT_NAME.test(name) || SKIPPED_COMPONENTS.has(name) || names.has(name)
         || !isRecord(extractors) || !Array.isArray(rules) || rules.length > LIMITS.rules) {
       throw invalidRepository();
@@ -710,20 +748,24 @@ function prepareRepository(snapshot: unknown): PreparedRepository {
       if (!Array.isArray(list) || list.length > LIMITS.patterns) throw invalidRepository();
       const rawList: readonly unknown[] = list;
       copy[kind] = Object.freeze(rawList.map((raw: unknown): string => {
+        const compiled = compilePattern(kind, raw);
+        if (typeof raw !== 'string') throw invalidRepository();
         const target: string = kind === 'filename' || kind === 'uri' ? kind : 'content';
-        (target === 'content' ? index.contentJobs : index.referenceJobs).push({ name, method: kind, target, ...compilePattern(kind, raw) });
-        return raw as string;
+        (target === 'content' ? index.contentJobs : index.referenceJobs).push({ name, method: kind, target, ...compiled });
+        return raw;
       }));
     }
     const hashes: unknown = extractors['hashes'] ?? {};
     if (!isRecord(hashes)) throw invalidRepository();
+    const hashCopy: Record<string, string> = {};
     for (const [hash, version] of Object.entries(hashes)) {
       if (!SHA1.test(hash) || typeof version !== 'string' || !DETECTED_VERSION.test(version) || index.hashes.size >= LIMITS.hashes) {
         throw invalidRepository();
       }
+      hashCopy[hash] = version;
       if (!index.hashes.has(hash)) index.hashes.set(hash, Object.freeze({ name, version }));
     }
-    copy.hashes = Object.freeze({ ...hashes } as Record<string, string>);
+    copy.hashes = Object.freeze(hashCopy);
     totalRules += rules.length;
     if (totalRules > LIMITS.totalRules) throw invalidRepository();
     const ruleList: readonly unknown[] = rules;
@@ -731,9 +773,17 @@ function prepareRepository(snapshot: unknown): PreparedRepository {
     if (frozenRules.length) index.byName.set(name, frozenRules);
     return Object.freeze({ name, extractors: Object.freeze(copy), rules: frozenRules });
   });
-  const counts: Readonly<Record<string, number>> | undefined = isRecord(dropped)
-    ? Object.fromEntries(Object.entries(dropped).filter(([key, value]) => /^[a-zA-Z]{1,32}$/.test(key) && Number.isSafeInteger(value) && (value as number) >= 0)) as Record<string, number>
-    : undefined;
+  const droppedRecord = recordOf(dropped);
+  let counts: Readonly<Record<string, number>> | undefined;
+  if (droppedRecord !== null) {
+    const countsMap: Record<string, number> = {};
+    for (const [key, value] of Object.entries(droppedRecord)) {
+      if (/^[a-zA-Z]{1,32}$/.test(key) && typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+        countsMap[key] = value;
+      }
+    }
+    counts = countsMap;
+  }
   index.contentScan = index.contentJobs.map(({ source: pattern, replacement }): ScannerJob => [pattern, replacement, 'content']);
   index.referenceScan = index.referenceJobs.map(({ source: pattern, target }): ScannerJob => [pattern, null, target]);
   const result: PreparedRepository = Object.freeze({
@@ -750,8 +800,8 @@ function prepareRepository(snapshot: unknown): PreparedRepository {
 // identity in the WeakMap. prepareRetireCatalog stays fail-closed; only inspection is softened.
 function repositoryIndex(snapshot: unknown): RepositoryIndex | null {
   try {
-    const snapshotView = snapshot as { readonly format?: unknown } | null;
-    if (snapshotView?.format !== RETIRE_FORMAT) return null;
+    const format: unknown = recordOf(snapshot)?.['format'];
+    if (format !== RETIRE_FORMAT) return null;
     if (isWeakMapKey(snapshot) && repositories.has(snapshot)) return repositories.get(snapshot) ?? null;
     try {
       return repositories.get(prepareRepository(snapshot)) ?? null;
@@ -802,22 +852,18 @@ export function projectRetireRepository(
   }
   const components: ProjectedComponent[] = [];
   for (const [name, component] of Object.entries(data)) {
-    const componentView = component as {
-      readonly vulnerabilities?: unknown;
-      readonly extractors?: unknown;
-    } | null;
-    if (SKIPPED_COMPONENTS.has(name) || !COMPONENT_NAME.test(name) || !isRecord(componentView)) continue;
+    const componentRecord = recordOf(component);
+    if (SKIPPED_COMPONENTS.has(name) || !COMPONENT_NAME.test(name) || componentRecord === null) continue;
     const rules: ProjectedRule[] = [];
-    const vulnerabilityList: readonly unknown[] = Array.isArray(componentView.vulnerabilities) ? componentView.vulnerabilities : [];
+    const vulnerabilitiesValue: unknown = componentRecord['vulnerabilities'];
+    const vulnerabilityList: readonly unknown[] = Array.isArray(vulnerabilitiesValue) ? vulnerabilitiesValue : [];
     for (const item of vulnerabilityList) {
-      const itemView = item as {
-        readonly atOrAbove?: unknown;
-        readonly below?: unknown;
-        readonly excludes?: unknown;
-        readonly identifiers?: { readonly CVE?: unknown; readonly githubID?: unknown } | null;
-      } | null;
-      const cve: string[] = [...new Set(strings(itemView?.identifiers?.CVE).filter(isCve))];
-      const githubId: unknown = itemView?.identifiers?.githubID;
+      const itemRecord = recordOf(item);
+      const atOrAboveValue: unknown = itemRecord?.['atOrAbove'];
+      const belowValue: unknown = itemRecord?.['below'];
+      const identifiersRecord = recordOf(itemRecord?.['identifiers']);
+      const cve: string[] = [...new Set(strings(identifiersRecord?.['CVE']).filter(isCve))];
+      const githubId: unknown = identifiersRecord?.['githubID'];
       const ghsa: string[] = typeof githubId === 'string' && GHSA.test(githubId) ? [githubId] : [];
       if (!cve.length && !ghsa.length) {
         dropped.unidentified += 1;
@@ -827,27 +873,31 @@ export function projectRetireRepository(
         dropped.ghsaOnly += 1;
         continue;
       }
-      const excludesValue: unknown = itemView?.excludes ?? [];
-      const bounds: readonly unknown[] = [itemView?.atOrAbove, itemView?.below].filter((bound: unknown) => bound !== undefined);
+      const excludesValue: unknown = itemRecord?.['excludes'] ?? [];
+      const bounds: readonly unknown[] = [atOrAboveValue, belowValue].filter((bound: unknown) => bound !== undefined);
       if (!bounds.every((bound: unknown) => typeof bound === 'string' && RULE_VERSION.test(bound))
           || !Array.isArray(excludesValue) || !excludesValue.every((value: unknown) => typeof value === 'string' && RULE_VERSION.test(value))) {
         dropped.invalidRange += 1;
         continue;
       }
-      const excludesList: readonly string[] = excludesValue as readonly string[];
+      const excludesList: string[] = strings(excludesValue);
       rules.push({
-        ...(itemView?.atOrAbove !== undefined && { atOrAbove: itemView.atOrAbove as string }),
-        ...(itemView?.below !== undefined && { below: itemView.below as string }),
+        ...(typeof atOrAboveValue === 'string' && { atOrAbove: atOrAboveValue }),
+        ...(typeof belowValue === 'string' && { below: belowValue }),
         excludes: [...excludesList], cve, ghsa: includeGhsa ? ghsa : [],
       });
     }
-    const extractorsValue: unknown = componentView.extractors;
+    const extractorsValue: unknown = componentRecord['extractors'];
     const extractors: Record<string, unknown> = isRecord(extractorsValue) ? extractorsValue : {};
     const hashesValue: unknown = extractors['hashes'];
-    const hashes: Record<string, string> = Object.fromEntries(
-      Object.entries(isRecord(hashesValue) ? hashesValue : {})
-        .filter((entry: readonly [string, unknown]) => SHA1.test(entry[0]) && typeof entry[1] === 'string' && DETECTED_VERSION.test(entry[1])),
-    ) as Record<string, string>;
+    const hashes: Record<string, string> = {};
+    if (isRecord(hashesValue)) {
+      for (const [hashKey, hashVersion] of Object.entries(hashesValue)) {
+        if (SHA1.test(hashKey) && typeof hashVersion === 'string' && DETECTED_VERSION.test(hashVersion)) {
+          hashes[hashKey] = hashVersion;
+        }
+      }
+    }
     const projected: ProjectedComponent['extractors'] = {
       filename: strings(extractors['filename']), uri: strings(extractors['uri']), filecontent: strings(extractors['filecontent']),
       filecontentreplace: strings(extractors['filecontentreplace']), hashes,
@@ -891,9 +941,13 @@ function runScanner(jobs: readonly ScannerJob[], texts: readonly ScannerText[], 
   const results: ScannerRow[] = [];
   const foundRows: readonly unknown[] = Array.isArray(found) ? found : [];
   for (let index = 0; index < foundRows.length && results.length < 4096; index += 1) {
-    const [text, job, value] = foundRows[index] as readonly unknown[];
-    if (Number.isInteger(text) && Number.isInteger(job) && typeof value === 'string' && value.length <= 128) {
-      results.push([text as number, job as number, value]);
+    const rowValue: unknown = foundRows[index];
+    const row: readonly unknown[] = Array.isArray(rowValue) ? rowValue : [];
+    const text: unknown = row[0];
+    const job: unknown = row[1];
+    const value: unknown = row[2];
+    if (typeof text === 'number' && Number.isInteger(text) && typeof job === 'number' && Number.isInteger(job) && typeof value === 'string' && value.length <= 128) {
+      results.push([text, job, value]);
     }
   }
   return results;
@@ -901,13 +955,12 @@ function runScanner(jobs: readonly ScannerJob[], texts: readonly ScannerText[], 
 
 function boundedInteger(value: unknown, fallback: number, minimum: number, maximum: number): number {
   if (value === undefined) return fallback;
-  if (!Number.isSafeInteger(value) || (value as number) < minimum || (value as number) > maximum) throw new Error('Invalid script inspection limit.');
-  return value as number;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < minimum || value > maximum) throw new Error('Invalid script inspection limit.');
+  return value;
 }
 
 function httpReference(reference: unknown): URL | null {
-  const referenceView = reference as { readonly url?: unknown } | null;
-  const raw: unknown = typeof reference === 'string' ? reference : referenceView?.url;
+  const raw: unknown = typeof reference === 'string' ? reference : recordOf(reference)?.['url'];
   if (typeof raw !== 'string' || raw.length > 2048) return null;
   try {
     const url = new URL(raw);
@@ -936,12 +989,13 @@ export function detectReferenceComponents(
   const owners: number[] = [];
   const conflictList: readonly unknown[] = Array.isArray(referenceConflicts) ? referenceConflicts : [];
   const conflicts = new Set(conflictList.flatMap((entry: unknown): string[] => {
-    const entryView = entry as { readonly url?: unknown; readonly name?: unknown } | null;
-    const { url, name } = entryView ?? {};
+    const entryRecord = recordOf(entry);
+    const url: unknown = entryRecord?.['url'];
+    const name: unknown = entryRecord?.['name'];
     const parsed = httpReference(url);
     if (!parsed) return [];
     parsed.hash = '';
-    return [`${parsed.href}\u0000${name}`];
+    return [`${parsed.href}\u0000${scalarKeyText(name)}`];
   }));
   const urls = new Map<number, string>();
   list.forEach((reference: unknown, position: number) => {
@@ -962,14 +1016,15 @@ export function detectReferenceComponents(
   const detections = new Map<string, ReferenceDetection | null>();
   for (const [text, job, value] of found) {
     const version = retireVersion(value);
-    if (!version || HASH_LIKE.test(version)) continue;
+    if (version === null || HASH_LIKE.test(version)) continue;
     const referenceJob = index.referenceJobs[job];
     if (referenceJob === undefined) continue;
     const { name, method } = referenceJob;
     const reference = owners[text];
     if (reference === undefined) continue;
-    if (conflicts.has(`${urls.get(reference)}\u0000${name}`)) continue;
-    const key = `${reference}|${name}`;
+    const href: string = urls.get(reference) ?? '';
+    if (conflicts.has(`${href}\u0000${name}`)) continue;
+    const key = `${String(reference)}|${name}`;
     const previous: ReferenceDetection | null | undefined = detections.get(key);
     if (previous === undefined) detections.set(key, Object.freeze({ name, version, method, reference }));
     else if (previous?.version !== version) detections.set(key, null);
@@ -1002,7 +1057,7 @@ function licenseBannerDetections(content: string): ContentDetection[] {
     const versionText = match[2];
     if (versionText === undefined) continue;
     const version = retireVersion(versionText);
-    if (version) detections.push({ name, version, method: 'license-banner' });
+    if (version !== null) detections.push({ name, version, method: 'license-banner' });
   }
   return detections;
 }
@@ -1032,7 +1087,10 @@ export function detectContentComponents(
     if (contentJob === undefined) continue;
     const { name, method } = contentJob;
     const version = retireVersion(value);
-    if (version) hits[method as 'filecontent' | 'filecontentreplace'].push({ name, version, method });
+    if (version !== null) {
+      const bucket: ContentDetection[] | null = method === 'filecontent' ? hits.filecontent : method === 'filecontentreplace' ? hits.filecontentreplace : null;
+      if (bucket !== null) bucket.push({ name, version, method });
+    }
   }
   let chosen: ContentDetection[] = hits.filecontent.length ? hits.filecontent : hits.filecontentreplace;
   if (!chosen.length) {
@@ -1054,7 +1112,10 @@ export function detectContentComponents(
   for (const [name, versions] of versionsByName) {
     // Distinct markers in one body can be stale or bundled. They do not establish one served version.
     if (versions.size > 1) ambiguous.push(name);
-    else detections.push(Object.freeze(versions.values().next().value as ContentDetection));
+    else {
+      const first = versions.values().next().value;
+      if (first !== undefined) detections.push(Object.freeze(first));
+    }
   }
   return { state: 'inspected', detections: detections.slice(0, MATCH_LIMIT), ...(ambiguous.length && { ambiguous }) };
 }
@@ -1065,7 +1126,8 @@ export function selectSameOriginScripts(
   options: { readonly maxFiles?: unknown } = {},
 ): SameOriginScriptSelection {
   const { maxFiles } = options;
-  const page = new URL(target as string);
+  if (typeof target !== 'string') throw new TypeError('Invalid URL');
+  const page = new URL(target);
   const limit = boundedInteger(maxFiles, SCRIPT_LIMITS.maxFiles, 1, 20);
   const seen = new Set<string>();
   const ranked: URL[][] = [[], [], []];
@@ -1080,9 +1142,9 @@ export function selectSameOriginScripts(
     url.hash = '';
     if (seen.has(url.href)) continue;
     seen.add(url.href);
-    const library = KNOWN_SCRIPT_FILE.exec(url.pathname.split('/').at(-1) as string);
+    const library = KNOWN_SCRIPT_FILE.exec(url.pathname.split('/').at(-1) ?? '');
     // Rank exact basenames for body inspection. Query parameters do not establish the version.
-    const priority: number = library?.[1] ? 0 : library ? 1 : 2;
+    const priority: number = library !== null && library[1] !== undefined ? 0 : library !== null ? 1 : 2;
     const bucket = ranked[priority];
     if (bucket === undefined) continue;
     bucket.push(url);
@@ -1111,8 +1173,7 @@ function distinctReferences(references: unknown, include: (url: URL) => boolean)
 }
 
 function responseBody(response: unknown): BufferBytes | null {
-  const responseView = response as { readonly body?: unknown } | null;
-  const bodyValue: unknown = responseView?.body;
+  const bodyValue: unknown = recordOf(response)?.['body'];
   if (Buffer.isBuffer(bodyValue)) return bodyValue;
   if (bodyValue instanceof Uint8Array) return Buffer.from(bodyValue);
   return typeof bodyValue === 'string' ? Buffer.from(bodyValue, 'utf8') : null;
@@ -1125,7 +1186,8 @@ export async function collectScriptEvidence(options: CollectScriptEvidenceOption
     target, allowedHosts, sameOriginScripts = [], externalScripts = [], referenceHints = [], referenceConflicts = [], fetchScript, snapshot,
     maxFiles, maxBytes, timeoutMs, budgetMs,
   } = options;
-  const page = new URL(target as string);
+  if (typeof target !== 'string') throw new TypeError('Invalid URL');
+  const page = new URL(target);
   if (page.protocol !== 'https:' || page.username || page.password
       || !Array.isArray(allowedHosts) || !allowedHosts.includes(page.hostname)) {
     throw new Error('Script inspection requires an allowed HTTPS target.');
@@ -1146,19 +1208,21 @@ export async function collectScriptEvidence(options: CollectScriptEvidenceOption
   const references: ReferenceDetection[] = detectReferenceComponents(referenced, snapshot, { referenceConflicts });
   const hints: readonly unknown[] = Array.isArray(referenceHints) ? referenceHints : [];
   for (const hint of hints) {
-    const hintView = hint as { readonly url?: unknown; readonly name?: unknown; readonly version?: unknown } | null;
-    const { url, name, version } = hintView ?? {};
+    const hintRecord = recordOf(hint);
+    const url: unknown = hintRecord?.['url'];
+    const name: unknown = hintRecord?.['name'];
+    const version: unknown = hintRecord?.['version'];
     const parsed = httpReference(url);
-    if (!parsed || typeof name !== 'string' || !COMPONENT_NAME.test(name) || classifyVersion(version).kind === 'invalid') continue;
+    if (!parsed || typeof name !== 'string' || !COMPONENT_NAME.test(name) || typeof version !== 'string' || classifyVersion(version).kind === 'invalid') continue;
     parsed.hash = '';
     const reference: number | undefined = positions.get(parsed.href);
-    if (reference !== undefined) references.push({ name, version: version as string, method: 'reference', reference });
+    if (reference !== undefined) references.push({ name, version, method: 'reference', reference });
   }
   const content = new Map<string, ContentResult>();
-  if (typeof fetchScript !== 'function') {
+  if (!isScriptFetchFn(fetchScript)) {
     summary.notFetched += selected.length;
   } else {
-    const fetchFn: ScriptFetchFn = fetchScript as ScriptFetchFn;
+    const fetchFn: ScriptFetchFn = fetchScript;
     const started = performance.now();
     for (const url of selected) {
       if (performance.now() - started > budget) {
@@ -1172,22 +1236,19 @@ export async function collectScriptEvidence(options: CollectScriptEvidenceOption
         summary.failed += 1;
         continue;
       }
-      const responseView = response as {
-        readonly contentType?: unknown;
-        readonly status?: unknown;
-        readonly truncated?: unknown;
-        readonly body?: unknown;
-      } | null;
+      const responseRecord = recordOf(response);
       // Non-string contentType is malformed transport output: treat it as an unknown type (rejected below), not as absent.
-      const contentTypeValue: unknown = responseView?.contentType;
+      const contentTypeValue: unknown = responseRecord?.['contentType'];
+      const statusValue: unknown = responseRecord?.['status'];
+      const truncatedValue: unknown = responseRecord?.['truncated'];
       const contentTypeText: string = typeof contentTypeValue === 'string'
         ? contentTypeValue
         : contentTypeValue == null ? '' : 'unknown';
       const media = (contentTypeText.split(';')[0] ?? '').trim().toLowerCase();
       const body = responseBody(response);
-      if (responseView?.status !== 200 || !body) summary.failed += 1;
+      if (statusValue !== 200 || !body) summary.failed += 1;
       else if (media && !SCRIPT_MEDIA.has(media)) summary.rejectedType += 1;
-      else if (responseView.truncated === true || body.length > bytesLimit) summary.tooLarge += 1;
+      else if (truncatedValue === true || body.length > bytesLimit) summary.tooLarge += 1;
       else {
         const result = detectContentComponents(body, snapshot, { maxBytes: bytesLimit, timeoutMs: scanLimit });
         if (result.state === 'inspected') {
@@ -1208,10 +1269,13 @@ export async function collectScriptEvidence(options: CollectScriptEvidenceOption
     const url = new URL(href);
     const body: ContentResult | undefined = content.get(href);
     // The served body supersedes the file name for the same component.
-    if (body?.detections.some(({ name }: ContentDetection) => name === detection.name) || body?.ambiguous?.includes(detection.name)) continue;
+    const superseded: boolean = body !== undefined
+      && (body.detections.some(({ name }: ContentDetection) => name === detection.name)
+        || (body.ambiguous !== undefined && body.ambiguous.includes(detection.name)));
+    if (superseded) continue;
     const classified = classifyVersion(detection.version);
     const normalizedVersion: string | undefined = classified.kind === 'invalid' ? undefined : classified.version;
-    const key = `${detection.reference}|${detection.name}|${normalizedVersion}`;
+    const key = `${String(detection.reference)}|${detection.name}|${normalizedVersion ?? ''}`;
     if (seenReferences.has(key)) continue;
     seenReferences.add(key);
     detections.push(Object.freeze({ name: detection.name, version: detection.version, method: detection.method,
@@ -1232,18 +1296,16 @@ function collectEntries(components: unknown): { entries: CollectedEntry[]; input
   const componentList: readonly unknown[] = Array.isArray(components) ? components : [];
   for (const component of componentList) {
     inputs += 1;
-    const componentView = component as {
-      readonly name?: unknown;
-      readonly version?: unknown;
-      readonly method?: unknown;
-    } | null;
-    const { name, version, method } = componentView ?? {};
+    const componentRecord = recordOf(component);
+    const name: unknown = componentRecord?.['name'];
+    const version: unknown = componentRecord?.['version'];
+    const method: unknown = componentRecord?.['method'];
     const info = classifyVersion(version);
     if (info.kind === 'invalid') { invalid += 1; continue; }
     if (typeof name !== 'string' || !COMPONENT_NAME.test(name)) continue;
     const key = `${name}\u0000${info.version}`;
     const entry: CollectedEntry = entries.get(key) ?? { name, info };
-    if (isContentMethod(method) && (!entry.bodyMethod || entry.bodyMethod === 'license-banner')) entry.bodyMethod = method as string;
+    if (typeof method === 'string' && isContentMethod(method) && (entry.bodyMethod === undefined || entry.bodyMethod === 'license-banner')) entry.bodyMethod = method;
     entries.set(key, entry);
   }
   // Deterministic order before the cap, so which entries overflow does not depend on input order (R14-05).
@@ -1266,7 +1328,7 @@ function rowsFor(name: string, version: string, rules: readonly RetireRule[], ex
     const [ghsa, ...extraGhsa] = rule.ghsa;
     if (rule.cve.length) {
       for (const cve of rule.cve) {
-        const row: AdvisoryRow = { component: name, version, cve, ...(ghsa && { ghsa }), ...extra };
+        const row: AdvisoryRow = { component: name, version, cve, ...(ghsa !== undefined && { ghsa }), ...extra };
         rows.push(row);
       }
       // GHSA IDs beyond the first still belong to this rule; report each on its own row (R14-02).
@@ -1287,7 +1349,7 @@ function rowsFor(name: string, version: string, rules: readonly RetireRule[], ex
 function uniqueRows(rows: readonly AdvisoryRow[]): readonly AdvisoryRow[] {
   const seen = new Set<string>();
   return rows.filter((row: AdvisoryRow) => {
-    const key = `${row.component}|${row.version}|${row.cve ?? row.ghsa}`;
+    const key = `${row.component}|${row.version}|${row.cve ?? row.ghsa ?? ''}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -1302,7 +1364,7 @@ function correlate(entries: readonly CollectedEntry[], byName: ReadonlyMap<strin
   let covered = 0;
   for (const { name, info, bodyMethod } of entries) {
     const rules: readonly RetireRule[] | undefined = byName.get(name);
-    if (!rules?.length) continue;
+    if (rules === undefined || rules.length === 0) continue;
     covered += 1;
     const matched: RetireRule[] = [];
     const patched: RetireRule[] = [];
@@ -1311,10 +1373,13 @@ function correlate(entries: readonly CollectedEntry[], byName: ReadonlyMap<strin
       if (affected) (rule.excludes.includes(info.version) ? patched : matched).push(rule);
     }
     const matchedIds = new Set(matched.flatMap((rule: RetireRule) => [...rule.cve, ...rule.ghsa]));
-    excluded.push(...rowsFor(name, info.version, patched).filter((row: AdvisoryRow) => !matchedIds.has(row.cve ?? row.ghsa as string)));
+    excluded.push(...rowsFor(name, info.version, patched).filter((row: AdvisoryRow) => {
+      const rowId: string = row.cve ?? row.ghsa ?? '';
+      return !matchedIds.has(rowId);
+    }));
     if (!matched.length) continue;
     if (info.kind === 'distributor') indeterminate.push(...rowsFor(name, info.version, matched));
-    else if (bodyMethod) confirmed.push(...rowsFor(name, info.version, matched, {
+    else if (bodyMethod !== undefined) confirmed.push(...rowsFor(name, info.version, matched, {
       basis: 'confirmed',
       basisLabel: bodyMethod === 'license-banner' ? '版確認済み（実ファイルのライセンス表記）' : '版確認済み（実ファイルの版）',
     }));
@@ -1328,24 +1393,24 @@ function correlate(entries: readonly CollectedEntry[], byName: ReadonlyMap<strin
 
 function summarizeMatches(values: readonly string[]): string {
   const text = values.slice(0, DISPLAY_LIMIT).join('、');
-  return values.length > DISPLAY_LIMIT ? `${text}（全${values.length}件中${DISPLAY_LIMIT}件表示）` : text;
+  return values.length > DISPLAY_LIMIT ? `${text}（全${String(values.length)}件中${String(DISPLAY_LIMIT)}件表示）` : text;
 }
 
 function pairLabels(rows: readonly AdvisoryRow[]): string[] {
-  return rows.map((row: AdvisoryRow) => `${row.component} ${row.version} → ${row.cve ?? row.ghsa}`);
+  return rows.map((row: AdvisoryRow) => `${row.component} ${row.version} → ${row.cve ?? row.ghsa ?? ''}`);
 }
 
 function scriptCoverage(summary: unknown): string {
   if (!isRecord(summary)) return '';
   const count = (key: string): number => {
     const value: unknown = summary[key];
-    return Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : 0;
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
   };
   const gaps: ReadonlyArray<readonly [string, string]> = [['取得失敗', 'failed'], ['対象外の形式', 'rejectedType'], ['上限超過', 'tooLarge'], ['解析時間の上限', 'timedOut'],
     ['同じファイル内で版候補が矛盾', 'ambiguous'], ['未取得', 'notFetched']];
   const gapText: string[] = gaps
-    .filter(([, key]: readonly [string, string]) => count(key)).map(([label, key]: readonly [string, string]) => `${label} ${count(key)}件`);
-  return [`同一オリジンの JS ${count('sameOrigin')}件中 実体を確認 ${count('inspected')}件`, ...gapText].join('、');
+    .filter(([, key]: readonly [string, string]) => count(key)).map(([label, key]: readonly [string, string]) => `${label} ${String(count(key))}件`);
+  return [`同一オリジンの JS ${String(count('sameOrigin'))}件中 実体を確認 ${String(count('inspected'))}件`, ...gapText].join('、');
 }
 
 const CVE_COMMON: CveCommon = {
@@ -1384,13 +1449,13 @@ function evaluateAdvisories(components: unknown, snapshot: unknown, options: Adv
   const coverage = scriptCoverage(scripts);
   const indexSource: string | undefined = index?.source;
   const sourceUrl: string | undefined = SOURCE.test(indexSource ?? '') ? indexSource : undefined;
-  const dataset: { readonly sourceUrl?: string; readonly source?: string } = sourceUrl ? {
+  const dataset: { readonly sourceUrl?: string; readonly source?: string } = sourceUrl !== undefined ? {
     sourceUrl,
-    source: `Retire.js（Apache-2.0、影響範囲と公開 ID の抜粋） ${sourceUrl} / 版の日付 ${index?.publishedAt ?? '未設定'} / 元データ SHA-256 ${index?.digest}`,
+    source: `Retire.js（Apache-2.0、影響範囲と公開 ID の抜粋） ${sourceUrl} / 版の日付 ${index?.publishedAt ?? '未設定'} / 元データ SHA-256 ${index?.digest ?? 'undefined'}`,
   } : {};
   if (index && !isFresh(index.publishedAt, now, index.source, index.digest)) {
     return { check: { ...CVE_COMMON, ...dataset, status: 'unverified',
-      evidence: `データの公開日が鮮度の条件（${MAX_DATA_AGE_DAYS}日以内）を満たしません。`,
+      evidence: `データの公開日が鮮度の条件（${String(MAX_DATA_AGE_DAYS)}日以内）を満たしません。`,
       observedValue: coverage ? `未照合 ／ ${coverage}` : '未照合' }, ...none, cveUnavailable: 'stale' as const };
   }
   if (!index || !Array.isArray(components) || !components.length) {
@@ -1406,17 +1471,17 @@ function evaluateAdvisories(components: unknown, snapshot: unknown, options: Adv
   const result: CorpusResult = correlate(entries, index.byName);
   const { confirmed, candidates, indeterminate, excluded } = result;
   const segments: string[] = [
-    ...(confirmed.length ? [`版確認済みの照合候補 ${confirmed.length}件：${summarizeMatches(pairLabels(confirmed))}`] : []),
-    ...(candidates.length ? [`推定版の照合候補 ${candidates.length}件：${summarizeMatches(pairLabels(candidates))}`] : []),
-    ...(indeterminate.length ? [`バックポート判定不能（未確認） ${indeterminate.length}件：${summarizeMatches(pairLabels(indeterminate))}`] : []),
-    ...(excluded.length ? [`修正版としてデータで除外 ${excluded.length}件：${summarizeMatches(pairLabels(excluded))}`] : []),
-    ...(!confirmed.length && !candidates.length ? [`同梱データで照合した識別候補 ${result.covered}件 / 検出候補 ${inputs}件`] : []),
-    ...(invalid ? [`解釈できない版 ${invalid}件は未照合`] : []),
-    ...(overflow ? [`照合の上限（${MAX_ENTRIES}件）を超えた ${overflow}件は未照合：${summarizeMatches(overflowLabels)}`] : []),
-    ...(index.legacy && index.droppedRules ? [`旧形式データで読み込めなかった規則 ${index.droppedRules}件は未照合`] : []),
+    ...(confirmed.length ? [`版確認済みの照合候補 ${String(confirmed.length)}件：${summarizeMatches(pairLabels(confirmed))}`] : []),
+    ...(candidates.length ? [`推定版の照合候補 ${String(candidates.length)}件：${summarizeMatches(pairLabels(candidates))}`] : []),
+    ...(indeterminate.length ? [`バックポート判定不能（未確認） ${String(indeterminate.length)}件：${summarizeMatches(pairLabels(indeterminate))}`] : []),
+    ...(excluded.length ? [`修正版としてデータで除外 ${String(excluded.length)}件：${summarizeMatches(pairLabels(excluded))}`] : []),
+    ...(!confirmed.length && !candidates.length ? [`同梱データで照合した識別候補 ${String(result.covered)}件 / 検出候補 ${String(inputs)}件`] : []),
+    ...(invalid ? [`解釈できない版 ${String(invalid)}件は未照合`] : []),
+    ...(overflow ? [`照合の上限（${String(MAX_ENTRIES)}件）を超えた ${String(overflow)}件は未照合：${summarizeMatches(overflowLabels)}`] : []),
+    ...(index.legacy && index.droppedRules ? [`旧形式データで読み込めなかった規則 ${String(index.droppedRules)}件は未照合`] : []),
     ...(coverage ? [coverage] : []),
   ];
-  const usesGhsa = [confirmed, candidates, indeterminate, excluded].some((rows: readonly AdvisoryRow[]) => rows.some((row: AdvisoryRow) => row.ghsa));
+  const usesGhsa = [confirmed, candidates, indeterminate, excluded].some((rows: readonly AdvisoryRow[]) => rows.some((row: AdvisoryRow) => row.ghsa !== undefined));
   const cves = (rows: readonly AdvisoryRow[]): string[] => [...new Set(rows.map((row: AdvisoryRow) => row.cve).filter((value): value is string => Boolean(value)))];
   return {
     check: {
@@ -1424,9 +1489,9 @@ function evaluateAdvisories(components: unknown, snapshot: unknown, options: Adv
       status: confirmed.length || candidates.length ? 'review' : 'unverified',
       evidence: cveEvidence(result) + 'この照合データは CVSS 深刻度や提供元が指定した修正版を収録していません。',
       observedValue: segments.join(' ／ '),
-      sourceUrl: usesGhsa && sourceUrl ? [sourceUrl, GHSA_LICENSE_URL] : sourceUrl,
-      source: dataset.source && (dataset.source
-        + (usesGhsa ? ` ／ GHSA ID：GitHub Advisory Database（CC BY 4.0、ID のみ抜粋） ${GHSA_LICENSE_URL}` : '')),
+      sourceUrl: usesGhsa && sourceUrl !== undefined ? [sourceUrl, GHSA_LICENSE_URL] : sourceUrl,
+      source: dataset.source !== undefined && dataset.source !== '' ? dataset.source
+        + (usesGhsa ? ` ／ GHSA ID：GitHub Advisory Database（CC BY 4.0、ID のみ抜粋） ${GHSA_LICENSE_URL}` : '') : dataset.source,
       // Rows for the report tables: matched rows carry basis (confirmed / candidate). Backport-unknown rows stay apart.
       candidates: [...confirmed, ...candidates],
       indeterminate,
@@ -1454,12 +1519,10 @@ export function prepareKevCatalog(catalog: unknown): PreparedKevCatalog {
     throw new Error('Invalid CISA KEV catalog projection.');
   }
   try {
-    const catalogView = catalog as {
-      readonly catalogVersion?: unknown;
-      readonly sha256?: unknown;
-      readonly ids?: unknown;
-    } | null;
-    const { catalogVersion, sha256, ids } = catalogView ?? {};
+    const catalogRecord = recordOf(catalog);
+    const catalogVersion: unknown = catalogRecord?.['catalogVersion'];
+    const sha256: unknown = catalogRecord?.['sha256'];
+    const ids: unknown = catalogRecord?.['ids'];
     if (typeof catalogVersion !== 'string' || !KEV_VERSION.test(catalogVersion)
         || typeof sha256 !== 'string' || !SHA256.test(sha256) || !Array.isArray(ids) || !ids.length) {
       throw new Error('Invalid CISA KEV catalog projection.');
@@ -1469,7 +1532,8 @@ export function prepareKevCatalog(catalog: unknown): PreparedKevCatalog {
     if (!entries.every(isCve) || new Set(entries).size !== entries.length) {
       throw new Error('Invalid CISA KEV catalog identifiers.');
     }
-    const prepared: PreparedKevCatalog = Object.freeze({ catalogVersion, sha256, ids: Object.freeze([...entries] as readonly string[]) });
+    const idsValidated: string[] = entries.filter(isCve);
+    const prepared: PreparedKevCatalog = Object.freeze({ catalogVersion, sha256, ids: Object.freeze(idsValidated) });
     if (cacheable) kevCatalogs.set(catalog, prepared);
     return prepared;
   } catch (error) {
@@ -1494,19 +1558,16 @@ export function projectKevCatalog(content: unknown, expectedSha256: unknown): Pr
   const sha256 = createHash('sha256').update(content).digest('hex');
   if (sha256 !== expectedSha256) throw new Error('CISA KEV catalog digest mismatch.');
   const data: unknown = JSON.parse(content.toString('utf8'));
-  const dataView = data as {
-    readonly vulnerabilities?: unknown;
-    readonly count?: unknown;
-    readonly catalogVersion?: unknown;
-  } | null;
-  const vulnerabilities: unknown = dataView?.vulnerabilities;
-  if (!Array.isArray(vulnerabilities) || dataView?.count !== vulnerabilities.length) {
+  const dataRecord = recordOf(data);
+  const vulnerabilities: unknown = dataRecord?.['vulnerabilities'];
+  const countValue: unknown = dataRecord?.['count'];
+  if (!Array.isArray(vulnerabilities) || countValue !== vulnerabilities.length) {
     throw new Error('Invalid CISA KEV catalog count.');
   }
   const vulnerabilityList: readonly unknown[] = vulnerabilities;
   return prepareKevCatalog({
-    catalogVersion: dataView?.catalogVersion, sha256,
-    ids: vulnerabilityList.map((entry: unknown) => (entry as { readonly cveID?: unknown } | null)?.cveID),
+    catalogVersion: dataRecord?.['catalogVersion'], sha256,
+    ids: vulnerabilityList.map((entry: unknown) => recordOf(entry)?.['cveID']),
   });
 }
 
@@ -1515,7 +1576,7 @@ export function projectKevCatalog(content: unknown, expectedSha256: unknown): Pr
 export function isKevCatalogFresh(catalogVersion: unknown, now: Date = new Date(), maxAgeDays: number = MAX_DATA_AGE_DAYS): boolean {
   const versionText = typeof catalogVersion === 'string' ? catalogVersion : '';
   const match = KEV_VERSION.exec(versionText);
-  if (!match || !Number.isFinite(now?.getTime?.())) return false;
+  if (!match || !Number.isFinite(now.getTime())) return false;
   const released = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
   if (new Date(released).getUTCDate() !== Number(match[3])) return false;
   return isFreshSnapshot('cisa-kev', versionText, new Date(released).toISOString(), now, maxAgeDays * DAY_MS, DAY_MS);
@@ -1523,7 +1584,7 @@ export function isKevCatalogFresh(catalogVersion: unknown, now: Date = new Date(
 
 const KEV_COMMON: KevCommon = {
   id: 'kev-correlation', category: 'kev', title: 'CISA KEV 収載状況', scoreable: false,
-  criterion: `版確認済みまたは推定版の照合候補に含まれる CVE ID を、カタログ版の日付から${MAX_DATA_AGE_DAYS}日以内のローカルの CISA KEV カタログと照合します。バックポート判定不能の候補は照合しません。`,
+  criterion: `版確認済みまたは推定版の照合候補に含まれる CVE ID を、カタログ版の日付から${String(MAX_DATA_AGE_DAYS)}日以内のローカルの CISA KEV カタログと照合します。バックポート判定不能の候補は照合しません。`,
   verify: '管理側で配布中の実ファイルの版とパッチ適用状況を確認してください。',
   recommendation: '収載された CVE 候補の影響範囲と提供元の修正情報を優先して確認してください。',
 };
@@ -1539,9 +1600,9 @@ function inspectKev(evaluation: KevEvaluationInput, catalog: unknown, now: Date)
   const { catalogVersion, sha256, ids } = prepared;
   const base: KevCommon & { readonly source: string; readonly sourceUrl: string } = { ...KEV_COMMON, source: `CISA KEV ${KEV_SOURCE} / カタログ版 ${catalogVersion} / 元データ SHA-256 ${sha256}`, sourceUrl: KEV_SOURCE };
   if (!isKevCatalogFresh(catalogVersion, now)) {
-    return { ...base, status: 'unconfirmed', evidence: `カタログ版が鮮度の条件（${MAX_DATA_AGE_DAYS}日以内）を満たしません。`, observedValue: '未照合' };
+    return { ...base, status: 'unconfirmed', evidence: `カタログ版が鮮度の条件（${String(MAX_DATA_AGE_DAYS)}日以内）を満たしません。`, observedValue: '未照合' };
   }
-  const skipped = evaluation.indeterminate ? `バックポート判定不能の ${evaluation.indeterminate}件は照合していません。` : '';
+  const skipped = evaluation.indeterminate ? `バックポート判定不能の ${String(evaluation.indeterminate)}件は照合していません。` : '';
   const matched: string[] = [...new Set([...evaluation.confirmedCves, ...evaluation.candidateCves])];
   if (!matched.length) {
     // Name the side that actually blocks matching (R14-07): stale/missing CVE data is not "no candidates".
@@ -1562,15 +1623,15 @@ function inspectKev(evaluation: KevEvaluationInput, catalog: unknown, now: Date)
     return {
       ...base, status: 'unconfirmed', listed: [],
       evidence: 'このカタログ版に収載された CVE 候補はありません。対象ホストへの影響と悪用の有無は未確認です。' + skipped,
-      observedValue: `収載を確認した CVE 0件 / 照合した CVE 候補 ${matched.length}件`,
+      observedValue: `収載を確認した CVE 0件 / 照合した CVE 候補 ${String(matched.length)}件`,
     };
   }
   return {
     ...base, status: 'review', listed,
     evidence: 'CISA KEV に収載された CVE です。対象ホストへの影響と悪用の有無は未確認です。' + skipped,
     observedValue: [
-      ...(fromConfirmed.length ? [`確認済みの版 ${fromConfirmed.length}件：${summarizeMatches(fromConfirmed)}`] : []),
-      ...(fromCandidates.length ? [`CVE 候補 ${fromCandidates.length}件：${summarizeMatches(fromCandidates)}`] : []),
+      ...(fromConfirmed.length ? [`確認済みの版 ${String(fromConfirmed.length)}件：${summarizeMatches(fromConfirmed)}`] : []),
+      ...(fromCandidates.length ? [`CVE 候補 ${String(fromCandidates.length)}件：${summarizeMatches(fromCandidates)}`] : []),
     ].join(' ／ '),
   };
 }
@@ -1587,7 +1648,7 @@ export function inspectAdvisoryChecks(
   const evaluation: AdvisoryEvaluation = evaluateAdvisories(components, snapshot, { ...options, now });
   const productCandidateList: readonly unknown[] = Array.isArray(options.productCandidates) ? options.productCandidates : [];
   const productCves: string[] = productCandidateList
-    .map((row: unknown) => (row as { readonly cve?: unknown } | null)?.cve).filter(isCve);
+    .map((row: unknown) => recordOf(row)?.['cve']).filter(isCve);
   const candidateCves: string[] = [...new Set([...evaluation.candidateCves, ...productCves])];
   return [evaluation.check, inspectKev({ ...evaluation, candidateCves }, kevCatalog, now)];
 }
@@ -1598,22 +1659,18 @@ export function classifyRetireResults(report: unknown): RetireClassification {
   const groups = new Map<string, RetireCliGroup>();
   let unversioned = 0;
   let unidentified = 0;
-  const reportView = report as { readonly data?: unknown } | null;
-  const fileList: readonly unknown[] = Array.isArray(reportView?.data) ? reportView.data : [];
+  const dataValue: unknown = recordOf(report)?.['data'];
+  const fileList: readonly unknown[] = Array.isArray(dataValue) ? dataValue : [];
   for (const file of fileList) {
-    const fileView = file as { readonly results?: unknown } | null;
-    const resultList: readonly unknown[] = Array.isArray(fileView?.results) ? fileView.results : [];
+    const resultsValue: unknown = recordOf(file)?.['results'];
+    const resultList: readonly unknown[] = Array.isArray(resultsValue) ? resultsValue : [];
     for (const result of resultList) {
-      const resultView = result as {
-        readonly vulnerabilities?: unknown;
-        readonly component?: unknown;
-        readonly version?: unknown;
-        readonly detection?: unknown;
-      } | null;
-      const vulnerabilities: readonly unknown[] = Array.isArray(resultView?.vulnerabilities) ? resultView.vulnerabilities : [];
-      const componentName: unknown = resultView?.component;
-      const versionValue: unknown = resultView?.version;
-      const detectionValue: unknown = resultView?.detection;
+      const resultRecord = recordOf(result);
+      const vulnerabilitiesValue: unknown = resultRecord?.['vulnerabilities'];
+      const vulnerabilities: readonly unknown[] = Array.isArray(vulnerabilitiesValue) ? vulnerabilitiesValue : [];
+      const componentName: unknown = resultRecord?.['component'];
+      const versionValue: unknown = resultRecord?.['version'];
+      const detectionValue: unknown = resultRecord?.['detection'];
       if (!vulnerabilities.length || typeof componentName !== 'string') continue;
       const info = classifyVersion(typeof versionValue === 'string' ? versionValue.replace(MIN_SUFFIX, '') : undefined);
       if (info.kind === 'invalid') {
@@ -1622,12 +1679,9 @@ export function classifyRetireResults(report: unknown): RetireClassification {
       }
       const ids: string[] = [];
       for (const vulnerability of vulnerabilities) {
-        const identifiers = (vulnerability as { readonly identifiers?: unknown } | null)?.identifiers as {
-          readonly CVE?: unknown;
-          readonly githubID?: unknown;
-        } | null | undefined;
-        const cve: string[] = strings(identifiers?.CVE).filter(isCve);
-        const githubId: unknown = identifiers?.githubID;
+        const identifiersRecord = recordOf(recordOf(vulnerability)?.['identifiers']);
+        const cve: string[] = strings(identifiersRecord?.['CVE']).filter(isCve);
+        const githubId: unknown = identifiersRecord?.['githubID'];
         if (cve.length) ids.push(...cve);
         else if (typeof githubId === 'string' && GHSA.test(githubId)) ids.push(githubId);
         else unidentified += 1;
