@@ -44,7 +44,7 @@ export function checkSyntheticReplay({ env = process.env, execute = execFileSync
     } catch {
       // The launcher can fail without worker output.
     }
-    throw new Error(reason ?? 'Sandbox did not complete the fixed, read-only replay check.');
+    throw new Error(reason ?? 'Sandbox did not complete the fixed, read-only replay check.', { cause: error });
   }
   const cookie = value?.cookies?.attributes?.[0];
   if (value?.schemaVersion !== 1 || value.mode !== 'offline-fixture-replay' || value.status !== 'observed'

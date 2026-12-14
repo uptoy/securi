@@ -179,7 +179,7 @@ test('T10: HTML and PDF show the same target, plan and counts from one model, wi
 
   // The plan label is bound to its label in each rendering, not just present.
   assert.match(htmlRaw, /<dt>診断モード<\/dt><dd>詳細診断<\/dd>/);
-  assert.ok(pdf.includes(`診断モード　${model.modeLabel}`), 'PDF cover should bind 診断モード to the plan label');
+  assert.ok(pdf.includes(`診断モード\u3000${model.modeLabel}`), 'PDF cover should bind 診断モード to the plan label');
 
   // The finding whose recommendation is suppressed still renders in both.
   assert.ok(html.includes('CAA（証明書発行の認可）'));

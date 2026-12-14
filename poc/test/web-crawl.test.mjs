@@ -164,8 +164,7 @@ test('crawl without transport address or markup keeps three unconfirmed checks a
   // transport never supplied the pinned address (or the page markup), so the
   // crawl cannot run. The three checks must stay as explicit unconfirmed
   // rows (denominator preserved) instead of vanishing, and nothing fetches.
-  const noAddress = await make(async (url) => ({ target: url, httpStatus: 200, checks: [] }))
-    ('https://owner.example/', { auditMode: 'detailed', publicOnly: true });
+  const noAddress = await make(async (url) => ({ target: url, httpStatus: 200, checks: [] }))('https://owner.example/', { auditMode: 'detailed', publicOnly: true });
   for (const id of ['robots-txt', 'sitemap-xml', 'subpage-headers']) {
     const check = noAddress.checks.find((c) => c.id === id);
     assert.equal(check?.status, 'unconfirmed', id);
@@ -180,8 +179,7 @@ test('crawl without transport address or markup keeps three unconfirmed checks a
   }
   assert.deepEqual(calls, []);
   // Simple mode has a zero crawl budget: still no crawl rows at all.
-  const simple = await make(async (url) => ({ target: url, httpStatus: 200, checks: [] }))
-    ('https://owner.example/', { auditMode: 'simple', publicOnly: true });
+  const simple = await make(async (url) => ({ target: url, httpStatus: 200, checks: [] }))('https://owner.example/', { auditMode: 'simple', publicOnly: true });
   for (const id of ['robots-txt', 'sitemap-xml', 'subpage-headers']) {
     assert.equal(simple.checks.some((c) => c.id === id), false, id);
   }

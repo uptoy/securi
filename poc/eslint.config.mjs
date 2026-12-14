@@ -50,13 +50,20 @@ export default tseslint.config(
     // Intentional negative type tests only (spec 08): @ts-expect-error with a
     // reason is the mechanism; never extend this override to src/.
     files: ['type-tests/**/*.mts'],
+    languageOptions: {
+      parser: tseslint.parser,
+      parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
+    },
+    plugins: {
+      '@typescript-eslint': tseslint.plugin,
+    },
     rules: {
-      '@typescript-eslint/ban-ts-comment': ['error', { 'ts-expect-error': true, 'ts-ignore': true, 'ts-nocheck': true }],
+      '@typescript-eslint/ban-ts-comment': ['error', { 'ts-expect-error': 'allow-with-description', 'ts-ignore': true, 'ts-nocheck': true }],
     },
   },
   {
     ...js.configs.recommended,
-    files: ['bin/**/*.mjs', 'tools/**/*.mjs', 'test/**/*.mjs'],
+    files: ['bin/**/*.mjs', 'tools/**/*.mjs', 'test/**/*.mjs', 'deploy/**/*.mjs', 'eslint.config.mjs', '.dependency-cruiser.mjs'],
     languageOptions: {
       // Node.js runtime globals used by bin/tools/test scripts. Declaring
       // the environment keeps no-undef at error strength; it is not a
@@ -70,6 +77,7 @@ export default tseslint.config(
         Buffer: 'readonly',
         DOMException: 'readonly',
         Response: 'readonly',
+        TextDecoder: 'readonly',
         TextEncoder: 'readonly',
         URL: 'readonly',
         URLSearchParams: 'readonly',

@@ -298,7 +298,7 @@ test('executed tier label appears in the HTML header and on the PDF first page',
     const firstPage = firstPageContent(pdf.toString('latin1'));
     assert.ok(firstPage);
     const cover = pdfText(Buffer.from(firstPage, 'latin1'));
-    assert.ok(cover.includes(`診断モード　${label}`), `PDF 1ページ目に ${label}: ${cover.slice(0, 200)}`);
+    assert.ok(cover.includes(`診断モード\u3000${label}`), `PDF 1ページ目に ${label}: ${cover.slice(0, 200)}`);
     const all = pdfText(pdf);
     assert.ok(all.includes(model.coverageLine));
     assert.doesNotMatch(all, /本格診断/);
