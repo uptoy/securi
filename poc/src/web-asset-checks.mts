@@ -241,7 +241,7 @@ function urlWithoutQuery(url: string): string {
 }
 
 function truncateNote(shown: number, total: number): string {
-  return total > shown ? `（先頭 ${shown} 件を表示）` : "";
+  return total > shown ? `（先頭 ${String(shown)} 件を表示）` : "";
 }
 
 interface PairedAsset {
@@ -362,9 +362,9 @@ function libraryCheck(pairs: readonly PairedAsset[]): WebCheck {
     detections: shown,
     observedValue: [
       detections.length > 0
-        ? `${detections.length} 件の明示版候補。${shown.map((d): string => `${d.name} ${d.version}`).join("、")}${truncateNote(shown.length, detections.length)}`
+        ? `${String(detections.length)} 件の明示版候補。${shown.map((d): string => `${d.name} ${d.version}`).join("、")}${truncateNote(shown.length, detections.length)}`
         : "版が明示できたライブラリ候補はありませんでした",
-      `版表記なしの候補 ${versionlessCount} 件は確定版として扱いません`,
+      `版表記なしの候補 ${String(versionlessCount)} 件は確定版として扱いません`,
     ].join("。"),
     evidence:
       "資産本体の明示表記からの推定です。稼働中の版・依存関係・脆弱性の有無は未確認であり、"
@@ -433,7 +433,7 @@ function externalCheck(
     status: analyzable ? "observed" : "unverified",
     detections: shown,
     observedValue: analyzable
-      ? `外部参照 ${detections.length} 件（${origins.size} オリジン）。${shown.map((d): string => d.origin ?? d.host ?? "(不明)").join("、")}${truncateNote(shown.length, detections.length)}`
+      ? `外部参照 ${String(detections.length)} 件（${String(origins.size)} オリジン）。${shown.map((d): string => d.origin ?? d.host ?? "(不明)").join("、")}${truncateNote(shown.length, detections.length)}`
       : "外部参照を棚卸しできる資産本体がありませんでした。",
     evidence:
       "静的な参照に限ります。実際の読み込み、転送、動的に追加された参照は未確認です。",
@@ -502,7 +502,7 @@ function dangerousApiCheck(pairs: readonly PairedAsset[]): WebCheck {
     candidateOnly: true,
     detections: shown,
     observedValue: detections.length > 0
-      ? `候補 ${detections.length} 件（確定脆弱性ではありません）。${shown.map((d): string => `${d.kind}@${d.line}`).join("、")}${truncateNote(shown.length, detections.length)}`
+      ? `候補 ${String(detections.length)} 件（確定脆弱性ではありません）。${shown.map((d): string => `${d.kind}@${String(d.line)}`).join("、")}${truncateNote(shown.length, detections.length)}`
       : "危険な旧式 API の候補は確認できませんでした（確定脆弱性ではありません）。",
     evidence:
       "出現候補にすぎません。入力の出所・実行文脈・到達可能性は未確認であり、"
@@ -549,9 +549,9 @@ function maskingCheck(
     verify: "提供元の資産管理台帳で該当箇所を確認します。",
     detections: shown,
     observedValue: [
-      `機密らしき文字列を ${totalMasked} 件マスクしました`,
+      `機密らしき文字列を ${String(totalMasked)} 件マスクしました`,
       detections.length > 0
-        ? `機密候補 ${detections.length} 件（平文は含めません）${truncateNote(shown.length, detections.length)}`
+        ? `機密候補 ${String(detections.length)} 件（平文は含めません）${truncateNote(shown.length, detections.length)}`
         : "解析上の機密候補はありませんでした",
     ].join("。"),
     evidence:
@@ -678,8 +678,8 @@ function sourceMapCheck(pairs: readonly PairedAsset[]): WebCheck | null {
     verify: "提供元のビルド設定で source map の出力先と公開範囲を確認します。",
     detections: shown,
     observedValue:
-      `ソースマップ参照候補 ${detections.length} 件（確定脆弱性ではありません）。`
-      + `${shown.map((d): string => `${d.targetKind}@${d.line}`).join("、")}${truncateNote(shown.length, detections.length)}`,
+      `ソースマップ参照候補 ${String(detections.length)} 件（確定脆弱性ではありません）。`
+      + `${shown.map((d): string => `${d.targetKind}@${String(d.line)}`).join("、")}${truncateNote(shown.length, detections.length)}`,
     evidence:
       "コメントの存在に限ります。マップ本体は未取得であり、含まれるソースの範囲は未確認です。"
       + "本所見だけでは脆弱性と断定できません。",
@@ -710,8 +710,8 @@ function directoryListingCheck(pairs: readonly PairedAsset[]): WebCheck | null {
     verify: "対象 URL を開き、一覧表示かどうか目視で確認します。",
     detections: shown,
     observedValue:
-      `ディレクトリ一覧らしき候補 ${detections.length} 件（確定脆弱性ではありません）。`
-      + `${shown.map((d): string => `${d.markers.join("+")}@${d.line}`).join("、")}${truncateNote(shown.length, detections.length)}`,
+      `ディレクトリ一覧らしき候補 ${String(detections.length)} 件（確定脆弱性ではありません）。`
+      + `${shown.map((d): string => `${d.markers.join("+")}@${String(d.line)}`).join("、")}${truncateNote(shown.length, detections.length)}`,
     evidence:
       "取得済み本文の構造に限ります。実際の公開範囲と意図は未確認であり、"
       + "本所見だけでは脆弱性と断定できません。",
@@ -725,10 +725,10 @@ function directoryListingCheck(pairs: readonly PairedAsset[]): WebCheck | null {
  * 資産URLは載せない（A1 D9）。予算内であれば行自体を出さない。
  */
 function budgetCoverageCheck(fetchResult: FetchSameOriginAssetsResult): WebCheck | null {
-  const fetched: readonly AssetFetchResult[] = Array.isArray(fetchResult?.fetched)
+  const fetched: readonly AssetFetchResult[] = Array.isArray(fetchResult.fetched)
     ? fetchResult.fetched
     : [];
-  const externalCount = Array.isArray(fetchResult?.external) ? fetchResult.external.length : 0;
+  const externalCount = Array.isArray(fetchResult.external) ? fetchResult.external.length : 0;
   let okCount = 0;
   let attemptedCount = 0;
   const buckets = new Map<string, { readonly kind: AssetKind; readonly reason: string; count: number }>();
@@ -765,7 +765,7 @@ function budgetCoverageCheck(fetchResult: FetchSameOriginAssetsResult): WebCheck
     )
     .map(
       (bucket): string =>
-        `${bucket.kind === "script" ? "スクリプト" : "スタイルシート"} ${bucket.count} 件（${bucket.reason}）`,
+        `${bucket.kind === "script" ? "スクリプト" : "スタイルシート"} ${String(bucket.count)} 件（${bucket.reason}）`,
     );
   return {
     id: ASSET_FETCH_COVERAGE_CHECK_ID,
@@ -781,8 +781,8 @@ function budgetCoverageCheck(fetchResult: FetchSameOriginAssetsResult): WebCheck
     verify: "取得結果の集計（成功・試行・省略・外部参照の件数）と資産参照の一覧を照合します。",
     detections: [],
     observedValue:
-      `予算の上限により ${skippedCount} 件の資産を取得・解析できませんでした（${parts.join("、")}）。`
-      + `取得 ${okCount} 件、試行 ${attemptedCount} 件、外部参照 ${externalCount} 件。未取得の資産は未確認です。`,
+      `予算の上限により ${String(skippedCount)} 件の資産を取得・解析できませんでした（${parts.join("、")}）。`
+      + `取得 ${String(okCount)} 件、試行 ${String(attemptedCount)} 件、外部参照 ${String(externalCount)} 件。未取得の資産は未確認です。`,
     evidence:
       "省略された資産の本体は解析できていません。本所見は件数と理由コードだけを示し、資産のURLや本文は含みません。",
   };
