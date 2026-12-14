@@ -31,10 +31,17 @@ if (typeof basenameValue !== 'function' || typeof resolveValue !== 'function') {
 }
 const basename = basenameValue;
 const resolve = resolveValue;
-// ?? の意味を保ちながら文字列化する。null / undefined のときだけ undefined を返す。
+// 文字列・数値・論理値・bigint だけを文字列にする。オブジェクトや配列は undefined にし、"[object Object]" を作らない（fail-closed）。
+function scalarText(value) {
+    if (typeof value === 'string')
+        return value;
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint')
+        return String(value);
+    return undefined;
+}
+// ?? の意味を保ちながら文字列化する。null / undefined と非スカラーのときは undefined を返す。
 function stringField(record, key) {
-    const value = record[key];
-    return value === undefined || value === null ? undefined : String(value);
+    return scalarText(record[key]);
 }
 // 配列の要素をレコードとして取り出す。配列でなければ空の一覧にする。
 function childRecords(record, key) {
@@ -58,12 +65,16 @@ export function retireDedupeKey(input) {
 function remediationFor({ component, version, below, summary }) {
     if (END_OF_LIFE.test(summary))
         return `${component} ${version} はサポートが終了している。サポートの続く版への移行を検討`;
-    if (below)
-        return `${component} を ${String(below)} 以上へ更新`;
+    // below は版の文字列が契約。空でない文字列と有限の数値だけを採り、それ以外（オブジェクト等）は未確認にする。
+    const belowText = typeof below === 'string' && below !== '' ? below
+        : typeof below === 'number' && Number.isFinite(below) && below !== 0 ? String(below)
+            : undefined;
+    if (belowText !== undefined)
+        return `${component} を ${belowText} 以上へ更新`;
     return '修正版は未確認';
 }
 function sourceLabel(version) {
-    const text = String(version ?? '');
+    const text = scalarText(version) ?? '';
     return /^retire\b/i.test(text) ? text : `retire ${text}`.trim();
 }
 // 相対パスと絶対パスの違いで対応を落とさないよう、両方を resolve して比べる。
