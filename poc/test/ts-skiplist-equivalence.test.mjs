@@ -1810,4 +1810,192 @@ test('R20-03 web-mode-policy: selectModeChecks keeps all checks outside simple m
   }));
 });
 
+// ---- R20-03 invoke comparison: normalize/semgrep, normalize/zap,
+// ---- normalize/wapiti, html ---------------------------------------------
+// EXTRA_PAIRS above already compares the export surface of these four
+// modules; the tests below add the invoke comparison in the same
+// loadPair + assertEquivalent idiom. Each invoke builds fresh inputs
+// (factories are called inside the invoke) because makeFinding results
+// are frozen and norm() comparison is value-based. Pure conversions
+// only: no tool execution, no I/O, no clock.
+
+test('CODE-3 normalize/semgrep: normalizeSemgrep maps severities, metadata and scan errors', async () => {
+  const pair = await loadPair('normalize/semgrep');
+  const meta = { mode: 'detail', version: '1.100.0', target: 'https://example.test/' };
+  const makeReport = () => ({
+    results: [
+      {
+        check_id: 'lab/no-eval',
+        path: 'src/app.ts',
+        start: { line: 12, column: 1 },
+        end: { line: 12, column: 9 },
+        extra: {
+          message: 'avoid eval', severity: 'ERROR',
+          metadata: { cwe: ['CWE-79: Improper Neutralization'], owasp: ['A03:2021 Injection'] },
+        },
+      },
+      {
+        check_id: 'lab/sql',
+        path: './src/db.ts',
+        start: { line: 0, column: 1 },
+        end: { line: 7, column: 2 },
+        extra: { message: 'raw query', severity: 'WARNING', metadata: { cwe: '89' } },
+      },
+      {
+        check_id: 'lab/info',
+        extra: { message: 'note', severity: 'INFO' },
+      },
+      { check_id: '  ', path: 'src/skip.ts', extra: { message: 'skip', severity: 'ERROR' } },
+      {
+        check_id: 'lab/unknown-sev',
+        path: 'src/x.ts',
+        start: { line: 3 },
+        extra: { message: 'mystery', severity: 'CRITICAL' },
+      },
+    ],
+    errors: ['boom', { message: 'scan hiccup' }, null],
+  });
+  await assertEquivalent('semgrep normalizeSemgrep detected+errors', pair, (mod) => ({
+    result: mod.normalizeSemgrep(makeReport(), meta),
+  }));
+  await assertEquivalent('semgrep normalizeSemgrep empty report', pair, (mod) => ({
+    result: mod.normalizeSemgrep({ results: [], errors: [] }, meta),
+  }));
+  await assertEquivalent('semgrep normalizeSemgrep malformed reports', pair, (mod) => ({
+    result: [
+      mod.normalizeSemgrep(null, meta),
+      mod.normalizeSemgrep({ results: 'junk', errors: [{ detail: 'bad shape' }] }, meta),
+      mod.normalizeSemgrep('junk'),
+    ],
+  }));
+  await assertEquivalent('semgrep normalizeSemgrep prefixed version and no meta', pair, (mod) => ({
+    result: [
+      mod.normalizeSemgrep(makeReport(), { ...meta, version: 'semgrep 1.100.0' }),
+      mod.normalizeSemgrep(makeReport()),
+    ],
+  }));
+});
+
+test('CODE-3 normalize/zap: normalizeZap maps risk/confidence, instances and HTML solution', async () => {
+  const pair = await loadPair('normalize/zap');
+  const meta = { mode: 'detail', version: '2.17.1', target: 'https://example.test/' };
+  const makeReport = () => ({
+    '@version': '2.17.1',
+    site: [{
+      '@name': 'https://example.test',
+      alerts: [
+        {
+          name: 'Cross Site Scripting (Reflected)', riskcode: '3', confidence: '2', count: '2', cweid: '79',
+          solution: '<p>Encode &amp; escape <b>output</b>.</p>',
+          instances: [
+            { uri: 'https://example.test/search?q=x', param: 'q', evidence: '<script>' },
+            { uri: 'https://example.test/search?q=y', evidence: 'second' },
+          ],
+        },
+        { name: 'False Positive Alert', riskcode: '3', confidence: '0', instances: [{ uri: 'https://example.test/fp' }] },
+        {
+          name: 'Content Security Policy (CSP) Header Not Set', riskcode: '1', confidence: '4',
+          instances: [],
+        },
+        { alert: 'Cookie No HttpOnly Flag', riskcode: '9', confidence: '9' },
+      ],
+    }, 'junk'],
+  });
+  await assertEquivalent('zap normalizeZap detected', pair, (mod) => ({
+    result: mod.normalizeZap(makeReport(), meta),
+  }));
+  await assertEquivalent('zap normalizeZap version falls back to meta', pair, (mod) => {
+    const report = makeReport();
+    delete report['@version'];
+    return { result: mod.normalizeZap(report, meta) };
+  });
+  await assertEquivalent('zap normalizeZap malformed reports', pair, (mod) => ({
+    result: [mod.normalizeZap(null, meta), mod.normalizeZap({}, meta), mod.normalizeZap({ site: 'junk' }, meta)],
+  }));
+});
+
+test('CODE-3 normalize/wapiti: normalizeWapiti maps levels, evidence and classifications', async () => {
+  const pair = await loadPair('normalize/wapiti');
+  const meta = { mode: 'detail', version: '3.2.3', target: 'https://example.test/' };
+  const makeReport = () => ({
+    infos: { target: 'https://example.test/app/', version: 'Wapiti 3.2.3' },
+    classifications: {
+      'SQL Injection': { sol: 'Use parameterized queries.' },
+    },
+    vulnerabilities: {
+      'SQL Injection': [
+        {
+          module: 'sql', info: 'SQL injection possible', level: 4, path: '/search',
+          parameter: 'q', http_request: 'GET /search?q=x HTTP/1.1\r\nHost: example.test\r\nCookie: sid=secret',
+        },
+        {
+          module: 'sql', info: 'second hit', level: '3', path: '/item', http_request: '',
+        },
+      ],
+      'Content Security Policy Configuration': [
+        { module: 'headers', info: 'CSP is not set', level: 1, path: '', http_request: 'GET / HTTP/1.1' },
+      ],
+      'Odd Level': [
+        { module: 'misc', info: 'odd', level: 9, path: '/odd' },
+      ],
+      'Not A List': 'junk',
+    },
+    anomalies: {
+      'Internal Server Error': [{ info: 'boom', level: 0, path: '/err' }],
+    },
+  });
+  await assertEquivalent('wapiti normalizeWapiti detected', pair, (mod) => ({
+    result: mod.normalizeWapiti(makeReport(), meta),
+  }));
+  await assertEquivalent('wapiti normalizeWapiti meta fallback target/version', pair, (mod) => ({
+    result: mod.normalizeWapiti(
+      { vulnerabilities: { 'Plain Check': [{ module: 'm', info: 'i', level: 2, path: '/p', http_request: 'GET /p HTTP/1.1' }] } },
+      meta,
+    ),
+  }));
+  await assertEquivalent('wapiti normalizeWapiti malformed reports', pair, (mod) => ({
+    result: [
+      mod.normalizeWapiti(null, meta),
+      mod.normalizeWapiti({ vulnerabilities: 'junk' }, meta),
+      mod.normalizeWapiti('junk', meta),
+    ],
+  }));
+});
+
+test('CODE-3 html: scanHtml classifies scripts, mixed content and inline scripts', async () => {
+  const pair = await loadPair('html');
+  const makeHtml = () => [
+    '<script src="/assets/app.js"></script>',
+    '<script src="https://cdn.example.net/lib.js?id=1&amp;x=2" integrity="sha384-abc" crossorigin="anonymous"></script>',
+    '<link rel="modulepreload" href="/assets/app.mjs">',
+    '<link rel="preload" as="script" href="https://cdn.example.net/pre.js" integrity="sha384-x" crossorigin>',
+    '<link rel="icon" href="/favicon.ico">',
+    '<script type="application/ld+json">{"@context":"https://example.test/"}</script>',
+    '<script>console.log("inline")</script>',
+    '<img src="http://legacy.example/a.png" srcset="/a-2x.png 2x, http://legacy.example/a-3x.png 3x">',
+    '<object data="http://legacy.example/movie.swf"></object>',
+    '<!-- <script src="https://cdn.example.net/commented.js"></script> -->',
+  ].join('');
+  await assertEquivalent('html scanHtml representative page', pair, (mod) => ({
+    result: mod.scanHtml(makeHtml(), OWN_TARGET),
+  }));
+  await assertEquivalent('html scanHtml base href overrides relative resolution', pair, (mod) => ({
+    result: mod.scanHtml(
+      '<base href="https://cdn.example.net/assets/"><script src="app.js"></script><img src="http://legacy.example/b.png">',
+      OWN_TARGET,
+    ),
+  }));
+  await assertEquivalent('html scanHtml non-string and empty inputs', pair, (mod) => ({
+    result: [
+      mod.scanHtml(null, OWN_TARGET),
+      mod.scanHtml(undefined, OWN_TARGET),
+      mod.scanHtml(42, OWN_TARGET),
+      mod.scanHtml('', OWN_TARGET),
+    ],
+  }));
+  await assertEquivalent('html scanHtml invalid base URL throws identically', pair, (mod) => ({
+    result: mod.scanHtml('<script src="/x.js"></script>', 'not a url'),
+  }));
+});
+
 
