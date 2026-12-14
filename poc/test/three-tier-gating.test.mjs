@@ -17,6 +17,7 @@ import { assetBudgetForMode, createWebAudit, webCheckBudgetForMode } from '../sr
 import { createConsentStore } from '../src/web-consent-store.mjs';
 import { createConsentRecord } from '../src/web-consent.mjs';
 import { loadPortfolioAuditSettings } from '../bin/portfolio.mjs';
+import { buildAuditReportModel } from '../src/web-score.mjs';
 
 const ORIGIN = 'https://portfolio.example';
 const FOREIGN = 'https://new.example/';
@@ -430,22 +431,88 @@ test('gate3: checkbox alone admits simple but never detailed (own host)', async 
   assert.equal((await postDiagnosis(other.handler, { url: getOwnTarget(), mode: 'simple' })).status, 400);
 });
 
-test('gate3: checkbox alone cannot admit public-detailed for a foreign host', async () => {
-  const { handler, calls, store } = consentRig({ allowPublicLookup: true });
-  const detailed = await postDiagnosis(handler, { url: FOREIGN_HOST, mode: 'detailed', consent: '1' });
-  assert.equal(detailed.status, 400);
-  assert.match(detailed.body, /ドメイン認証/);
-  assert.deepEqual(await store.listAll(), []);
-  // R09-07: a self-ticked box alone also cannot create passive coverage
-  // for a third-party host. Admission needs a pre-provisioned record.
-  const simple = await postDiagnosis(handler, { url: FOREIGN_HOST, mode: 'simple', consent: '1' });
-  assert.equal(simple.status, 400);
-  assert.deepEqual(await store.listAll(), []);
-  assert.equal(calls.length, 0);
-  // A pre-provisioned passive record for this owner admits simple again.
-  await seedCoverage(store, { id: 'gate3-foreign-seed' }, FOREIGN_HOST);
-  const covered = await postDiagnosis(handler, { url: `https://${FOREIGN_HOST}/`, mode: 'simple' });
+// Owner PoC policy (2026-12-14) supersedes the R09-07 expectation that a
+// self-ticked box cannot create coverage for a third-party host: at PoC
+// stage, URL + consent checkbox alone admits every tier resolved to
+// public/passive inspection (no membership, DNS or file authentication).
+// Foreign 'detailed' resolves to the public-detailed tier (publicOnly at
+// /run); own-target detailed and the verified DNS-proof flow are unchanged.
+test('gate3: checkbox alone admits foreign public tiers under the PoC policy (2026-12-14)', async () => {
+  // Foreign simple + checkbox -> admitted on a passive-only manual-review record.
+  const simpleRig = consentRig({ allowPublicLookup: true });
+  const simple = await postDiagnosis(simpleRig.handler, { url: FOREIGN_HOST, mode: 'simple', consent: '1' });
+  assert.equal(simple.status, 303);
+  const [simpleRecord] = await simpleRig.store.listAll();
+  assert.equal(simpleRecord.ownershipVerificationMethod, 'manual-review');
+  assert.deepEqual(simpleRecord.allowedDiagnosisKinds, ['passive-check']);
+  assert.deepEqual(simpleRecord.targetHosts, [{ host: FOREIGN_HOST, includeSubdomains: false }]);
+  assert.equal((await postRun(simpleRig.handler, jobIdOf(simple))).status, 303);
+  assert.equal(simpleRig.calls[0].publicOnly, true);
+  assert.equal(simpleRig.calls[0].auditMode, 'simple');
+
+  // Foreign detailed + checkbox -> public-detailed tier, never active stages.
+  const detailedRig = consentRig({ allowPublicLookup: true });
+  const detailed = await postDiagnosis(detailedRig.handler, { url: FOREIGN_HOST, mode: 'detailed', consent: '1' });
+  assert.equal(detailed.status, 303);
+  const [detailedRecord] = await detailedRig.store.listAll();
+  assert.equal(detailedRecord.ownershipVerificationMethod, 'manual-review');
+  assert.deepEqual(detailedRecord.allowedDiagnosisKinds, ['passive-check']);
+  assert.deepEqual(detailedRecord.targetHosts, [{ host: FOREIGN_HOST, includeSubdomains: false }]);
+  assert.equal((await postRun(detailedRig.handler, jobIdOf(detailed))).status, 303);
+  assertSanitizedCapture(detailedRig.calls[0]);
+  assert.equal(detailedRig.calls[0].publicOnly, true);
+  assert.equal(detailedRig.calls[0].auditMode, 'detailed');
+  assert.deepEqual(detailedRig.calls[0].targetHosts, [FOREIGN_HOST]);
+  // The public tier runs a reduced Web-Check handler subset, not the full set.
+  assert.ok(
+    webCheckBudgetForMode('detailed', true).handlers.length
+      < webCheckBudgetForMode('detailed', false).handlers.length);
+
+  // A pre-provisioned passive record for this owner still admits simple
+  // without the checkbox (unchanged coverage path).
+  const coveredRig = consentRig({ allowPublicLookup: true });
+  await seedCoverage(coveredRig.store, { id: 'gate3-foreign-seed' }, FOREIGN_HOST);
+  const covered = await postDiagnosis(coveredRig.handler, { url: `https://${FOREIGN_HOST}/`, mode: 'simple' });
   assert.equal(covered.status, 303);
+
+  // Own-target detailed + checkbox stays refused (unchanged): see the
+  // own-host test above; the checkbox never substitutes for coverage there.
+  const ownRig = consentRig({ allowPublicLookup: true });
+  const ownDetailed = await postDiagnosis(ownRig.handler, { url: getOwnTarget(), mode: 'detailed', consent: '1' });
+  assert.equal(ownDetailed.status, 400);
+  assert.deepEqual(await ownRig.store.listAll(), []);
+});
+
+test('gate3: public-detailed core report flags the public scope explicitly', async () => {
+  // Real audit core under the exact options /run forwards for a foreign
+  // detailed job admitted by checkbox: unperformed items surface through
+  // the existing publicLookup scope surfaces, not a new schema.
+  const settings = await loadPortfolioAuditSettings({ ...webCheckEnv });
+  const report = await auditFromSettings(settings, async () => ({}))(FOREIGN, {
+    targetHosts: [FOREIGN_HOST], publicOnly: true, auditMode: 'detailed',
+  });
+  assert.equal(report.publicLookup, true);
+  const model = buildAuditReportModel(report);
+  assert.equal(model.publicLookup, true);
+  assert.match(model.intro, /範囲外/);
+  assert.ok(model.outOfScope.length > 0);
+  assert.ok(model.outOfScope.some((line) => line.includes('暗号方式')));
+});
+
+test('gate3: syntax guards and lookup-off detailed refusal survive the PoC policy', async () => {
+  const { handler, store } = consentRig({ allowPublicLookup: true });
+  // IP literals and explicit ports stay refused even with the checkbox.
+  for (const url of ['https://93.184.216.34/', `${FOREIGN_HOST}:8443`]) {
+    const refused = await postDiagnosis(handler, { url, mode: 'simple', consent: '1' });
+    assert.equal(refused.status, 400, url);
+  }
+  assert.deepEqual(await store.listAll(), []);
+  // Without public lookup there is no public-detailed tier to degrade to:
+  // foreign detailed is still refused before the consent gate runs.
+  const checksOnly = consentRig({ allowPublicChecks: true });
+  const refused = await postDiagnosis(checksOnly.handler, { url: FOREIGN, mode: 'detailed', consent: '1' });
+  assert.equal(refused.status, 400);
+  assert.deepEqual(await checksOnly.store.listAll(), []);
 });
 
 test('gate3: proof-verified coverage admits detailed; passive-only coverage does not', async () => {

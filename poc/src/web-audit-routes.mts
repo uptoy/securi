@@ -726,11 +726,12 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
       }
       // Diagnosis-kind gate (W4-67): a checkbox attestation records
       // passive-check only, so it admits simple/passive jobs but never
-      // detailed ones (crawl, content and deep-TLS stages). Detailed
-      // admission needs prior owner coverage whose scope reaches beyond
-      // passive: a proof-verified record (dns-txt and peers) or a record
-      // allowing a non-passive kind. The check runs before any record or
-      // job is created, so a rejected detailed request leaves neither.
+      // own-target detailed ones (crawl, content and deep-TLS stages).
+      // Own-target detailed admission needs prior owner coverage whose
+      // scope reaches beyond passive: a proof-verified record (dns-txt
+      // and peers) or a record allowing a non-passive kind. The check
+      // runs before any record or job is created, so a rejected detailed
+      // request leaves neither.
       // Passive alignment (W6-14 G2): the runtime watch requires
       // 'passive-check' (web-audit.mjs), so admission must likewise only
       // select records allowing it. A header-only record otherwise admits
@@ -742,7 +743,15 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
       // detailed (replay/scripts/deep-TLS stages), so a passive-only
       // record must not admit it. Explicit simple/public modes keep
       // their passive admission; without a store this gate never runs.
-      const detailedMode: boolean = mode === undefined || mode === 'detailed' || mode === 'public-detailed';
+      // Owner PoC policy (2026-12-14): tiers resolved to public/passive
+      // need no membership, DNS or file authentication — the checkbox
+      // alone admits them on a passive-check record. Foreign 'detailed'
+      // resolves to 'public-detailed' above (publicOnly at /run, skipped
+      // items listed in the report), so it sits in the public tier here;
+      // own-target 'detailed', unspecified own-host mode, and the
+      // verified DNS-proof flow are unchanged.
+      const detailedMode: boolean = mode === undefined || mode === 'detailed';
+      const publicTier: boolean = mode === 'simple' || mode === 'public' || mode === 'public-simple' || mode === 'public-detailed';
       const proofVerified: ReadonlySet<string> = new Set(['dns-txt', 'well-known-file', 'html-meta-tag', 'email-confirmation']);
       const hasPassiveCheck = (record: ConsentRecord): boolean => Array.isArray(record.allowedDiagnosisKinds)
         && record.allowedDiagnosisKinds.includes('passive-check');
@@ -763,7 +772,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
       if (governing !== undefined) {
         consentId = governing.id;
       } else if (!covered.length && consentValues.length === 1 && consentValues[0] === '1' && !detailedMode
-        && (allowedHosts.includes(consentHost) || mode === 'verified')) {
+        && (publicTier || mode === 'verified')) {
         try {
           const created: ConsentRecord = await consentStore.add(createConsentRecord({
             id: randomUUID(),
