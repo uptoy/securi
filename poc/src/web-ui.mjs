@@ -393,7 +393,7 @@ function landingSample(allowPublicChecks, allowPublicLookup) {
   </nav>
 </section>`;
 }
-function landingDetails(internal, allowPublicChecks, allowPublicLookup) {
+function landingDetails(internal, allowPublicChecks, allowPublicLookup, retentionLabel = '30分') {
     const publicChecks = allowPublicChecks === true;
     const publicLookup = allowPublicLookup === true;
     return `<div class="lp-grid">
@@ -417,10 +417,10 @@ ${scopeSummary(internal, publicLookup)}
   <h2>運営・利用条件・データの取り扱い</h2>
   <p>${publicLookup || publicChecks ? '点検できるサイトの範囲は診断フォームの案内をご確認ください。' : '本サービスは招待制です。'} 本サービスは一般公開のPoCです。ログインや会員登録は不要です。</p>
   <details><summary>診断対象の許可と免責</summary><p>許可されたサイトだけを診断してください。公開設定の結果は観測した範囲に限り、サイト全体の安全性を保証しません。</p></details>
-  <details><summary>取得するデータと保存期間</summary><p>入力URL、公開応答・DNSから得た所見、実行時刻を診断結果に使います。実行した利用者が、診断終了後30分間、結果を閲覧・ダウンロードできます。ダウンロード後のファイルはご自身で管理してください。</p></details>
+  <details><summary>取得するデータと保存期間</summary><p>入力URL、公開応答・DNSから得た所見、実行時刻を診断結果に使います。実行した利用者が、診断終了後${escapeHtml(retentionLabel)}間、結果を閲覧・ダウンロードできます。ダウンロード後のファイルはご自身で管理してください。</p></details>
 </footer>`;
 }
-function statusMessage(job, jobPath) {
+function statusMessage(job, jobPath, retentionLabel = '30分') {
     if (job.state === 'failed') {
         const connectionIssue = job.error === undefined || job.error === null || job.error === '' || /応答|接続/u.test(job.error);
         return `<section><h2>診断を完了できませんでした</h2>
@@ -447,7 +447,7 @@ function statusMessage(job, jobPath) {
     }).join('')}</ol>
   ${job.mode === 'detailed' || job.mode === 'public-detailed' || job.mode === 'public-honkaku' ? '<p class="hint">所要時間の目安は数秒〜数十秒程度です。対象の応答時間などによって変わります。</p>' : `<p class="hint">${DURATION_ESTIMATE}</p>`}
   ${job.state === 'queued' ? `<noscript><form method="post" action="${jobPath}/run"><button type="submit">診断を開始</button></form></noscript>` : ''}
-  <p class="hint">この画面を閉じても診断は続きます。結果は保存期限内（30分）に開けます。</p>
+  <p class="hint">この画面を閉じても診断は続きます。結果は保存期限内（${escapeHtml(retentionLabel)}）に開けます。</p>
   <p>状況は自動で更新されます。 <a href="${jobPath}">表示が変わらないときは更新する</a></p>
 </section>`;
 }
@@ -508,7 +508,7 @@ function recentModeLabel(mode) {
         return 'DNS所有権の確認';
     return normalized;
 }
-function recentJobsSection(recentJobs, csrfToken) {
+function recentJobsSection(recentJobs, csrfToken, retentionLabel = '30分') {
     if (recentJobs === undefined || recentJobs.length === 0)
         return '';
     const rows = recentJobs.map((job) => {
@@ -517,7 +517,7 @@ function recentJobsSection(recentJobs, csrfToken) {
         const created = job.createdAt !== undefined ? `<time datetime="${new Date(job.createdAt).toISOString()}">${escapeHtml(new Date(job.createdAt).toLocaleString('ja-JP'))}</time>` : '';
         return `<li><span class="target">${escapeHtml(job.target)}</span> <span>${escapeHtml(stateLabel)}</span>${modeLabel !== '' ? ` <span>${escapeHtml(modeLabel)}</span>` : ''} ${created} <a href="/results/${encodeURIComponent(job.id)}">診断結果を見る</a> ${retryForm(job.target, job.mode, csrfToken)}</li>`;
     }).join('');
-    return `<section id="recent-jobs"><h2>最近の診断</h2><p class="hint">保存期限内（30分）の、あなたが診断した結果です。他の人には表示されません。</p><ul>${rows}</ul></section>`;
+    return `<section id="recent-jobs"><h2>最近の診断</h2><p class="hint">保存期限内（${escapeHtml(retentionLabel)}）の、あなたが診断した結果です。他の人には表示されません。</p><ul>${rows}</ul></section>`;
 }
 // 所見タイトルが項目IDのまま（タイトル欠落時の表示フォールバック）なら、項目ラベル辞書の日本語名に置く。
 // HTML・PDF レポート（web-report の withCheckLabels）と同じ条件・対象にそろえる。
@@ -559,7 +559,7 @@ function applyCheckLabels(model) {
         fix(row);
     return model;
 }
-export function renderAuditPage({ job, error, allowedHosts, csrfToken, allowPublicChecks, allowPublicLookup, consentEnabled = false, challenge, audience = 'internal', recentJobs, preserved, siteKind } = {}) {
+export function renderAuditPage({ job, error, allowedHosts, csrfToken, allowPublicChecks, allowPublicLookup, consentEnabled = false, challenge, audience = 'internal', recentJobs, preserved, siteKind, retentionLabel = '30分' } = {}) {
     if (!job && !challenge) {
         const internal = audience === 'internal';
         return frame('Securi｜Webサイトセキュリティ診断', `
@@ -578,7 +578,7 @@ ${error !== undefined && error !== '' ? `<p id="form-error" class="feedback" rol
   ${targetForm(allowedHosts, csrfToken, allowPublicChecks, allowPublicLookup, consentEnabled, preserved, error)}
 </header>
 ${mechanismDiagram()}
-${recentJobsSection(recentJobs, csrfToken)}
+${recentJobsSection(recentJobs, csrfToken, retentionLabel)}
 ${allowPublicLookup === true ? '<p class="lp-outcome">お客様のサイトは誰でも見られるページだけを点検します。結果は項目別に表示します。</p>' : ''}
 ${internal ? landingSample(allowPublicChecks, allowPublicLookup) : ''}
 ${(allowedHosts?.length ?? 0) > 0 ? modeComparison(allowPublicLookup) : ''}
@@ -597,7 +597,7 @@ ${(allowedHosts?.length ?? 0) > 0 ? modeComparison(allowPublicLookup) : ''}
   </details>
   <p><a href="#diagnosis">診断フォームに戻る</a></p>
 </section>
-${landingDetails(internal, allowPublicChecks, allowPublicLookup)}`, false, true);
+${landingDetails(internal, allowPublicChecks, allowPublicLookup, retentionLabel)}`, false, true);
     }
     const jobPath = job ? `/results/${encodeURIComponent(job.id)}` : '';
     const completed = job?.state === 'completed';
@@ -625,7 +625,7 @@ ${landingDetails(internal, allowPublicChecks, allowPublicLookup)}`, false, true)
         body = `${renderReportSections(model, { collapsible: true })}
     <footer>${toolbar(job, jobPath, csrfToken, completed, '結果末尾の操作')}</footer>`;
     else if (job)
-        body = statusMessage(job, jobPath);
+        body = statusMessage(job, jobPath, retentionLabel);
     else if (challenge)
         body = challengeSection(challenge, csrfToken);
     else

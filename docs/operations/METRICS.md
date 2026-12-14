@@ -15,7 +15,7 @@ Securi の利用状況計測は、サーバー側のプロセス内カウンタ�
 
 ## DB 永続化時の管理者集計（`SECURI_DB_PATH` 有効時）
 
-SQLite 永続化が有効な場合、管理者ロール（`PORTFOLIO_AUDIT_ROLES` で `admin`）だけが `GET /admin/statistics` で日別集計（開始・完了・失敗・完了所要時間の中央値）を JSON で取得できる。非管理者・DB 未設定時は 404 とし、存在を明かさない。1 日の件数が 5 件未満の日は少数集計による再識別を防ぐため `suppressed: true`（各数値 null）で返す。集計源は永続化されたジョブ行であり、保持期間はジョブの有効期限（既定30分）に左右される。長期集計への延長は保持期間の承認が別途必要（設計資料 05-retention-privacy）。
+SQLite 永続化が有効な場合、管理者ロール（`PORTFOLIO_AUDIT_ROLES` で `admin`）だけが `GET /admin/statistics` で日別集計（開始・完了・失敗・完了所要時間の中央値）を JSON で取得できる。非管理者・DB 未設定時は 404 とし、存在を明かさない。1 日の件数が 5 件未満の日は少数集計による再識別を防ぐため `suppressed: true`（各数値 null）で返す。集計源は永続化されたジョブ行であり、保持期間はジョブの有効期限（既定30分、`PORTFOLIO_JOB_RETENTION_HOURS` で最大30日まで延長可能。30分超は DB 有効時のみ）に左右される。延長は承認済み（[APPROVAL-REGISTRY.md](APPROVAL-REGISTRY.md)、設計資料 05-retention-privacy）。
 
 注意:
 

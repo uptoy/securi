@@ -444,6 +444,19 @@ function parseConsentIntervalMs(value) {
   return ms;
 }
 
+// Job retention (PORTFOLIO_JOB_RETENTION_HOURS): integer hours 1..720
+// (30 days, the approved maximum in APPROVAL-REGISTRY). Unset keeps the
+// routes default of 30 minutes. Values over 30 minutes require the audit
+// database and fail startup in the routes when it is not configured.
+function parseJobRetentionMs(value) {
+  if (value === undefined) return undefined;
+  const hours = Number(value);
+  if (!Number.isInteger(hours) || hours < 1 || hours > 720) {
+    throw new Error('PORTFOLIO_JOB_RETENTION_HOURS must be an integer in 1..720.');
+  }
+  return hours * 3600_000;
+}
+
 function parseConsentTtlMs(value) {
   if (value === undefined) return undefined;
   const hours = Number(value);
@@ -632,6 +645,11 @@ export async function loadPortfolioAuditSettings(env = process.env) {
       ...(consent.consentIntervalMs !== undefined ? { consentIntervalMs: consent.consentIntervalMs } : {}),
       ...(consent.consentTtlMs !== undefined ? { consentTtlMs: consent.consentTtlMs } : {}),
     } : {}),
+    // Job retention (see parseJobRetentionMs). Absent env omits the key;
+    // values over 30 minutes fail startup in the routes without a database.
+    ...(parseJobRetentionMs(env.PORTFOLIO_JOB_RETENTION_HOURS) !== undefined
+      ? { jobRetentionMs: parseJobRetentionMs(env.PORTFOLIO_JOB_RETENTION_HOURS) }
+      : {}),
     // Actor roles (see parsePortfolioAuditRoles). Absent env omits the key.
     ...(roleByOwner ? { roleByOwner } : {}),
     validateDnssec: env.PORTFOLIO_AUDIT_DNSSEC === 'unbound'
@@ -717,6 +735,7 @@ export const portfolioEnvSchema = v.object({
   PORTFOLIO_CONSENT_FILE: v.optional(v.string()),
   PORTFOLIO_CONSENT_INTERVAL_MS: v.optional(envInteger(10, 60000)),
   PORTFOLIO_CONSENT_TTL_HOURS: v.optional(envInteger(1, 8760)),
+  PORTFOLIO_JOB_RETENTION_HOURS: v.optional(envInteger(1, 720)),
   PORTFOLIO_CONSENT_DENIAL_FILE: v.optional(v.string()),
   PORTFOLIO_CONSENT_HEAD_FILE: v.optional(v.string()),
   PORTFOLIO_AUDIT_HOSTS: v.optional(v.string()),
@@ -766,6 +785,7 @@ export function validatePortfolioEnv(env) {
   if (!isConsentGateEnabled(env)) {
     delete input.PORTFOLIO_CONSENT_INTERVAL_MS;
     delete input.PORTFOLIO_CONSENT_TTL_HOURS;
+    delete input.PORTFOLIO_JOB_RETENTION_HOURS;
   }
   const result = v.safeParse(portfolioEnvSchema, input);
   if (result.success) return;

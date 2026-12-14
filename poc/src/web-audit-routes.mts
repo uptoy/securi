@@ -309,6 +309,8 @@ export interface CreateAuditRoutesOptions {
   readonly publicAccess?: boolean;
   /** SQLite 永続化 (任意)。未設定時は従来どおりインメモリのみ。 */
   readonly database?: AuditDatabase;
+  /** 診断ジョブの保持期間 (ms)。未設定時は既定30分。30分超は database 必須。 */
+  readonly jobRetentionMs?: number;
 }
 
 export type AuditRouteHandler = (
@@ -322,6 +324,14 @@ const dashboardCsp = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'n
 const auditIntervalMs = 10_000;
 const maxJobs = 20;
 const retentionMs = 30 * 60 * 1000;
+const maxJobRetentionMs = 30 * 24 * 60 * 60 * 1000;
+
+/** 保持期間を画面表示用の短い表記へ寄せる (30分 / 2時間 / 30日)。 */
+export function formatJobRetentionLabel(ms: number): string {
+  if (ms % 86_400_000 === 0) return `${String(ms / 86_400_000)}日`;
+  if (ms % 3_600_000 === 0) return `${String(ms / 3_600_000)}時間`;
+  return `${String(Math.round(ms / 60_000))}分`;
+}
 const REGISTERED_MODES: ReadonlySet<string> = new Set(['simple', 'detailed']);
 const FORM_MODES: ReadonlySet<string> = new Set([...REGISTERED_MODES, 'public', 'verified', 'challenge', 'honkaku']);
 // Mirrors CONSENT_DENIAL_REASONS in web-consent-store.mjs; only these
@@ -587,7 +597,7 @@ export function auditMetricsSnapshot(): Record<AuditMetricEvent, Record<string, 
 export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup = false, proofSecret, reportAudience = 'internal', verificationOrigin, inspectOwnScripts = false, validateDnssec, inspectModernTls = false, inspectCrawl = false, crawlMaxPages, replayOwnPage, tlsReference, offlineRevocation,
   inspectWebCheck = false, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs,
   beginDiagnosticLease, makeProofResolver = () => new Resolver(), allowedHosts, origin, audit, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian,
-  consentStore, consentIntervalMs, consentTtlMs, roleByOwner, publicAccess = false, database }: CreateAuditRoutesOptions): AuditRouteHandler {
+  consentStore, consentIntervalMs, consentTtlMs, roleByOwner, publicAccess = false, database, jobRetentionMs }: CreateAuditRoutesOptions): AuditRouteHandler {
   assertValidRoleByOwner(roleByOwner);
   if (reportAudience !== 'internal' && reportAudience !== 'external') throw new Error('Unknown report audience.');
   const effectiveAudience: string = publicAccess ? 'external' : reportAudience;
@@ -604,6 +614,14 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
   }
   if (database !== undefined && !isAuditDatabaseLike(database)) {
     throw new TypeError('Invalid audit database configuration.');
+  }
+  if (jobRetentionMs !== undefined
+    && (!Number.isInteger(jobRetentionMs) || jobRetentionMs < 1000 || jobRetentionMs > maxJobRetentionMs)) {
+    throw new TypeError('Invalid job retention configuration.');
+  }
+  const effectiveRetentionMs: number = jobRetentionMs ?? retentionMs;
+  if (effectiveRetentionMs > retentionMs && database === undefined) {
+    throw new Error('Job retention longer than 30 minutes requires the audit database.');
   }
   if (consentTtlMs !== undefined && (!Number.isInteger(consentTtlMs) || consentTtlMs < 1)) {
     throw new TypeError('Invalid consent TTL configuration.');
@@ -821,7 +839,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     'script-endpoint-not-allowed', 'script-url-not-allowed', 'page-endpoint-not-allowed',
   ]);
 
-  const auditPage = (props: AuditPageProps = {}): string => renderAuditPage({ allowPublicChecks, allowPublicLookup, consentEnabled: consentStore !== undefined, allowedHosts, audience: effectiveAudience, ...props });
+  const auditPage = (props: AuditPageProps = {}): string => renderAuditPage({ allowPublicChecks, allowPublicLookup, consentEnabled: consentStore !== undefined, allowedHosts, audience: effectiveAudience, retentionLabel: formatJobRetentionLabel(effectiveRetentionMs), ...props });
   type PreservedForm = NonNullable<AuditPageProps['preserved']>;
   const dashboard = (response: AuditResponseLike, error: string, status = 400, preserved?: PreservedForm): void => { html(response, status, auditPage({ error, ...(preserved !== undefined ? { preserved } : {}) })); };
 
@@ -911,7 +929,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
       if (typeof lease?.release === 'function') {
         try { await lease.release(); } catch { /* The prepared report remains readable. */ }
       }
-      record.expires = Date.now() + retentionMs;
+      record.expires = Date.now() + effectiveRetentionMs;
       persistRecord(record);
       running = false;
     }
@@ -1326,7 +1344,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
       return true;
     }
     const id: string = randomUUID();
-    const newRecord: AuditJobRecord = { id, owner, target, ...(mode !== undefined ? { mode } : {}), state: 'queued', expires: now + retentionMs, createdAt: now, ...(consentId !== undefined ? { consentId } : {}), ...(database !== undefined ? { ownerHash: hashAuditOwner(owner) } : {}) };
+    const newRecord: AuditJobRecord = { id, owner, target, ...(mode !== undefined ? { mode } : {}), state: 'queued', expires: now + effectiveRetentionMs, createdAt: now, ...(consentId !== undefined ? { consentId } : {}), ...(database !== undefined ? { ownerHash: hashAuditOwner(owner) } : {}) };
     jobs.set(id, newRecord);
     persistRecord(newRecord);
     bumpAuditMetric('started', mode);

@@ -9,7 +9,8 @@ import { createConsentRecord } from '../src/web-consent.mjs';
 import { createConsentStore } from '../src/web-consent-store.mjs';
 import { hashAuditOwner, openAuditDatabaseIfAvailable } from '../src/web-db.mjs';
 import { createDbConsentAppendSinkIO, createDbConsentLedgerIO } from '../src/web-consent-db.mjs';
-import { createAuditRoutes } from '../src/web-audit-routes.mjs';
+import { createAuditRoutes, formatJobRetentionLabel } from '../src/web-audit-routes.mjs';
+import { renderAuditPage } from '../src/web-ui.mjs';
 
 const JOB_ID = '11111111-1111-4111-8111-111111111111';
 
@@ -195,6 +196,39 @@ test('routes: completed jobs are restored after restart, strangers get 404', asy
   const interrupted = await getPage(handler2, '/results/22222222-2222-4222-8222-222222222222', 'owner-a');
   assert.equal(interrupted.status, 200);
   assert.match(interrupted.body, /再起動により診断が中断/);
+});
+
+test('retention label formatting', () => {
+  assert.equal(formatJobRetentionLabel(30 * 60 * 1000), '30分');
+  assert.equal(formatJobRetentionLabel(2 * 3600_000), '2時間');
+  assert.equal(formatJobRetentionLabel(720 * 3600_000), '30日');
+  const landing = renderAuditPage({ retentionLabel: '30日' });
+  assert.match(landing, /診断終了後30日間/);
+  const fallback = renderAuditPage({});
+  assert.match(fallback, /診断終了後30分間/);
+});
+
+test('routes: job retention validation and DB-backed expiry', async (t) => {
+  const base = {
+    origin: 'https://portfolio.example',
+    allowedHosts: [getOwnHost()],
+    audit: async () => ({ checks: [] }),
+  };
+  assert.throws(() => createAuditRoutes({ ...base, jobRetentionMs: 0 }), TypeError);
+  assert.throws(() => createAuditRoutes({ ...base, jobRetentionMs: 30 * 24 * 3600_000 + 1 }), TypeError);
+  assert.throws(
+    () => createAuditRoutes({ ...base, jobRetentionMs: 2 * 3600_000 }),
+    /requires the audit database/,
+  );
+
+  const path = tmpDbPath(t);
+  const db = await openAuditDatabaseIfAvailable(path);
+  assert.ok(db);
+  t.after(() => db.close());
+  const handler = createAuditRoutes({ ...base, database: db, jobRetentionMs: 2 * 3600_000 });
+  await postDiagnosis(handler, 'owner-a');
+  const [job] = db.loadJobs();
+  assert.equal(job.expires - job.createdAt, 2 * 3600_000);
 });
 
 test('routes: invalid database configuration is rejected', () => {
