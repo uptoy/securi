@@ -113,7 +113,7 @@ test('explicit modes share their report totals and detailed-only findings have a
     assert.match(coverText, /OWASPのHTTPヘッダー資料・IETF RFCなどを参考/);
   }
   for (const text of [simpleText, detailedText]) {
-    assert.match(text, /簡易診断と詳細診断の比較/);
+    assert.match(text, /簡易診断・詳細診断・本格診断の比較/);
     for (const row of MODE_COMPARISON_ROWS) {
       for (const cell of row) assert.ok(text.includes(cell), cell);
     }
@@ -125,6 +125,9 @@ test('explicit modes share their report totals and detailed-only findings have a
   assert.doesNotMatch(simpleText, /追加暗号方式の棚卸し/);
   assert.match(detailedHtml, /id="rpt-gaps"[\s\S]+追加暗号方式の棚卸し/);
   assert.match(detailedText, /詳細モードの追加診断[\s\S]+追加暗号方式の棚卸し/);
+  const honkaku = { ...full, checks, auditMode: 'honkaku' };
+  assert.match(renderAuditHtml(honkaku), /id="rpt-gaps"[\s\S]+追加暗号方式の棚卸し/);
+  assert.match(pdfText(renderAuditPdf(honkaku)), /本格モードの追加診断[\s\S]+追加暗号方式の棚卸し/);
   assert.equal(buildAuditReportModel(simple).summary.headline, buildAuditReportModel(detailed).summary.headline);
   for (const [report, html, pdf] of [[simple, simpleHtml, simpleText], [detailed, detailedHtml, detailedText]]) {
     const model = buildAuditReportModel(report);
@@ -318,13 +321,16 @@ test('executed tier label appears in the HTML header and on the PDF first page',
     assert.ok(cover.includes(`診断モード\u3000${label}`), `PDF 1ページ目に ${label}: ${cover.slice(0, 200)}`);
     const all = pdfText(pdf);
     assert.ok(all.includes(model.coverageLine));
-    assert.doesNotMatch(all, /本格診断/);
+    assert.doesNotMatch(all, /本格モードの追加診断/, 'simple/detailed reports must not claim honkaku additional findings');
+    if (model.mode !== null) {
+      assert.match(all, model.publicLookup ? /一般の公開ドメインで確認できる項目/ : /簡易診断・詳細診断・本格診断の比較/, 'comparison table heading per lookup mode');
+    }
   }
   // ラベル追加でレイアウト（詳細の分割表示・比較ページ）は変えない。
   const legacy = { ...full };
   assert.equal(buildAuditReportModel(legacy).mode, null);
   assert.doesNotMatch(pdfText(renderAuditPdf(legacy)), /詳細モードの追加診断/);
-  assert.doesNotMatch(pdfText(renderAuditPdf(legacy)), /簡易診断と詳細診断の比較/);
+  assert.doesNotMatch(pdfText(renderAuditPdf(legacy)), /簡易診断・詳細診断・本格診断の比較/);
 });
 
 function sharedFacts(model, { determinedOnly = false } = {}) {

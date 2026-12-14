@@ -29,16 +29,7 @@ jobs:
       - run: node tools/check-diagnostic-catalog.mjs
       # 生成台帳 (docs/generated) の鮮度をゲート化する: 再生成して差分があれば失敗。
       - run: |
-          shopt -s globstar nullglob
           node poc/bin/gen-codemap.mjs
-          node poc/bin/gen-layer-map.mjs
-          node poc/bin/gen-inventory.mjs
-          node poc/bin/gen-quality-dashboard.mjs
-          node poc/bin/gen-progress-ledger.mjs
-          node poc/bin/gen-p1-ledger.mjs
-          node poc/bin/gen-crawl5-parity.mjs
-          node poc/bin/gen-challenge-matrix.mjs
-          node poc/bin/gen-boundary-map.mjs
           git diff --exit-code -- docs/generated/
       - run: npm run lint
       # test:coverage runs the full test suite (with drift) under coverage

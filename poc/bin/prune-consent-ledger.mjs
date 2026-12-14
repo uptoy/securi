@@ -44,7 +44,7 @@ function parseRetentionDays(args, env) {
   return Number(text);
 }
 
-export async function pruneConsentLedger({ env = process.env, args = [], now = new Date() } = {}) {
+async function pruneConsentLedger({ env = process.env, args = [], now = new Date() } = {}) {
   const missing = REQUIRED_ENV.filter((name) => !env[name]);
   if (missing.length) {
     throw usageError(`Missing required environment variables: ${missing.join(', ')}.`);

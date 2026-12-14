@@ -266,7 +266,8 @@ function frame(title: string, contents: string, pending: boolean = false, landin
   <style>${CSS}${AUDIT_SUMMARY_CSS}</style>
 </head>
 <body>
-  <main${landing ? ' class="landing"' : ''}>${contents}</main>
+  ${landing ? '' : '<a class="lp-skip" href="#content">本文へ移動</a>'}
+  <main id="content"${landing ? ' class="landing"' : ''}>${contents}</main>
 </body>
 </html>`;
 }

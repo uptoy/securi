@@ -41,6 +41,7 @@
 - [DEPENDENCY-GRAPH](architecture/DEPENDENCY-GRAPH.md#dependency-graph)
 - [DATA-FLOW](architecture/DATA-FLOW.md#data-flow)
 - [STATE-MACHINE](architecture/STATE-MACHINE.md#state-machine)
+- [追加設計案 (2026-12-14提案・未承認)](architecture/additional-design-20261214/00-README.md) — DB基盤・スキーマ・ジョブ/アクセス・訪問者データ・保持/プライバシー・サイト分類・診断モード・UI可視化・企業情報補完・営業CRM・運用分析・容量・ロードマップ。設計候補であり実装済みではない。各段階は個別承認後。
 
 ## specifications
 

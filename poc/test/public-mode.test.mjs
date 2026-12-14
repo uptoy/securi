@@ -61,11 +61,23 @@ async function boot(t, { consentStore } = {}) {
   return { port: server.address().port, calls };
 }
 
+const cookieJars = new Map();
+
 function http(port, { path = '/', method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
     // 公開モードは前段プロキシ経由が前提: 既定でクライアントIPを付ける。
+    // サーバー発行CookieはIP毎のジャーに保持し、同一IPの別クライアントは
+    // cookie を明示指定して区別する (NAT分離テスト参照)。
     const merged = { 'x-forwarded-for': '198.51.100.23', ...headers };
+    const jarKey = merged['x-forwarded-for'];
+    // 明示Cookie指定は別クライアントとして扱い、既定ジャーを汚染しない。
+    const explicitCookie = merged.cookie !== undefined;
+    if (!explicitCookie && cookieJars.has(jarKey)) {
+      merged.cookie = cookieJars.get(jarKey);
+    }
     const req = request({ host: '127.0.0.1', port, path, method, agent: false, headers: merged }, (res) => {
+      const setCookie = res.headers['set-cookie']?.[0];
+      if (setCookie && !explicitCookie) cookieJars.set(jarKey, setCookie.split(';')[0]);
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
       res.on('error', reject);
@@ -237,4 +249,20 @@ test('public mode rejects direct connections without a trusted client IP (fail-c
   const rig = await boot(t);
   const res = await postDiagnosis(rig.port, { url: 'direct.example', mode: 'simple', consent: '1' }, { 'x-forwarded-for': '' });
   assert.equal(res.status, 429, 'no trusted client IP must be rejected before consent recording');
+});
+
+test('public mode: same IP with no/invalid client token cannot read token-owner results (NAT isolation)', async (t) => {
+  const { port } = await boot(t);
+  const forwarded = { 'x-forwarded-for': '203.0.113.50' };
+  const created = await postDiagnosis(port, { url: 'nat-owner.example', mode: 'simple', consent: '1' }, forwarded);
+  assert.equal(created.status, 303);
+  const id = jobIdOf(created);
+  // Cookieなし (IPフォールバックowner) では、同一IPでもトークン所有者の結果を読めない。
+  const stranger = await http(port, { path: `/results/${id}/report.pdf`, headers: { ...forwarded, cookie: '' } });
+  assert.equal(stranger.status, 404, 'cookie-less same-IP client must not inherit token owner results');
+  // 偽造Cookie (署名不正) もフォールバックownerに倒れ、読めない。
+  const forged = await http(port, { path: `/results/${id}/report.pdf`, headers: { ...forwarded, cookie: 'securi_client=' + 'a'.repeat(32) + '.' + 'b'.repeat(64) } });
+  assert.equal(forged.status, 404, 'forged client token must not match the token owner');
+  const own = await waitForPdf(port, id, forwarded);
+  assert.equal(own.status, 200, 'token owner can download its own PDF');
 });

@@ -1923,7 +1923,7 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
   const findingGroups = (rows: readonly FindingView[]): FindingGroupView[] => FINDING_GROUPS.map(([id, title, description]) => ({
     id, title, description, findings: rows.filter((finding) => finding.group === id),
   })).filter((group) => group.findings.length);
-  const commonIds = mode === 'detailed' ? new Set(selectModeChecks(summary.checks, 'simple').map(({ id }) => id)) : null;
+  const commonIds = mode === 'detailed' || mode === 'honkaku' ? new Set(selectModeChecks(summary.checks, 'simple').map(({ id }) => id)) : null;
   const {
     total, applicable, determined, unconfirmed, notApplicable, denominator, percent,
     eligible, attempted, unknown, excluded, notRun, invalid, evaluated, planned, included,
@@ -2043,7 +2043,7 @@ export function buildAuditReportModel(report: ScoreReportInput | null | undefine
     notApplicable: listOf('not-applicable'),
     outOfScope: publicLookup ? [
       ...OUT_OF_SCOPE.slice(0, -1),
-      mode === 'detailed'
+      mode === 'detailed' || mode === 'honkaku'
         ? '提供される暗号方式の総覧、認証局への新たな失効情報の照会（追加のTLS接続は条件を満たす場合に実施します）'
         : '追加のTLS接続、提供される暗号方式の総覧、認証局への新たな失効情報の照会',
     ] : OUT_OF_SCOPE,

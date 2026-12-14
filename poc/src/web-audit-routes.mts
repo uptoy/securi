@@ -39,6 +39,12 @@ function isRandomUuidFn(value: unknown): value is RandomUuidFn {
   return typeof value === 'function';
 }
 
+type TimingSafeEqualFn = (a: Uint8Array, b: Uint8Array) => boolean;
+
+function isTimingSafeEqualFn(value: unknown): value is TimingSafeEqualFn {
+  return typeof value === 'function';
+}
+
 const cryptoSpecifier: string = 'node:crypto';
 const cryptoModule: unknown = await import(cryptoSpecifier);
 const createHmacValue: unknown = isRecord(cryptoModule) ? cryptoModule['createHmac'] : undefined;
@@ -56,6 +62,11 @@ if (!isRandomUuidFn(randomUuidValue)) {
   throw new TypeError('node:crypto の randomUUID を取得できませんでした');
 }
 const randomUUID: RandomUuidFn = randomUuidValue;
+const timingSafeEqualValue: unknown = isRecord(cryptoModule) ? cryptoModule['timingSafeEqual'] : undefined;
+if (!isTimingSafeEqualFn(timingSafeEqualValue)) {
+  throw new TypeError('node:crypto の timingSafeEqual を取得できませんでした');
+}
+const timingSafeEqual: TimingSafeEqualFn = timingSafeEqualValue;
 
 /** DNS TXT 解決器（未検証のまま保持する。cancel は期限超過時にだけ呼ばれる）。 */
 interface ProofResolverLike {
@@ -506,10 +517,45 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     const last = forwarded.split(',').pop()?.trim() ?? '';
     return /^[0-9a-fA-F.:[\]-]{2,64}$/.test(last) ? last : 'direct';
   };
-  // 一般公開時はIP単位の疑似ownerに分離する (台帳の同意者・ジョブ所有者・否認記録の
-  // operator が全匿名者で潰れないようにし、他IPからの結果閲覧をowner不一致で遮断する)。
-  const publicOwnerFor = (request: AuditRequestLike): string =>
-    'public:' + createHmac('sha256', 'securi-public-owner-v1').update(clientIpKey(request)).digest('hex').slice(0, 16);
+  // 一般公開時はサーバー発行の推測困難なクライアントトークンで利用者を分離する。
+  // IPだけでは同一NAT配下の他人同士が同一ownerになり結果・同意・枠を共有してしまうため、
+  // トークンを所有者の主キーとし、IPは受付制限 (admissionLimited) の信号としてのみ残す。
+  // トークンはサーバー秘密で署名した無作為値のみを認め (クライアント提案値の固定化を防ぎ)、
+  // 秘密はプロセス毎に生成する (再起動でジョブと同時に失効する。保存中ジョブも揮発性)。
+  const publicTokenSecret: BufferBytes = randomBytes(32);
+  const clientTokenRandom = (request: AuditRequestLike): string | null => {
+    const cookieHeader: string | undefined = request.headers['cookie'];
+    if (cookieHeader === undefined) return null;
+    for (const pair of cookieHeader.split(';')) {
+      const trimmed: string = pair.trim();
+      if (!trimmed.startsWith('securi_client=')) continue;
+      const value: string = trimmed.slice('securi_client='.length);
+      const match: RegExpExecArray | null = /^([0-9a-f]{32})\.([0-9a-f]{64})$/.exec(value);
+      if (match === null) return null;
+      const randomPart: string | undefined = match[1];
+      const signature: string | undefined = match[2];
+      if (randomPart === undefined || signature === undefined) return null;
+      const expected: string = createHmac('sha256', publicTokenSecret).update('securi-client-token-v1.' + randomPart).digest('hex');
+      const presented: Uint8Array = Buffer.from(signature, 'hex');
+      const wanted: Uint8Array = Buffer.from(expected, 'hex');
+      return presented.length === wanted.length && timingSafeEqual(presented, wanted) ? randomPart : null;
+    }
+    return null;
+  };
+  const tokenOwnerOf = (tokenRandom: string): string =>
+    'public:t' + createHmac('sha256', 'securi-public-token-owner-v1').update(tokenRandom).digest('hex').slice(0, 32);
+  // トークン未提示時は新規発行し、その無作為値をこの要求の所有者として使う
+  // (発行したCookieを保存したクライアントだけが後続要求で同一ownerになる)。
+  const ensureClientCookie = (request: AuditRequestLike, response: AuditResponseLike): string | null => {
+    if (!publicAccess) return null;
+    const presented: string | null = clientTokenRandom(request);
+    if (presented !== null) return presented;
+    const randomPart: string = randomBytes(16).toString('hex');
+    const signature: string = createHmac('sha256', publicTokenSecret).update('securi-client-token-v1.' + randomPart).digest('hex');
+    const securePart: string = origin.startsWith('https://') ? '; Secure' : '';
+    response.setHeader('Set-Cookie', `securi_client=${randomPart}.${signature}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000${securePart}`);
+    return randomPart;
+  };
   const admissionLimited = (request: AuditRequestLike, now: number): boolean => {
     const key = clientIpKey(request);
     // 公開時は信頼できるクライアントIPが取れない接続を受け付けない
@@ -750,7 +796,8 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
   }
 
   return async (request: AuditRequestLike, response: AuditResponseLike, authenticatedOwner: string): Promise<boolean> => {
-    const owner: string = publicAccess ? publicOwnerFor(request) : authenticatedOwner;
+    const issuedTokenRandom: string | null = ensureClientCookie(request, response);
+    const owner: string = publicAccess && issuedTokenRandom !== null ? tokenOwnerOf(issuedTokenRandom) : authenticatedOwner;
     // 役割は当面ゲートでは消費しない（所有者一致のみで判定する。resolveActorRole は設定解決のみで未使用）。
     void resolveActorRole(owner, roleByOwner);
     const path: string = request.url;

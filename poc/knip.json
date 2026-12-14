@@ -20,6 +20,7 @@
     "type-tests/**/*.mts"
   ],
   "ignoreFiles": [
+    ".stryker-tmp/**",
     "src/**/*.mts",
     "tools/semgrep-venv/**",
     "tools/bench-synth/healthy/**",

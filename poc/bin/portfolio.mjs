@@ -206,9 +206,10 @@ function createBasicAuthenticator(credentials) {
 }
 
 // 一般公開モード (2026-12-14 承認): ログインなしで診断を受け付ける固定の公開owner。
-// ジョブの閲覧は推測困難なUUID能力URLで行い (保持30分)、ownerによる分離はしない。
+// 利用者分離はルート層がサーバー発行トークン (無ければIP) で行い、ジョブ閲覧は
+// 推測困難なUUID能力URLとowner一致の両方を要求する (保持30分)。
 // 管理者向けの内部表示は reportAudience/role 側で分離し、Lab/CLI の権限確認は不変。
-export const PUBLIC_OWNER = 'public';
+const PUBLIC_OWNER = 'public';
 
 async function createAuthenticator({ issuer, audience, jwksPath, auth, basicCredentials }) {
   if (auth === 'none') {

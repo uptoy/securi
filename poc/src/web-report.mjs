@@ -255,7 +255,7 @@ function htmlRadar(axes) {
         return '';
     const mapPoint = ([x, y]) => [(110 + 80 * x).toFixed(1), (110 + 80 * y).toFixed(1)];
     const polygon = (points) => points.map((point) => mapPoint(point).join(',')).join(' ');
-    const description = axes.map((axis) => `${String(axis.index)} ${axis.label}`).join('、');
+    const description = axes.map((axis) => `${String(axis.index)} ${axis.label} ${String(axis.score)}点`).join('、');
     return `<svg class="audit-radar" viewBox="0 0 220 220" role="img" aria-label="分野別等級のレーダーチャート。${escapeHtml(description)}">
     <title>分野別等級のレーダーチャート</title>
     ${geometry.rings.map((ring) => `<polygon fill="none" stroke="#9ebcb3" points="${polygon(ring)}"/>`).join('')}
@@ -511,7 +511,7 @@ export function renderMetaList(meta) {
 // 結果画面と HTML レポートは本文を共有する。結果画面では内訳と根拠を折りたたみ、HTML レポートでも未確認・対象外の詳細だけを折りたたむ（確認できた所見は印刷用に展開したまま）。
 export function renderReportSections(model, { collapsible = false } = {}) {
     const anchors = new Map(model.findings.map((finding) => [finding.id, finding.anchor]));
-    const detailed = model.mode === 'detailed';
+    const detailed = model.mode === 'detailed' || model.mode === 'honkaku';
     const flatten = (groups) => groups.flatMap((group) => group.findings);
     const partition = (rows) => ({
         confirmed: rows.filter((finding) => finding.status === 'observed' && finding.group === 'verified'),
@@ -565,7 +565,7 @@ export function renderReportSections(model, { collapsible = false } = {}) {
                 id: 'rpt-findings', title: '診断所見',
             })] : []),
         ...(detailed && additionalFindings.length ? [findingListSection(additionalFindings, collapsible, {
-                id: 'rpt-additional', title: '詳細モードの追加診断',
+                id: 'rpt-additional', title: model.mode === 'honkaku' ? '本格モードの追加診断' : '詳細モードの追加診断',
             })] : []),
         productsSection(model, collapsible),
         advisoriesSection(model, collapsible),
@@ -596,6 +596,8 @@ const DOC_CSS = `
   h3 { font-size: 1.02rem; margin-top: 1rem }
   header, section { background: white; border: 1px solid #cbd9d2; border-radius: .6rem; padding: clamp(.9rem, 3vw, 1.4rem); margin: 1rem 0 }
   a { color: #185e57 }
+  :focus-visible { outline: 3px solid #185e57; outline-offset: 2px }
+  @media (pointer: coarse) { a, button, summary, input, select { min-height: 44px } }
   @media print { :root { background: white } main { margin: 0; max-width: none } header, section { border: 0; padding: .4rem 0 } }
 `;
 export function renderAuditHtml(report, { audience } = {}) {
@@ -1015,16 +1017,16 @@ function pdfCover(doc, model) {
     }
 }
 function pdfModeComparison(doc, publicLookup) {
-    const columns = [245, 130, 130];
+    const columns = [175, 110, 110, 110];
     const size = 9;
     const comparison = publicLookup ? PUBLIC_MODE_COMPARISON_ROWS : MODE_COMPARISON_ROWS;
-    const rows = [['診断項目', '簡易診断', '詳細診断'], ...comparison];
+    const rows = [['診断項目', '簡易診断', '詳細診断', '本格診断'], ...comparison.map((row) => [...row, '公開検査を最大限実施'])];
     const prepared = rows.map((row) => {
         const lines = row.map((cell, i) => wrap(cell, Math.floor(2 * ((columns[i] ?? 0) - 16) / size)));
         return { lines, height: 6 + Math.max(...lines.map((cell) => cell.length)) * 12 };
     });
     doc.ensure(100 + prepared.reduce((sum, row) => sum + row.height, 0));
-    doc.heading(publicLookup ? '一般の公開ドメインで確認できる項目' : '簡易診断と詳細診断の比較');
+    doc.heading(publicLookup ? '一般の公開ドメインで確認できる項目' : '簡易診断・詳細診断・本格診断の比較');
     for (const [index, { lines, height }] of prepared.entries()) {
         const bottom = doc.y - height;
         const background = index === 0 ? '0.86 0.93 0.91' : (index % 2 ? '1 1 1' : '0.96 0.98 0.97');
@@ -1304,10 +1306,10 @@ function pdfPages(model) {
         if (model.showScores)
             pdfCategories(doc, model);
         pdfInventory(doc, model);
-        const detailed = model.mode === 'detailed';
+        const detailed = model.mode === 'detailed' || model.mode === 'honkaku';
         pdfFindings(doc, detailed ? (model.commonFindingGroups ?? model.findingGroups) : model.findingGroups);
         if (detailed && model.additionalFindingGroups)
-            pdfFindings(doc, model.additionalFindingGroups, '詳細モードの追加診断');
+            pdfFindings(doc, model.additionalFindingGroups, model.mode === 'honkaku' ? '本格モードの追加診断' : '詳細モードの追加診断');
         pdfGaps(doc, model);
     }
     if (model.mode !== null)

@@ -1169,7 +1169,7 @@
       "path_mts": "poc/src/web-audit-routes.mts",
       "path_mjs": "poc/src/web-audit-routes.mjs",
       "pair_status": "paired",
-      "lines": 1044,
+      "lines": 1102,
       "responsibility": "診断ルート（入力画面・診断の受付・結果の表示）。実行時動作は従来の web-audit-routes.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:dns/promises / node:buffer は文字列指定子の 動的読込で最小型に絞る（同期APIのため top-level await で初期化時に読む。web-signals.mts と同じ作法）。 未移行の web-audit.mjs は文字列指定子の動的読込で最小型に絞る （web-dynamic.mts と同じ作法）。移行済みの own-host.mjs / web-ui.mjs",
       "exports": [
         "ACTOR_ROLES",
@@ -2399,7 +2399,7 @@
       "path_mts": "poc/src/web-report.mts",
       "path_mjs": "poc/src/web-report.mjs",
       "pair_status": "paired",
-      "lines": 1700,
+      "lines": 1702,
       "responsibility": "診断レポート（HTML・PDF）と結果画面の共通部品。表示は buildAuditReportModel の値だけを使い、外部の資源を読み込まない。 実行時動作は従来の web-report.mjs と同一に保つ。 node:* は @types/node の静的 import で型を取る。表示モデルと生成関数は移行済みの web-score.mjs から実行時 import のまま型ごと受ける（web-audit.mts と同じ作法）。 移行済みの web-types.mjs（checkLabel / isRecord）/ web-mode-comparison.mjs も同じ。",
       "exports": [
         "AUDIT_SUMMARY_CSS",
@@ -2895,7 +2895,7 @@
       "path_mts": "poc/src/web-ui.mts",
       "path_mjs": "poc/src/web-ui.mjs",
       "pair_status": "paired",
-      "lines": 610,
+      "lines": 611,
       "responsibility": "入力画面・進捗・結果画面。結果画面は HTML・PDF レポートと同じ表示モデルと本文の部品を使う。 実行時動作は従来の web-ui.mjs と同一に保つ。 移行済みの web-report.mjs / web-score.mjs / web-audit.mjs / own-host.mjs / web-mode-comparison.mjs / web-types.mjs は実行時 import のまま型ごと受ける。",
       "exports": [
         "renderAuditPage"
@@ -3317,10 +3317,9 @@
       "path_mts": null,
       "path_mjs": "poc/bin/portfolio.mjs",
       "pair_status": "standalone",
-      "lines": 818,
+      "lines": 822,
       "responsibility": "",
       "exports": [
-        "PUBLIC_OWNER",
         "buildConsentStore",
         "createPortfolioServer",
         "isConsentGateEnabled",
@@ -3443,9 +3442,7 @@
       "pair_status": "standalone",
       "lines": 98,
       "responsibility": "同意台帳の保存期限切れ掃除 (運用者向け単発ツール)。 pruneExpired は本番経路からは呼ばれないため、台帳が 1 MiB 上限に 達して書込みが停止する前に、運用者が本ツールを明示的に実行する。 実行時は診断サーバーを止めるか、書き込みと競合しない運用とする (台帳とヘッドの世代整合は store の書込みロックで保たれるが、 ヘッドファイルの有無の判定は実行前に行うため)。",
-      "exports": [
-        "pruneConsentLedger"
-      ],
+      "exports": [],
       "imports": [
         "../src/web-consent-store.mjs",
         "node:fs",
