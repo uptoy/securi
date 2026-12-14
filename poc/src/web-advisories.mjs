@@ -81,7 +81,7 @@ function isScriptFetchFn(value) {
 }
 const VERSION = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 const MARKUP_COMPONENTS = new Set(['jquery', 'jquery-migrate', 'bootstrap', 'vue', 'react', 'react-dom', 'lodash', 'angularjs']);
-const CVE = /^CVE-\d{4}-\d{4,10}$/;
+const CVE = /^CVE-\d{4}-\d{4,}$/;
 const GHSA = /^GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const SHA1 = /^[a-f0-9]{40}$/;

@@ -208,3 +208,13 @@ test('structurally invalid KEV catalogs are unconfirmed downstream while prepare
     assert.equal(kev.observedValue, '未照合');
   }
 });
+
+test('R14-14: CVE IDs with more than 10 sequence digits keep the KEV catalog usable', () => {
+  const futureId = 'CVE-2026-12345678901';
+  const prepared = prepareKevCatalog({ catalogVersion: '2026.12.11', sha256, ids: [futureId, 'CVE-2020-11023'] });
+  assert.deepEqual([...prepared.ids], [futureId, 'CVE-2020-11023']);
+  assert.throws(
+    () => prepareKevCatalog({ catalogVersion: '2026.12.11', sha256, ids: ['CVE-2026-123'] }),
+    /Invalid CISA KEV/,
+  );
+});

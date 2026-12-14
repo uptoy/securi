@@ -1,11 +1,11 @@
 // Offline tests for bin/fetch-eol.mjs (refreshEol). All fetches are injected fixtures; no network.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { EOL_PRODUCTS, eolSourceUrl, refreshEol } from '../bin/fetch-eol.mjs';
+import { EOL_PRODUCTS, eolSourceUrl, refreshEol, syncEolDataCopies } from '../bin/fetch-eol.mjs';
 import { prepareLifecycle } from '../src/web-eol.mjs';
 
 const NOW = () => new Date('2026-12-13T00:00:00.000Z');
@@ -165,5 +165,52 @@ test('refreshEol requires an injected fetchImpl and rejects non-allowlisted prod
     assert.equal(calls, 0);
     assert.equal(await readFile(path, 'utf8'), 'OLD-CONTENT');
     assert.throws(() => eolSourceUrl('evil'), /not allowlisted/);
+  });
+});
+
+test('syncEolDataCopies mirrors the projection bytes and records products in SOURCE.json (R14-08)', async () => {
+  await withTempDir(async (dir) => {
+    const path = join(dir, 'eol-projection.json');
+    const calls = [];
+    const result = await refreshEol({ fetchImpl: fixtureFetch(calls), path, now: NOW });
+    const mirrorPath = join(dir, 'eol', 'projection.json');
+    const sourcePath = join(dir, 'eol', 'SOURCE.json');
+    await mkdir(join(dir, 'eol'), { recursive: true });
+    await writeFile(mirrorPath, 'OLD-MIRROR');
+    await writeFile(sourcePath, JSON.stringify({
+      retrievedOn: '2000-01-01',
+      products: EOL_PRODUCTS.map((product) => ({
+        product, sourceUrl: 'https://old.example/', generatedAt: '2000-01-01T00:00:00.000Z', sha256: 'old',
+      })),
+    }));
+    const synced = await syncEolDataCopies({ result, mirrorPath, sourcePath });
+    assert.equal(synced.retrievedOn, '2026-12-13');
+    assert.equal(await readFile(mirrorPath, 'utf8'), await readFile(path, 'utf8'));
+    const source = JSON.parse(await readFile(sourcePath, 'utf8'));
+    assert.equal(source.retrievedOn, '2026-12-13');
+    assert.match(source.retrievedOnBasis, /bin\/fetch-eol\.mjs refresh 2026-12-13T00:00:00\.000Z/);
+    for (const entry of result.products) {
+      const recorded = source.products.find((item) => item.product === entry.product);
+      assert.equal(recorded.generatedAt, entry.generatedAt);
+      assert.equal(recorded.sha256, entry.digest);
+      assert.equal(recorded.sourceUrl, entry.sourceUrl);
+    }
+  });
+});
+
+test('syncEolDataCopies refuses to write the mirror when SOURCE.json lacks a fetched product', async () => {
+  await withTempDir(async (dir) => {
+    const path = join(dir, 'eol-projection.json');
+    const calls = [];
+    const result = await refreshEol({ fetchImpl: fixtureFetch(calls), path, now: NOW });
+    const mirrorPath = join(dir, 'projection.json');
+    const sourcePath = join(dir, 'SOURCE.json');
+    await writeFile(mirrorPath, 'OLD-MIRROR');
+    await writeFile(sourcePath, JSON.stringify({ products: [{ product: 'jquery' }] }));
+    await assert.rejects(
+      syncEolDataCopies({ result, mirrorPath, sourcePath }),
+      /no record for product: vue/,
+    );
+    assert.equal(await readFile(mirrorPath, 'utf8'), 'OLD-MIRROR');
   });
 });

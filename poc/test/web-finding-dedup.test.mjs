@@ -300,3 +300,22 @@ test("信頼度は百分率数値も最大として扱う", () => {
   assert.equal(out.length, 1);
   assert.equal(out[0].confidence, 0.9);
 });
+
+test("R14-09: 同一CVEでも項目IDや位置要約が違えば統合しない", () => {
+  const base = {
+    targetUrl: "https://example.com/app.js",
+    cve: "CVE-2021-44228",
+    severity: "high",
+    confidence: 0.9,
+  };
+  const out = deduplicateFindings([
+    { ...base, tool: "zap", checkId: "CVE-CHECK-A", location: "header" },
+    { ...base, tool: "nuclei", checkId: "CVE-CHECK-B", location: "header" },
+    { ...base, tool: "nuclei", checkId: "cve-check-a", location: "body" },
+    { ...base, tool: "zap", checkId: "cve-check-a", location: "header" },
+  ]);
+  assert.equal(out.length, 3);
+  const merged = out.find((f) => f.count === 2);
+  assert.ok(merged);
+  assert.deepEqual(merged.tools, ["zap"]);
+});

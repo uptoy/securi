@@ -1,6 +1,7 @@
 /**
  * 複数OSSの所見を共通形式で受け取り、重複排除と矛盾処理を行う純粋関数モジュール。
- * - 重複キー: CVEありは (対象URL正規化, CVE)、なしは (対象URL正規化, 項目ID, 検出位置の要約)
+ * - 重複キー: CVEありは (対象URL正規化, CVE, 項目ID, 検出位置の要約)、なしは (対象URL正規化, 項目ID, 検出位置の要約)。同じCVEでも項目や位置が違う所見は統合しない（R14-09）
+ * - 本モジュールは診断経路（src/bin）からは未配線である。配線する場合は上記キーのまま統合範囲を確認すること
  * - 同一キーは1件に統合し、検出ツールを集約、信頼度は最大、深刻度は根拠付きの最大を採用
  * - 深刻度や有無が食い違う場合は確定せず conflict: true を付けて判断保留とする
  * - 入力順に依存しない決定的な結果 (ソートキーはコードユニット順で明示)
@@ -364,7 +365,7 @@ function normalizeFinding(f) {
 }
 function dedupKey(n) {
     if (n.cve !== "") {
-        return `cve:${n.normalizedUrl}|${n.cve}`;
+        return `cve:${n.normalizedUrl}|${n.cve}|${n.checkId.toLowerCase()}|${n.locationSummary}`;
     }
     return `loc:${n.normalizedUrl}|${n.checkId.toLowerCase()}|${n.locationSummary}`;
 }

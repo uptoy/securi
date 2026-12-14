@@ -6,7 +6,7 @@
 // the output file is replaced atomically only after every response validates, so a
 // failure leaves the existing projection untouched (fail closed).
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MAX_DATA_AGE_DAYS } from '../src/web-advisories.mjs';
@@ -36,6 +36,48 @@ function validateProducts(products) {
     seen.add(product);
   }
   return Object.freeze([...products]);
+}
+
+async function writeFileAtomic(path, data) {
+  const tmp = `${path}.${randomUUID()}.tmp`;
+  await mkdir(dirname(path), { recursive: true });
+  try {
+    await writeFile(tmp, data, { flag: 'wx', mode: 0o600 });
+    await rename(tmp, path);
+  } catch (error) {
+    await rm(tmp, { force: true });
+    throw error;
+  }
+}
+
+// After a default-path refresh, keep the two remaining EOL copies in step with the
+// projection just written (R14-08/D13-03): data/eol/projection.json must hold the
+// same bytes, and data/eol/SOURCE.json must record the fetched products. SOURCE
+// coverage is validated before anything is written; a failure is thrown to the
+// operator instead of leaving a silently stale copy (re-running is idempotent).
+export async function syncEolDataCopies({ result, mirrorPath, sourcePath }) {
+  const source = JSON.parse(await readFile(sourcePath, 'utf8'));
+  const recorded = Array.isArray(source?.products) ? source.products : null;
+  if (!recorded) throw new Error(`EOL SOURCE.json has no products array: ${sourcePath}`);
+  for (const entry of result.products) {
+    if (!recorded.some((item) => item?.product === entry.product)) {
+      throw new Error(`EOL SOURCE.json has no record for product: ${entry.product}`);
+    }
+  }
+  const projectionBytes = await readFile(result.path);
+  await writeFileAtomic(mirrorPath, projectionBytes);
+  const day = result.publishedAt.slice(0, 10);
+  for (const item of recorded) {
+    const entry = result.products.find((candidate) => candidate.product === item?.product);
+    if (!entry) continue;
+    item.generatedAt = entry.generatedAt;
+    item.sha256 = entry.digest;
+    item.sourceUrl = entry.sourceUrl;
+  }
+  source.retrievedOn = day;
+  source.retrievedOnBasis = `bin/fetch-eol.mjs refresh ${result.publishedAt}: fetched the allowlisted endoflife.date API v1 product URLs; publishedAt ${result.publishedAt}.`;
+  await writeFileAtomic(sourcePath, `${JSON.stringify(source, null, 2)}\n`);
+  return Object.freeze({ mirrorPath, sourcePath, retrievedOn: day });
 }
 
 // FetchImpl is required (no default fetch is used here, like refreshKev); the CLI
@@ -96,15 +138,7 @@ export async function refreshEol({
   }
   prepareLifecycle(entries); // Validate the whole projection before writing anything.
 
-  const tmp = `${path}.${randomUUID()}.tmp`;
-  await mkdir(dirname(path), { recursive: true });
-  try {
-    await writeFile(tmp, JSON.stringify(entries), { flag: 'wx', mode: 0o600 });
-    await rename(tmp, path);
-  } catch (error) {
-    await rm(tmp, { force: true });
-    throw error;
-  }
+  await writeFileAtomic(path, JSON.stringify(entries));
   return Object.freeze({
     path,
     publishedAt,
@@ -128,6 +162,16 @@ async function main(argv = process.argv.slice(2)) {
       ? resolve(argv[0])
       : resolve(dirname(fileURLToPath(import.meta.url)), '../data/eol-projection.json');
     const result = await refreshEol({ fetchImpl: fetch, path });
+    if (!argv[0]) {
+      const dataDir = resolve(dirname(fileURLToPath(import.meta.url)), '../data/eol');
+      const synced = await syncEolDataCopies({
+        result,
+        mirrorPath: resolve(dataDir, 'projection.json'),
+        sourcePath: resolve(dataDir, 'SOURCE.json'),
+      });
+      console.log(`Synced: ${synced.mirrorPath} (retrievedOn ${synced.retrievedOn})`);
+      console.log(`Synced: ${synced.sourcePath}`);
+    }
     console.log(`Fetched EOL projection for ${result.products.map((entry) => entry.product).join(', ')}.`);
     console.log(`Published: ${result.publishedAt}`);
     console.log(`Expires: ${result.expiresAt} (${result.maxAgeDays} days after publishedAt)`);
