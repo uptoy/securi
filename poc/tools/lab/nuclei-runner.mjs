@@ -1,7 +1,16 @@
 #!/usr/bin/env node
 // Nuclei conditional runner for lab use only.
-// Runs Nuclei only when every target host is explicitly allowlisted,
-// only with explicitly selected template tags/ids, serially, with timeout.
+// Runs Nuclei only when every target host is loopback (127.0.0.1 /
+// localhost / ::1) and explicitly allowlisted, only with explicitly
+// selected template tags/ids, serially, with timeout.
+// Two distinct timeouts (W5-02): per-request `-timeout` argv seconds
+// (perRequestTimeoutMs, default 10s) vs the outer exec kill timeout
+// (execTimeoutMs, default 300s per target). They were conflated in
+// one `timeoutMs`, so an outer budget such as 120s also became a
+// 120s per-request wait and the lightest loopback subset (~39s
+// wall) timed out. Legacy `timeoutMs` stays accepted: in runNuclei
+// and the CLI it is the outer exec alias; buildNucleiArgs keeps its
+// historical argv meaning when perRequestTimeoutMs is absent.
 // Tag deny-list and -ni mirror poc/src/modes.mjs; dns/ssl/javascript
 // template trees are opt-in passive extras (default: http subset only).
 // When the nuclei binary is absent it reports "not-installed" and exits
@@ -15,15 +24,23 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import { validateBoundedInt } from './lib/validate-bounded-int.mjs';
+import { isLoopbackHost } from './lib/loopback-host.mjs';
 import { isAbortError } from '../../src/web-abort.mjs';
+import { classifyTarget } from '../../src/policy.mjs';
 
 export { validateBoundedInt } from './lib/validate-bounded-int.mjs';
 
 const execFileAsync = promisify(execFileCb);
 
-export const DEFAULT_TIMEOUT_MS = 180_000;
+export const DEFAULT_TIMEOUT_MS = 300_000;
 export const MIN_TIMEOUT_MS = 1;
 export const MAX_TIMEOUT_MS = 1_800_000;
+// Outer exec kill timeout (child_process `timeout` option), per target.
+export const DEFAULT_EXEC_TIMEOUT_MS = DEFAULT_TIMEOUT_MS;
+// Per-request template timeout, emitted as nuclei `-timeout` seconds.
+export const DEFAULT_PER_REQUEST_TIMEOUT_MS = 10_000;
+export const MIN_PER_REQUEST_TIMEOUT_MS = MIN_TIMEOUT_MS;
+export const MAX_PER_REQUEST_TIMEOUT_MS = MAX_TIMEOUT_MS;
 export const DEFAULT_RATE_LIMIT = 10;
 // Repo-local template root, mirroring TOOLS.nucleiTemplates in
 // poc/src/modes.mjs. Nuclei v3.11.1 selects template directories with
@@ -40,10 +57,13 @@ export const NUCLEI_EXCLUDED_TAGS = Object.freeze([
   'exposure', 'panel', 'ssrf', 'lfi', 'rce', 'file-upload',
 ]);
 const EXCLUDED_TAG_SET = new Set(NUCLEI_EXCLUDED_TAGS);
-// Opt-in passive template trees (http-passive-safe single-request
-// templates per securi-oss-audit-v2/OSS-UNUSED-REAUDIT.md §2). Passing
-// any of these adds -passive plus one extra -t directory per tree;
-// the default stays the http subset only.
+// Opt-in passive template trees. Measured NO-GO as modes passive
+// (securi-oss-audit-v2/NUCLEI-N1-SPIKE.md §4/§6; see README-nuclei.md):
+// ssl + -passive executes 0 templates and exits 1, and the javascript
+// tree is template code execution, not passive. They remain opt-in
+// lab-runner extras with that caveat. Passing any of these adds
+// -passive plus one extra -t directory per tree; the default stays
+// the http subset only.
 export const PASSIVE_TEMPLATE_TREES = Object.freeze(['dns', 'ssl', 'javascript']);
 const TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -159,8 +179,10 @@ export function normalizeAllowedHosts(allowedHosts) {
 }
 
 /**
- * Allowlist gate. Exact hostname match only: no wildcards, no parent-domain
- * implication, empty allowlist denies everything. When an entry carries
+ * Allowlist gate. Loopback hosts only (127.0.0.1 / localhost / ::1):
+ * a non-loopback target is denied even when allowlisted. Exact hostname
+ * match only: no wildcards, no parent-domain implication, empty
+ * allowlist denies everything. When an entry carries
  * an explicit port, the target's effective port must equal it; entries
  * without a port match any port on that host. Pure function.
  * @returns {{allowed:boolean, host:string|null, reason:string}}
@@ -169,6 +191,9 @@ export function evaluateGate({ target, allowedHosts } = {}) {
   const parsed = parseTargetUrl(target);
   if (!parsed) return { allowed: false, host: null, reason: 'invalid-target' };
   const host = parsed.host;
+  // Loopback-only launch (§3.3): a public host is refused even when the
+  // operator allowlist names it; wildcards never reach this exact match.
+  if (!isLoopbackHost(host)) return { allowed: false, host, reason: 'non-loopback-host' };
   const allowed = normalizeAllowedHosts(allowedHosts);
   if (allowed.length === 0) return { allowed: false, host, reason: 'allowlist-empty' };
   const hostMatches = allowed.filter((entry) => entry.host === host);
@@ -177,6 +202,20 @@ export function evaluateGate({ target, allowedHosts } = {}) {
     (entry) => entry.port == null || entry.port === parsed.effectivePort,
   );
   if (!portOk) return { allowed: false, host, reason: 'port-not-allowed' };
+  // Shared-policy reference (policy.mjs classifyTarget), defense in depth
+  // behind the loopback + allowlist gate above. Classification uses an
+  // http URL rebuilt from the parsed host so non-http lab schemes keep
+  // their existing behaviour. policy.mjs LOOPBACK_HOSTS omits ::1, so a
+  // refused verdict for ::1 alone does not deny; a classification error
+  // (classifyTarget resolves SECURI_OWN_HOST lazily and throws when it is
+  // unset) likewise falls back to the loopback predicate already enforced
+  // above rather than widening the gate. 127.0.0.1/localhost classify lab.
+  const authority = host.includes(':') ? `[${host}]` : host;
+  let kind = null;
+  try { kind = classifyTarget(`http://${authority}/`).kind; } catch { kind = null; }
+  if (kind === 'refused' && host !== '::1') {
+    return { allowed: false, host, reason: 'policy-classified-refused' };
+  }
   return { allowed: true, host, reason: 'allowed' };
 }
 
@@ -210,8 +249,10 @@ export function validateTemplateSelection({ tags, ids } = {}) {
 
 /**
  * Validate opt-in passive template trees. Only dns/ssl/javascript are
- * http-passive-safe (single-request templates; see
- * securi-oss-audit-v2/OSS-UNUSED-REAUDIT.md §2). Input may be a single
+ * accepted, as opt-in lab extras; measured NO-GO as modes passive
+ * (ssl + -passive runs 0 templates; javascript tree is code
+ * execution; see securi-oss-audit-v2/NUCLEI-N1-SPIKE.md §4/§6 and
+ * README-nuclei.md). Input may be a single
  * name, a comma-separated string, or an array; matching is
  * case-insensitive. Returns the trees de-duplicated in canonical
  * PASSIVE_TEMPLATE_TREES order; empty input is ok with no trees.
@@ -256,13 +297,21 @@ function codedError(message, code, reason) {
  * passiveTrees (dns/ssl/javascript only) adds -passive plus one extra
  * vendored -t directory per tree; absent/empty keeps the http-only
  * default. Throws RangeError with .code on bad input.
+ *
+ * `-timeout` (seconds, ceil of ms) is the per-request template
+ * timeout: perRequestTimeoutMs, default 10s. Legacy `timeoutMs` is
+ * still accepted here as its alias (its historical argv meaning in
+ * this pure builder) when perRequestTimeoutMs is absent; explicit
+ * null for either omits `-timeout`. The outer exec kill timeout is
+ * not an argv concern and is not accepted here (see runNuclei).
  */
 export function buildNucleiArgs({
   target,
   tags,
   ids,
   outputPath,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
+  timeoutMs,
+  perRequestTimeoutMs,
   rateLimit = DEFAULT_RATE_LIMIT,
   templatesDir,
   passiveTrees,
@@ -288,10 +337,17 @@ export function buildNucleiArgs({
       code: 'INVALID_RATE_LIMIT', reason: 'invalid-rate-limit',
     });
   }
-  if (timeoutMs != null) {
-    validateBoundedInt(timeoutMs, {
-      label: 'timeoutMs', min: MIN_TIMEOUT_MS, max: MAX_TIMEOUT_MS,
-      code: 'INVALID_TIMEOUT', reason: 'invalid-timeout',
+  const effectivePerRequestTimeoutMs = perRequestTimeoutMs !== undefined
+    ? perRequestTimeoutMs
+    : (timeoutMs !== undefined ? timeoutMs : DEFAULT_PER_REQUEST_TIMEOUT_MS);
+  if (effectivePerRequestTimeoutMs != null) {
+    // Keep the legacy error identity when the value arrived via timeoutMs.
+    const legacy = perRequestTimeoutMs === undefined;
+    validateBoundedInt(effectivePerRequestTimeoutMs, {
+      label: legacy ? 'timeoutMs' : 'perRequestTimeoutMs',
+      min: MIN_PER_REQUEST_TIMEOUT_MS, max: MAX_PER_REQUEST_TIMEOUT_MS,
+      code: legacy ? 'INVALID_TIMEOUT' : 'INVALID_PER_REQUEST_TIMEOUT',
+      reason: legacy ? 'invalid-timeout' : 'invalid-per-request-timeout',
     });
   }
   // Rebuild -u from the parsed, normalized URL (path/query preserved,
@@ -308,7 +364,7 @@ export function buildNucleiArgs({
   for (const tree of passive.trees) args.push('-t', passiveTemplateDir(tree));
   args.push('-c', '1'); // serial within a single run
   if (rateLimit != null) args.push('-rate-limit', String(rateLimit));
-  if (timeoutMs != null) args.push('-timeout', String(Math.ceil(timeoutMs / 1000)));
+  if (effectivePerRequestTimeoutMs != null) args.push('-timeout', String(Math.ceil(effectivePerRequestTimeoutMs / 1000)));
   args.push('-disable-update-check');
   return args;
 }
@@ -446,6 +502,9 @@ function isTimeoutError(err) {
  * Order is deliberate: gate -> template selection -> binary lookup -> exec.
  * Any denied target refuses the whole run before anything executes.
  * Fail-fast: a timeout/failure stops later targets.
+ * options.execTimeoutMs (outer exec kill, default 300s; legacy alias
+ * options.timeoutMs) and options.perRequestTimeoutMs (argv `-timeout`,
+ * default 10s) are independent; see buildNucleiArgs.
  */
 export async function runNuclei(options = {}, deps = {}) {
   const signal = options.signal ?? deps.signal ?? null;
@@ -473,13 +532,32 @@ export async function runNuclei(options = {}, deps = {}) {
     return { status: 'invalid', reason: passive.reason, gate, targets, results: [], records: [] };
   }
 
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  // Outer exec kill timeout: execTimeoutMs wins, legacy timeoutMs is
+  // its alias. Per-request argv timeout is separate (default 10s;
+  // explicit null omits `-timeout`) and never derives from the outer
+  // budget, so a deadline-derived timeoutMs cannot inflate it (W5-02).
+  const execTimeoutMs = options.execTimeoutMs ?? options.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS;
+  const perRequestTimeoutMs = options.perRequestTimeoutMs !== undefined
+    ? options.perRequestTimeoutMs
+    : DEFAULT_PER_REQUEST_TIMEOUT_MS;
   try {
     assertSignalLike(signal);
-    validateBoundedInt(timeoutMs, {
-      label: 'timeoutMs', min: MIN_TIMEOUT_MS, max: MAX_TIMEOUT_MS,
+    validateBoundedInt(execTimeoutMs, {
+      label: 'execTimeoutMs', min: MIN_TIMEOUT_MS, max: MAX_TIMEOUT_MS,
       code: 'INVALID_TIMEOUT', reason: 'invalid-timeout',
     });
+    if (options.timeoutMs != null && options.execTimeoutMs != null) {
+      validateBoundedInt(options.timeoutMs, {
+        label: 'timeoutMs', min: MIN_TIMEOUT_MS, max: MAX_TIMEOUT_MS,
+        code: 'INVALID_TIMEOUT', reason: 'invalid-timeout',
+      });
+    }
+    if (perRequestTimeoutMs != null) {
+      validateBoundedInt(perRequestTimeoutMs, {
+        label: 'perRequestTimeoutMs', min: MIN_PER_REQUEST_TIMEOUT_MS, max: MAX_PER_REQUEST_TIMEOUT_MS,
+        code: 'INVALID_PER_REQUEST_TIMEOUT', reason: 'invalid-per-request-timeout',
+      });
+    }
     if (options.rateLimit != null) {
       validateBoundedInt(options.rateLimit, {
         label: 'rateLimit', min: 1, max: Number.MAX_SAFE_INTEGER,
@@ -513,13 +591,13 @@ export async function runNuclei(options = {}, deps = {}) {
     const outputPath = single ? options.outputPath : undefined;
     const args = buildNucleiArgs({
       target, tags: sel.tags, ids: sel.ids, outputPath,
-      timeoutMs, rateLimit: options.rateLimit, templatesDir: options.templatesDir,
+      perRequestTimeoutMs, rateLimit: options.rateLimit, templatesDir: options.templatesDir,
       passiveTrees: passive.trees,
     });
     let text = '';
     let failure = null;
     try {
-      const out = await execFileFn(binary, args, { timeout: timeoutMs, maxBuffer: 10 * 1024 * 1024, ...(signal != null ? { signal } : {}) });
+      const out = await execFileFn(binary, args, { shell: false, timeout: execTimeoutMs, maxBuffer: 10 * 1024 * 1024, ...(signal != null ? { signal } : {}) });
       text = typeof out?.stdout === 'string' ? out.stdout : '';
     } catch (err) {
       failure = err;
@@ -552,12 +630,17 @@ export async function runNuclei(options = {}, deps = {}) {
   };
 }
 
-const USAGE = `Usage (lab only; targets must be allowlisted):
+const USAGE = `Usage (lab only; loopback targets must be allowlisted):
   node poc/tools/lab/nuclei-runner.mjs --target <url> --allow-host <host>
     [--tag <tag>]... [--id <template-id>]... [--out <file.jsonl>]
-    [--timeout-ms <n>] [--rate-limit <n>] [--templates-dir <dir>]
-    [--passive-tree <dns|ssl|javascript>]... [--passive]
+    [--exec-timeout-ms <n>] [--per-request-timeout-ms <n>] [--rate-limit <n>]
+    [--templates-dir <dir>] [--passive-tree <dns|ssl|javascript>]... [--passive]
     [--binary <path>] [--dry-run] [--normalize]
+  Timeouts: --per-request-timeout-ms sets nuclei argv -timeout seconds
+  (default ${DEFAULT_PER_REQUEST_TIMEOUT_MS}ms); --exec-timeout-ms sets the outer
+  exec kill timeout per target (default ${DEFAULT_EXEC_TIMEOUT_MS}ms).
+  Legacy --timeout-ms remains as an alias for --exec-timeout-ms only;
+  it no longer sets the per-request -timeout value (W5-02).
 Exit codes: 0 ok / not-installed / dry-run, 2 denied / invalid, 1 failed / timeout`;
 
 export function parseCliArgs(argv = []) {
@@ -576,9 +659,24 @@ export function parseCliArgs(argv = []) {
     else if (a === '--templates-dir') { o.templatesDir = take(i, a); i++; }
     else if (a === '--binary') { o.binaryPath = take(i, a); i++; }
     else if (a === '--timeout-ms') {
+      // Legacy alias for the outer exec timeout (not per-request; W5-02).
       o.timeoutMs = validateBoundedInt(Number(take(i, a)), {
         label: '--timeout-ms', min: MIN_TIMEOUT_MS, max: MAX_TIMEOUT_MS,
         code: 'INVALID_TIMEOUT', reason: 'invalid-timeout',
+      });
+      i++;
+    }
+    else if (a === '--exec-timeout-ms') {
+      o.execTimeoutMs = validateBoundedInt(Number(take(i, a)), {
+        label: '--exec-timeout-ms', min: MIN_TIMEOUT_MS, max: MAX_TIMEOUT_MS,
+        code: 'INVALID_TIMEOUT', reason: 'invalid-timeout',
+      });
+      i++;
+    }
+    else if (a === '--per-request-timeout-ms') {
+      o.perRequestTimeoutMs = validateBoundedInt(Number(take(i, a)), {
+        label: '--per-request-timeout-ms', min: MIN_PER_REQUEST_TIMEOUT_MS, max: MAX_PER_REQUEST_TIMEOUT_MS,
+        code: 'INVALID_PER_REQUEST_TIMEOUT', reason: 'invalid-per-request-timeout',
       });
       i++;
     }
@@ -611,7 +709,8 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
 
   const common = {
     targets: o.targets, allowedHosts: o.allowedHosts, tags: o.tags, ids: o.ids,
-    outputPath: o.outputPath, timeoutMs: o.timeoutMs, rateLimit: o.rateLimit,
+    outputPath: o.outputPath, timeoutMs: o.timeoutMs, execTimeoutMs: o.execTimeoutMs,
+    perRequestTimeoutMs: o.perRequestTimeoutMs, rateLimit: o.rateLimit,
     templatesDir: o.templatesDir, passiveTrees: o.passiveTrees, binaryPath: o.binaryPath,
     useExistingNormalize: o.normalize, signal: deps.signal ?? null,
   };
@@ -632,14 +731,19 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     try {
       argsList = o.targets.map((target) => buildNucleiArgs({
         target, tags: sel.tags, ids: sel.ids, outputPath: o.targets.length === 1 ? o.outputPath : undefined,
-        timeoutMs: o.timeoutMs ?? DEFAULT_TIMEOUT_MS, rateLimit: o.rateLimit ?? DEFAULT_RATE_LIMIT,
+        perRequestTimeoutMs: o.perRequestTimeoutMs, rateLimit: o.rateLimit ?? DEFAULT_RATE_LIMIT,
         templatesDir: o.templatesDir, passiveTrees: o.passiveTrees,
       }));
     } catch (err) {
       console.log(JSON.stringify({ status: 'invalid', reason: err.reason ?? 'invalid-target', gate }, null, 2));
       return 2;
     }
-    console.log(JSON.stringify({ status: 'dry-run', gate, argsList }, null, 2));
+    console.log(JSON.stringify({
+      status: 'dry-run', gate,
+      execTimeoutMs: o.execTimeoutMs ?? o.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS,
+      perRequestTimeoutMs: o.perRequestTimeoutMs ?? DEFAULT_PER_REQUEST_TIMEOUT_MS,
+      argsList,
+    }, null, 2));
     return 0;
   }
 

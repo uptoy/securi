@@ -20,12 +20,19 @@
 
 ## ゲート（許可判定）
 
-- 対象ホストが `--allow-host` で明示された許可リストに**完全一致**する場合のみ実行します。ワイルドカードや親ドメインからの包含（例: `example.com` の許可で `sub.example.com` を許可）はしません。
+- 対象が loopback（`127.0.0.1` / `localhost` / `::1`）で、かつ `--allow-host` の許可リストに**完全一致**する場合のみ実行します。許可リストにある非 loopback ホストも拒否します（`non-loopback-host`）。ワイルドカードや親ドメインからの包含（例: `example.com` の許可で `sub.example.com` を許可）はしません。
 - 許可リストが空／未指定の場合はすべて拒否します。判定はホスト名のみで行い、ポートは問いません（許可リスト側もホスト名として正規化されます）。
 - 複数対象を指定した場合、1つでも拒否されれば全体を実行しません（部分実行なし）。
 - テンプレートは `--tag`／`--id` のいずれか一方以上が必須です。未指定なら拒否し、全テンプレート実行をデフォルトにはしません。`*` やパスを含むトークンも拒否します。
 - タグ拒否リスト（`poc/src/modes.mjs` の `NUCLEI_EXCLUDED_TAGS` と同内容: `dos,fuzz,intrusive,brute-force,default-login,token-spray,oast,exposure,panel,ssrf,lfi,rce,file-upload`）は大文字小文字を区別せず拒否します。実行時には常に `-etags <拒否リスト>` と `-ni`（interactsh 無効化）を渡すため、ID 指定でも除外タグ付きテンプレートは選ばれません。
 - パッシブテンプレートツリーはオプトインです。`--passive-tree dns|ssl|javascript`（繰り返し可、カンマ区切り可）または `--passive`（3 ツリーすべて）で `-passive` と追加の `-t <tools/nuclei-templates/<tree>>` が付きます。未指定時は従来どおり `http` サブセットのみです。`dns/ssl/javascript` 以外は拒否します。
+
+### パッシブツリーの測定結果と N1 M1（2026-12-13、`securi-oss-audit-v2/NUCLEI-N1-SPIKE.md` §4/§6/§7.2）
+
+- `dns`／`ssl`／`javascript` を modes 側の passive ツリーとして追加するのは **NO-GO** です。`ssl` ツリーに `-passive` を付けると実行時に 0 テンプレートとなり exit 1 で終了します（`-tl` の一覧には 39 件出ますが、実行時にすべて落ちます）。`javascript` ツリーは 138 件すべてがコード実行または除外タグ付きで、コード実行でないテンプレートは 0 件です。`dns` ツリーは loopback 対象に HTTP シグナルがありません。
+- 本ランナーの `--passive-tree` は引き続きオプトインとして残しますが、上記の注意書き付きです。既定は `http` サブセットのみで、ツリーを足しても modes の passive にはしません。
+- Lab 実行（`poc/src/modes.mjs` の `labToolArgs`）は `-tags` のタグ選択をそのままに `-eid <manifest>` を常時付けます（N1 M1）。マニフェストは `poc/tools/lab/manifests/nuclei-n1-tagged-fails-eid.txt`（480 id、GET-only フィルタ外の `tech`／`misconfig` テンプレート）で、パスはテンプレートツリーと同じ解決済み絶対パスで参照します。`nuclei -tl` の一覧検証では対象範囲が 1,524 → 1,044 件になります。`javascript:` 実行ブロックを持つ `cookies-without-httponly` と `cookies-without-secure` もこの除外に含まれるため、Lab 実行でテンプレートの JavaScript が実行されることはありません。
+- M2（`-tags` を `-id` マニフェスト選択へ置き換えるプロファイル）は**未実装**です。将来課題であり、`cve`／`xss`／`sqli` 分の N0 マニフェストのレビューが前提になります。
 
 ## 使い方
 
@@ -45,7 +52,7 @@ node poc/tools/lab/nuclei-runner.mjs \
 
 - パッシブツリー込みの計画だけ確認する例: `node poc/tools/lab/nuclei-runner.mjs --dry-run --target http://127.0.0.1:8080/ --allow-host 127.0.0.1 --tag tech --passive-tree dns --passive-tree ssl`
 - 複数対象は `--target` を繰り返し指定します。直列に1件ずつ実行し、タイムアウト／失敗で即停止します（残りは実行しません）。
-- 既定値: タイムアウト 180 秒／対象、レート制限 10 req/s、同時実行数 1（`-c 1`）。`--timeout-ms`／`--rate-limit` で変更できます。
+- 既定値: 外側 exec タイムアウト 300 秒／対象（`--exec-timeout-ms`）、リクエスト毎タイムアウト（argv `-timeout`）10 秒（`--per-request-timeout-ms`）、レート制限 10 req/s、同時実行数 1（`-c 1`）。旧 `--timeout-ms` は外側 exec タイムアウトの別名として残ります（リクエスト毎には効きません。W5-02）。`--rate-limit` でも変更できます。
 
 ## 終了コードとステータス
 
@@ -66,7 +73,7 @@ node poc/tools/lab/nuclei-runner.mjs \
 
 ## 禁止事項
 
-- 許可リストにないホスト、本番環境、第三者の資産へのスキャン。
+- 非 loopback ホスト（許可リストにある場合でも）、本番環境、第三者の資産へのスキャン。
 - 許可ゲートを迂回するためのホスト名の偽装、タグ／ID を指定しない全件実行。
 - 未導入環境での代替スキャン（別のスキャナでの代用）。
 

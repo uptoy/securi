@@ -24,6 +24,10 @@ import { ZapRunnerError } from '../tools/lab/zap-runner.mjs';
 import { GateError } from '../tools/lab/playwright-replay-runner.mjs';
 import { createConsentRecord, revokeConsent } from '../src/web-consent.mjs';
 
+// Real-runner testssl cases consult policy.mjs classifyTarget, which
+// resolves the own host lazily; default it (only when unset).
+process.env.SECURI_OWN_HOST ??= 'example.test';
+
 const tmpDirs = [];
 function makeTmp() {
   const dir = mkdtempSync(path.join(tmpdir(), 'run-lab-test-'));
@@ -67,6 +71,17 @@ describe('extractHost / evaluateCommonGate（共通検証）', () => {
   test('wildcard passes the common check only for subdomains (runners still re-check)', () => {
     assert.equal(evaluateCommonGate('sub.example.com', ['*.example.com']).allowed, true);
     assert.equal(evaluateCommonGate('example.com', ['*.example.com']).allowed, false);
+  });
+  test('requireLoopback denies non-loopback even when allow-listed (testssl path)', () => {
+    const denied = evaluateCommonGate('example.com', ['example.com'], { requireLoopback: true });
+    assert.equal(denied.allowed, false);
+    assert.match(denied.reason, /non-loopback/);
+    assert.equal(evaluateCommonGate('127.0.0.1', ['127.0.0.1'], { requireLoopback: true }).allowed, true);
+    assert.equal(evaluateCommonGate('localhost', ['localhost'], { requireLoopback: true }).allowed, true);
+    assert.equal(evaluateCommonGate('::1', ['::1'], { requireLoopback: true }).allowed, true);
+    assert.equal(evaluateCommonGate('127.0.0.1', ['localhost'], { requireLoopback: true }).allowed, false);
+    // Default (no requireLoopback) keeps the plain allow-list semantics.
+    assert.equal(evaluateCommonGate('example.com', ['example.com']).allowed, true);
   });
 });
 
@@ -119,6 +134,7 @@ describe('parseArgs', () => {
       '--host', 'example.com', '--allow-host', 'example.com,other.example',
       '--allow-host=example.org', '--tool', 'testssl,nuclei', '--tool=wapiti',
       '--timeout-ms=5000', '--nuclei-tag', 'cve', '--nuclei-tag', 'xss',
+      '--nuclei-passive-tree', 'dns,ssl',
       '--trivy-target', 'package-lock.json', '--ignore-unfixed',
       '--zap-input', 'zap.json', '--playwright-file', 'page.html',
       '--semgrep-target', 'src/a.js', '--out', 'summary.json',
@@ -128,6 +144,7 @@ describe('parseArgs', () => {
     assert.deepEqual(opts.tools, ['testssl', 'nuclei', 'wapiti']);
     assert.equal(opts.timeoutMs, 5000);
     assert.deepEqual(opts.nuclei.tags, ['cve', 'xss']);
+    assert.deepEqual(opts.nuclei.passiveTrees, ['dns', 'ssl']);
     assert.equal(opts.trivy.targetPath, 'package-lock.json');
     assert.equal(opts.trivy.ignoreUnfixed, true);
     assert.equal(opts.zap.inputPath, 'zap.json');
@@ -163,9 +180,10 @@ describe('runLab 直列実行と集約（フェイク実行関数）', () => {
       };
     }
     const summary = await runLab({
-      host: 'example.com',
-      allowedHosts: ['example.com'],
+      host: '127.0.0.1',
+      allowedHosts: ['127.0.0.1'],
       tools: [...SUPPORTED_TOOLS].reverse(),
+      nuclei: { tags: ['cve'] },
     }, { runners });
     assert.equal(maxActive, 1);
     assert.deepEqual(order, [...SUPPORTED_TOOLS]);
@@ -173,7 +191,7 @@ describe('runLab 直列実行と集約（フェイク実行関数）', () => {
     assert.equal(summary.status, 'ok');
     assert.equal(summary.counts.ok, SUPPORTED_TOOLS.length);
     // allowedHosts は各ランナーへそのまま渡される（統括側で書き換えない）。
-    for (const ctx of contexts) assert.deepEqual(ctx.allowedHosts, ['example.com']);
+    for (const ctx of contexts) assert.deepEqual(ctx.allowedHosts, ['127.0.0.1']);
   });
 
   test('serializes concurrent runLab calls as well', async () => {
@@ -186,7 +204,7 @@ describe('runLab 直列実行と集約（フェイク実行関数）', () => {
       active -= 1;
       return { status: 'ok' };
     };
-    const options = { host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl'] };
+    const options = { host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl'] };
     const [a, b] = await Promise.all([
       runLab(options, { runners: { testssl: runner } }),
       runLab(options, { runners: { testssl: runner } }),
@@ -207,7 +225,8 @@ describe('runLab 直列実行と集約（フェイク実行関数）', () => {
       semgrep: async () => ({ status: 'rejected', reason: 'outside allowed roots' }),
     };
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: [...SUPPORTED_TOOLS],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: [...SUPPORTED_TOOLS],
+      nuclei: { tags: ['cve'] },
     }, { runners });
     assert.deepEqual(summary.tools.map((e) => [e.tool, e.status]), [
       ['testssl', 'ok'], ['trivy', 'ok'], ['nuclei', 'not-installed'],
@@ -224,7 +243,8 @@ describe('runLab 直列実行と集約（フェイク実行関数）', () => {
 
   test('not-installed mixed with ok does not fail the overall result', async () => {
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl', 'nuclei'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl', 'nuclei'],
+      nuclei: { tags: ['cve'] },
     }, {
       runners: {
         testssl: async () => ({ status: 'ok' }),
@@ -239,7 +259,7 @@ describe('runLab 直列実行と集約（フェイク実行関数）', () => {
     const seen = [];
     const capture = (tool) => async (ctx) => { seen.push([tool, ctx.targetUrl]); return { status: 'ok' }; };
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'],
       nuclei: { tags: ['cve'] },
     }, {
       runners: {
@@ -247,7 +267,7 @@ describe('runLab 直列実行と集約（フェイク実行関数）', () => {
       },
     });
     assert.deepEqual(summary.tools.map((e) => e.tool), ['testssl', 'nuclei', 'wapiti']);
-    assert.deepEqual(seen.find(([t]) => t === 'wapiti'), ['wapiti', 'https://example.com/']);
+    assert.deepEqual(seen.find(([t]) => t === 'wapiti'), ['wapiti', 'https://127.0.0.1/']);
   });
 
   test('empty plan is skipped and unknown tools / bad timeout reject', async () => {
@@ -267,7 +287,7 @@ describe('runLab 直列実行と集約（フェイク実行関数）', () => {
   test('overall timeout marks the running tool timeout and later tools skipped', async () => {
     let capturedTimeoutMs = null;
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl', 'trivy'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl', 'trivy'],
       timeoutMs: 40,
     }, {
       runners: {
@@ -284,7 +304,7 @@ describe('runLab 直列実行と集約（フェイク実行関数）', () => {
   test('caps ctx.timeoutMs at the per-tool timeout when it is smaller', async () => {
     let capturedTimeoutMs = null;
     await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl'],
       timeoutMs: 5000, testssl: { timeoutMs: 120 },
     }, {
       runners: { testssl: async (ctx) => { capturedTimeoutMs = ctx.timeoutMs; return { status: 'ok' }; } },
@@ -311,7 +331,7 @@ describe('ゲート透過（共通検証と各ランナーゲートの両立）'
     let calls = 0;
     const counting = async () => { calls += 1; return { status: 'ok' }; };
     const empty = await runLab(
-      { host: 'example.com', allowedHosts: [], tools: ['testssl'] },
+      { host: '127.0.0.1', allowedHosts: [], tools: ['testssl'] },
       { runners: { testssl: counting } },
     );
     assert.equal(empty.tools[0].status, 'rejected');
@@ -324,7 +344,7 @@ describe('ゲート透過（共通検証と各ランナーゲートの両立）'
     assert.equal(calls, 0);
   });
 
-  test('wildcard passes the common check but the real testssl gate still rejects', async () => {
+  test('wildcard subdomain is rejected by the testssl loopback pin at the common gate', async () => {
     let execCalled = false;
     const summary = await runLab({
       host: 'sub.example.com', allowedHosts: ['*.example.com'], tools: ['testssl'],
@@ -335,17 +355,113 @@ describe('ゲート透過（共通検証と各ランナーゲートの両立）'
     });
     assert.equal(execCalled, false);
     assert.equal(summary.tools[0].status, 'rejected');
-    assert.equal(summary.tools[0].rawStatus, 'rejected');
-    assert.equal(summary.tools[0].rejectedBy, 'runner');
+    assert.equal(summary.tools[0].rawStatus, null);
+    assert.equal(summary.tools[0].rejectedBy, 'common-gate');
+    assert.match(summary.tools[0].reason, /common gate: non-loopback/);
     assert.equal(summary.status, 'rejected');
   });
 
-  test('real nuclei gate rejects when no template is selected despite common pass', async () => {
+  test('non-loopback allow-listed testssl is rejected by the common gate before any runner call', async () => {
+    let calls = 0;
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['nuclei'],
+      host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl'],
+    }, { runners: { testssl: async () => { calls += 1; return { status: 'ok' }; } } });
+    assert.equal(calls, 0);
+    assert.equal(summary.tools[0].status, 'rejected');
+    assert.equal(summary.tools[0].rejectedBy, 'common-gate');
+    assert.match(summary.tools[0].reason, /non-loopback/);
+    assert.equal(summary.status, 'rejected');
+  });
+
+  test('no template selection is rejected by the orchestrator despite common pass', async () => {
+    // AK57: the orchestrator gate now pre-empts the real runner for an
+    // empty selection, so rawStatus stays null (no runner ran) instead
+    // of the runner's former 'invalid'.
+    const summary = await runLab({
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['nuclei'],
     });
     assert.equal(summary.tools[0].status, 'rejected');
-    assert.equal(summary.tools[0].rawStatus, 'invalid');
+    assert.equal(summary.tools[0].rawStatus, null);
+    assert.equal(summary.tools[0].rejectedBy, 'dangerous-tag');
+    assert.match(summary.tools[0].reason, /dangerous-tag gate: no template selected/);
+  });
+
+  test('dangerous nuclei tags are refused by the orchestrator before any runner call', async () => {
+    for (const tags of [['OAST'], ['cve', 'dos'], 'fuzz,tech']) {
+      let calls = 0;
+      const summary = await runLab({
+        host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['nuclei'],
+        nuclei: { tags },
+      }, { runners: { nuclei: async () => { calls += 1; return { status: 'ok' }; } } });
+      assert.equal(summary.tools[0].status, 'rejected', JSON.stringify(tags));
+      assert.equal(summary.tools[0].rejectedBy, 'dangerous-tag', JSON.stringify(tags));
+      assert.match(summary.tools[0].reason, /dangerous-tag gate: excluded tag:/, JSON.stringify(tags));
+      assert.equal(calls, 0, JSON.stringify(tags));
+      assert.equal(summary.status, 'rejected', JSON.stringify(tags));
+    }
+  });
+
+  test('safe nuclei tags still reach the runner through the orchestrator', async () => {
+    let calls = 0;
+    const summary = await runLab({
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['nuclei'],
+      nuclei: { tags: ['cve', 'tech'] },
+    }, { runners: { nuclei: async () => { calls += 1; return { status: 'ok' }; } } });
+    assert.equal(calls, 1);
+    assert.equal(summary.tools[0].status, 'ok');
+  });
+
+  test('AK57: malformed nuclei tag tokens are refused before any runner call', async () => {
+    const cases = [
+      ['o ast'], ['-oast'], ['*'], ['a/b'], ['cve', 'o ast'], 'o ast', '-oast', 'cve,-oast',
+    ];
+    for (const tags of cases) {
+      let calls = 0;
+      const summary = await runLab({
+        host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['nuclei'],
+        nuclei: { tags },
+      }, { runners: { nuclei: async () => { calls += 1; return { status: 'ok' }; } } });
+      assert.equal(calls, 0, JSON.stringify(tags));
+      assert.equal(summary.tools[0].status, 'rejected', JSON.stringify(tags));
+      assert.equal(summary.tools[0].rejectedBy, 'dangerous-tag', JSON.stringify(tags));
+      assert.match(summary.tools[0].reason, /dangerous-tag gate:/, JSON.stringify(tags));
+      assert.equal(summary.status, 'rejected', JSON.stringify(tags));
+    }
+  });
+
+  test('AK57: empty or whitespace-only nuclei selections are refused before any runner call', async () => {
+    const cases = [
+      {}, { tags: [] }, { tags: ['   '] }, { tags: '' }, { tags: '  ,  ' },
+      { tags: [], ids: [] }, { tags: [' '], ids: [' '] },
+    ];
+    for (const nuclei of cases) {
+      let calls = 0;
+      const summary = await runLab({
+        host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['nuclei'],
+        nuclei,
+      }, { runners: { nuclei: async () => { calls += 1; return { status: 'ok' }; } } });
+      assert.equal(calls, 0, JSON.stringify(nuclei));
+      assert.equal(summary.tools[0].status, 'rejected', JSON.stringify(nuclei));
+      assert.equal(summary.tools[0].rejectedBy, 'dangerous-tag', JSON.stringify(nuclei));
+      assert.match(summary.tools[0].reason, /dangerous-tag gate: no template selected/, JSON.stringify(nuclei));
+      assert.equal(summary.status, 'rejected', JSON.stringify(nuclei));
+    }
+  });
+
+  test('AK57: normal cve/xss tags and ids-only selections still reach the runner', async () => {
+    const cases = [
+      { tags: ['cve'] }, { tags: ['xss'] }, { tags: ['cve', 'xss'] },
+      { tags: 'cve,xss' }, { tags: ['CVE', 'XSS'] }, { ids: ['example-id'] },
+    ];
+    for (const nuclei of cases) {
+      let calls = 0;
+      const summary = await runLab({
+        host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['nuclei'],
+        nuclei,
+      }, { runners: { nuclei: async () => { calls += 1; return { status: 'ok' }; } } });
+      assert.equal(calls, 1, JSON.stringify(nuclei));
+      assert.equal(summary.tools[0].status, 'ok', JSON.stringify(nuclei));
+    }
   });
 });
 
@@ -354,7 +470,7 @@ describe('実ランナー経由（実行部のみフェイク注入、実スキ�
     const records = [{ id: 'protocol_TLSv1_2', ip: '127.0.0.1', port: '443', severity: 'INFO', finding: 'TLS 1.2 offered' }];
     let seenArgs = null;
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl'],
       testssl: {
         locateImpl: () => '/fake/testssl.sh',
         execImpl: async (req) => { seenArgs = req.args; return { exitCode: 0, stdout: JSON.stringify(records), stderr: '', timedOut: false, overflow: false }; },
@@ -362,12 +478,12 @@ describe('実ランナー経由（実行部のみフェイク注入、実スキ�
     });
     assert.equal(summary.tools[0].status, 'ok');
     assert.equal(summary.tools[0].result.records.length, 1);
-    assert.ok(seenArgs.includes('example.com:443'));
+    assert.ok(seenArgs.includes('127.0.0.1:443'));
   });
 
   test('testssl not-installed mixed with real nuclei ok keeps overall ok', async () => {
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl', 'nuclei'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl', 'nuclei'],
       testssl: { locateImpl: () => null },
       nuclei: {
         tags: ['cve'],
@@ -377,6 +493,49 @@ describe('実ランナー経由（実行部のみフェイク注入、実スキ�
     });
     assert.deepEqual(summary.tools.map((e) => e.status), ['not-installed', 'ok']);
     assert.equal(summary.status, 'ok');
+  });
+
+  test('real nuclei timeouts are separated through run-lab dispatch (W5-02)', async () => {
+    const calls = [];
+    const summary = await runLab({
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['nuclei'],
+      nuclei: {
+        tags: ['tech'],
+        execTimeoutMs: 240_000,
+        perRequestTimeoutMs: 5000,
+        resolveBinary: () => '/fake/nuclei',
+        execFileFn: async (_file, args, opts) => {
+          calls.push({ args, opts });
+          return { stdout: nucleiJsonl, stderr: '' };
+        },
+      },
+    });
+    assert.equal(summary.tools[0].status, 'ok');
+    assert.equal(calls.length, 1);
+    // Outer exec kill: per-tool execTimeoutMs capped by the overall
+    // deadline (default 1800s), so 240s stands; argv stays per-request.
+    assert.equal(calls[0].opts.timeout, 240_000);
+    assert.equal(calls[0].opts.shell, false);
+    assert.equal(calls[0].args[calls[0].args.indexOf('-timeout') + 1], '5');
+  });
+
+  test('real nuclei passiveTrees are forwarded through run-lab dispatch', async () => {
+    const calls = [];
+    const summary = await runLab({
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['nuclei'],
+      nuclei: {
+        tags: ['tech'],
+        passiveTrees: ['dns'],
+        resolveBinary: () => '/fake/nuclei',
+        execFileFn: async (_file, args) => {
+          calls.push(args);
+          return { stdout: nucleiJsonl, stderr: '' };
+        },
+      },
+    });
+    assert.equal(summary.tools[0].status, 'ok');
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].includes('-passive'));
   });
 
   test('trivy not-installed via ENOENT probe and gate rejection via traversal target', async () => {
@@ -406,8 +565,8 @@ describe('実ランナー経由（実行部のみフェイク注入、実スキ�
     const enoentErr = new Error('spawn wapiti ENOENT');
     enoentErr.code = 'ENOENT';
     const base = {
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['wapiti'],
-      targetUrl: 'https://example.com/',
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['wapiti'],
+      targetUrl: 'http://127.0.0.1:8080/',
     };
     const notInstalled = await runLab({
       ...base,
@@ -545,7 +704,7 @@ describe('consent watch 統合（I37: consentRecord / consentCheck）', () => {
   function makeConsentRecord() {
     return createConsentRecord({
       id: 'consent-lab-1',
-      targetHosts: [{ host: 'example.com', includeSubdomains: false }],
+      targetHosts: [{ host: '127.0.0.1', includeSubdomains: false }],
       excludedHosts: [],
       consentedAt: '2020-01-01T00:00:00.000Z',
       expiresAt: '2099-01-01T00:00:00.000Z',
@@ -560,7 +719,8 @@ describe('consent watch 統合（I37: consentRecord / consentCheck）', () => {
     const seenSignals = [];
     const capture = async (ctx) => { seenSignals.push(ctx.signal); return { status: 'ok' }; };
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl', 'nuclei'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl', 'nuclei'],
+      nuclei: { tags: ['cve'] },
       consentRecord: makeConsentRecord(), consentIntervalMs: 10_000,
     }, { runners: { testssl: capture, nuclei: capture } });
     assert.equal(summary.status, 'ok');
@@ -576,7 +736,8 @@ describe('consent watch 統合（I37: consentRecord / consentCheck）', () => {
     let current = makeConsentRecord();
     const calls = [];
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl', 'nuclei'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl', 'nuclei'],
+      nuclei: { tags: ['cve'] },
       consentRecord: () => current, consentIntervalMs: 10,
     }, {
       runners: {
@@ -601,7 +762,8 @@ describe('consent watch 統合（I37: consentRecord / consentCheck）', () => {
     let calls = 0;
     const counting = async () => { calls += 1; return { status: 'ok' }; };
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl', 'nuclei'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl', 'nuclei'],
+      nuclei: { tags: ['cve'] },
       consentCheck: () => ({ ok: false, reason: 'revoked' }),
     }, { runners: { testssl: counting, nuclei: counting } });
     assert.equal(calls, 0);
@@ -626,7 +788,7 @@ describe('consent watch 統合（I37: consentRecord / consentCheck）', () => {
   test('no consent options keeps existing behavior and leaves ctx.signal undefined', async () => {
     let seenSignal = 'unset';
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl'],
     }, {
       runners: {
         testssl: async (ctx) => { seenSignal = ctx.signal; return { status: 'ok' }; },
@@ -659,7 +821,7 @@ describe('main（CLI入口と終了コード）', () => {
   test('prints summary JSON and exits 0 when ok is mixed with not-installed', async () => {
     const io = captureIo();
     const code = await main([
-      '--host', 'example.com', '--allow-host', 'example.com',
+      '--host', '127.0.0.1', '--allow-host', '127.0.0.1',
       '--tool', 'testssl', '--tool', 'nuclei', '--nuclei-tag', 'cve',
     ], {
       ...io.deps,
@@ -691,7 +853,7 @@ describe('main（CLI入口と終了コード）', () => {
   test('exits 1 on tool failure', async () => {
     const io = captureIo();
     const code = await main([
-      '--host', 'example.com', '--allow-host', 'example.com', '--tool', 'testssl',
+      '--host', '127.0.0.1', '--allow-host', '127.0.0.1', '--tool', 'testssl',
     ], {
       ...io.deps,
       runners: { testssl: async () => ({ status: 'failed', reason: 'boom' }) },
@@ -704,7 +866,7 @@ describe('main（CLI入口と終了コード）', () => {
     const written = [];
     const io = captureIo();
     const code = await main([
-      '--host', 'example.com', '--allow-host', 'example.com', '--tool', 'testssl',
+      '--host', '127.0.0.1', '--allow-host', '127.0.0.1', '--tool', 'testssl',
       '--out', 'summary.json',
     ], {
       ...io.deps,
@@ -718,7 +880,7 @@ describe('main（CLI入口と終了コード）', () => {
 
     const failing = captureIo();
     const failCode = await main([
-      '--host', 'example.com', '--allow-host', 'example.com', '--tool', 'testssl',
+      '--host', '127.0.0.1', '--allow-host', '127.0.0.1', '--tool', 'testssl',
       '--out', 'summary.json',
     ], {
       ...failing.deps,

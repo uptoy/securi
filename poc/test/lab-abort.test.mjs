@@ -18,6 +18,10 @@ import { runTrivyScan } from '../tools/lab/trivy-runner.mjs';
 import { runSemgrep } from '../tools/lab/semgrep-runner.mjs';
 import { runLab } from '../tools/lab/run-lab.mjs';
 
+// runTestssl consults policy.mjs classifyTarget, which resolves the own
+// host lazily; default it (only when unset).
+process.env.SECURI_OWN_HOST ??= 'example.test';
+
 const tmpDirs = [];
 function makeTmp() {
   const dir = mkdtempSync(path.join(tmpdir(), 'lab-abort-test-'));
@@ -67,7 +71,7 @@ describe('(a) pre-aborted signal spawns nothing', () => {
     let execCalls = 0;
     let locateCalls = 0;
     const result = await runTestssl({
-      host: 'example.com', allowedHosts: ['example.com'], signal: preAborted().signal,
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], signal: preAborted().signal,
       locateImpl: () => { locateCalls += 1; return '/fake/testssl.sh'; },
       execImpl: async () => { execCalls += 1; return { exitCode: 0, stdout: '[]', stderr: '', timedOut: false, overflow: false }; },
     });
@@ -92,7 +96,7 @@ describe('(a) pre-aborted signal spawns nothing', () => {
     let execCalls = 0;
     let resolveCalls = 0;
     const result = await runNuclei({
-      targets: ['https://example.com/'], allowedHosts: ['example.com'], tags: ['cve'],
+      targets: ['http://127.0.0.1:8080/'], allowedHosts: ['127.0.0.1'], tags: ['cve'],
       signal: preAborted().signal,
     }, {
       execFileFn: async () => { execCalls += 1; return { stdout: '' }; },
@@ -106,7 +110,7 @@ describe('(a) pre-aborted signal spawns nothing', () => {
   test('wapiti: execFileFn is never called', async () => {
     let execCalls = 0;
     const result = await runWapiti({
-      targetUrl: 'https://example.com/', allowlist: ['example.com'], signal: preAborted().signal,
+      targetUrl: 'http://127.0.0.1:8080/', allowlist: ['127.0.0.1'], signal: preAborted().signal,
     }, { execFileFn: async () => { execCalls += 1; return { stdout: '', stderr: '' }; } });
     assert.equal(result.status, 'aborted');
     assert.equal(result.aborted, true);
@@ -167,7 +171,7 @@ describe('(a) pre-aborted signal spawns nothing', () => {
     let calls = 0;
     const counting = async () => { calls += 1; return { status: 'ok' }; };
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl', 'nuclei'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl', 'nuclei'],
       signal: preAborted().signal,
     }, { runners: { testssl: counting, nuclei: counting } });
     assert.equal(calls, 0);
@@ -182,7 +186,7 @@ describe('(b) abort during a fake long run stops promptly', () => {
     const controller = new AbortController();
     let seenSignal = null;
     const pending = runTestssl({
-      host: 'example.com', allowedHosts: ['example.com'], signal: controller.signal,
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], signal: controller.signal,
       locateImpl: () => '/fake/testssl.sh',
       execImpl: (req) => {
         seenSignal = req.signal ?? null;
@@ -218,7 +222,7 @@ describe('(b) abort during a fake long run stops promptly', () => {
     let seenSignal = null;
     let execCalls = 0;
     const pending = runNuclei({
-      targets: ['https://example.com/'], allowedHosts: ['example.com'], tags: ['cve'],
+      targets: ['http://127.0.0.1:8080/'], allowedHosts: ['127.0.0.1'], tags: ['cve'],
     }, {
       signal: controller.signal,
       resolveBinary: () => '/fake/nuclei',
@@ -242,7 +246,7 @@ describe('(b) abort during a fake long run stops promptly', () => {
     const controller = new AbortController();
     let seenSignal = null;
     const pending = runWapiti({
-      targetUrl: 'https://example.com/', allowlist: ['example.com'], signal: controller.signal,
+      targetUrl: 'http://127.0.0.1:8080/', allowlist: ['127.0.0.1'], signal: controller.signal,
     }, {
       execFileFn: (_file, _args, opts) => {
         seenSignal = opts?.signal ?? null;
@@ -263,8 +267,8 @@ describe('(b) abort during a fake long run stops promptly', () => {
     const controller = new AbortController();
     let seenSignal = null;
     const pending = launchZapBaseline({
-      targetUrl: 'https://example.com/', outputPath: '/tmp/zap-out.json',
-      allowlist: ['example.com'], allowLaunch: true, signal: controller.signal,
+      targetUrl: 'http://127.0.0.1:18080/', outputPath: '/tmp/zap-out.json',
+      allowlist: ['127.0.0.1'], allowLaunch: true, signal: controller.signal,
       execFileFn: (_command, _args, opts) => {
         seenSignal = opts?.signal ?? null;
         return waitForAbort(opts?.signal, rejectAborted);
@@ -328,7 +332,7 @@ describe('(b) abort during a fake long run stops promptly', () => {
     const calls = [];
     let seenCtxSignal = null;
     const pending = runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl', 'nuclei'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl', 'nuclei'],
       signal: controller.signal,
     }, {
       runners: {
@@ -356,7 +360,7 @@ describe('(b) abort during a fake long run stops promptly', () => {
   test('runLab: a runner rejecting with AbortError on ctx.signal is classified aborted', { timeout: 10000 }, async () => {
     const controller = new AbortController();
     const pending = runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl'],
       signal: controller.signal,
     }, {
       runners: {

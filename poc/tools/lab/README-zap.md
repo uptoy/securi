@@ -71,12 +71,13 @@ node zap-runner.mjs --input report.json --allow-host example.com,staging.example
 ### 起動モード（明示フラグ＋許可リストの裏のみ。既定無効）
 
 ```bash
-node zap-runner.mjs --launch-zap --target https://example.com/ \
-  --allow-host example.com --output report.json --zap-script zap-baseline.py
+node zap-runner.mjs --launch-zap --target http://127.0.0.1:18080/ \
+  --allow-host 127.0.0.1 --output report.json --zap-script zap-baseline.py
 ```
 
 - `--launch-zap` が無い場合は起動しません（`launch_disabled`）。
 - 対象ホストが許可リスト外の場合は起動せずに拒否します（`host_not_allowed`）。
+- 起動対象は loopback（`127.0.0.1` / `localhost` / `::1`）だけです。許可リスト内でも非 loopback は拒否し（`non_loopback_host`）、資格情報付き URL も拒否します（`invalid_url`）。この制限は取込モードにはかかりません。
 - 起動するスクリプトは既定では次の順序で解決します（`resolveZapScript`）:
   1. `--zap-script` の明示指定
   2. `zap.sh`（既定 `/Applications/ZAP.app/Contents/Java/zap.sh`）のあるディレクトリの
@@ -86,8 +87,9 @@ node zap-runner.mjs --launch-zap --target https://example.com/ \
 
   どれも見つからない場合は `zap_script_not_found` で起動せずに拒否します（fail-closed）。
   ラッパーは loopback（`127.0.0.1` / `localhost` / `::1`）以外の対象を終了コード 2 で
-  拒否するため、ラッパー経由では非 loopback 対象を起動できません（本物の
-  `zap-baseline.py` 経由でも許可リストのゲートはそのまま有効です）。
+  拒否します。本物の `zap-baseline.py` 経由でも、ランナーの起動ゲート
+  （許可リスト＋loopback のみ）が先に対象を拒否するため、どちらの経路でも
+  非 loopback 対象は起動できません。
   ラッパーの `JAVA_HOME` は環境変数 `JAVA_HOME`、なければ
   `/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home` を使います。
 - 起動後、生成されたレポートを同じ許可リストで検証してからサマリを出します。
@@ -102,7 +104,7 @@ node zap-runner.mjs --launch-zap --target https://example.com/ \
 | `--output <path>` | 取込先パス（取込時）／レポート生成先（起動時・必須） |
 | `--allow-host <host>` | 許可ホスト。カンマ区切り・繰り返し可。`*.example.com` 可。未指定なら全拒否 |
 | `--launch-zap` | ZAP 起動の明示許可（既定無効） |
-| `--target <url>` | 起動モードの対象 URL（http/https、許可ホスト内のみ） |
+| `--target <url>` | 起動モードの対象 URL（http/https、loopback かつ許可ホスト内のみ） |
 | `--zap-script <path>` | 起動する ZAP スクリプト（既定: `zap.sh` 隣接の `zap-baseline.py`、なければ同梱ラッパー） |
 | `--help`, `-h` | 使い方を表示 |
 
@@ -113,7 +115,7 @@ node zap-runner.mjs --launch-zap --target https://example.com/ \
 | 終了コード | 意味 | 主なコード |
 | --- | --- | --- |
 | `0` | 成功 | — |
-| `2` | 検証・ゲート・使い方の違反 | `invalid_json`, `missing_site`, `missing_alerts`, `invalid_url`, `invalid_url_protocol`, `site_host_mismatch`, `host_not_allowed`, `allowlist_empty`, `launch_disabled`, `usage`, `usage_unknown_option`, `usage_missing_value`, `usage_unexpected_argument` など |
+| `2` | 検証・ゲート・使い方の違反 | `invalid_json`, `missing_site`, `missing_alerts`, `invalid_url`, `invalid_url_protocol`, `site_host_mismatch`, `host_not_allowed`, `allowlist_empty`, `launch_disabled`, `non_loopback_host`, `usage`, `usage_unknown_option`, `usage_missing_value`, `usage_unexpected_argument` など |
 | `1` | I/O・未導入などの実行エラー | `input_not_found`, `io_error`, `output_write_failed`, `zap_not_found`, `zap_script_not_found`, `zap_launch_failed` |
 
 エラーは標準エラーに `error: <code>: <message>` 形式で出ます。

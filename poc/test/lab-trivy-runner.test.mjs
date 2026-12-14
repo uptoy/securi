@@ -485,7 +485,9 @@ describe('runTrivyScan（フェイク実行）', () => {
     assert.deepEqual(JSON.parse(await readFile(result.outputPath, 'utf8')), FAKE_TRIVY_JSON);
 
     assert.equal(exec.versionCalls().length, 1);
+    assert.equal(exec.calls[0].opts.shell, false);
     assert.equal(exec.scanCalls().length, 1);
+    assert.equal(exec.scanCalls()[0].opts.shell, false);
     const scanArgs = exec.scanCalls()[0].args;
     assert.equal(scanArgs[0], 'fs');
     assert.equal(scanArgs.at(-1), target);

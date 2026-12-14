@@ -24,6 +24,10 @@ import { runLab, summarizeForOutput } from '../tools/lab/run-lab.mjs';
 import { normalizeLabResult } from '../src/web-lab-result.mjs';
 import { CONFIDENCE } from '../src/normalize/common.mjs';
 
+// Real-runner testssl wiring consults policy.mjs classifyTarget, which
+// resolves the own host lazily; default it (only when unset).
+process.env.SECURI_OWN_HOST ??= 'example.test';
+
 const tmpDirs = [];
 function makeTmp() {
   const dir = mkdtempSync(path.join(tmpdir(), 'lab-bridge-test-'));
@@ -518,7 +522,7 @@ const ZAP_RUNNER_REPORT = {
 describe('run-lab default wiring (real runners, fake exec only)', () => {
   test('testssl ok carries findings in result and in summarizeForOutput', async () => {
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl'],
       testssl: {
         mode: 'lab',
         locateImpl: () => '/fake/testssl.sh',
@@ -529,7 +533,7 @@ describe('run-lab default wiring (real runners, fake exec only)', () => {
     assert.equal(summary.tools[0].result.records.length, 3);
     assert.equal(summary.tools[0].result.findings.length, 2);
     assert.equal(summary.tools[0].result.findings[0].mode, 'lab');
-    assert.equal(summary.tools[0].result.findings[0].target, 'example.com');
+    assert.equal(summary.tools[0].result.findings[0].target, '127.0.0.1');
     assert.equal(summary.tools[0].result.rejected, 0);
     assert.equal(summary.tools[0].result.normalizeError, null);
 
@@ -541,7 +545,7 @@ describe('run-lab default wiring (real runners, fake exec only)', () => {
 
   test('testssl not-installed carries empty findings', async () => {
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['testssl'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['testssl'],
       testssl: { locateImpl: () => null },
     });
     assert.equal(summary.tools[0].status, 'not-installed');
@@ -552,7 +556,8 @@ describe('run-lab default wiring (real runners, fake exec only)', () => {
   test('nuclei ok via fake exec carries JSONL-derived findings', async () => {
     const jsonl = `${JSON.stringify(NUCLEI_ROW_1)}\n${JSON.stringify(NUCLEI_ROW_2)}\n`;
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['nuclei'],
+      // Real nuclei runner launches only against loopback targets (§3.3).
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['nuclei'],
       nuclei: {
         tags: ['cve'],
         resolveBinary: () => '/fake/nuclei',
@@ -571,7 +576,7 @@ describe('run-lab default wiring (real runners, fake exec only)', () => {
   test('caller normalizeFn keeps legacy normalized channel (nuclei and zap)', async () => {
     const jsonl = `${JSON.stringify(NUCLEI_ROW_1)}\n`;
     const nucleiSummary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['nuclei'],
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['nuclei'],
       nuclei: {
         tags: ['cve'],
         normalizeFn: () => ['custom'],
@@ -644,8 +649,9 @@ describe('run-lab default wiring (real runners, fake exec only)', () => {
 
   test('wapiti ok via fake exec/readReport carries findings', async () => {
     const summary = await runLab({
-      host: 'example.com', allowedHosts: ['example.com'], tools: ['wapiti'],
-      targetUrl: 'https://example.com/',
+      // Real wapiti runner launches only against loopback targets (§3.3).
+      host: '127.0.0.1', allowedHosts: ['127.0.0.1'], tools: ['wapiti'],
+      targetUrl: 'http://127.0.0.1:8080/',
       wapiti: {
         execFileFn: async () => ({ stdout: '', stderr: '' }),
         readReport: async () => WAPITI_REPORT,

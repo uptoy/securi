@@ -10,6 +10,9 @@ import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
+  DEFAULT_EXEC_TIMEOUT_MS,
+  DEFAULT_PER_REQUEST_TIMEOUT_MS,
+  DEFAULT_TIMEOUT_MS,
   DEFAULT_TEMPLATES_DIR,
   NUCLEI_EXCLUDED_TAGS,
   PASSIVE_TEMPLATE_TREES,
@@ -85,8 +88,42 @@ describe('evaluateGate', () => {
   test('denies non-allowlisted host', () => {
     const g = evaluateGate({ target: 'https://example.com/', allowedHosts: ['127.0.0.1'] });
     assert.equal(g.allowed, false);
-    assert.equal(g.reason, 'host-not-allowed');
+    assert.equal(g.reason, 'non-loopback-host');
     assert.equal(g.host, 'example.com');
+  });
+  test('denies loopback host that is not allowlisted', () => {
+    const g = evaluateGate({ target: 'http://127.0.0.1:8080/', allowedHosts: ['localhost'] });
+    assert.equal(g.allowed, false);
+    assert.equal(g.reason, 'host-not-allowed');
+  });
+  test('denies public host even when allowlisted (loopback only)', () => {
+    assert.equal(
+      evaluateGate({ target: 'https://example.com/', allowedHosts: ['example.com'] }).reason,
+      'non-loopback-host',
+    );
+    assert.equal(
+      evaluateGate({ target: 'http://10.0.0.5/', allowedHosts: ['10.0.0.5'] }).allowed,
+      false,
+    );
+    // Lookalike subdomains and wildcard entries never satisfy the launch gate.
+    assert.equal(
+      evaluateGate({ target: 'http://sub.localhost:3000/', allowedHosts: ['sub.localhost'] }).allowed,
+      false,
+    );
+    assert.equal(
+      evaluateGate({ target: 'http://127.0.0.1:3000/', allowedHosts: ['*.localhost'] }).allowed,
+      false,
+    );
+  });
+  test('allows allowlisted localhost and ::1 loopback targets', () => {
+    assert.equal(
+      evaluateGate({ target: 'http://localhost:3000/', allowedHosts: ['localhost'] }).allowed,
+      true,
+    );
+    assert.equal(
+      evaluateGate({ target: 'http://[::1]:3000/', allowedHosts: ['http://[::1]:3000/'] }).allowed,
+      true,
+    );
   });
   test('denies when allowlist is empty or missing', () => {
     assert.equal(evaluateGate({ target: 'http://127.0.0.1/', allowedHosts: [] }).reason, 'allowlist-empty');
@@ -111,7 +148,7 @@ describe('evaluateGate', () => {
   test('explicit default port matches an implicit default-port target', () => {
     assert.equal(evaluateGate({ target: 'http://127.0.0.1/', allowedHosts: ['http://127.0.0.1:80/'] }).allowed, true);
     assert.equal(evaluateGate({ target: 'http://127.0.0.1:8080/', allowedHosts: ['http://127.0.0.1:80/'] }).allowed, false);
-    assert.equal(evaluateGate({ target: 'https://example.com/', allowedHosts: ['https://example.com:443/'] }).allowed, true);
+    assert.equal(evaluateGate({ target: 'https://127.0.0.1/', allowedHosts: ['https://127.0.0.1:443/'] }).allowed, true);
   });
   test('credential-bearing target url is denied', () => {
     const g = evaluateGate({ target: 'http://user:pass@127.0.0.1:8080/', allowedHosts: ['127.0.0.1'] });
@@ -161,7 +198,7 @@ describe('buildNucleiArgs', () => {
     assert.equal(args[args.indexOf('-o') + 1], '/tmp/out.jsonl');
     assert.equal(args[args.indexOf('-c') + 1], '1');
     assert.equal(args[args.indexOf('-rate-limit') + 1], '5');
-    assert.equal(args[args.indexOf('-timeout') + 1], '2'); // ceil(1500ms / 1000)
+    assert.equal(args[args.indexOf('-timeout') + 1], '2'); // legacy timeoutMs alias: ceil(1500ms / 1000)
     assert.ok(args.includes('-disable-update-check'));
     // Template dir goes via -t (http subset by default); nuclei v3.11.1
     // has no -templates-directory flag and rejects it as undefined.
@@ -215,6 +252,135 @@ describe('buildNucleiArgs', () => {
     assert.equal(without[without.indexOf('-t') + 1], DEFAULT_TEMPLATES_DIR);
     assert.match(DEFAULT_TEMPLATES_DIR, /tools[\\/]nuclei-templates[\\/]http$/);
     assert.ok(!without.includes('-templates-directory'));
+  });
+});
+
+describe('separated timeouts (W5-02: per-request argv vs outer exec)', () => {
+  const timeoutArg = (args) => (args.includes('-timeout') ? args[args.indexOf('-timeout') + 1] : null);
+
+  test('defaults are distinct: per-request 10s argv, outer exec 300s', () => {
+    assert.equal(DEFAULT_PER_REQUEST_TIMEOUT_MS, 10_000);
+    assert.equal(DEFAULT_EXEC_TIMEOUT_MS, 300_000);
+    assert.equal(DEFAULT_TIMEOUT_MS, 300_000);
+    const args = buildNucleiArgs({ target: 'http://127.0.0.1/', tags: ['x'] });
+    assert.equal(timeoutArg(args), '10');
+  });
+
+  test('perRequestTimeoutMs drives argv ceil-seconds and wins over legacy timeoutMs', () => {
+    assert.equal(timeoutArg(buildNucleiArgs({
+      target: 'http://127.0.0.1/', tags: ['x'], perRequestTimeoutMs: 2500,
+    })), '3'); // ceil(2500ms / 1000)
+    assert.equal(timeoutArg(buildNucleiArgs({
+      target: 'http://127.0.0.1/', tags: ['x'], timeoutMs: 120_000, perRequestTimeoutMs: 2500,
+    })), '3');
+    // Legacy timeoutMs alone keeps its historical argv meaning here.
+    assert.equal(timeoutArg(buildNucleiArgs({
+      target: 'http://127.0.0.1/', tags: ['x'], timeoutMs: 120_000,
+    })), '120');
+  });
+
+  test('explicit null per-request (or legacy) omits -timeout', () => {
+    assert.equal(timeoutArg(buildNucleiArgs({
+      target: 'http://127.0.0.1/', tags: ['x'], perRequestTimeoutMs: null,
+    })), null);
+    assert.equal(timeoutArg(buildNucleiArgs({
+      target: 'http://127.0.0.1/', tags: ['x'], timeoutMs: null,
+    })), null);
+  });
+
+  test('invalid perRequestTimeoutMs throws INVALID_PER_REQUEST_TIMEOUT; boundary ok', () => {
+    for (const perRequestTimeoutMs of [NaN, Infinity, 0, -1, 1.5, 1_800_001, '1500']) {
+      assert.throws(
+        () => buildNucleiArgs({ target: 'http://127.0.0.1/', tags: ['x'], perRequestTimeoutMs }),
+        (e) => e.code === 'INVALID_PER_REQUEST_TIMEOUT' && e.reason === 'invalid-per-request-timeout',
+        String(perRequestTimeoutMs),
+      );
+    }
+    assert.ok(buildNucleiArgs({ target: 'http://127.0.0.1/', tags: ['x'], perRequestTimeoutMs: 1_800_000 }));
+  });
+
+  test('runNuclei: both timeouts present and distinct by default', async () => {
+    const calls = [];
+    const r = await runNuclei(
+      { target: 'http://127.0.0.1:8080/', allowedHosts: ['127.0.0.1'], tags: ['wordpress'] },
+      {
+        execFileFn: async (file, args, opts) => { calls.push({ args, opts }); return { stdout: jsonl(SAMPLE), stderr: '' }; },
+        resolveBinary: () => 'fake-nuclei',
+      },
+    );
+    assert.equal(r.status, 'ok');
+    assert.equal(calls[0].opts.timeout, 300_000);
+    assert.equal(calls[0].opts.shell, false);
+    assert.equal(timeoutArg(calls[0].args), '10');
+  });
+
+  test('runNuclei: explicit exec and per-request timeouts stay distinct', async () => {
+    const calls = [];
+    const r = await runNuclei(
+      {
+        target: 'http://127.0.0.1:8080/', allowedHosts: ['127.0.0.1'], tags: ['wordpress'],
+        execTimeoutMs: 240_000, perRequestTimeoutMs: 5000,
+      },
+      {
+        execFileFn: async (file, args, opts) => { calls.push({ args, opts }); return { stdout: jsonl(SAMPLE), stderr: '' }; },
+        resolveBinary: () => 'fake-nuclei',
+      },
+    );
+    assert.equal(r.status, 'ok');
+    assert.equal(calls[0].opts.timeout, 240_000);
+    assert.equal(timeoutArg(calls[0].args), '5');
+  });
+
+  test('runNuclei W5-02 regression: legacy timeoutMs 120s is outer only, argv stays 10s', async () => {
+    const calls = [];
+    const r = await runNuclei(
+      {
+        target: 'http://127.0.0.1:8080/', allowedHosts: ['127.0.0.1'], tags: ['wordpress'],
+        timeoutMs: 120_000,
+      },
+      {
+        execFileFn: async (file, args, opts) => { calls.push({ args, opts }); return { stdout: jsonl(SAMPLE), stderr: '' }; },
+        resolveBinary: () => 'fake-nuclei',
+      },
+    );
+    assert.equal(r.status, 'ok');
+    assert.equal(calls[0].opts.timeout, 120_000);
+    assert.equal(timeoutArg(calls[0].args), '10'); // not '120'
+  });
+
+  test('runNuclei: execTimeoutMs wins over legacy timeoutMs for the outer kill', async () => {
+    const calls = [];
+    const r = await runNuclei(
+      {
+        target: 'http://127.0.0.1:8080/', allowedHosts: ['127.0.0.1'], tags: ['wordpress'],
+        timeoutMs: 120_000, execTimeoutMs: 60_000,
+      },
+      {
+        execFileFn: async (file, args, opts) => { calls.push({ args, opts }); return { stdout: jsonl(SAMPLE), stderr: '' }; },
+        resolveBinary: () => 'fake-nuclei',
+      },
+    );
+    assert.equal(r.status, 'ok');
+    assert.equal(calls[0].opts.timeout, 60_000);
+  });
+
+  test('runNuclei: invalid per-request / exec timeouts are invalid before lookup or exec', async () => {
+    for (const [opts, reason] of [
+      [{ perRequestTimeoutMs: 0 }, 'invalid-per-request-timeout'],
+      [{ perRequestTimeoutMs: NaN }, 'invalid-per-request-timeout'],
+      [{ execTimeoutMs: 1_800_001 }, 'invalid-timeout'],
+      [{ execTimeoutMs: 60_000, timeoutMs: NaN }, 'invalid-timeout'],
+    ]) {
+      let execCalls = 0; let resolveCalls = 0;
+      const r = await runNuclei(
+        { target: 'http://127.0.0.1:8080/', allowedHosts: ['127.0.0.1'], tags: ['wordpress'], ...opts },
+        { execFileFn: async () => { execCalls++; }, resolveBinary: () => { resolveCalls++; return 'fake-nuclei'; } },
+      );
+      assert.equal(r.status, 'invalid', JSON.stringify(opts));
+      assert.equal(r.reason, reason, JSON.stringify(opts));
+      assert.equal(execCalls, 0, JSON.stringify(opts));
+      assert.equal(resolveCalls, 0, JSON.stringify(opts));
+    }
   });
 });
 
@@ -482,7 +648,19 @@ describe('runNuclei (fake exec only)', () => {
       { execFileFn: async () => { execCalls++; }, resolveBinary: () => { resolveCalls++; return 'fake-nuclei'; } },
     );
     assert.equal(r.status, 'denied');
-    assert.equal(r.reason, 'host-not-allowed');
+    assert.equal(r.reason, 'non-loopback-host');
+    assert.equal(execCalls, 0);
+    assert.equal(resolveCalls, 0);
+  });
+
+  test('public target denied even when allowlisted (loopback only)', async () => {
+    let execCalls = 0; let resolveCalls = 0;
+    const r = await runNuclei(
+      { ...base, target: 'https://example.com/', allowedHosts: ['example.com'] },
+      { execFileFn: async () => { execCalls++; }, resolveBinary: () => { resolveCalls++; return 'fake-nuclei'; } },
+    );
+    assert.equal(r.status, 'denied');
+    assert.equal(r.reason, 'non-loopback-host');
     assert.equal(execCalls, 0);
     assert.equal(resolveCalls, 0);
   });
@@ -528,7 +706,7 @@ describe('runNuclei (fake exec only)', () => {
     assert.equal(calls[0].file, 'fake-nuclei');
     assert.ok(calls[0].args.includes('-tags'));
     assert.ok(calls[0].args.includes('-id'));
-    assert.equal(calls[0].opts.timeout, 180_000);
+    assert.equal(calls[0].opts.timeout, 300_000);
     assert.deepEqual(r.records, [SAMPLE]);
     assert.equal(r.results[0].args, calls[0].args);
   });
@@ -683,6 +861,20 @@ describe('parseCliArgs bounded ints', () => {
     assert.equal(o.timeoutMs, 1500);
     assert.equal(o.rateLimit, 5);
   });
+  test('separated timeout flags parse distinctly (W5-02)', () => {
+    const o = parseCliArgs([
+      '--target', 'http://127.0.0.1/',
+      '--exec-timeout-ms', '240000', '--per-request-timeout-ms', '5000',
+    ]);
+    assert.equal(o.execTimeoutMs, 240000);
+    assert.equal(o.perRequestTimeoutMs, 5000);
+    assert.equal(o.timeoutMs, undefined);
+    for (const v of ['abc', 'NaN', 'Infinity', '0', '-1', '1.5', '1800001']) {
+      assert.throws(() => parseCliArgs(['--exec-timeout-ms', v]), (e) => e.code === 'INVALID_TIMEOUT', v);
+      assert.throws(() => parseCliArgs(['--per-request-timeout-ms', v]),
+        (e) => e.code === 'INVALID_PER_REQUEST_TIMEOUT', v);
+    }
+  });
   test('NaN/Infinity/huge timeouts are rejected', () => {
     for (const v of ['abc', 'NaN', 'Infinity', '-Infinity', '0', '-1', '1.5', '1800001', '999999999999']) {
       assert.throws(() => parseCliArgs(['--timeout-ms', v]), (e) => e.code === 'INVALID_TIMEOUT', v);
@@ -719,6 +911,39 @@ describe('CLI (subprocess; denied / dry-run / not-installed only)', () => {
     const out = JSON.parse(r.stdout);
     assert.equal(out.status, 'dry-run');
     assert.ok(out.argsList[0].includes('-id'));
+  });
+
+  test('dry-run reports distinct default timeouts and argv -timeout 10', async () => {
+    const r = await runCli(['--target', 'http://127.0.0.1:8080/', '--allow-host', '127.0.0.1', '--id', 'example-id', '--dry-run']);
+    assert.equal(r.code, 0);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.execTimeoutMs, 300_000);
+    assert.equal(out.perRequestTimeoutMs, 10_000);
+    assert.equal(out.argsList[0][out.argsList[0].indexOf('-timeout') + 1], '10');
+  });
+
+  test('dry-run W5-02 regression: --timeout-ms 120000 is outer only, argv stays 10', async () => {
+    const r = await runCli([
+      '--target', 'http://127.0.0.1:8080/', '--allow-host', '127.0.0.1', '--id', 'example-id',
+      '--timeout-ms', '120000', '--dry-run',
+    ]);
+    assert.equal(r.code, 0);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.execTimeoutMs, 120_000);
+    assert.equal(out.perRequestTimeoutMs, 10_000);
+    assert.equal(out.argsList[0][out.argsList[0].indexOf('-timeout') + 1], '10'); // not '120'
+  });
+
+  test('dry-run with separated flags plans distinct values', async () => {
+    const r = await runCli([
+      '--target', 'http://127.0.0.1:8080/', '--allow-host', '127.0.0.1', '--id', 'example-id',
+      '--exec-timeout-ms', '240000', '--per-request-timeout-ms', '5000', '--dry-run',
+    ]);
+    assert.equal(r.code, 0);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.execTimeoutMs, 240_000);
+    assert.equal(out.perRequestTimeoutMs, 5000);
+    assert.equal(out.argsList[0][out.argsList[0].indexOf('-timeout') + 1], '5');
   });
 
   test('dry-run with --templates-dir plans -t, never -templates-directory', async () => {

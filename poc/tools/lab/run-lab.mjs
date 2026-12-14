@@ -34,7 +34,7 @@ import {
   TrivyGateError,
   runTrivyScan,
 } from './trivy-runner.mjs';
-import { runNuclei } from './nuclei-runner.mjs';
+import { runNuclei, validateTemplateSelection } from './nuclei-runner.mjs';
 import {
   MAX_TIMEOUT_MS as WAPITI_MAX_TIMEOUT_MS,
   WapitiRunnerError,
@@ -52,6 +52,7 @@ import {
 } from './playwright-replay-runner.mjs';
 import { runSemgrep } from './semgrep-runner.mjs';
 import { attachFindings } from './lab-normalize-bridge.mjs';
+import { isLoopbackHost } from './lib/loopback-host.mjs';
 import { combineSignals, isAbortError } from '../../src/web-abort.mjs';
 import { ConsentWatchError, createConsentWatch, createRecordConsentCheck } from './consent-watch.mjs';
 
@@ -129,10 +130,17 @@ export function normalizeCommonAllowlist(allowedHosts) {
  * サブドメイン一致を許可する。ただし allowedHosts は各ランナーへそのまま渡すため、
  * ワイルドカードを共通検証で通しても、exact一致のみのランナー（testssl 等）は
  * 自分のゲートで拒否でき、その拒否がそのまま集約される（ゲート透過）。
+ * options.requireLoopback=true のときは許可リスト一致より前に loopback
+ * （127.0.0.1/localhost/::1）以外を拒否する（testssl 経路用, N14 H1）。
+ * nuclei/wapiti/ZAP起動は各ランナー自身が loopback を検証するため既定では
+ * 適用しない（共通検証の既定の意味は従来どおり）。
  */
-export function evaluateCommonGate(host, allowedHosts) {
+export function evaluateCommonGate(host, allowedHosts, { requireLoopback = false } = {}) {
   if (!host) return { allowed: false, reason: 'missing target host' };
   if (!isValidBareHost(host)) return { allowed: false, reason: `invalid host: ${JSON.stringify(host)}` };
+  if (requireLoopback && !isLoopbackHost(host)) {
+    return { allowed: false, reason: `non-loopback host: ${host} (lab testssl runs 127.0.0.1/localhost/::1 only)` };
+  }
   const entries = normalizeCommonAllowlist(allowedHosts);
   if (entries.length === 0) return { allowed: false, reason: 'allow-list is empty; refusing to run' };
   if (entries.includes(host)) return { allowed: true, reason: 'host is allow-listed' };
@@ -285,9 +293,14 @@ export function createDefaultRunners() {
         tags: o.tags,
         ids: o.ids,
         outputPath: o.outputPath,
-        timeoutMs: ctx.timeoutMs ?? o.timeoutMs,
+        // Outer exec kill only (W5-02): ctx.timeoutMs is deadline-derived
+        // and must not become the per-request argv `-timeout`. Legacy
+        // o.timeoutMs stays an outer alias; per-request is separate.
+        execTimeoutMs: ctx.timeoutMs ?? o.execTimeoutMs ?? o.timeoutMs,
+        perRequestTimeoutMs: o.perRequestTimeoutMs,
         rateLimit: o.rateLimit,
         templatesDir: o.templatesDir,
+        passiveTrees: o.passiveTrees,
         binaryPath: o.binaryPath,
         env: o.env,
         useExistingNormalize: o.useExistingNormalize,
@@ -580,12 +593,54 @@ async function runLabSerial(options, deps) {
       }
 
       if (commonGateApplies(tool, toolOptions)) {
-        const gate = evaluateCommonGate(host, allowedHosts);
+        // testssl 経路は共通検証でも loopback に固定する（N14 H1）。
+        // ランナー自身のゲートも同じ境界を再検証するため、注入 runner でも
+        // 非 loopback は起動前に拒否される。nuclei/wapiti/ZAP起動は
+        // ランナー側の loopback 検証に委ね、共通検証の既定は変えない。
+        const gate = evaluateCommonGate(host, allowedHosts, { requireLoopback: tool === 'testssl' });
         if (!gate.allowed) {
           entries.push({
             tool, status: 'rejected', rawStatus: null,
             reason: `common gate: ${gate.reason}`,
             target, durationMs: 0, rejectedBy: 'common-gate', result: null,
+          });
+          continue;
+        }
+      }
+
+      if (tool === 'nuclei') {
+        // Dangerous-tag block (I39 remainder, AK57 hardening): refused
+        // here in the orchestrator so an injected runner override cannot
+        // bypass it. The deny-list definition stays single-sourced in
+        // nuclei-runner (NUCLEI_EXCLUDED_TAGS, mirroring modes.mjs).
+        // AK57: empty/whitespace-only selections and malformed tag
+        // tokens are rejected here too, not only excluded tags. Tag
+        // tokens (already comma-split/trimmed by the validator) must
+        // match /^[-a-z0-9_]+$/i after trim/lower; any other validator
+        // failure (e.g. '-oast', which passes that regex but fails the
+        // runner's token shape, or an invalid id token) also blocks.
+        // Ids are validated together with tags so an ids-only
+        // selection is not mistaken for an empty selection. All
+        // rejections keep rejectedBy 'dangerous-tag'.
+        const sel = validateTemplateSelection({ tags: toolOptions.tags, ids: toolOptions.ids });
+        const malformedTag = (sel.tags ?? []).find(
+          (t) => !/^[-a-z0-9_]+$/i.test(String(t).trim().toLowerCase()),
+        );
+        let gateReason = null;
+        if (!sel.ok && sel.reason === 'excluded-tag') {
+          gateReason = `dangerous-tag gate: excluded tag: ${sel.token}`;
+        } else if (!sel.ok && sel.reason === 'no-template-selected') {
+          gateReason = 'dangerous-tag gate: no template selected';
+        } else if (malformedTag !== undefined) {
+          gateReason = `dangerous-tag gate: invalid tag token: ${malformedTag}`;
+        } else if (!sel.ok) {
+          gateReason = `dangerous-tag gate: invalid template token: ${sel.token ?? sel.reason}`;
+        }
+        if (gateReason !== null) {
+          entries.push({
+            tool, status: 'rejected', rawStatus: null,
+            reason: gateReason,
+            target, durationMs: 0, rejectedBy: 'dangerous-tag', result: null,
           });
           continue;
         }
@@ -608,7 +663,10 @@ async function runLabSerial(options, deps) {
       }
 
       const remainingMs = deadlineMs === null ? undefined : Math.max(0, deadlineMs - nowFn());
-      const perToolTimeoutMs = toolOptions.timeoutMs;
+      // nuclei: execTimeoutMs is the per-tool outer budget (timeoutMs legacy alias).
+      const perToolTimeoutMs = tool === 'nuclei'
+        ? (toolOptions.execTimeoutMs ?? toolOptions.timeoutMs)
+        : toolOptions.timeoutMs;
       // 全体残り時間だけをツールへ渡すと、ランナー固有の上限（trivy 等）を超えて
       // ゲートエラーになるため、残り時間由来の値はツール上限で頭打ちにする。
       // 明示された per-tool timeout はそのまま渡し（上限超過はランナーに判定させる）。
@@ -745,8 +803,9 @@ export const USAGE = [
   '  --testssl-port <n> --testssl-timeout-ms <n> --testssl-binary <path> --testssl-json-out <path>',
   '  --trivy-target <path> --trivy-root <path> --trivy-cache-dir <path> --trivy-output <path>',
   '  --trivy-timeout-ms <n> --trivy-severity <list> --ignore-unfixed --require-fresh-db --trivy-binary <name>',
-  '  --nuclei-tag <tag> --nuclei-id <id> --nuclei-out <path> --nuclei-templates-dir <dir>',
+  '  --nuclei-tag <tag> --nuclei-id <id> --nuclei-out <path> --nuclei-templates-dir <dir> --nuclei-passive-tree <dns|ssl|javascript>',
   '  --nuclei-rate-limit <n> --nuclei-timeout-ms <n> --nuclei-binary <path>',
+  '  --nuclei-exec-timeout-ms <n> --nuclei-per-request-timeout-ms <n>（--nuclei-timeout-msは外側exec上限の別名）',
   '  --wapiti-output <file> --wapiti-modules <list> --wapiti-timeout-ms <n> --wapiti-bin <path> --wapiti-dry-run',
   '  --zap-input <path> --zap-output <path> --zap-script <path> --zap-target <url> --zap-launch',
   '  --playwright-file <local.html> --playwright-replay-json <result.json>',
@@ -768,6 +827,7 @@ const VALUE_FLAGS = new Map([
   ['--trivy-binary', 'trivy.binary'],
   ['--nuclei-out', 'nuclei.outputPath'], ['--nuclei-templates-dir', 'nuclei.templatesDir'],
   ['--nuclei-rate-limit', 'nuclei.rateLimit'], ['--nuclei-timeout-ms', 'nuclei.timeoutMs'],
+  ['--nuclei-exec-timeout-ms', 'nuclei.execTimeoutMs'], ['--nuclei-per-request-timeout-ms', 'nuclei.perRequestTimeoutMs'],
   ['--nuclei-binary', 'nuclei.binaryPath'],
   ['--wapiti-output', 'wapiti.outputFile'], ['--wapiti-modules', 'wapiti.modules'],
   ['--wapiti-timeout-ms', 'wapiti.timeoutMs'], ['--wapiti-bin', 'wapiti.bin'],
@@ -780,6 +840,7 @@ const VALUE_FLAGS = new Map([
 const REPEAT_FLAGS = new Map([
   ['--allow-host', 'allowedHosts'], ['--tool', 'tools'],
   ['--nuclei-tag', 'nuclei.tags'], ['--nuclei-id', 'nuclei.ids'],
+  ['--nuclei-passive-tree', 'nuclei.passiveTrees'],
   ['--wapiti-extra-arg', 'wapiti.extraArgs'],
   ['--semgrep-target', 'semgrep.targets'], ['--semgrep-config', 'semgrep.configs'],
   ['--semgrep-allowed-root', 'semgrep.allowedRoots'],
@@ -792,7 +853,7 @@ const BOOLEAN_FLAGS = new Map([
 ]);
 const NUMERIC_PATHS = new Set([
   'timeoutMs', 'testssl.port', 'testssl.timeoutMs', 'testssl.maxBufferBytes',
-  'trivy.timeoutMs', 'nuclei.rateLimit', 'nuclei.timeoutMs',
+  'trivy.timeoutMs', 'nuclei.rateLimit', 'nuclei.timeoutMs', 'nuclei.execTimeoutMs', 'nuclei.perRequestTimeoutMs',
   'wapiti.timeoutMs', 'semgrep.timeoutMs',
 ]);
 
