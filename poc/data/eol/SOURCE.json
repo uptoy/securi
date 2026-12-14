@@ -5,30 +5,30 @@
   "licenseUrl": "https://github.com/endoflife-date/endoflife.date/blob/master/LICENSE",
   "licenseScopeUrl": "https://github.com/endoflife-date/endoflife.date/discussions/5254",
   "verificationReport": "../../research/S2-data-provenance-20261213.md",
-  "retrievedOn": "2026-12-12",
-  "retrievedOnBasis": "projection.json の更新時刻 2026-12-12 21:23（JST）と各製品の generatedAt からの推定。取得の記録はない",
+  "retrievedOn": "2026-12-13",
+  "retrievedOnBasis": "AK308 refresh 2026-12-13T16:18:59Z: bin/fetch-eol.mjs fetched the allowlisted endoflife.date API v1 product URLs; publishedAt 2026-12-13T16:18:59.151Z. Earlier basis was inferred (no fetch record).",
   "rawFilesKept": false,
   "rawFilesNote": "元の API 応答は保存されていないため、sha256 の再計算はできない。sha256 は projection.json の digest（投影時に記録した元データの SHA-256）を転記した",
   "products": [
     {
       "product": "jquery",
       "sourceUrl": "https://endoflife.date/api/v1/products/jquery/",
-      "generatedAt": "2026-12-12T11:55:18.000Z",
-      "sha256": "363ed64d2f31a9b73195ae280ad0f9de1eb8a12f7e7e00237e29847dfde13d0f"
+      "generatedAt": "2026-12-13T11:54:59.000Z",
+      "sha256": "61b6d62f060e8337a4373e9488c2f6f5c2266fa6832005df49708e16bdd0e2b0"
     },
     {
       "product": "vue",
       "sourceUrl": "https://endoflife.date/api/v1/products/vue/",
-      "generatedAt": "2026-12-12T11:55:18.000Z",
-      "sha256": "961809ac58a6069ca1fbbcf16fc62bd94b458a5be642686be1932a29d74f75ed"
+      "generatedAt": "2026-12-13T11:54:59.000Z",
+      "sha256": "b80c2d849aa28bba1cd456dc9e514a75dc676f9960ea5624fa28bbe4f7f8a043"
     },
     {
       "product": "bootstrap",
       "sourceUrl": "https://endoflife.date/api/v1/products/bootstrap/",
-      "generatedAt": "2026-12-12T11:55:18.000Z",
-      "sha256": "f05f22cca4281d7ce018c62b7c64a01330e84f14186e520155f7c5877b7e6540"
+      "generatedAt": "2026-12-13T11:54:59.000Z",
+      "sha256": "863f7438cfb0da87bbb5739dff7df19ce27f4a3a74624b92a9774bb54ce1ac4d"
     }
   ],
-  "freshness": "generatedAt から45日以内のときだけ照合に使う（web-eol.mjs）。この投影は 2027-01-26 11:55（UTC）まで",
+  "freshness": "generatedAt から45日以内のときだけ照合に使う（web-eol.mjs）。この投影は 2027-01-27 11:55（UTC）まで",
   "update": "製品を追加・更新するときは、A4-licenses.md に endoflife.date の利用条件を記録してから取得し、本ファイルに取得日と元データの SHA-256 を残す"
 }

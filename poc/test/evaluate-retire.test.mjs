@@ -7,6 +7,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { evaluateJsLibraries, evaluateSite, scrubPaths, UNCONFIRMED, NOT_APPLICABLE } from '../src/evaluate.mjs';
 import { classifyRetireResults } from '../src/web-advisories.mjs';
+import { isRetireSnapshotFresh, retireSnapshotFreshness, runRetireOffline } from '../bin/engine-retire.mjs';
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'retire');
 const load = (name) => JSON.parse(readFileSync(join(FIXTURES, name), 'utf8'));
@@ -199,6 +200,33 @@ test('Retire.js CLI の結果に項目が null でも例外にならず分類で
     [['jquery', '1.6.1', ['CVE-2011-4969']]]);
   assert.equal(result.unidentified, 2);
   assert.deepEqual({ ...classifyRetireResults(null) }, { confirmed: [], candidates: [], indeterminate: [], unversioned: 0, unidentified: 0 });
+});
+
+test('日付のない旧形式の Retire スナップショットは、どれだけ後でも鮮度として扱わない（fail-closed）', () => {
+  const now = new Date('2035-01-01T00:00:00Z');
+  for (const snapshot of [{ rules: [] }, {}, { publishedAt: undefined }, null, undefined, 'not-a-date']) {
+    const freshness = retireSnapshotFreshness(snapshot, now);
+    assert.equal(freshness.fresh, false, JSON.stringify(snapshot));
+    assert.equal(freshness.status, 'stale');
+    assert.equal(isRetireSnapshotFresh(snapshot, now), false);
+  }
+  assert.equal(retireSnapshotFreshness({ rules: [] }, now).publishedAt, null);
+});
+
+test('publishedAt が鮮度窓（45日以内）にあるスナップショットだけを fresh とする', () => {
+  const publishedAt = '2026-12-11T13:17:20.000Z';
+  const base = Date.parse(publishedAt);
+  assert.equal(isRetireSnapshotFresh({ publishedAt }, new Date(base)), true);
+  assert.equal(isRetireSnapshotFresh({ publishedAt }, new Date(base + 45 * 86_400_000)), true);
+  assert.equal(isRetireSnapshotFresh({ publishedAt }, new Date(base + 45 * 86_400_000 + 1)), false);
+  assert.equal(isRetireSnapshotFresh({ publishedAt }, new Date(base - 1)), false);
+  assert.equal(retireSnapshotFreshness(publishedAt, new Date(base + 86_400_000)).status, 'fresh');
+});
+
+test('オフライン実行は、日付なし・鮮度切れのスナップショットでは実行せずに失敗する（fail-closed）', async () => {
+  const now = new Date('2026-12-13T00:00:00Z');
+  await assert.rejects(runRetireOffline(['a.js'], { publishedAt: undefined, now }), /undated or outside the freshness window/);
+  await assert.rejects(runRetireOffline(['a.js'], { publishedAt: '2026-01-01T00:00:00.000Z', now }), /undated or outside the freshness window/);
 });
 
 // 他の項目はすべて S になる入力（JS の状態だけを変える）。

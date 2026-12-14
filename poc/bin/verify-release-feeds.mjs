@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import { isKevCatalogFresh, MAX_DATA_AGE_DAYS, projectKevCatalog } from '../src/web-advisories.mjs';
 import { prepareLifecycle, projectLifecycle } from '../src/web-eol.mjs';
@@ -10,6 +12,66 @@ const KEV_PROJECTION_LIMIT = 512 * 1024;
 const EOL_PROJECTION_LIMIT = 64 * 1024;
 const EOL_MAX_AGE = MAX_DATA_AGE_DAYS * 86_400_000;
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
+// fetch-eol.mjs writes each entry with publishedAt/sourceUrl metadata on top of
+// the projectLifecycle shape. The verifier accepts exactly those two extra
+// fields (both present, with validated values) or none, and nothing else.
+const EOL_LIFECYCLE_KEYS = Object.freeze(['product', 'generatedAt', 'digest', 'releases'].sort());
+const EOL_FETCHED_KEYS = Object.freeze([...EOL_LIFECYCLE_KEYS, 'publishedAt', 'sourceUrl'].sort());
+const ISO_TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:\d{2}|[+-]\d{4}|[+-]\d{2})$/;
+
+function isIsoTimestamp(value) {
+  if (typeof value !== 'string') return false;
+  const match = ISO_TIMESTAMP.exec(value);
+  if (!match || !Number.isFinite(Date.parse(value))) return false;
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText, , zone] = match;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const hour = Number(hourText);
+  const minute = Number(minuteText);
+  const second = secondText === undefined ? 0 : Number(secondText);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  if (day < 1 || day > daysInMonth) return false;
+  if (zone !== 'Z') {
+    const digits = zone.slice(1).replace(':', '');
+    if (Number(digits.slice(0, 2)) > 23 || (digits.length > 2 && Number(digits.slice(2)) > 59)) return false;
+  }
+  return true;
+}
+
+function isEolSourceUrl(value) {
+  if (typeof value !== 'string' || !/^https:\/\/endoflife\.date\/.+/.test(value) || /[\s\\]/.test(value)) {
+    return false;
+  }
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.hostname === 'endoflife.date' && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}
+
+export function assertEolProjectionMatches(staged, expected) {
+  const fail = () => {
+    throw new Error('EOL projection differs from the archived originals.');
+  };
+  if (!Array.isArray(staged) || !Array.isArray(expected) || staged.length !== expected.length) fail();
+  const stripped = staged.map((entry) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) fail();
+    const keys = Object.keys(entry).sort();
+    const isRawShape = isDeepStrictEqual(keys, EOL_LIFECYCLE_KEYS);
+    const isFetchedShape = isDeepStrictEqual(keys, EOL_FETCHED_KEYS);
+    if (!isRawShape && !isFetchedShape) fail();
+    if (isFetchedShape && (!isIsoTimestamp(entry.publishedAt) || !isEolSourceUrl(entry.sourceUrl))) fail();
+    return Object.fromEntries(
+      Object.entries(entry).filter(([name]) => name !== 'publishedAt' && name !== 'sourceUrl'),
+    );
+  });
+  const byProduct = (left, right) => String(left?.product).localeCompare(String(right?.product));
+  if (!isDeepStrictEqual([...stripped].sort(byProduct), [...expected].sort(byProduct))) fail();
+}
 
 async function readInput(directory, name, maxBytes) {
   const file = await open(join(directory, name), 'r');
@@ -40,7 +102,7 @@ async function verifyKev(directory, expectedSha256, now) {
   };
 }
 
-async function verifyEol(directory, now) {
+export async function verifyEol(directory, now) {
   const expected = prepareLifecycle(await Promise.all(PRODUCTS.map(async (product) => {
     const raw = await readInput(directory, `eol-${product}.raw.json`, 512 * 1024);
     const snapshot = projectLifecycle(JSON.parse(raw), sha256(raw));
@@ -52,13 +114,7 @@ async function verifyEol(directory, now) {
     return snapshot;
   })));
   const projection = await readInput(directory, 'eol-projection.json', EOL_PROJECTION_LIMIT);
-  const staged = JSON.parse(projection);
-  if (!Array.isArray(staged) || !isDeepStrictEqual(
-    [...staged].sort((left, right) => String(left?.product).localeCompare(String(right?.product))),
-    [...expected].sort((left, right) => left.product.localeCompare(right.product)),
-  )) {
-    throw new Error('EOL projection differs from the archived originals.');
-  }
+  assertEolProjectionMatches(JSON.parse(projection), expected);
   return {
     products: expected.map(({ product, generatedAt, releases, digest }) => ({
       product, generatedAt, series: releases.length, originSha256: digest,
@@ -67,15 +123,39 @@ async function verifyEol(directory, now) {
   };
 }
 
-try {
-  const [directory, recordedSha256, ...extra] = process.argv.slice(2);
-  if (!directory || !/^[a-f0-9]{64}$/.test(recordedSha256 ?? '') || extra.length) {
-    throw new Error('Usage: node bin/verify-release-feeds.mjs <staging-directory> <recorded-KEV-origin-SHA256>');
+async function main() {
+  try {
+    const [directory, recordedSha256, ...extra] = process.argv.slice(2);
+    if (!directory || !/^[a-f0-9]{64}$/.test(recordedSha256 ?? '') || extra.length) {
+      throw new Error('Usage: node bin/verify-release-feeds.mjs <staging-directory> <recorded-KEV-origin-SHA256>');
+    }
+    const now = new Date();
+    const [kev, eol] = await Promise.all([verifyKev(directory, recordedSha256, now), verifyEol(directory, now)]);
+    console.log(JSON.stringify({ verifiedAt: now.toISOString(), kev, eol }, null, 2));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
   }
-  const now = new Date();
-  const [kev, eol] = await Promise.all([verifyKev(directory, recordedSha256, now), verifyEol(directory, now)]);
-  console.log(JSON.stringify({ verifiedAt: now.toISOString(), kev, eol }, null, 2));
-} catch (error) {
-  console.error(error.message);
-  process.exitCode = 1;
+}
+
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  let entryPath;
+  try {
+    entryPath = realpathSync(process.argv[1]);
+  } catch {
+    entryPath = resolve(process.argv[1]);
+  }
+  const modulePath = fileURLToPath(import.meta.url);
+  let realModulePath = modulePath;
+  try {
+    realModulePath = realpathSync(modulePath);
+  } catch {
+    // Fall back to the unresolved module path when it cannot be read.
+  }
+  return entryPath === realModulePath;
+}
+
+if (isMainModule()) {
+  await main();
 }

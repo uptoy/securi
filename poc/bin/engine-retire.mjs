@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { classifyRetireResults } from '../src/web-advisories.mjs';
+import { classifyRetireResults, MAX_DATA_AGE_DAYS } from '../src/web-advisories.mjs';
 
 const SECURI = fileURLToPath(new URL('../../', import.meta.url));
 const TOOL_DIR = join(SECURI, 'tools/retire');
@@ -21,6 +21,11 @@ const REPO_SHA256 = 'd715ddfe6ccdf167abcb74293a29a6d600e6292deed7fb19d1a68a90da3
 const LICENSE_SHA256 = '2ff18fa9f273519cc9ebd6775b63b4c7b4925b4b91215bc9bbff43ea65d2640c';
 const NOTICE_SHA256 = '5da1d2ddffe2c8286afc6d11fa6e6a0e6327ee7bc8f415771824081d81561d8e';
 const VERSION = '6.1.2';
+// Commit timestamp of the pinned REPO_COMMIT; the same value is recorded as
+// publishedAt in poc/data/retire-projection.json (v6 projection of this commit).
+// Re-pin together with REPO_COMMIT/REPO_SHA256 when the repository is refreshed.
+const REPO_PUBLISHED_AT = '2026-12-11T13:17:20.000Z';
+const MAX_AGE_MS = MAX_DATA_AGE_DAYS * 86_400_000;
 const MAX_FILES = 16;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 const VALID_EXTENSION = new Set(['.js', '.mjs', '.cjs']);
@@ -28,6 +33,28 @@ const CVE = /^CVE-\d{4}-\d{4,10}$/;
 
 const execFileAsync = promisify(execFile);
 const sha256 = (data) => createHash('sha256').update(data).digest('hex');
+
+// Freshness gate with no legacy exemption: a snapshot is fresh only when it
+// carries a parseable publishedAt whose age is within [0, MAX_DATA_AGE_DAYS].
+// Undated (legacy), unparseable, future-dated, or too-old snapshots are stale
+// and callers must fail closed (review/unverified), never treat them as fresh.
+// Accepts a snapshot object ({ publishedAt }) or a raw publishedAt value.
+export function retireSnapshotFreshness(snapshot, now = new Date()) {
+  const publishedAt = typeof snapshot === 'string' ? snapshot : snapshot?.publishedAt;
+  const timestamp = typeof publishedAt === 'string' ? Date.parse(publishedAt) : NaN;
+  const present = Number.isFinite(timestamp) && now instanceof Date && Number.isFinite(now.getTime());
+  const age = present ? now.getTime() - timestamp : NaN;
+  const fresh = present && age >= 0 && age <= MAX_AGE_MS;
+  return Object.freeze({
+    fresh,
+    status: fresh ? 'fresh' : 'stale',
+    publishedAt: typeof publishedAt === 'string' ? publishedAt : null,
+  });
+}
+
+export function isRetireSnapshotFresh(snapshot, now = new Date()) {
+  return retireSnapshotFreshness(snapshot, now).fresh;
+}
 
 async function readBounded(path, maxBytes) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -100,9 +127,15 @@ function summarized(report, filesByPath) {
   return summary;
 }
 
-export async function runRetireOffline(files) {
+export async function runRetireOffline(files, options = {}) {
   if (!Array.isArray(files) || !files.length || files.length > MAX_FILES) {
     throw new Error(`Specify between 1 and ${MAX_FILES} explicit local JavaScript files.`);
+  }
+  const opts = options ?? {};
+  const publishedAt = 'publishedAt' in opts ? opts.publishedAt : REPO_PUBLISHED_AT;
+  const freshness = retireSnapshotFreshness(publishedAt, opts.now ?? new Date());
+  if (!freshness.fresh) {
+    throw new Error('Retire repository snapshot is undated or outside the freshness window; refusing to run offline correlation (fail-closed).');
   }
   const [repository] = await Promise.all([
     requireDigest(join(REPOSITORY_DIR, REPO_RELATIVE), REPO_SHA256, 8 * 1024 * 1024),
@@ -133,6 +166,7 @@ export async function runRetireOffline(files) {
       repository: {
         source: `https://github.com/RetireJS/retire.js/blob/${REPO_COMMIT}/${REPO_RELATIVE}`,
         commit: REPO_COMMIT, sha256: REPO_SHA256,
+        publishedAt: freshness.publishedAt, freshness: freshness.status,
         license: 'Apache-2.0', licenseSha256: LICENSE_SHA256, noticeSha256: NOTICE_SHA256,
       },
       tool: { cliSha256: CLI_SHA256, lockSha256: LOCK_SHA256, nodeNetworkDenied: scopedRead.length > 0 },
