@@ -12,6 +12,8 @@ import { createDbConsentAppendSinkIO, createDbConsentLedgerIO } from '../src/web
 import { createAuditRoutes, formatJobRetentionLabel } from '../src/web-audit-routes.mjs';
 import { renderAuditPage } from '../src/web-ui.mjs';
 
+process.env.SECURI_CONSENT_INTEGRITY_KEY ??= 'securi-test-only-consent-integrity-key-not-for-production';
+
 const JOB_ID = '11111111-1111-4111-8111-111111111111';
 
 function tmpDbPath(t) {
@@ -237,4 +239,181 @@ test('routes: invalid database configuration is rejected', () => {
     allowedHosts: [getOwnHost()],
     database: {},
   }), TypeError);
+});
+
+async function jsonCall(handler, owner, method, path, body) {
+  const response = fakeResponse();
+  const request = {
+    url: path,
+    method,
+    headers: { 'content-type': 'application/json' },
+    headersDistinct: { 'content-type': ['application/json'] },
+    async *[Symbol.asyncIterator]() {
+      yield Buffer.from(JSON.stringify(body));
+    },
+  };
+  const handled = await handler(request, response, owner);
+  assert.equal(handled, true);
+  return response;
+}
+
+test('crm endpoints: admin-only CRUD, suppression, scoring, CSV', async (t) => {
+  const path = tmpDbPath(t);
+  const db = await openAuditDatabaseIfAvailable(path);
+  assert.ok(db);
+  t.after(() => db.close());
+  const handler = createAuditRoutes({
+    origin: 'https://portfolio.example',
+    allowedHosts: [getOwnHost()],
+    audit: async () => ({ checks: [] }),
+    database: db,
+    roleByOwner: { 'the-admin': 'admin' },
+  });
+
+  const denied = await jsonCall(handler, 'regular-user', 'GET', '/admin/crm/companies', undefined);
+  assert.equal(denied.status, 404);
+
+  const created = await jsonCall(handler, 'the-admin', 'POST', '/admin/crm/companies', {
+    domain: 'https://www.acme.example/about', name: 'Acme KK', corporateNumber: '1234567890123',
+  });
+  assert.equal(created.status, 201);
+  const company = JSON.parse(created.body).company;
+  assert.equal(company.domain, 'acme.example');
+  assert.equal(company.registrableDomain, 'acme.example');
+
+  // 再登録しても行は増えない (domain で名寄せ)。
+  await jsonCall(handler, 'the-admin', 'POST', '/admin/crm/companies', { domain: 'acme.example', name: 'Acme KK 2' });
+  assert.equal(db.listCompanies().length, 1);
+
+  // 拒否リスト登録後は連絡不可になる。
+  await jsonCall(handler, 'the-admin', 'POST', '/admin/crm/suppressions', {
+    keyValue: 'blocked@example.invalid', kind: 'email', reason: 'no thanks',
+  });
+  const check = await jsonCall(handler, 'the-admin', 'GET', '/admin/crm/suppressions/check?key=blocked@example.invalid', undefined);
+  assert.equal(JSON.parse(check.body).suppressed, true);
+
+  const contact = await jsonCall(handler, 'the-admin', 'POST', `/admin/crm/companies/${company.id}/contacts`, {
+    label: 'public window', channel: 'email', value: 'blocked@example.invalid', basis: 'public',
+  });
+  assert.equal(contact.status, 201);
+  assert.equal(JSON.parse(contact.body).contact.contactable, false, 'suppressed contacts are never contactable');
+
+  const partial = await jsonCall(handler, 'the-admin', 'POST', `/admin/crm/companies/${company.id}/scores`, {
+    improvementNeed: 20, eol: 15,
+  });
+  assert.equal(JSON.parse(partial.body).computed.total, null, 'partial knowledge is not scored');
+  const full = await jsonCall(handler, 'the-admin', 'POST', `/admin/crm/companies/${company.id}/scores`, {
+    improvementNeed: 20, eol: 15, refreshNeed: 15, scaleFit: 15, specialtyFit: 15, explicitInterest: 20,
+  });
+  assert.equal(JSON.parse(full.body).computed.total, 100);
+
+  const listed = await jsonCall(handler, 'the-admin', 'GET', '/admin/crm/companies?minScore=80', undefined);
+  assert.equal(JSON.parse(listed.body).companies.length, 1);
+  const filtered = await jsonCall(handler, 'the-admin', 'GET', '/admin/crm/companies?minScore=101', undefined);
+  assert.equal(JSON.parse(filtered.body).companies.length, 0);
+
+  const csvResponse = fakeResponse();
+  await handler(
+    { url: '/admin/crm/companies.csv', method: 'GET', headers: {}, headersDistinct: {} },
+    csvResponse, 'the-admin');
+  assert.equal(csvResponse.status, 200);
+  assert.match(csvResponse.body, /acme\.example,Acme KK 2,1234567890123/);
+
+  const proposal = await jsonCall(handler, 'the-admin', 'POST', '/admin/crm/proposals', {
+    companyId: company.id, category: 'cms-refresh',
+  });
+  assert.equal(proposal.status, 201);
+  const proposalId = JSON.parse(proposal.body).proposal.id;
+  const review = await jsonCall(handler, 'the-admin', 'POST', `/admin/crm/proposals/${proposalId}/review`, {
+    status: 'approved', reviewer: 'sales-lead',
+  });
+  assert.equal(JSON.parse(review.body).updated, true);
+
+  const deal = await jsonCall(handler, 'the-admin', 'POST', '/admin/crm/deals', {
+    companyId: company.id, stage: 'proposal',
+  });
+  assert.equal(deal.status, 201);
+  const activity = await jsonCall(handler, 'the-admin', 'POST', `/admin/crm/companies/${company.id}/activities`, {
+    note: 'called', channel: 'phone', outcome: 'interested',
+  });
+  assert.equal(activity.status, 201);
+});
+
+test('visitor events: recorded only when explicitly enabled', async (t) => {
+  const path = tmpDbPath(t);
+  const db = await openAuditDatabaseIfAvailable(path);
+  assert.ok(db);
+  t.after(() => db.close());
+  const base = {
+    origin: 'https://portfolio.example',
+    allowedHosts: [getOwnHost()],
+    audit: async () => ({ checks: [] }),
+    database: db,
+  };
+  const disabled = createAuditRoutes(base);
+  await postDiagnosis(disabled, 'owner-a');
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline && db.loadJobs()[0]?.state !== 'completed') {
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+  }
+  assert.equal(db.loadJobs()[0]?.state, 'completed');
+  assert.equal(db.loadUsageEventsSince(0).length, 0, 'disabled by default');
+
+  const enabled = createAuditRoutes({ ...base, visitorEventsEnabled: true });
+  await postDiagnosis(enabled, 'owner-b');
+  const deadline2 = Date.now() + 10_000;
+  while (Date.now() < deadline2) {
+    const events = db.loadUsageEventsSince(0);
+    if (events.some((e) => e.event === 'diagnosis-completed')) break;
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+  }
+  const kinds = db.loadUsageEventsSince(0).map((e) => e.event);
+  assert.ok(kinds.includes('diagnosis-started'));
+  assert.ok(kinds.includes('diagnosis-completed'));
+  assert.ok(db.loadUsageEventsSince(0).every((e) => e.sessionHash !== 'owner-b'));
+});
+
+test('before/after: second diagnosis shows changes from the prior run', async (t) => {
+  const path = tmpDbPath(t);
+  const db = await openAuditDatabaseIfAvailable(path);
+  assert.ok(db);
+  t.after(() => db.close());
+  let currentReport = {
+    summary: { methodVersion: 'test-v1' },
+    checks: [{ id: 'a', status: 'missing', severity: 'high' }],
+  };
+  const handler = createAuditRoutes({
+    origin: 'https://portfolio.example',
+    allowedHosts: [getOwnHost()],
+    audit: async () => currentReport,
+    database: db,
+  });
+  const waitCompleted = async (count) => {
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      if (db.loadJobs().filter((j) => j.state === 'completed').length >= count) return;
+      await new Promise((resolve) => { setTimeout(resolve, 50); });
+    }
+    throw new Error('diagnosis did not complete');
+  };
+  const firstId = await postDiagnosis(handler, 'owner-a');
+  await waitCompleted(1);
+  currentReport = {
+    summary: { methodVersion: 'test-v1' },
+    checks: [
+      { id: 'a', status: 'observed' },
+      { id: 'b', status: 'missing', severity: 'low' },
+    ],
+  };
+  // a: 状態変化 (missing→observed)、b: 新たな問題として検出される。
+  const secondId = await postDiagnosis(handler, 'owner-a');
+  assert.notEqual(secondId, firstId);
+  await waitCompleted(2);
+  const page = await getPage(handler, `/results/${secondId}`, 'owner-a');
+  assert.equal(page.status, 200);
+  assert.match(page.body, /前回診断からの変化/);
+  assert.match(page.body, /状態が変化/);
+  assert.match(page.body, /新たな問題/);
+  const strangerPage = await getPage(handler, `/results/${secondId}`, 'someone-else');
+  assert.equal(strangerPage.status, 404);
 });

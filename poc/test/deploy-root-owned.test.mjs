@@ -24,7 +24,7 @@ test('deployer takes exactly one release argument (fixed form)', () => {
 });
 
 test('deployer loads only allowlisted keys from /etc/securi/egress.env', () => {
-  assert.match(deployer, /SECURI_OWN_HOST\|SECURI_CONSENT_DIR\|PORTFOLIO_AUDIT_CRAWL_MAX_PAGES/);
+  assert.match(deployer, /SECURI_OWN_HOST\|SECURI_CONSENT_DIR\|SECURI_DB_DIR\|PORTFOLIO_AUDIT_CRAWL_MAX_PAGES/);
   assert.match(deployer, /_file=\/etc\/securi\/egress\.env/);
 });
 
@@ -44,5 +44,7 @@ test('deployer never copies works-auth.env from ubuntu-writable staging', () => 
 });
 
 test('installer staging base can be overridden by the root-owned deployer', () => {
-  assert.match(installer, /base=\$\{SECURIP_PUBLIC_BASE:-\/home\/ubuntu\/\.local\/share\/securi\/public-candidate\}/);
+  assert.match(installer, /base=\$\{SECURI_PUBLIC_BASE:-\/home\/ubuntu\/\.local\/share\/securi\/public-candidate\}/);
+  assert.match(deployer, /export SECURI_PUBLIC_BASE=\$staging/);
+  assert.match(deployer, /SECURI_DB_DIR\|PORTFOLIO_AUDIT_CRAWL_MAX_PAGES/);
 });

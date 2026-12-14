@@ -57,6 +57,24 @@ test('classification: commerce-like page paths give medium EC evidence', () => {
   assert.ok(ec.evidence.every((e) => !e.includes('secret')), 'query strings are stripped from evidence');
 });
 
+test('classification: split labels for blog/news/recruiting/lp/reservation/membership/portal', () => {
+  const byPages = (pages) => classifySiteFromReport({ checks: [], pages });
+  assert.equal(byPages(['https://x.example/blog/post']).primary, 'blog');
+  assert.equal(byPages(['https://x.example/news/story']).primary, 'news-media');
+  assert.equal(byPages(['https://x.example/recruit/entry']).primary, 'recruiting');
+  assert.equal(byPages(['https://x.example/lp/spring']).primary, 'lp');
+  assert.equal(byPages(['https://x.example/booking/room']).primary, 'reservation');
+  assert.equal(byPages(['https://x.example/mypage/home']).primary, 'membership');
+  const portal = byPages([
+    'https://x.example/blog/a', 'https://x.example/cart/', 'https://x.example/recruit/jobs',
+  ]);
+  assert.ok(portal.assessments.some((a) => a.label === 'portal'), 'multi-domain pages suggest portal');
+  assert.deepEqual(
+    (portal.assessments.find((a) => a.label === 'portal')?.evidence ?? []).length > 0,
+    true,
+  );
+});
+
 test('classification: no signals stays unknown', () => {
   assert.equal(classifySiteFromReport({ checks: [] }).primary, 'unknown');
   assert.equal(classifySiteFromReport(null).primary, 'unknown');
@@ -97,7 +115,7 @@ test('daily statistics: small days are suppressed, larger days aggregate with a 
   const small = buildDailyJobStatistics([statsRow(base, 'completed', base + 5)]);
   assert.deepEqual(small, [{
     day: '2026-01-05', started: null, completed: null, failed: null,
-    medianDurationMs: null, suppressed: true,
+    medianDurationMs: null, p95DurationMs: null, byMode: null, suppressed: true,
   }]);
 });
 

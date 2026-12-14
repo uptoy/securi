@@ -45,7 +45,7 @@ load_egress_env() {
   [ -f "$_file" ] || return 0
   while IFS='=' read -r _key _value || [ -n "${_key:-}" ]; do
     case "$_key" in
-      SECURI_OWN_HOST|SECURI_CONSENT_DIR|PORTFOLIO_AUDIT_CRAWL_MAX_PAGES)
+      SECURI_OWN_HOST|SECURI_CONSENT_DIR|SECURI_DB_DIR|PORTFOLIO_AUDIT_CRAWL_MAX_PAGES)
         # Strip one pair of surrounding double quotes, if present.
         _value=${_value#\"}
         _value=${_value%\"}

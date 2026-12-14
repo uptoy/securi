@@ -13,7 +13,11 @@ import { ConsentWatchError } from './web-consent-watch.mjs';
 import { isRecord } from './web-types.mjs';
 import { parsePublicAuditTarget, validatePassiveTarget } from './web-passive.mjs';
 import { hashAuditOwner } from './web-db.mjs';
-import { classifySiteFromReport } from './web-site-classification.mjs';
+import { classifySiteFromReport, SITE_KIND_FOCUS_HINTS_JA } from './web-site-classification.mjs';
+import { buildUsageEvent } from './web-visitor.mjs';
+import { computeLeadScore, isProposalCategory, LEAD_SCORE_RUBRIC_VERSION } from './web-sales-scoring.mjs';
+import { normalizeCompanyRecord } from './web-company-enrichment.mjs';
+import { diffReports, parseReport } from './web-report-diff.mjs';
 function isAuditDatabaseLike(value) {
     return isRecord(value)
         && typeof value['saveJob'] === 'function'
@@ -345,7 +349,10 @@ export function buildDailyJobStatistics(rows) {
         .sort(([a], [b]) => a.localeCompare(b))
         .map(([day, dayRows]) => {
         if (dayRows.length < 5) {
-            return { day, started: null, completed: null, failed: null, medianDurationMs: null, suppressed: true };
+            return {
+                day, started: null, completed: null, failed: null,
+                medianDurationMs: null, p95DurationMs: null, byMode: null, suppressed: true,
+            };
         }
         const durations = dayRows
             .filter((row) => row.state === 'completed' && row.finishedAt !== undefined && row.finishedAt >= row.createdAt)
@@ -354,12 +361,27 @@ export function buildDailyJobStatistics(rows) {
         const medianDurationMs = durations.length === 0
             ? null
             : durations[Math.floor(durations.length / 2)] ?? null;
+        const p95DurationMs = durations.length === 0
+            ? null
+            : durations[Math.min(durations.length - 1, Math.ceil(durations.length * 0.95) - 1)] ?? null;
+        const byMode = {};
+        for (const row of dayRows) {
+            const key = row.mode !== undefined && row.mode !== '' ? row.mode : 'unspecified';
+            const current = byMode[key] ?? { started: 0, completed: 0, failed: 0 };
+            byMode[key] = {
+                started: current.started + 1,
+                completed: current.completed + (row.state === 'completed' ? 1 : 0),
+                failed: current.failed + (row.state === 'failed' ? 1 : 0),
+            };
+        }
         return {
             day,
             started: dayRows.length,
             completed: dayRows.filter((row) => row.state === 'completed').length,
             failed: dayRows.filter((row) => row.state === 'failed').length,
             medianDurationMs,
+            p95DurationMs,
+            byMode,
             suppressed: false,
         };
     });
@@ -372,7 +394,129 @@ export function auditMetricsSnapshot() {
     }
     return snapshot;
 }
-export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup = false, proofSecret, reportAudience = 'internal', verificationOrigin, inspectOwnScripts = false, validateDnssec, inspectModernTls = false, inspectCrawl = false, crawlMaxPages, replayOwnPage, tlsReference, offlineRevocation, inspectWebCheck = false, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, beginDiagnosticLease, makeProofResolver = () => new Resolver(), allowedHosts, origin, audit, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian, consentStore, consentIntervalMs, consentTtlMs, roleByOwner, publicAccess = false, database, jobRetentionMs }) {
+function jsonResponse(response, status, value, headOnly = false) {
+    response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    response.end(headOnly ? undefined : JSON.stringify(value));
+}
+async function readJsonBody(request) {
+    const chunks = [];
+    let length = 0;
+    for await (const chunk of request) {
+        length += chunk.length;
+        if (length > 65_536)
+            return null;
+        chunks.push(chunk);
+    }
+    try {
+        const parsed = JSON.parse(nodeBuffer.concat(chunks).toString('utf8'));
+        return isRecord(parsed) ? parsed : null;
+    }
+    catch {
+        return null;
+    }
+}
+function optionalStringField(body, key, maxLength) {
+    const value = body[key];
+    if (value === undefined || value === null)
+        return undefined;
+    if (typeof value !== 'string')
+        throw new TypeError(`Field ${key} must be a string.`);
+    const text = value.trim().slice(0, maxLength);
+    return text !== '' ? text : undefined;
+}
+function requiredStringField(body, key, maxLength) {
+    const value = optionalStringField(body, key, maxLength);
+    if (value === undefined)
+        throw new TypeError(`Field ${key} is required.`);
+    return value;
+}
+function optionalIntField(body, key) {
+    const value = body[key];
+    if (value === undefined || value === null)
+        return null;
+    if (typeof value !== 'number' || !Number.isInteger(value)) {
+        throw new TypeError(`Field ${key} must be an integer.`);
+    }
+    return value;
+}
+/** レポートの評価基準版を取り出す (比較の同一条件判定用)。 */
+export function reportMethodVersion(report) {
+    if (!isRecord(report))
+        return 'unknown';
+    const summary = report['summary'];
+    if (isRecord(summary) && typeof summary['methodVersion'] === 'string')
+        return summary['methodVersion'];
+    return 'unknown';
+}
+/**
+ * 前回診断との差分 (同一方式・同一評価基準のときだけ)。版が食い違う場合は null。
+ * 差分は状態変化の一覧として表し、スコアにはしない。
+ */
+export function buildJobComparison(beforeReport, afterReport) {
+    if (reportMethodVersion(beforeReport) !== reportMethodVersion(afterReport))
+        return null;
+    let afterIds;
+    try {
+        afterIds = parseReport(afterReport).checks.map((check) => check.id);
+    }
+    catch {
+        return null;
+    }
+    const diff = diffReports(beforeReport, afterReport, { afterEvaluatedIds: afterIds });
+    const labels = {
+        added: '新たな問題',
+        resolved: '改善済み',
+        unverified: '判定不能に変化',
+        'status-change': '状態が変化',
+        'severity-change': '重要度が変化',
+    };
+    const entries = diff.changes.map((change) => {
+        const label = labels[change.kind] ?? '変化';
+        if (change.kind === 'status-change') {
+            return `${label}: ${change.id}（${change.from} → ${change.to}）`;
+        }
+        if (change.kind === 'severity-change') {
+            return `${label}: ${change.id}`;
+        }
+        return `${label}: ${change.id}（${change.status}）`;
+    });
+    const capped = entries.slice(0, 30);
+    return {
+        entries: capped,
+        coverageBefore: diff.summary.before.coverage,
+        coverageAfter: diff.summary.after.coverage,
+        truncated: Math.max(0, entries.length - capped.length),
+    };
+}
+export function buildAdminDashboardHtml(input) {
+    const maxStarted = input.days.reduce((max, day) => Math.max(max, day.started ?? 0), 1);
+    const rows = input.days.map((day) => {
+        const width = day.suppressed ? 0 : Math.round(((day.started ?? 0) / maxStarted) * 100);
+        const cells = day.suppressed
+            ? '<td colspan="5">少数集計のため表示しません</td>'
+            : `<td>${String(day.started)}</td><td>${String(day.completed)}</td><td>${String(day.failed)}</td><td>${day.medianDurationMs === null ? '-' : `${String(day.medianDurationMs)}ms`}</td><td>${day.p95DurationMs === null ? '-' : `${String(day.p95DurationMs)}ms`}</td>`;
+        return `<tr><td>${day.day}</td>${cells}</tr><tr><td colspan="6"><div class="bar" style="width:${String(width)}%"></div></td></tr>`;
+    }).join('');
+    const queueText = Object.entries(input.queue)
+        .map(([state, count]) => `${state}: ${String(count)}`)
+        .join(' / ');
+    return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>Securi 管理ダッシュボード</title><style>body{font-family:system-ui,sans-serif;margin:2rem;line-height:1.6}.bar{height:10px;background:#2563eb;min-width:2px}table{border-collapse:collapse}td,th{border:1px solid #999;padding:.3rem .6rem}</style></head><body><h1>Securi 管理ダッシュボード</h1><p>稼働時間: ${String(Math.round(input.uptimeMs / 1000))}秒 / DB: ${String(input.storage.dbBytes)} bytes / WAL: ${String(input.storage.walBytes)} bytes / 現在のジョブ: ${queueText}</p><table><thead><tr><th>日付</th><th>開始</th><th>完了</th><th>失敗</th><th>所要時間 中央値</th><th>P95</th></tr></thead><tbody>${rows}</tbody></table><p>CRMは /admin/crm/companies、集計JSONは /admin/statistics（管理者のみ）。</p></body></html>`;
+}
+function latestLeadScore(db, companyId) {
+    const scores = db.loadLeadScores(companyId);
+    const last = scores[scores.length - 1];
+    if (last === undefined)
+        return null;
+    return computeLeadScore({
+        improvementNeed: last.improvementNeed ?? null,
+        eol: last.eol ?? null,
+        refreshNeed: last.refreshNeed ?? null,
+        scaleFit: last.scaleFit ?? null,
+        specialtyFit: last.specialtyFit ?? null,
+        explicitInterest: last.explicitInterest ?? null,
+    });
+}
+export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup = false, proofSecret, reportAudience = 'internal', verificationOrigin, inspectOwnScripts = false, validateDnssec, inspectModernTls = false, inspectCrawl = false, crawlMaxPages, replayOwnPage, tlsReference, offlineRevocation, inspectWebCheck = false, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, beginDiagnosticLease, makeProofResolver = () => new Resolver(), allowedHosts, origin, audit, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian, consentStore, consentIntervalMs, consentTtlMs, roleByOwner, publicAccess = false, database, jobRetentionMs, visitorEventsEnabled = false }) {
     assertValidRoleByOwner(roleByOwner);
     if (reportAudience !== 'internal' && reportAudience !== 'external')
         throw new Error('Unknown report audience.');
@@ -398,6 +542,9 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     const effectiveRetentionMs = jobRetentionMs ?? retentionMs;
     if (effectiveRetentionMs > retentionMs && database === undefined) {
         throw new Error('Job retention longer than 30 minutes requires the audit database.');
+    }
+    if (typeof visitorEventsEnabled !== 'boolean') {
+        throw new TypeError('Invalid visitor events configuration.');
     }
     if (consentTtlMs !== undefined && (!Number.isInteger(consentTtlMs) || consentTtlMs < 1)) {
         throw new TypeError('Invalid consent TTL configuration.');
@@ -426,6 +573,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     // An injected audit bypasses every forwarded flag below, Web-Check included.
     const runAudit = audit ?? createWebAudit({ allowedHosts, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian, inspectOwnScripts, validateDnssec, inspectModernTls, inspectCrawl, crawlMaxPages, replayOwnPage, tlsReference, offlineRevocation, inspectWebCheck, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, consentIntervalMs });
     const jobs = new Map();
+    const factoryStartedAt = Date.now();
     // SQLite 永続化: 作成・完了・終了処理の各地点から upsert する。保存に失敗
     // しても診断は壊さない (インメモリの状態が正本のまま)。
     const persistRecord = (record) => {
@@ -493,10 +641,32 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             });
         }
         database.purgeExpiredJobs(restoreNow);
+        if (typeof database.purgeUsageEventsBefore === 'function') {
+            database.purgeUsageEventsBefore(restoreNow - 90 * 86_400_000);
+        }
+        if (typeof database.purgeConsentDenialsBefore === 'function') {
+            database.purgeConsentDenialsBefore(new Date(restoreNow - 180 * 86_400_000).toISOString());
+        }
     }
+    const recordVisitorEvent = (meta, eventOwner, eventName, eventMode) => {
+        if (!visitorEventsEnabled || database === undefined)
+            return;
+        try {
+            database.recordUsageEvent(buildUsageEvent({
+                ts: Date.now(),
+                owner: eventOwner,
+                event: eventName,
+                ...(eventMode !== undefined ? { mode: eventMode } : {}),
+                ...(meta?.userAgent !== undefined ? { userAgent: meta.userAgent } : {}),
+                ...(meta?.referrer !== undefined ? { referrer: meta.referrer } : {}),
+            }));
+        }
+        catch { /* 収集の失敗で診断を壊さない */ }
+    };
     const finishRecord = (record, state) => {
         record.state = state;
         persistRecord(record);
+        recordVisitorEvent(record.visitorMeta, record.owner, state === 'completed' ? 'diagnosis-completed' : 'diagnosis-failed', record.mode);
         bumpAuditMetric(state, record.mode);
     };
     // IP単位の受付制限 (一般公開時): 直前1分あたりの診断受付を上限で抑える。
@@ -809,6 +979,276 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             ...(record.mode !== undefined ? { mode: record.mode } : {}),
         }));
     }
+    function priorFor(record, owner) {
+        const now = Date.now();
+        const normalizeMode = (mode) => (mode ?? '').replace(/^public-/u, '');
+        let best = null;
+        for (const candidate of jobs.values()) {
+            if (candidate.id === record.id || candidate.state !== 'completed')
+                continue;
+            if (!ownerMatches(candidate, owner))
+                continue;
+            if (candidate.target !== record.target)
+                continue;
+            if (normalizeMode(candidate.mode) !== normalizeMode(record.mode))
+                continue;
+            if (candidate.createdAt >= record.createdAt || candidate.expires < now)
+                continue;
+            if (best === null || candidate.createdAt > best.createdAt)
+                best = candidate;
+        }
+        return best;
+    }
+    const handleCrm = async (request, response, path) => {
+        const db = database;
+        if (db === undefined) {
+            jsonResponse(response, 404, { error: 'not found' }, request.method === 'HEAD');
+            return;
+        }
+        const headOnly = request.method === 'HEAD';
+        const routePath = path.split('?')[0] ?? path;
+        const segments = routePath.split('/').filter((part) => part !== '');
+        const badRequest = (message) => { jsonResponse(response, 400, { error: message }, headOnly); };
+        try {
+            if (request.method === 'POST' && routePath === '/admin/crm/companies') {
+                const body = await readJsonBody(request);
+                if (body === null) {
+                    badRequest('invalid json body');
+                    return;
+                }
+                const domain = requiredStringField(body, 'domain', 300);
+                const saved = db.upsertCompany(normalizeCompanyRecord({
+                    domain,
+                    ...(optionalStringField(body, 'name', 200) !== undefined ? { name: optionalStringField(body, 'name', 200) } : {}),
+                    ...(optionalStringField(body, 'corporateNumber', 64) !== undefined ? { corporateNumber: optionalStringField(body, 'corporateNumber', 64) } : {}),
+                    ...(optionalStringField(body, 'industry', 200) !== undefined ? { industry: optionalStringField(body, 'industry', 200) } : {}),
+                    ...(optionalStringField(body, 'location', 200) !== undefined ? { location: optionalStringField(body, 'location', 200) } : {}),
+                    ...(optionalStringField(body, 'businessSummary', 1000) !== undefined ? { businessSummary: optionalStringField(body, 'businessSummary', 1000) } : {}),
+                    ...(optionalStringField(body, 'publicWindow', 300) !== undefined ? { publicWindow: optionalStringField(body, 'publicWindow', 300) } : {}),
+                    ...(optionalStringField(body, 'sourceLabel', 100) !== undefined ? { sourceLabel: optionalStringField(body, 'sourceLabel', 100) } : {}),
+                    ...(optionalStringField(body, 'sourceUrl', 500) !== undefined ? { sourceUrl: optionalStringField(body, 'sourceUrl', 500) } : {}),
+                    ...(optionalStringField(body, 'confidence', 16) !== undefined ? { confidence: optionalStringField(body, 'confidence', 16) } : {}),
+                }));
+                jsonResponse(response, 201, { company: saved }, headOnly);
+                return;
+            }
+            if (request.method === 'GET' && routePath === '/admin/crm/companies.csv') {
+                const escapeCsv = (value) => (/[",\n]/u.test(value) ? `"${value.replace(/"/gu, '""')}"` : value);
+                const lines = ['domain,name,corporate_number,industry,total,completeness,needs_review'];
+                for (const company of db.listCompanies()) {
+                    const scored = latestLeadScore(db, company.id);
+                    const totalText = scored === null || scored.total === null ? '' : String(scored.total);
+                    const completenessText = scored === null ? '' : String(scored.completeness);
+                    lines.push([
+                        company.domain, company.name ?? '', company.corporateNumber ?? '', company.industry ?? '',
+                        totalText,
+                        completenessText,
+                        company.needsReview ? '1' : '0',
+                    ].map(escapeCsv).join(','));
+                }
+                response.writeHead(200, {
+                    'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store',
+                    'Content-Disposition': 'attachment; filename="companies.csv"',
+                });
+                response.end(headOnly ? undefined : `${lines.join('\n')}\n`);
+                return;
+            }
+            if (request.method === 'GET' && routePath === '/admin/crm/companies') {
+                const query = new URL(path, 'http://localhost').searchParams;
+                const minScoreRaw = query.get('minScore');
+                const minScore = minScoreRaw !== null && /^\d+$/u.test(minScoreRaw) ? Number(minScoreRaw) : null;
+                const companies = db.listCompanies()
+                    .map((company) => ({ company, score: latestLeadScore(db, company.id) }))
+                    .filter((entry) => minScore === null
+                    || (entry.score !== null && entry.score.total !== null && entry.score.total >= minScore));
+                jsonResponse(response, 200, { companies }, headOnly);
+                return;
+            }
+            const companyIdSegment = segments[3];
+            if (request.method === 'POST' && segments.length === 5 && segments[4] === 'contacts' && companyIdSegment !== undefined) {
+                const company = db.getCompany(companyIdSegment);
+                if (company === null) {
+                    jsonResponse(response, 404, { error: 'company not found' }, headOnly);
+                    return;
+                }
+                const body = await readJsonBody(request);
+                if (body === null) {
+                    badRequest('invalid json body');
+                    return;
+                }
+                const basis = optionalStringField(body, 'basis', 32);
+                if (basis !== undefined && basis !== 'public' && basis !== 'explicit_permission') {
+                    badRequest('basis must be public or explicit_permission');
+                    return;
+                }
+                const value = optionalStringField(body, 'value', 300);
+                const suppressed = (value !== undefined && db.isSuppressed(value)) || db.isSuppressed(company.domain);
+                const contact = db.addCrmContact({
+                    companyId: company.id,
+                    ...(optionalStringField(body, 'label', 100) !== undefined ? { label: optionalStringField(body, 'label', 100) } : {}),
+                    ...(optionalStringField(body, 'channel', 32) !== undefined ? { channel: optionalStringField(body, 'channel', 32) } : {}),
+                    ...(value !== undefined ? { value } : {}),
+                    ...(basis !== undefined ? { basis } : {}),
+                    ...(optionalStringField(body, 'basisUrl', 500) !== undefined ? { basisUrl: optionalStringField(body, 'basisUrl', 500) } : {}),
+                    contactable: basis !== undefined && !suppressed,
+                    ...(optionalIntField(body, 'verifiedAt') !== null ? { verifiedAt: optionalIntField(body, 'verifiedAt') ?? undefined } : {}),
+                });
+                jsonResponse(response, 201, { contact, suppressed }, headOnly);
+                return;
+            }
+            if (request.method === 'POST' && routePath === '/admin/crm/suppressions') {
+                const body = await readJsonBody(request);
+                if (body === null) {
+                    badRequest('invalid json body');
+                    return;
+                }
+                db.addSuppression({
+                    keyValue: requiredStringField(body, 'keyValue', 300),
+                    kind: requiredStringField(body, 'kind', 32),
+                    ...(optionalStringField(body, 'reason', 500) !== undefined ? { reason: optionalStringField(body, 'reason', 500) } : {}),
+                    ...(optionalStringField(body, 'source', 100) !== undefined ? { source: optionalStringField(body, 'source', 100) } : {}),
+                });
+                jsonResponse(response, 201, { ok: true }, headOnly);
+                return;
+            }
+            if (request.method === 'GET' && path.startsWith('/admin/crm/suppressions/check')) {
+                const key = new URL(path, 'http://localhost').searchParams.get('key');
+                jsonResponse(response, 200, { suppressed: key !== null && db.isSuppressed(key) }, headOnly);
+                return;
+            }
+            if (request.method === 'POST' && segments.length === 5 && segments[4] === 'scores' && companyIdSegment !== undefined) {
+                const company = db.getCompany(companyIdSegment);
+                if (company === null) {
+                    jsonResponse(response, 404, { error: 'company not found' }, headOnly);
+                    return;
+                }
+                const body = await readJsonBody(request);
+                if (body === null) {
+                    badRequest('invalid json body');
+                    return;
+                }
+                const input = {
+                    improvementNeed: optionalIntField(body, 'improvementNeed'),
+                    eol: optionalIntField(body, 'eol'),
+                    refreshNeed: optionalIntField(body, 'refreshNeed'),
+                    scaleFit: optionalIntField(body, 'scaleFit'),
+                    specialtyFit: optionalIntField(body, 'specialtyFit'),
+                    explicitInterest: optionalIntField(body, 'explicitInterest'),
+                };
+                const computed = computeLeadScore(input);
+                const saved = db.saveLeadScore({
+                    companyId: company.id,
+                    rubricVersion: LEAD_SCORE_RUBRIC_VERSION,
+                    improvementNeed: input.improvementNeed ?? null,
+                    eol: input.eol ?? null,
+                    refreshNeed: input.refreshNeed ?? null,
+                    scaleFit: input.scaleFit ?? null,
+                    specialtyFit: input.specialtyFit ?? null,
+                    explicitInterest: input.explicitInterest ?? null,
+                    ...(optionalStringField(body, 'evidence', 1000) !== undefined ? { evidence: optionalStringField(body, 'evidence', 1000) } : {}),
+                    ...(optionalStringField(body, 'assessedBy', 100) !== undefined ? { assessedBy: optionalStringField(body, 'assessedBy', 100) } : {}),
+                });
+                jsonResponse(response, 201, { score: saved, computed }, headOnly);
+                return;
+            }
+            if (request.method === 'POST' && routePath === '/admin/crm/proposals') {
+                const body = await readJsonBody(request);
+                if (body === null) {
+                    badRequest('invalid json body');
+                    return;
+                }
+                const companyId = requiredStringField(body, 'companyId', 100);
+                if (db.getCompany(companyId) === null) {
+                    jsonResponse(response, 404, { error: 'company not found' }, headOnly);
+                    return;
+                }
+                const category = requiredStringField(body, 'category', 32);
+                if (!isProposalCategory(category)) {
+                    badRequest('unknown proposal category');
+                    return;
+                }
+                const proposal = db.addProposal({
+                    companyId,
+                    category,
+                    ...(optionalStringField(body, 'evidenceRef', 500) !== undefined ? { evidenceRef: optionalStringField(body, 'evidenceRef', 500) } : {}),
+                });
+                jsonResponse(response, 201, { proposal }, headOnly);
+                return;
+            }
+            if (request.method === 'POST' && segments.length === 5 && segments[4] === 'review' && companyIdSegment !== undefined) {
+                const body = await readJsonBody(request);
+                if (body === null) {
+                    badRequest('invalid json body');
+                    return;
+                }
+                const status = requiredStringField(body, 'status', 32);
+                if (status !== 'approved' && status !== 'rejected') {
+                    badRequest('status must be approved or rejected');
+                    return;
+                }
+                const reviewer = requiredStringField(body, 'reviewer', 100);
+                const updated = db.reviewProposal(companyIdSegment, status, reviewer);
+                jsonResponse(response, updated ? 200 : 404, { updated }, headOnly);
+                return;
+            }
+            if (request.method === 'POST' && routePath === '/admin/crm/deals') {
+                const body = await readJsonBody(request);
+                if (body === null) {
+                    badRequest('invalid json body');
+                    return;
+                }
+                const companyId = requiredStringField(body, 'companyId', 100);
+                if (db.getCompany(companyId) === null) {
+                    jsonResponse(response, 404, { error: 'company not found' }, headOnly);
+                    return;
+                }
+                const deal = db.saveDeal({
+                    companyId,
+                    stage: requiredStringField(body, 'stage', 32),
+                    ...(optionalIntField(body, 'amount') !== null ? { amount: optionalIntField(body, 'amount') ?? undefined } : {}),
+                    ...(optionalStringField(body, 'outcome', 32) !== undefined ? { outcome: optionalStringField(body, 'outcome', 32) } : {}),
+                    ...(optionalStringField(body, 'lostReason', 500) !== undefined ? { lostReason: optionalStringField(body, 'lostReason', 500) } : {}),
+                    ...(optionalIntField(body, 'nextActionAt') !== null ? { nextActionAt: optionalIntField(body, 'nextActionAt') ?? undefined } : {}),
+                });
+                jsonResponse(response, 201, { deal }, headOnly);
+                return;
+            }
+            if (request.method === 'POST' && segments.length === 5 && segments[4] === 'activities' && companyIdSegment !== undefined) {
+                const company = db.getCompany(companyIdSegment);
+                if (company === null) {
+                    jsonResponse(response, 404, { error: 'company not found' }, headOnly);
+                    return;
+                }
+                const body = await readJsonBody(request);
+                if (body === null) {
+                    badRequest('invalid json body');
+                    return;
+                }
+                const activityNote = optionalStringField(body, 'note', 2000);
+                const activityChannel = optionalStringField(body, 'channel', 32);
+                const activityOutcome = optionalStringField(body, 'outcome', 100);
+                const activityNext = optionalStringField(body, 'nextAction', 500);
+                const activity = db.addActivity({
+                    companyId: company.id,
+                    ...(activityNote !== undefined ? { note: activityNote } : {}),
+                    ...(activityChannel !== undefined ? { channel: activityChannel } : {}),
+                    occurredAt: optionalIntField(body, 'occurredAt') ?? Date.now(),
+                    ...(activityOutcome !== undefined ? { outcome: activityOutcome } : {}),
+                    ...(activityNext !== undefined ? { nextAction: activityNext } : {}),
+                });
+                jsonResponse(response, 201, { activity }, headOnly);
+                return;
+            }
+            if (request.method === 'GET' && segments.length === 5 && segments[4] === 'activities' && companyIdSegment !== undefined) {
+                jsonResponse(response, 200, { activities: db.loadActivities(companyIdSegment) }, headOnly);
+                return;
+            }
+            jsonResponse(response, 404, { error: 'not found' }, headOnly);
+        }
+        catch (error) {
+            badRequest(error instanceof Error ? error.message : 'invalid request');
+        }
+    };
     return async (request, response, authenticatedOwner) => {
         const issuedTokenRandom = ensureClientCookie(request, response);
         const owner = publicAccess && issuedTokenRandom !== null ? tokenOwnerOf(issuedTokenRandom) : authenticatedOwner;
@@ -824,6 +1264,37 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             const days = buildDailyJobStatistics(database.loadJobStatisticsRows());
             response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
             response.end(request.method === 'HEAD' ? undefined : JSON.stringify({ days }));
+            return true;
+        }
+        const adminAuthorized = database !== undefined && resolveActorRole(owner, roleByOwner) === 'admin';
+        if (readMethod && path === '/admin') {
+            if (!adminAuthorized || database === undefined) {
+                html(response, 404, auditPage({ error: '診断結果が見つかりません。' }), request.method === 'HEAD');
+                return true;
+            }
+            const queue = {};
+            for (const jobRecord of jobs.values()) {
+                queue[jobRecord.state] = (queue[jobRecord.state] ?? 0) + 1;
+            }
+            const dashboardHtml = buildAdminDashboardHtml({
+                days: buildDailyJobStatistics(database.loadJobStatisticsRows()).slice(-14),
+                storage: typeof database.storageInfo === 'function' ? database.storageInfo() : { dbBytes: 0, walBytes: 0 },
+                queue,
+                uptimeMs: Date.now() - factoryStartedAt,
+            });
+            response.writeHead(200, {
+                'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+                'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+            });
+            response.end(request.method === 'HEAD' ? undefined : dashboardHtml);
+            return true;
+        }
+        if (path.startsWith('/admin/crm/')) {
+            if (!adminAuthorized) {
+                jsonResponse(response, 404, { error: 'not found' }, request.method === 'HEAD');
+                return true;
+            }
+            await handleCrm(request, response, path);
             return true;
         }
         if (readMethod && path === '/') {
@@ -887,6 +1358,10 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                     ? classifySiteFromReport(record.report)
                     : null;
                 const primaryAssessment = classification?.assessments[0];
+                const prior = record.state === 'completed' ? priorFor(record, owner) : null;
+                const comparison = prior !== null && record.report !== undefined && record.report !== null
+                    ? buildJobComparison(prior.report, record.report)
+                    : null;
                 html(response, 200, auditPage({
                     job: record,
                     ...(classification !== null && primaryAssessment !== undefined ? {
@@ -894,16 +1369,20 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                             label: classification.primaryLabelJa,
                             confidence: primaryAssessment.confidence,
                             evidence: primaryAssessment.evidence,
+                            focusHints: SITE_KIND_FOCUS_HINTS_JA[primaryAssessment.label],
                         },
                     } : {}),
+                    ...(comparison !== null ? { comparison } : {}),
                 }), request.method === 'HEAD');
             }
             else if (record.report === undefined || record.report === null || record.state !== 'completed') {
                 dashboard(response, 'レポートはまだ生成されていません。', 404);
             }
             else if (artifact === 'report.pdf') {
-                if (request.method === 'GET')
+                if (request.method === 'GET') {
                     bumpAuditMetric('pdf', record.mode);
+                    recordVisitorEvent({ userAgent: request.headers['user-agent'], referrer: request.headers['referer'] }, owner, 'pdf-downloaded', record.mode);
+                }
                 response.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="diagnosis.pdf"' });
                 response.end(request.method === 'HEAD' ? undefined : record.pdf);
             }
@@ -1177,9 +1656,14 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             return true;
         }
         const id = randomUUID();
-        const newRecord = { id, owner, target, ...(mode !== undefined ? { mode } : {}), state: 'queued', expires: now + effectiveRetentionMs, createdAt: now, ...(consentId !== undefined ? { consentId } : {}), ...(database !== undefined ? { ownerHash: hashAuditOwner(owner) } : {}) };
+        const visitorMeta = visitorEventsEnabled ? {
+            ...(request.headers['user-agent'] !== undefined ? { userAgent: request.headers['user-agent'] } : {}),
+            ...(request.headers['referer'] !== undefined ? { referrer: request.headers['referer'] } : {}),
+        } : undefined;
+        const newRecord = { id, owner, target, ...(mode !== undefined ? { mode } : {}), state: 'queued', expires: now + effectiveRetentionMs, createdAt: now, ...(consentId !== undefined ? { consentId } : {}), ...(database !== undefined ? { ownerHash: hashAuditOwner(owner) } : {}), ...(visitorMeta !== undefined ? { visitorMeta } : {}) };
         jobs.set(id, newRecord);
         persistRecord(newRecord);
+        recordVisitorEvent(newRecord.visitorMeta, owner, 'diagnosis-started', mode);
         bumpAuditMetric('started', mode);
         scheduleProcessor();
         redirect(response, id);

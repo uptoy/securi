@@ -121,7 +121,7 @@ fi
 # Staging base holding the unit files, broker, checker and works-auth.env.
 # The root-owned deployer (deploy-public-replay.sh) overrides this to its
 # root-owned staging directory; the default keeps the established path.
-base=${SECURIP_PUBLIC_BASE:-/home/ubuntu/.local/share/securi/public-candidate}
+base=${SECURI_PUBLIC_BASE:-/home/ubuntu/.local/share/securi/public-candidate}
 active=securi-works-candidate
 preview=securi-replay-preview
 image=securi-portfolio:sakura-replay

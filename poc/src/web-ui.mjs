@@ -559,7 +559,7 @@ function applyCheckLabels(model) {
         fix(row);
     return model;
 }
-export function renderAuditPage({ job, error, allowedHosts, csrfToken, allowPublicChecks, allowPublicLookup, consentEnabled = false, challenge, audience = 'internal', recentJobs, preserved, siteKind, retentionLabel = '30分' } = {}) {
+export function renderAuditPage({ job, error, allowedHosts, csrfToken, allowPublicChecks, allowPublicLookup, consentEnabled = false, challenge, audience = 'internal', recentJobs, preserved, siteKind, comparison, retentionLabel = '30分' } = {}) {
     if (!job && !challenge) {
         const internal = audience === 'internal';
         return frame('Securi｜Webサイトセキュリティ診断', `
@@ -616,13 +616,15 @@ ${landingDetails(internal, allowPublicChecks, allowPublicLookup, retentionLabel)
   <h1>${pending ? 'セキュリティ診断中' : job ? 'セキュリティ診断結果' : 'Webサイトセキュリティ診断'}</h1>
   ${job ? `<p class="target">${escapeHtml(job.target)}</p>` : ''}
   ${modeLabel !== null && modeLabel !== '' ? `<p class="diagnosis-mode">${escapeHtml(modeLabel)}</p>` : ''}
-  ${completed && siteKind ? `<p class="site-kind">サイトの種類の推定: ${escapeHtml(siteKind.label)}<details><summary>根拠（確度: ${escapeHtml(siteKind.confidence)}）</summary><ul>${siteKind.evidence.map((entry) => `<li>${escapeHtml(entry)}</li>`).join('')}</ul><p class="hint">公開情報からの推定です。共通の検査項目は省略していません。</p></details></p>` : ''}
+  ${completed && siteKind ? `<p class="site-kind">サイトの種類の推定: ${escapeHtml(siteKind.label)}<details><summary>根拠（確度: ${escapeHtml(siteKind.confidence)}）</summary><ul>${siteKind.evidence.map((entry) => `<li>${escapeHtml(entry)}</li>`).join('')}</ul><p class="hint">公開情報からの推定です。共通の検査項目は省略していません。</p>${siteKind.focusHints !== undefined && siteKind.focusHints.length > 0 ? `<p class="hint">重点観点: ${siteKind.focusHints.map((hint) => escapeHtml(hint)).join(' ')}</p>` : ''}</details></p>` : ''}
   ${job ? toolbar(job, jobPath, csrfToken, completed) : ''}
   ${model ? `<details><summary>診断条件と評価基準</summary><p><span class="rpt-badge">${escapeHtml(model.audienceLabel)}</span></p>${renderMetaList(model.meta)}<p class="hint">${escapeHtml(model.intro)}</p></details>` : ''}
 </header>`;
     let body;
+    const comparisonSection = comparison !== undefined ? `<section><h2>前回診断からの変化</h2><p class="hint">同じ診断方式・同じ評価基準で比較しました。診断カバー率: 前回 ${String(Math.round(comparison.coverageBefore * 100))}% → 今回 ${String(Math.round(comparison.coverageAfter * 100))}%</p>${comparison.entries.length > 0 ? `<ul>${comparison.entries.map((entry) => `<li>${escapeHtml(entry)}</li>`).join('')}</ul>` : '<p>前回からの変化はありませんでした。</p>'}${comparison.truncated > 0 ? `<p class="hint">ほか ${String(comparison.truncated)} 件の変化があります。</p>` : ''}</section>` : '';
     if (model && completed)
         body = `${renderReportSections(model, { collapsible: true })}
+    ${comparisonSection}
     <footer>${toolbar(job, jobPath, csrfToken, completed, '結果末尾の操作')}</footer>`;
     else if (job)
         body = statusMessage(job, jobPath, retentionLabel);

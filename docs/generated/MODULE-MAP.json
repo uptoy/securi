@@ -1172,7 +1172,7 @@
       "path_mts": "poc/src/web-audit-routes.mts",
       "path_mjs": "poc/src/web-audit-routes.mjs",
       "pair_status": "paired",
-      "lines": 1356,
+      "lines": 1829,
       "responsibility": "診断ルート（入力画面・診断の受付・結果の表示）。実行時動作は従来の web-audit-routes.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:dns/promises / node:buffer は文字列指定子の 動的読込で最小型に絞る（同期APIのため top-level await で初期化時に読む。web-signals.mts と同じ作法）。 未移行の web-audit.mjs は文字列指定子の動的読込で最小型に絞る （web-dynamic.mts と同じ作法）。移行済みの own-host.mjs / web-ui.mjs",
       "exports": [
         "ACTOR_ROLES",
@@ -1184,26 +1184,35 @@
         "ConsentStoreLike",
         "CreateAuditRoutesOptions",
         "DailyJobStatistics",
+        "DailyModeStatistics",
         "DiagnosticLease",
+        "JobComparison",
         "JobState",
         "auditMetricsSnapshot",
+        "buildAdminDashboardHtml",
         "buildDailyJobStatistics",
+        "buildJobComparison",
         "createAuditRoutes",
         "formatJobRetentionLabel",
+        "reportMethodVersion",
         "resolveActorRole"
       ],
       "imports": [
         "./own-host.mjs",
         "./web-audit.mjs",
+        "./web-company-enrichment.mjs",
         "./web-consent-store.mjs",
         "./web-consent-watch.mjs",
         "./web-consent.mjs",
         "./web-db.mjs",
         "./web-passive.mjs",
+        "./web-report-diff.mjs",
         "./web-report.mjs",
+        "./web-sales-scoring.mjs",
         "./web-site-classification.mjs",
         "./web-types.mjs",
         "./web-ui.mjs",
+        "./web-visitor.mjs",
         "node:buffer",
         "node:crypto",
         "node:dns/promises"
@@ -1484,6 +1493,32 @@
       "tests_direct": [
         "web-cms-bridge.test.mjs",
         "web-cms-detect.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-company-enrichment.mts",
+      "path_mts": "poc/src/web-company-enrichment.mts",
+      "path_mjs": "poc/src/web-company-enrichment.mjs",
+      "pair_status": "paired",
+      "lines": 225,
+      "responsibility": "公開企業情報の補完基盤 (設計資料09)。  外部取得は未承認のためネットワーク通信は行わない。本モジュールは (1) ドメイン正規化と名寄せキー、(2) 提供済みデータ(JSON-LD等)の正規化、 (3) 無効化された取得アダプターの入口、だけを担う。営業用公開情報は 診断履歴 (scan_jobs) とは別テーブル (companies) に分離して保存する設計。",
+      "exports": [
+        "CompanySourceInput",
+        "EnrichmentConfidence",
+        "EnrichmentFetchResult",
+        "companyDedupeKey",
+        "extractOrganizationFromJsonLd",
+        "fetchCompanyEnrichment",
+        "normalizeCompanyDomain",
+        "normalizeCompanyRecord",
+        "registrableDomainOf"
+      ],
+      "imports": [
+        "./web-db.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-design-extension.test.mjs"
       ]
     },
     {
@@ -1779,25 +1814,38 @@
       "path_mts": "poc/src/web-db.mts",
       "path_mjs": "poc/src/web-db.mjs",
       "pair_status": "paired",
-      "lines": 397,
+      "lines": 913,
       "responsibility": "SQLite 永続化基盤 (同意台帳・診断ジョブ)。  設計方針 (docs/additional-design-20261214/01-database.md 等): - Node 標準の node:sqlite (DatabaseSync) を使う。追加依存なし。   利用できない実行環境では openAuditDatabaseIfAvailable が null を返し、   呼び出し側は従来のファイル台帳 + インメモリジョブへフォールバックする。 - WAL モード + busy_timeout。書き込み主体は単一プロセスを前提とする。 - 所有者は生文字列を保存せず SHA-256",
       "exports": [
         "AUDIT_DB_SCHEMA_VERSION",
         "AuditDatabase",
+        "CompanyRecord",
+        "CrmActivityRecord",
+        "CrmContactRecord",
+        "CrmDealRecord",
+        "CrmProposalRecord",
+        "CrmScoreRecord",
         "JobStatisticsRow",
         "PersistedAuditJob",
         "StoredAuditJob",
+        "UsageEventRecord",
         "hashAuditOwner",
         "openAuditDatabaseIfAvailable"
       ],
       "imports": [
         "node:crypto",
+        "node:fs",
         "node:sqlite"
       ],
-      "effects_candidates": [],
+      "effects_candidates": [
+        "fs",
+        "clock",
+        "random"
+      ],
       "tests_direct": [
         "backup-audit-db.test.mjs",
         "web-db.test.mjs",
+        "web-design-extension.test.mjs",
         "web-site-classification.test.mjs"
       ]
     },
@@ -2639,6 +2687,34 @@
       ]
     },
     {
+      "id": "poc/src/web-sales-scoring.mts",
+      "path_mts": "poc/src/web-sales-scoring.mts",
+      "path_mjs": "poc/src/web-sales-scoring.mjs",
+      "pair_status": "paired",
+      "lines": 125,
+      "responsibility": "営業スコアリング (設計資料10)。スコアは仮説であり受注確率ではない。 未知の項目は加点せず、全部そろったときだけ合計を出す。情報充足率を併記する。",
+      "exports": [
+        "LEAD_SCORE_COMPONENTS",
+        "LEAD_SCORE_RUBRIC_VERSION",
+        "LeadScoreComponentDef",
+        "LeadScoreComponentKey",
+        "LeadScoreInput",
+        "LeadScoreResult",
+        "PROPOSAL_CATEGORIES",
+        "PROPOSAL_CATEGORY_LABELS_JA",
+        "ProposalCategory",
+        "computeLeadScore",
+        "isProposalCategory",
+        "suggestProposalCategories",
+        "validateLeadScoreInput"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-design-extension.test.mjs"
+      ]
+    },
+    {
       "id": "poc/src/web-score.mts",
       "path_mts": "poc/src/web-score.mts",
       "path_mjs": "poc/src/web-score.mjs",
@@ -2781,9 +2857,10 @@
       "path_mts": "poc/src/web-site-classification.mts",
       "path_mjs": "poc/src/web-site-classification.mjs",
       "pair_status": "paired",
-      "lines": 212,
+      "lines": 251,
       "responsibility": "サイト種別の自動判定 (設計資料 06-site-classification)。  診断レポートに既に含まれる受動情報 (検出製品・確認ページの URL) だけを根拠に、 複数ラベル + 確度 + 根拠文字列を返す。共通検査を省略する用途には使わない (情報表示のみ)。根拠が弱い場合は unknown とし、断定しない。 レポート形状への依存を避けるため、走査は検出(product/name/kind)と URL 文字列の収集に限定し、深度・件数に上限を設ける。",
       "exports": [
+        "SITE_KIND_FOCUS_HINTS_JA",
         "SiteClassification",
         "SiteKindAssessment",
         "SiteKindConfidence",
@@ -2961,7 +3038,7 @@
       "path_mts": "poc/src/web-ui.mts",
       "path_mjs": "poc/src/web-ui.mjs",
       "pair_status": "paired",
-      "lines": 698,
+      "lines": 708,
       "responsibility": "入力画面・進捗・結果画面。結果画面は HTML・PDF レポートと同じ表示モデルと本文の部品を使う。 実行時動作は従来の web-ui.mjs と同一に保つ。 移行済みの web-report.mjs / web-score.mjs / web-audit.mjs / own-host.mjs / web-mode-comparison.mjs / web-types.mjs は実行時 import のまま型ごと受ける。",
       "exports": [
         "renderAuditPage"
@@ -2981,6 +3058,30 @@
         "web-db.test.mjs",
         "web-finding-labels.test.mjs",
         "web-ui-three-tier.test.mjs"
+      ]
+    },
+    {
+      "id": "poc/src/web-visitor.mts",
+      "path_mts": "poc/src/web-visitor.mts",
+      "path_mjs": "poc/src/web-visitor.mjs",
+      "pair_status": "paired",
+      "lines": 98,
+      "responsibility": "訪問イベントの収集補助 (設計資料04・05)。  収集は呼び出し側の機能フラグ (既定無効) が握る。本モジュールは User-Agentの粗い分類、参照元のホスト化、UTMの許可リスト化だけを行い、 生IP・GPS・指紋情報には触れない。",
+      "exports": [
+        "UserAgentFamily",
+        "UtmParams",
+        "VisitorEventInput",
+        "buildUsageEvent",
+        "parseUserAgentFamily",
+        "parseUtmParams",
+        "sanitizeReferrerHost"
+      ],
+      "imports": [
+        "./web-db.mjs"
+      ],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-design-extension.test.mjs"
       ]
     },
     {
@@ -3410,7 +3511,7 @@
       "path_mts": null,
       "path_mjs": "poc/bin/portfolio.mjs",
       "pair_status": "standalone",
-      "lines": 868,
+      "lines": 874,
       "responsibility": "",
       "exports": [
         "buildConsentStore",

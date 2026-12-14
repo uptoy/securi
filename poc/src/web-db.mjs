@@ -9,8 +9,9 @@
 // - 同意台帳は既存ファイル形式 (レコード配列の JSON テキスト) と互換に
 //   行単位で保存し、読み出し時に同一テキストへ復元する。台帳の検証・
 //   署名・ロックの意味論は web-consent-store 側が従来どおり担う。
-import { createHash } from 'node:crypto';
-export const AUDIT_DB_SCHEMA_VERSION = 1;
+import { createHash, randomUUID } from 'node:crypto';
+import { statSync } from 'node:fs';
+export const AUDIT_DB_SCHEMA_VERSION = 2;
 /** ジョブ所有者の照合用ハッシュ。生の所有者文字列は DB に保存しない。 */
 export function hashAuditOwner(owner) {
     return createHash('sha256').update(owner, 'utf8').digest('hex');
@@ -56,6 +57,103 @@ CREATE TABLE IF NOT EXISTS scan_jobs (
   pdf BLOB
 );
 CREATE INDEX IF NOT EXISTS idx_scan_jobs_expires ON scan_jobs(expires_at);
+CREATE INDEX IF NOT EXISTS idx_scan_jobs_owner ON scan_jobs(owner_hash);
+CREATE INDEX IF NOT EXISTS idx_scan_jobs_created ON scan_jobs(created_at);
+CREATE TABLE IF NOT EXISTS usage_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  session_hash TEXT NOT NULL DEFAULT '',
+  event TEXT NOT NULL,
+  mode TEXT,
+  browser_family TEXT,
+  device_kind TEXT,
+  referrer_host TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_usage_events_ts ON usage_events(ts);
+CREATE TABLE IF NOT EXISTS companies (
+  id TEXT PRIMARY KEY,
+  domain TEXT NOT NULL UNIQUE,
+  registrable_domain TEXT NOT NULL DEFAULT '',
+  name TEXT,
+  corporate_number TEXT,
+  industry TEXT,
+  location TEXT,
+  business_summary TEXT,
+  public_window TEXT,
+  needs_review INTEGER NOT NULL DEFAULT 0,
+  source_label TEXT,
+  source_url TEXT,
+  confidence TEXT,
+  fetched_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS crm_contacts (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  label TEXT,
+  channel TEXT,
+  value TEXT,
+  basis TEXT,
+  basis_url TEXT,
+  contactable INTEGER NOT NULL DEFAULT 0,
+  verified_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_crm_contacts_company ON crm_contacts(company_id);
+CREATE TABLE IF NOT EXISTS crm_suppressions (
+  id TEXT PRIMARY KEY,
+  key_value TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL,
+  reason TEXT,
+  source TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS crm_scores (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  rubric_version TEXT NOT NULL,
+  improvement_need INTEGER,
+  eol INTEGER,
+  refresh_need INTEGER,
+  scale_fit INTEGER,
+  specialty_fit INTEGER,
+  explicit_interest INTEGER,
+  evidence TEXT,
+  assessed_by TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_crm_scores_company ON crm_scores(company_id, created_at);
+CREATE TABLE IF NOT EXISTS crm_proposals (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  category TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft',
+  evidence_ref TEXT,
+  reviewer TEXT,
+  reviewed_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS crm_deals (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  stage TEXT NOT NULL,
+  amount INTEGER,
+  outcome TEXT,
+  lost_reason TEXT,
+  next_action_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS crm_activities (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id),
+  note TEXT,
+  channel TEXT,
+  occurred_at INTEGER NOT NULL,
+  outcome TEXT,
+  next_action TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_crm_activities_company ON crm_activities(company_id, occurred_at);
 `;
 function isRecord(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -106,10 +204,90 @@ function rowToStatisticsRow(row) {
         ? { ...withMode, finishedAt: row['finished_at'] }
         : withMode;
 }
+function numberField(record, key) {
+    const value = record[key];
+    return typeof value === 'number' ? value : 0;
+}
+function optionalNumberField(record, key) {
+    const value = record[key];
+    return typeof value === 'number' ? value : undefined;
+}
+function withOptionalText(base, key, value) {
+    return value !== undefined ? { ...base, [key]: value } : base;
+}
+function rowToCompany(row) {
+    let company = {
+        id: textField(row, 'id'),
+        domain: textField(row, 'domain'),
+        registrableDomain: textField(row, 'registrable_domain'),
+        needsReview: row['needs_review'] === 1,
+        createdAt: numberField(row, 'created_at'),
+        updatedAt: numberField(row, 'updated_at'),
+    };
+    company = withOptionalText(company, 'name', optionalTextField(row, 'name'));
+    company = withOptionalText(company, 'corporateNumber', optionalTextField(row, 'corporate_number'));
+    company = withOptionalText(company, 'industry', optionalTextField(row, 'industry'));
+    company = withOptionalText(company, 'location', optionalTextField(row, 'location'));
+    company = withOptionalText(company, 'businessSummary', optionalTextField(row, 'business_summary'));
+    company = withOptionalText(company, 'publicWindow', optionalTextField(row, 'public_window'));
+    company = withOptionalText(company, 'sourceLabel', optionalTextField(row, 'source_label'));
+    company = withOptionalText(company, 'sourceUrl', optionalTextField(row, 'source_url'));
+    company = withOptionalText(company, 'confidence', optionalTextField(row, 'confidence'));
+    const fetchedAt = optionalNumberField(row, 'fetched_at');
+    return fetchedAt !== undefined ? { ...company, fetchedAt } : company;
+}
+function rowToScore(row) {
+    const component = (key) => optionalNumberField(row, key) ?? null;
+    let score = {
+        id: textField(row, 'id'),
+        companyId: textField(row, 'company_id'),
+        rubricVersion: textField(row, 'rubric_version'),
+        improvementNeed: component('improvement_need'),
+        eol: component('eol'),
+        refreshNeed: component('refresh_need'),
+        scaleFit: component('scale_fit'),
+        specialtyFit: component('specialty_fit'),
+        explicitInterest: component('explicit_interest'),
+        createdAt: numberField(row, 'created_at'),
+    };
+    score = withOptionalText(score, 'evidence', optionalTextField(row, 'evidence'));
+    score = withOptionalText(score, 'assessedBy', optionalTextField(row, 'assessed_by'));
+    return score;
+}
+function rowToDeal(row) {
+    let deal = {
+        id: textField(row, 'id'),
+        companyId: textField(row, 'company_id'),
+        stage: textField(row, 'stage'),
+        createdAt: numberField(row, 'created_at'),
+        updatedAt: numberField(row, 'updated_at'),
+    };
+    const amount = optionalNumberField(row, 'amount');
+    if (amount !== undefined)
+        deal = { ...deal, amount };
+    deal = withOptionalText(deal, 'outcome', optionalTextField(row, 'outcome'));
+    deal = withOptionalText(deal, 'lostReason', optionalTextField(row, 'lost_reason'));
+    const nextAt = optionalNumberField(row, 'next_action_at');
+    return nextAt !== undefined ? { ...deal, nextActionAt: nextAt } : deal;
+}
+function rowToActivity(row) {
+    let activity = {
+        id: textField(row, 'id'),
+        companyId: textField(row, 'company_id'),
+        occurredAt: numberField(row, 'occurred_at'),
+    };
+    activity = withOptionalText(activity, 'note', optionalTextField(row, 'note'));
+    activity = withOptionalText(activity, 'channel', optionalTextField(row, 'channel'));
+    activity = withOptionalText(activity, 'outcome', optionalTextField(row, 'outcome'));
+    activity = withOptionalText(activity, 'nextAction', optionalTextField(row, 'next_action'));
+    return activity;
+}
 class SqliteAuditDatabase {
     #db;
-    constructor(db) {
+    #path;
+    constructor(db, path) {
         this.#db = db;
+        this.#path = path;
     }
     replaceConsentLedgerText(text) {
         // 台帳テキストは封筒形式 ({schemaVersion, records, ...}) が正本。レコード
@@ -202,6 +380,154 @@ class SqliteAuditDatabase {
         const result = this.#db.prepare('DELETE FROM scan_jobs WHERE expires_at < ?').run(now);
         return typeof result.changes === 'number' ? result.changes : 0;
     }
+    recordUsageEvent(event) {
+        this.#db.prepare('INSERT INTO usage_events (ts, session_hash, event, mode, browser_family, device_kind, referrer_host) VALUES (?, ?, ?, ?, ?, ?, ?)').run(event.ts, event.sessionHash, event.event, event.mode ?? null, event.browserFamily ?? null, event.deviceKind ?? null, event.referrerHost ?? null);
+    }
+    loadUsageEventsSince(sinceMs) {
+        const rows = this.#db.prepare('SELECT ts, session_hash, event, mode, browser_family, device_kind, referrer_host FROM usage_events WHERE ts >= ? ORDER BY ts').all(sinceMs);
+        return rows.filter(isRecord).map((row) => {
+            const base = {
+                ts: typeof row['ts'] === 'number' ? row['ts'] : 0,
+                sessionHash: textField(row, 'session_hash'),
+                event: textField(row, 'event'),
+            };
+            const mode = optionalTextField(row, 'mode');
+            const withMode = mode !== undefined ? { ...base, mode } : base;
+            const browser = optionalTextField(row, 'browser_family');
+            const withBrowser = browser !== undefined ? { ...withMode, browserFamily: browser } : withMode;
+            const device = optionalTextField(row, 'device_kind');
+            const withDevice = device !== undefined ? { ...withBrowser, deviceKind: device } : withBrowser;
+            const referrer = optionalTextField(row, 'referrer_host');
+            return referrer !== undefined ? { ...withDevice, referrerHost: referrer } : withDevice;
+        });
+    }
+    purgeUsageEventsBefore(cutoffMs) {
+        const result = this.#db.prepare('DELETE FROM usage_events WHERE ts < ?').run(cutoffMs);
+        return typeof result.changes === 'number' ? result.changes : 0;
+    }
+    purgeConsentDenialsBefore(cutoffIso) {
+        const result = this.#db.prepare("DELETE FROM consent_denials WHERE denied_at < ? AND denied_at <> ''").run(cutoffIso);
+        return typeof result.changes === 'number' ? result.changes : 0;
+    }
+    upsertCompany(company) {
+        const now = Date.now();
+        const existing = this.getCompanyByDomain(company.domain);
+        const id = existing?.id ?? randomUUID();
+        this.#db.prepare(`
+      INSERT INTO companies (
+        id, domain, registrable_domain, name, corporate_number, industry, location,
+        business_summary, public_window, needs_review, source_label, source_url,
+        confidence, fetched_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(domain) DO UPDATE SET
+        registrable_domain = excluded.registrable_domain,
+        name = COALESCE(excluded.name, companies.name),
+        corporate_number = COALESCE(excluded.corporate_number, companies.corporate_number),
+        industry = COALESCE(excluded.industry, companies.industry),
+        location = COALESCE(excluded.location, companies.location),
+        business_summary = COALESCE(excluded.business_summary, companies.business_summary),
+        public_window = COALESCE(excluded.public_window, companies.public_window),
+        needs_review = excluded.needs_review,
+        source_label = excluded.source_label,
+        source_url = excluded.source_url,
+        confidence = excluded.confidence,
+        fetched_at = excluded.fetched_at,
+        updated_at = excluded.updated_at
+    `).run(id, company.domain, company.registrableDomain, company.name ?? null, company.corporateNumber ?? null, company.industry ?? null, company.location ?? null, company.businessSummary ?? null, company.publicWindow ?? null, company.needsReview ? 1 : 0, company.sourceLabel ?? null, company.sourceUrl ?? null, company.confidence ?? null, company.fetchedAt ?? null, existing?.createdAt ?? now, now);
+        const saved = this.getCompany(id);
+        if (saved === null)
+            throw new Error('Company upsert did not persist.');
+        return saved;
+    }
+    getCompany(id) {
+        const row = this.#db.prepare('SELECT * FROM companies WHERE id = ?').get(id);
+        return isRecord(row) ? rowToCompany(row) : null;
+    }
+    getCompanyByDomain(domain) {
+        const row = this.#db.prepare('SELECT * FROM companies WHERE domain = ?').get(domain);
+        return isRecord(row) ? rowToCompany(row) : null;
+    }
+    listCompanies() {
+        const rows = this.#db.prepare('SELECT * FROM companies ORDER BY domain').all();
+        return rows.filter(isRecord).map(rowToCompany);
+    }
+    addCrmContact(contact) {
+        const id = randomUUID();
+        this.#db.prepare('INSERT INTO crm_contacts (id, company_id, label, channel, value, basis, basis_url, contactable, verified_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, contact.companyId, contact.label ?? null, contact.channel ?? null, contact.value ?? null, contact.basis ?? null, contact.basisUrl ?? null, contact.contactable ? 1 : 0, contact.verifiedAt ?? null);
+        return { ...contact, id };
+    }
+    addSuppression(entry) {
+        this.#db.prepare('INSERT OR IGNORE INTO crm_suppressions (id, key_value, kind, reason, source, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(randomUUID(), entry.keyValue, entry.kind, entry.reason ?? null, entry.source ?? null, Date.now());
+    }
+    isSuppressed(keyValue) {
+        const row = this.#db.prepare('SELECT 1 AS one FROM crm_suppressions WHERE key_value = ?').get(keyValue);
+        return isRecord(row);
+    }
+    saveLeadScore(score) {
+        const created = { ...score, id: randomUUID(), createdAt: Date.now() };
+        this.#db.prepare('INSERT INTO crm_scores (id, company_id, rubric_version, improvement_need, eol, refresh_need, scale_fit, specialty_fit, explicit_interest, evidence, assessed_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(created.id, created.companyId, created.rubricVersion, created.improvementNeed ?? null, created.eol ?? null, created.refreshNeed ?? null, created.scaleFit ?? null, created.specialtyFit ?? null, created.explicitInterest ?? null, created.evidence ?? null, created.assessedBy ?? null, created.createdAt);
+        return created;
+    }
+    loadLeadScores(companyId) {
+        const rows = this.#db.prepare('SELECT * FROM crm_scores WHERE company_id = ? ORDER BY created_at').all(companyId);
+        return rows.filter(isRecord).map(rowToScore);
+    }
+    addProposal(proposal) {
+        const created = { ...proposal, id: randomUUID(), status: 'draft', createdAt: Date.now() };
+        this.#db.prepare('INSERT INTO crm_proposals (id, company_id, category, status, evidence_ref, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(created.id, created.companyId, created.category, created.status, created.evidenceRef ?? null, created.createdAt);
+        return created;
+    }
+    reviewProposal(id, status, reviewer) {
+        const result = this.#db.prepare("UPDATE crm_proposals SET status = ?, reviewer = ?, reviewed_at = ? WHERE id = ?").run(status, reviewer, Date.now(), id);
+        return typeof result.changes === 'number' && result.changes > 0;
+    }
+    saveDeal(deal) {
+        const now = Date.now();
+        const existing = deal.id !== undefined ? this.getDeal(deal.id) : null;
+        const saved = {
+            ...deal,
+            id: existing?.id ?? deal.id ?? randomUUID(),
+            createdAt: existing?.createdAt ?? now,
+            updatedAt: now,
+        };
+        this.#db.prepare(`
+      INSERT INTO crm_deals (id, company_id, stage, amount, outcome, lost_reason, next_action_at, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        stage = excluded.stage, amount = excluded.amount, outcome = excluded.outcome,
+        lost_reason = excluded.lost_reason, next_action_at = excluded.next_action_at,
+        updated_at = excluded.updated_at
+    `).run(saved.id, saved.companyId, saved.stage, saved.amount ?? null, saved.outcome ?? null, saved.lostReason ?? null, saved.nextActionAt ?? null, saved.createdAt, saved.updatedAt);
+        return saved;
+    }
+    getDeal(id) {
+        const row = this.#db.prepare('SELECT * FROM crm_deals WHERE id = ?').get(id);
+        return isRecord(row) ? rowToDeal(row) : null;
+    }
+    addActivity(activity) {
+        const created = { ...activity, id: randomUUID() };
+        this.#db.prepare('INSERT INTO crm_activities (id, company_id, note, channel, occurred_at, outcome, next_action) VALUES (?, ?, ?, ?, ?, ?, ?)').run(created.id, created.companyId, created.note ?? null, created.channel ?? null, created.occurredAt, created.outcome ?? null, created.nextAction ?? null);
+        return created;
+    }
+    loadActivities(companyId) {
+        const rows = this.#db.prepare('SELECT * FROM crm_activities WHERE company_id = ? ORDER BY occurred_at').all(companyId);
+        return rows.filter(isRecord).map(rowToActivity);
+    }
+    storageInfo() {
+        const sizeOf = (path) => {
+            try {
+                return statSync(path).size;
+            }
+            catch {
+                return 0;
+            }
+        };
+        return { dbBytes: sizeOf(this.#path), walBytes: sizeOf(`${this.#path}-wal`) };
+    }
+    integrityCheck() {
+        const row = this.#db.prepare('PRAGMA integrity_check').get();
+        return isRecord(row) && Object.values(row)[0] === 'ok';
+    }
     checkpoint() {
         this.#db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
     }
@@ -240,7 +566,7 @@ export async function openAuditDatabaseIfAvailable(path) {
         if (!hasFinishedAt)
             db.exec('ALTER TABLE scan_jobs ADD COLUMN finished_at INTEGER');
         db.prepare('INSERT INTO audit_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('schema_version', String(AUDIT_DB_SCHEMA_VERSION));
-        return new SqliteAuditDatabase(db);
+        return new SqliteAuditDatabase(db, path);
     }
     catch {
         return null;

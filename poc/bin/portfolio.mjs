@@ -650,6 +650,7 @@ export async function loadPortfolioAuditSettings(env = process.env) {
     ...(parseJobRetentionMs(env.PORTFOLIO_JOB_RETENTION_HOURS) !== undefined
       ? { jobRetentionMs: parseJobRetentionMs(env.PORTFOLIO_JOB_RETENTION_HOURS) }
       : {}),
+    ...(env.SECURI_VISITOR_EVENTS === '1' ? { visitorEventsEnabled: true } : {}),
     // Actor roles (see parsePortfolioAuditRoles). Absent env omits the key.
     ...(roleByOwner ? { roleByOwner } : {}),
     validateDnssec: env.PORTFOLIO_AUDIT_DNSSEC === 'unbound'
@@ -736,6 +737,10 @@ export const portfolioEnvSchema = v.object({
   PORTFOLIO_CONSENT_INTERVAL_MS: v.optional(envInteger(10, 60000)),
   PORTFOLIO_CONSENT_TTL_HOURS: v.optional(envInteger(1, 8760)),
   PORTFOLIO_JOB_RETENTION_HOURS: v.optional(envInteger(1, 720)),
+  // Visitor-event collection is OFF unless explicitly set to '1'. Enabling
+  // it requires the audit database (consent-gated build) and is recorded in
+  // docs/design-implementation/VISITOR-DATA-SPEC.md before any production use.
+  SECURI_VISITOR_EVENTS: v.optional(v.string()),
   PORTFOLIO_CONSENT_DENIAL_FILE: v.optional(v.string()),
   PORTFOLIO_CONSENT_HEAD_FILE: v.optional(v.string()),
   PORTFOLIO_AUDIT_HOSTS: v.optional(v.string()),
@@ -786,6 +791,7 @@ export function validatePortfolioEnv(env) {
     delete input.PORTFOLIO_CONSENT_INTERVAL_MS;
     delete input.PORTFOLIO_CONSENT_TTL_HOURS;
     delete input.PORTFOLIO_JOB_RETENTION_HOURS;
+    delete input.SECURI_VISITOR_EVENTS;
   }
   const result = v.safeParse(portfolioEnvSchema, input);
   if (result.success) return;

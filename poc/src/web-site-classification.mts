@@ -6,7 +6,9 @@
 // レポート形状への依存を避けるため、走査は検出(product/name/kind)と
 // URL 文字列の収集に限定し、深度・件数に上限を設ける。
 
-export type SiteKindLabel = 'ec' | 'saas-webapp' | 'corporate' | 'media' | 'recruiting-lp' | 'unknown';
+export type SiteKindLabel =
+  | 'ec' | 'saas-webapp' | 'corporate' | 'blog' | 'news-media' | 'recruiting' | 'lp'
+  | 'portal' | 'reservation' | 'membership' | 'unknown';
 export type SiteKindConfidence = 'high' | 'medium' | 'low';
 
 export interface SiteKindAssessment {
@@ -26,8 +28,27 @@ const LABEL_JA: Readonly<Record<Exclude<SiteKindLabel, 'unknown'>, string>> = {
   ec: 'ECサイト',
   'saas-webapp': 'SaaS / Webアプリ',
   corporate: '企業サイト',
-  media: 'ブログ・メディア',
-  'recruiting-lp': '採用・ランディングページ',
+  blog: 'ブログ',
+  'news-media': 'ニュース・メディア',
+  recruiting: '採用サイト',
+  lp: 'LP（ランディングページ）',
+  portal: 'ポータルサイト',
+  reservation: '予約サービス',
+  membership: '会員制サービス',
+};
+
+/** 種別ごとの重点観点 (表示専用。共通検査は省略せず、許可範囲も広げない)。 */
+export const SITE_KIND_FOCUS_HINTS_JA: Readonly<Record<Exclude<SiteKindLabel, 'unknown'>, readonly string[]>> = {
+  ec: ['公開の決済関連設定とCookieの扱いを確認してください。'],
+  'saas-webapp': ['公開されている認証/API/CORS設定を確認してください（ログイン内部は対象外です）。'],
+  corporate: ['TLSとCMSの公開設定を確認してください。'],
+  blog: ['使用ライブラリと外部スクリプトの読み込みを確認してください。'],
+  'news-media': ['使用ライブラリと外部スクリプトの読み込みを確認してください。'],
+  recruiting: ['公開フォームと外部スクリプトの読み込みを確認してください。'],
+  lp: ['公開フォームと外部スクリプトの読み込みを確認してください。'],
+  portal: ['分野ごとに公開設定と外部スクリプトを確認してください。'],
+  reservation: ['公開の予約導線と外部サービス連携を確認してください（決済処理自体は対象外です）。'],
+  membership: ['公開のログイン導線と認証関連設定を確認してください（会員情報自体は対象外です）。'],
 };
 
 const COMMERCE_PRODUCTS: ReadonlySet<string> = new Set([
@@ -40,8 +61,12 @@ const FRAMEWORK_PRODUCTS: ReadonlySet<string> = new Set([
   'svelte', 'sveltekit', 'remix', 'gatsby', 'gatsby.js',
 ]);
 const COMMERCE_PATH = /(^|\/)(cart|checkout|shop|store|order|buy|product|products)(\/|$)/iu;
-const MEDIA_PATH = /(^|\/)(blog|news|articles?|media|column|magazine)(\/|$)/iu;
-const RECRUIT_PATH = /(^|\/)(recruit(ing)?|careers?|jobs?|entry|lp|landing)(\/|$)/iu;
+const BLOG_PATH = /(^|\/)(blog|column|diary)(\/|$)/iu;
+const NEWS_PATH = /(^|\/)(news|press|media|magazine|articles?)(\/|$)/iu;
+const RECRUIT_PATH = /(^|\/)(recruit(ing)?|careers?|jobs?|entry)(\/|$)/iu;
+const LP_PATH = /(^|\/)(lp|landing)(\/|$)/iu;
+const RESERVATION_PATH = /(^|\/)(reserve|reservation|booking|availability|appointment)(\/|$)/iu;
+const MEMBERSHIP_PATH = /(^|\/)(members?|mypage|account|login|signin|signup|register)(\/|$)/iu;
 
 const MAX_DEPTH = 6;
 const MAX_NODES = 5000;
@@ -120,7 +145,8 @@ function urlPathname(raw: string): string | null {
 
 const CONFIDENCE_RANK: Readonly<Record<SiteKindConfidence, number>> = { high: 3, medium: 2, low: 1 };
 const LABEL_ORDER: readonly Exclude<SiteKindLabel, 'unknown'>[] = [
-  'ec', 'saas-webapp', 'corporate', 'media', 'recruiting-lp',
+  'ec', 'saas-webapp', 'corporate', 'blog', 'news-media', 'recruiting', 'lp',
+  'portal', 'reservation', 'membership',
 ];
 
 /**
@@ -170,14 +196,22 @@ export function classifySiteFromReport(report: unknown): SiteClassification {
     }
   }
 
+  const pathGroups = new Set<string>();
   for (const rawUrl of signals.urls) {
     const pathname: string | null = urlPathname(rawUrl);
     if (pathname === null) continue;
     const text: string | null = safeUrlText(rawUrl);
     if (text === null) continue;
-    if (COMMERCE_PATH.test(pathname)) addEvidence('ec', `確認ページ: ${text}`);
-    if (MEDIA_PATH.test(pathname)) addEvidence('media', `確認ページ: ${text}`);
-    if (RECRUIT_PATH.test(pathname)) addEvidence('recruiting-lp', `確認ページ: ${text}`);
+    if (COMMERCE_PATH.test(pathname)) { addEvidence('ec', `確認ページ: ${text}`); pathGroups.add('ec'); }
+    if (BLOG_PATH.test(pathname)) { addEvidence('blog', `確認ページ: ${text}`); pathGroups.add('blog'); }
+    if (NEWS_PATH.test(pathname)) { addEvidence('news-media', `確認ページ: ${text}`); pathGroups.add('news'); }
+    if (RECRUIT_PATH.test(pathname)) { addEvidence('recruiting', `確認ページ: ${text}`); pathGroups.add('recruiting'); }
+    if (LP_PATH.test(pathname)) { addEvidence('lp', `確認ページ: ${text}`); pathGroups.add('lp'); }
+    if (RESERVATION_PATH.test(pathname)) { addEvidence('reservation', `確認ページ: ${text}`); pathGroups.add('reservation'); }
+    if (MEMBERSHIP_PATH.test(pathname)) { addEvidence('membership', `確認ページ: ${text}`); pathGroups.add('membership'); }
+  }
+  if (pathGroups.size >= 3) {
+    addEvidence('portal', `複数の分野のページを確認: ${[...pathGroups].join(', ')}`);
   }
 
   const assessments: SiteKindAssessment[] = [];
@@ -194,8 +228,13 @@ export function classifySiteFromReport(report: unknown): SiteClassification {
   if (frameworkHits.size >= 2) pushAssessment('saas-webapp', 'medium');
   else if (frameworkHits.size === 1) pushAssessment('saas-webapp', 'low');
   if (hasCmsKind) pushAssessment('corporate', 'medium');
-  if ((evidenceByLabel.get('media') ?? []).length > 0) pushAssessment('media', 'low');
-  if ((evidenceByLabel.get('recruiting-lp') ?? []).length > 0) pushAssessment('recruiting-lp', 'low');
+  if ((evidenceByLabel.get('blog') ?? []).length > 0) pushAssessment('blog', 'low');
+  if ((evidenceByLabel.get('news-media') ?? []).length > 0) pushAssessment('news-media', 'low');
+  if ((evidenceByLabel.get('recruiting') ?? []).length > 0) pushAssessment('recruiting', 'low');
+  if ((evidenceByLabel.get('lp') ?? []).length > 0) pushAssessment('lp', 'low');
+  if ((evidenceByLabel.get('portal') ?? []).length > 0) pushAssessment('portal', 'low');
+  if ((evidenceByLabel.get('reservation') ?? []).length > 0) pushAssessment('reservation', 'low');
+  if ((evidenceByLabel.get('membership') ?? []).length > 0) pushAssessment('membership', 'low');
 
   assessments.sort((a, b) => {
     const byConfidence: number = CONFIDENCE_RANK[b.confidence] - CONFIDENCE_RANK[a.confidence];
