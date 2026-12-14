@@ -686,6 +686,7 @@
         "web-offline-revocation.test.mjs",
         "web-passive.test.mjs",
         "web-product-advisory-unconfigured.test.mjs",
+        "web-site-classification.test.mjs",
         "web-tls.test.mjs",
         "web-ui-three-tier.test.mjs"
       ]
@@ -1171,7 +1172,7 @@
       "path_mts": "poc/src/web-audit-routes.mts",
       "path_mjs": "poc/src/web-audit-routes.mjs",
       "pair_status": "paired",
-      "lines": 1267,
+      "lines": 1338,
       "responsibility": "診断ルート（入力画面・診断の受付・結果の表示）。実行時動作は従来の web-audit-routes.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:dns/promises / node:buffer は文字列指定子の 動的読込で最小型に絞る（同期APIのため top-level await で初期化時に読む。web-signals.mts と同じ作法）。 未移行の web-audit.mjs は文字列指定子の動的読込で最小型に絞る （web-dynamic.mts と同じ作法）。移行済みの own-host.mjs / web-ui.mjs",
       "exports": [
         "ACTOR_ROLES",
@@ -1182,9 +1183,11 @@
         "AuditRouteHandler",
         "ConsentStoreLike",
         "CreateAuditRoutesOptions",
+        "DailyJobStatistics",
         "DiagnosticLease",
         "JobState",
         "auditMetricsSnapshot",
+        "buildDailyJobStatistics",
         "createAuditRoutes",
         "resolveActorRole"
       ],
@@ -1197,6 +1200,7 @@
         "./web-db.mjs",
         "./web-passive.mjs",
         "./web-report.mjs",
+        "./web-site-classification.mjs",
         "./web-types.mjs",
         "./web-ui.mjs",
         "node:buffer",
@@ -1222,6 +1226,7 @@
         "web-audit-routes.test.mjs",
         "web-db.test.mjs",
         "web-offline-revocation.test.mjs",
+        "web-site-classification.test.mjs",
         "web-ui-three-tier.test.mjs"
       ]
     },
@@ -1773,11 +1778,12 @@
       "path_mts": "poc/src/web-db.mts",
       "path_mjs": "poc/src/web-db.mjs",
       "pair_status": "paired",
-      "lines": 355,
+      "lines": 397,
       "responsibility": "SQLite 永続化基盤 (同意台帳・診断ジョブ)。  設計方針 (docs/additional-design-20261214/01-database.md 等): - Node 標準の node:sqlite (DatabaseSync) を使う。追加依存なし。   利用できない実行環境では openAuditDatabaseIfAvailable が null を返し、   呼び出し側は従来のファイル台帳 + インメモリジョブへフォールバックする。 - WAL モード + busy_timeout。書き込み主体は単一プロセスを前提とする。 - 所有者は生文字列を保存せず SHA-256",
       "exports": [
         "AUDIT_DB_SCHEMA_VERSION",
         "AuditDatabase",
+        "JobStatisticsRow",
         "PersistedAuditJob",
         "StoredAuditJob",
         "hashAuditOwner",
@@ -1789,7 +1795,8 @@
       ],
       "effects_candidates": [],
       "tests_direct": [
-        "web-db.test.mjs"
+        "web-db.test.mjs",
+        "web-site-classification.test.mjs"
       ]
     },
     {
@@ -2768,6 +2775,26 @@
       ]
     },
     {
+      "id": "poc/src/web-site-classification.mts",
+      "path_mts": "poc/src/web-site-classification.mts",
+      "path_mjs": "poc/src/web-site-classification.mjs",
+      "pair_status": "paired",
+      "lines": 212,
+      "responsibility": "サイト種別の自動判定 (設計資料 06-site-classification)。  診断レポートに既に含まれる受動情報 (検出製品・確認ページの URL) だけを根拠に、 複数ラベル + 確度 + 根拠文字列を返す。共通検査を省略する用途には使わない (情報表示のみ)。根拠が弱い場合は unknown とし、断定しない。 レポート形状への依存を避けるため、走査は検出(product/name/kind)と URL 文字列の収集に限定し、深度・件数に上限を設ける。",
+      "exports": [
+        "SiteClassification",
+        "SiteKindAssessment",
+        "SiteKindConfidence",
+        "SiteKindLabel",
+        "classifySiteFromReport"
+      ],
+      "imports": [],
+      "effects_candidates": [],
+      "tests_direct": [
+        "web-site-classification.test.mjs"
+      ]
+    },
+    {
       "id": "poc/src/web-tls-checks.mts",
       "path_mts": "poc/src/web-tls-checks.mts",
       "path_mjs": "poc/src/web-tls-checks.mjs",
@@ -2932,7 +2959,7 @@
       "path_mts": "poc/src/web-ui.mts",
       "path_mjs": "poc/src/web-ui.mjs",
       "pair_status": "paired",
-      "lines": 689,
+      "lines": 696,
       "responsibility": "入力画面・進捗・結果画面。結果画面は HTML・PDF レポートと同じ表示モデルと本文の部品を使う。 実行時動作は従来の web-ui.mjs と同一に保つ。 移行済みの web-report.mjs / web-score.mjs / web-audit.mjs / own-host.mjs / web-mode-comparison.mjs / web-types.mjs は実行時 import のまま型ごと受ける。",
       "exports": [
         "renderAuditPage"

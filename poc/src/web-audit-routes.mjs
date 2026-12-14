@@ -13,6 +13,7 @@ import { ConsentWatchError } from './web-consent-watch.mjs';
 import { isRecord } from './web-types.mjs';
 import { parsePublicAuditTarget, validatePassiveTarget } from './web-passive.mjs';
 import { hashAuditOwner } from './web-db.mjs';
+import { classifySiteFromReport } from './web-site-classification.mjs';
 function isAuditDatabaseLike(value) {
     return isRecord(value)
         && typeof value['saveJob'] === 'function'
@@ -323,6 +324,37 @@ function bumpAuditMetric(event, mode) {
         catch { /* ログ失敗で診断を壊さない */ }
     }
 }
+export function buildDailyJobStatistics(rows) {
+    const byDay = new Map();
+    for (const row of rows) {
+        const day = new Date(row.createdAt).toISOString().slice(0, 10);
+        const list = byDay.get(day) ?? [];
+        list.push(row);
+        byDay.set(day, list);
+    }
+    return [...byDay.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([day, dayRows]) => {
+        if (dayRows.length < 5) {
+            return { day, started: null, completed: null, failed: null, medianDurationMs: null, suppressed: true };
+        }
+        const durations = dayRows
+            .filter((row) => row.state === 'completed' && row.finishedAt !== undefined && row.finishedAt >= row.createdAt)
+            .map((row) => (row.finishedAt ?? row.createdAt) - row.createdAt)
+            .sort((a, b) => a - b);
+        const medianDurationMs = durations.length === 0
+            ? null
+            : durations[Math.floor(durations.length / 2)] ?? null;
+        return {
+            day,
+            started: dayRows.length,
+            completed: dayRows.filter((row) => row.state === 'completed').length,
+            failed: dayRows.filter((row) => row.state === 'failed').length,
+            medianDurationMs,
+            suppressed: false,
+        };
+    });
+}
 export function auditMetricsSnapshot() {
     const snapshot = { started: {}, completed: {}, failed: {}, pdf: {} };
     const events = ['started', 'completed', 'failed', 'pdf'];
@@ -395,6 +427,9 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                 ...(record.consentId !== undefined ? { consentId: record.consentId } : {}),
                 createdAt: record.createdAt,
                 expires: record.expires,
+                ...(record.state === 'completed' || record.state === 'failed'
+                    ? { finishedAt: Date.now() }
+                    : {}),
                 ...(record.report !== undefined ? { reportJson: JSON.stringify(record.report) } : {}),
                 ...(record.pdf !== undefined ? { pdf: record.pdf } : {}),
             });
@@ -760,11 +795,20 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     return async (request, response, authenticatedOwner) => {
         const issuedTokenRandom = ensureClientCookie(request, response);
         const owner = publicAccess && issuedTokenRandom !== null ? tokenOwnerOf(issuedTokenRandom) : authenticatedOwner;
-        // 役割は当面ゲートでは消費しない（所有者一致のみで判定する。resolveActorRole は設定解決のみで未使用）。
-        void resolveActorRole(owner, roleByOwner);
         const path = request.url;
         const match = idRoute.exec(path);
         const readMethod = request.method === 'GET' || request.method === 'HEAD';
+        // 管理者集計だけは役割をゲートに使う (それ以外は所有者一致のみで判定する)。
+        if (readMethod && path === '/admin/statistics') {
+            if (database === undefined || resolveActorRole(owner, roleByOwner) !== 'admin') {
+                html(response, 404, auditPage({ error: '診断結果が見つかりません。' }), request.method === 'HEAD');
+                return true;
+            }
+            const days = buildDailyJobStatistics(database.loadJobStatisticsRows());
+            response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+            response.end(request.method === 'HEAD' ? undefined : JSON.stringify({ days }));
+            return true;
+        }
         if (readMethod && path === '/') {
             html(response, 200, auditPage({ recentJobs: recentJobsFor(owner) }), request.method === 'HEAD');
             return true;
@@ -822,7 +866,20 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                 }));
             }
             else if (artifact === undefined) {
-                html(response, 200, auditPage({ job: record }), request.method === 'HEAD');
+                const classification = record.state === 'completed' && record.report !== undefined && record.report !== null
+                    ? classifySiteFromReport(record.report)
+                    : null;
+                const primaryAssessment = classification?.assessments[0];
+                html(response, 200, auditPage({
+                    job: record,
+                    ...(classification !== null && primaryAssessment !== undefined ? {
+                        siteKind: {
+                            label: classification.primaryLabelJa,
+                            confidence: primaryAssessment.confidence,
+                            evidence: primaryAssessment.evidence,
+                        },
+                    } : {}),
+                }), request.method === 'HEAD');
             }
             else if (record.report === undefined || record.report === null || record.state !== 'completed') {
                 dashboard(response, 'レポートはまだ生成されていません。', 404);

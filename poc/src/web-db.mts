@@ -32,6 +32,8 @@ export interface PersistedAuditJob {
   readonly consentId?: string;
   readonly createdAt: number;
   readonly expires: number;
+  /** 終端状態 (completed/failed) になった時刻。集計の所要時間計算用。 */
+  readonly finishedAt?: number;
   readonly reportJson?: string;
   readonly pdf?: Uint8Array;
 }
@@ -48,8 +50,17 @@ export interface StoredAuditJob {
   readonly consentId?: string;
   readonly createdAt: number;
   readonly expires: number;
+  readonly finishedAt?: number;
   readonly reportJson?: string;
   readonly pdf?: Uint8Array;
+}
+
+/** 管理者集計用の軽量行 (レポート・PDF 本体は含まない)。 */
+export interface JobStatisticsRow {
+  readonly createdAt: number;
+  readonly finishedAt?: number;
+  readonly mode?: string;
+  readonly state: string;
 }
 
 export interface AuditDatabase {
@@ -65,6 +76,8 @@ export interface AuditDatabase {
   saveJob(job: PersistedAuditJob): void;
   /** 全ジョブ行を作成順に返す。 */
   loadJobs(): StoredAuditJob[];
+  /** 集計用の軽量行 (作成・完了時刻・方式・状態のみ) を返す。 */
+  loadJobStatisticsRows(): JobStatisticsRow[];
   /** 期限切れジョブを削除し、削除件数を返す。 */
   purgeExpiredJobs(now: number): number;
   /** WAL チェックポイント (ファイルコピー方式バックアップの前処理)。 */
@@ -125,6 +138,7 @@ CREATE TABLE IF NOT EXISTS scan_jobs (
   consent_id TEXT,
   created_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL,
+  finished_at INTEGER,
   report_json TEXT,
   pdf BLOB
 );
@@ -166,7 +180,20 @@ function rowToStoredJob(row: Record<string, unknown>): StoredAuditJob {
   }
   const pdfValue: unknown = row['pdf'];
   if (pdfValue instanceof Uint8Array) Object.assign(stored, { pdf: pdfValue });
+  if (typeof row['finished_at'] === 'number') Object.assign(stored, { finishedAt: row['finished_at'] });
   return stored;
+}
+
+function rowToStatisticsRow(row: Record<string, unknown>): JobStatisticsRow {
+  const base: JobStatisticsRow = {
+    createdAt: typeof row['created_at'] === 'number' ? row['created_at'] : 0,
+    state: textField(row, 'state'),
+  };
+  const mode: string | undefined = optionalTextField(row, 'mode');
+  const withMode: JobStatisticsRow = mode !== undefined ? { ...base, mode } : base;
+  return typeof row['finished_at'] === 'number'
+    ? { ...withMode, finishedAt: row['finished_at'] }
+    : withMode;
 }
 
 class SqliteAuditDatabase implements AuditDatabase {
@@ -268,8 +295,8 @@ class SqliteAuditDatabase implements AuditDatabase {
     this.#db.prepare(`
       INSERT INTO scan_jobs (
         id, owner_hash, target, mode, state, phase, error, consent_id,
-        created_at, expires_at, report_json, pdf
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        created_at, expires_at, finished_at, report_json, pdf
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET
         owner_hash = excluded.owner_hash,
         target = excluded.target,
@@ -280,6 +307,7 @@ class SqliteAuditDatabase implements AuditDatabase {
         consent_id = excluded.consent_id,
         created_at = excluded.created_at,
         expires_at = excluded.expires_at,
+        finished_at = excluded.finished_at,
         report_json = excluded.report_json,
         pdf = excluded.pdf
     `).run(
@@ -293,6 +321,7 @@ class SqliteAuditDatabase implements AuditDatabase {
       job.consentId ?? null,
       job.createdAt,
       job.expires,
+      job.finishedAt ?? null,
       job.reportJson ?? null,
       job.pdf ?? null,
     );
@@ -303,6 +332,13 @@ class SqliteAuditDatabase implements AuditDatabase {
       'SELECT * FROM scan_jobs ORDER BY created_at, id',
     ).all();
     return rows.filter(isRecord).map(rowToStoredJob);
+  }
+
+  loadJobStatisticsRows(): JobStatisticsRow[] {
+    const rows: unknown[] = this.#db.prepare(
+      'SELECT created_at, finished_at, mode, state FROM scan_jobs ORDER BY created_at',
+    ).all();
+    return rows.filter(isRecord).map(rowToStatisticsRow);
   }
 
   purgeExpiredJobs(now: number): number {
@@ -344,6 +380,12 @@ export async function openAuditDatabaseIfAvailable(path: string): Promise<AuditD
     db.exec('PRAGMA foreign_keys = ON');
     db.exec('PRAGMA synchronous = NORMAL');
     db.exec(SCHEMA_SQL);
+    // 既存 DB (v1 初期版) への後方互換マイグレーション: finished_at 列が無ければ足す。
+    const columns: unknown[] = db.prepare('PRAGMA table_info(scan_jobs)').all();
+    const hasFinishedAt: boolean = columns.some(
+      (col: unknown) => isRecord(col) && col['name'] === 'finished_at',
+    );
+    if (!hasFinishedAt) db.exec('ALTER TABLE scan_jobs ADD COLUMN finished_at INTEGER');
     db.prepare(
       'INSERT INTO audit_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
     ).run('schema_version', String(AUDIT_DB_SCHEMA_VERSION));

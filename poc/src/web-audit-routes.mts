@@ -16,7 +16,9 @@ import type { ConsentDenialLog } from './web-consent-store.mjs';
 import { isRecord } from './web-types.mjs';
 import { parsePublicAuditTarget, validatePassiveTarget } from './web-passive.mjs';
 import { hashAuditOwner } from './web-db.mjs';
-import type { AuditDatabase } from './web-db.mjs';
+import type { AuditDatabase, JobStatisticsRow } from './web-db.mjs';
+import { classifySiteFromReport } from './web-site-classification.mjs';
+import type { SiteClassification } from './web-site-classification.mjs';
 
 /** バイト列（実行時は node:buffer の Buffer。toString('utf8') が utf8 として働く）。 */
 type BufferBytes = Uint8Array & { toString(encoding: string): string };
@@ -529,6 +531,50 @@ function bumpAuditMetric(event: AuditMetricEvent, mode: string | undefined): voi
   }
 }
 
+/** 管理者集計の1日分。少数日は再識別防止のため null (suppressed) で返す。 */
+export interface DailyJobStatistics {
+  readonly day: string;
+  readonly started: number | null;
+  readonly completed: number | null;
+  readonly failed: number | null;
+  readonly medianDurationMs: number | null;
+  readonly suppressed: boolean;
+}
+
+export function buildDailyJobStatistics(
+  rows: readonly JobStatisticsRow[],
+): DailyJobStatistics[] {
+  const byDay = new Map<string, JobStatisticsRow[]>();
+  for (const row of rows) {
+    const day: string = new Date(row.createdAt).toISOString().slice(0, 10);
+    const list: JobStatisticsRow[] = byDay.get(day) ?? [];
+    list.push(row);
+    byDay.set(day, list);
+  }
+  return [...byDay.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([day, dayRows]): DailyJobStatistics => {
+      if (dayRows.length < 5) {
+        return { day, started: null, completed: null, failed: null, medianDurationMs: null, suppressed: true };
+      }
+      const durations: number[] = dayRows
+        .filter((row) => row.state === 'completed' && row.finishedAt !== undefined && row.finishedAt >= row.createdAt)
+        .map((row) => (row.finishedAt ?? row.createdAt) - row.createdAt)
+        .sort((a, b) => a - b);
+      const medianDurationMs: number | null = durations.length === 0
+        ? null
+        : durations[Math.floor(durations.length / 2)] ?? null;
+      return {
+        day,
+        started: dayRows.length,
+        completed: dayRows.filter((row) => row.state === 'completed').length,
+        failed: dayRows.filter((row) => row.state === 'failed').length,
+        medianDurationMs,
+        suppressed: false,
+      };
+    });
+}
+
 export function auditMetricsSnapshot(): Record<AuditMetricEvent, Record<string, number>> {
   const snapshot: Record<AuditMetricEvent, Record<string, number>> = { started: {}, completed: {}, failed: {}, pdf: {} };
   const events: readonly AuditMetricEvent[] = ['started', 'completed', 'failed', 'pdf'];
@@ -602,6 +648,9 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         ...(record.consentId !== undefined ? { consentId: record.consentId } : {}),
         createdAt: record.createdAt,
         expires: record.expires,
+        ...(record.state === 'completed' || record.state === 'failed'
+          ? { finishedAt: Date.now() }
+          : {}),
         ...(record.report !== undefined ? { reportJson: JSON.stringify(record.report) } : {}),
         ...(record.pdf !== undefined ? { pdf: record.pdf } : {}),
       });
@@ -945,11 +994,20 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
   return async (request: AuditRequestLike, response: AuditResponseLike, authenticatedOwner: string): Promise<boolean> => {
     const issuedTokenRandom: string | null = ensureClientCookie(request, response);
     const owner: string = publicAccess && issuedTokenRandom !== null ? tokenOwnerOf(issuedTokenRandom) : authenticatedOwner;
-    // 役割は当面ゲートでは消費しない（所有者一致のみで判定する。resolveActorRole は設定解決のみで未使用）。
-    void resolveActorRole(owner, roleByOwner);
     const path: string = request.url;
     const match: RegExpExecArray | null = idRoute.exec(path);
     const readMethod: boolean = request.method === 'GET' || request.method === 'HEAD';
+    // 管理者集計だけは役割をゲートに使う (それ以外は所有者一致のみで判定する)。
+    if (readMethod && path === '/admin/statistics') {
+      if (database === undefined || resolveActorRole(owner, roleByOwner) !== 'admin') {
+        html(response, 404, auditPage({ error: '診断結果が見つかりません。' }), request.method === 'HEAD');
+        return true;
+      }
+      const days: DailyJobStatistics[] = buildDailyJobStatistics(database.loadJobStatisticsRows());
+      response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      response.end(request.method === 'HEAD' ? undefined : JSON.stringify({ days }));
+      return true;
+    }
     if (readMethod && path === '/') {
       html(response, 200, auditPage({ recentJobs: recentJobsFor(owner) }), request.method === 'HEAD');
       return true;
@@ -1003,7 +1061,20 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
           state: record.state, step, message: phases[record.phase ?? ''],
         }));
       } else if (artifact === undefined) {
-        html(response, 200, auditPage({ job: record }), request.method === 'HEAD');
+        const classification: SiteClassification | null = record.state === 'completed' && record.report !== undefined && record.report !== null
+          ? classifySiteFromReport(record.report)
+          : null;
+        const primaryAssessment = classification?.assessments[0];
+        html(response, 200, auditPage({
+          job: record,
+          ...(classification !== null && primaryAssessment !== undefined ? {
+            siteKind: {
+              label: classification.primaryLabelJa,
+              confidence: primaryAssessment.confidence,
+              evidence: primaryAssessment.evidence,
+            },
+          } : {}),
+        }), request.method === 'HEAD');
       } else if (record.report === undefined || record.report === null || record.state !== 'completed') {
         dashboard(response, 'レポートはまだ生成されていません。', 404);
       } else if (artifact === 'report.pdf') {

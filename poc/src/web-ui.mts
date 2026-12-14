@@ -55,6 +55,12 @@ interface RenderAuditPageOptions {
   readonly audience?: string;
   readonly recentJobs?: readonly RecentJobLike[];
   readonly preserved?: PreservedFormLike;
+  /** サイト種別の推定 (完了時のみ渡される)。 */
+  readonly siteKind?: {
+    readonly label: string;
+    readonly confidence: string;
+    readonly evidence: readonly string[];
+  };
 }
 
 const DURATION_ESTIMATE = '所要時間の目安は数秒〜1分程度です。対象の応答時間などによって変わります。';
@@ -618,7 +624,7 @@ function applyCheckLabels(model: ReportModel): ReportModel {
   return model;
 }
 
-export function renderAuditPage({ job, error, allowedHosts, csrfToken, allowPublicChecks, allowPublicLookup, consentEnabled = false, challenge, audience = 'internal', recentJobs, preserved }: RenderAuditPageOptions = {}): string {
+export function renderAuditPage({ job, error, allowedHosts, csrfToken, allowPublicChecks, allowPublicLookup, consentEnabled = false, challenge, audience = 'internal', recentJobs, preserved, siteKind }: RenderAuditPageOptions = {}): string {
   if (!job && !challenge) {
     const internal = audience === 'internal';
     return frame('Securi｜Webサイトセキュリティ診断', `
@@ -675,6 +681,7 @@ ${landingDetails(internal, allowPublicChecks, allowPublicLookup)}`, false, true)
   <h1>${pending ? 'セキュリティ診断中' : job ? 'セキュリティ診断結果' : 'Webサイトセキュリティ診断'}</h1>
   ${job ? `<p class="target">${escapeHtml(job.target)}</p>` : ''}
   ${modeLabel !== null && modeLabel !== '' ? `<p class="diagnosis-mode">${escapeHtml(modeLabel)}</p>` : ''}
+  ${completed && siteKind ? `<p class="site-kind">サイトの種類の推定: ${escapeHtml(siteKind.label)}<details><summary>根拠（確度: ${escapeHtml(siteKind.confidence)}）</summary><ul>${siteKind.evidence.map((entry) => `<li>${escapeHtml(entry)}</li>`).join('')}</ul><p class="hint">公開情報からの推定です。共通の検査項目は省略していません。</p></details></p>` : ''}
   ${job ? toolbar(job, jobPath, csrfToken, completed) : ''}
   ${model ? `<details><summary>診断条件と評価基準</summary><p><span class="rpt-badge">${escapeHtml(model.audienceLabel)}</span></p>${renderMetaList(model.meta)}<p class="hint">${escapeHtml(model.intro)}</p></details>` : ''}
 </header>`;

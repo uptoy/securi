@@ -559,7 +559,7 @@ function applyCheckLabels(model) {
         fix(row);
     return model;
 }
-export function renderAuditPage({ job, error, allowedHosts, csrfToken, allowPublicChecks, allowPublicLookup, consentEnabled = false, challenge, audience = 'internal', recentJobs, preserved } = {}) {
+export function renderAuditPage({ job, error, allowedHosts, csrfToken, allowPublicChecks, allowPublicLookup, consentEnabled = false, challenge, audience = 'internal', recentJobs, preserved, siteKind } = {}) {
     if (!job && !challenge) {
         const internal = audience === 'internal';
         return frame('Securi｜Webサイトセキュリティ診断', `
@@ -616,6 +616,7 @@ ${landingDetails(internal, allowPublicChecks, allowPublicLookup)}`, false, true)
   <h1>${pending ? 'セキュリティ診断中' : job ? 'セキュリティ診断結果' : 'Webサイトセキュリティ診断'}</h1>
   ${job ? `<p class="target">${escapeHtml(job.target)}</p>` : ''}
   ${modeLabel !== null && modeLabel !== '' ? `<p class="diagnosis-mode">${escapeHtml(modeLabel)}</p>` : ''}
+  ${completed && siteKind ? `<p class="site-kind">サイトの種類の推定: ${escapeHtml(siteKind.label)}<details><summary>根拠（確度: ${escapeHtml(siteKind.confidence)}）</summary><ul>${siteKind.evidence.map((entry) => `<li>${escapeHtml(entry)}</li>`).join('')}</ul><p class="hint">公開情報からの推定です。共通の検査項目は省略していません。</p></details></p>` : ''}
   ${job ? toolbar(job, jobPath, csrfToken, completed) : ''}
   ${model ? `<details><summary>診断条件と評価基準</summary><p><span class="rpt-badge">${escapeHtml(model.audienceLabel)}</span></p>${renderMetaList(model.meta)}<p class="hint">${escapeHtml(model.intro)}</p></details>` : ''}
 </header>`;
