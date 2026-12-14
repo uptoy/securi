@@ -1279,7 +1279,6 @@ function pdfSimpleResults(doc: PdfLayout, model: ReportModel): void {
     doc.write(heading, { size: 10, bold: true, gap: 2 });
     for (const line of lines) doc.write(line, options);
   }
-  pdfGaps(doc, model);
 }
 
 function pdfGaps(doc: PdfLayout, model: ReportModel): void {
@@ -1365,7 +1364,11 @@ function pdfPages(model: ReportModel): { links: PdfLinkLike[][]; pages: string[]
   pdfCover(doc, model);
   doc.newPage();
   if (model.mode === 'simple') {
+    // 簡易PDFでも HTML と同じく製品・版と CVE/EOL 照合を示す（R19-01）。
+    // 順序は HTML（所見 → 製品・版 → 脆弱性情報 → 未確認・対象外）に合わせる。
     pdfSimpleResults(doc, model);
+    pdfInventory(doc, model);
+    pdfGaps(doc, model);
   } else {
     pdfSummary(doc, model);
     if (model.showScores) pdfCategories(doc, model);

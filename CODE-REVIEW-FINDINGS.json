@@ -23,8 +23,8 @@
       "OPEN": 1
     },
     "P1": {
-      "OPEN": 15,
-      "RESOLVED": 106,
+      "OPEN": 14,
+      "RESOLVED": 107,
       "DUPLICATE": 14,
       "OWNER-GATED": 5,
       "DEFERRED-BY-DESIGN": 9,
@@ -50,8 +50,8 @@
       "OPEN": 3
     },
     "TOTAL": {
-      "OPEN": 240,
-      "RESOLVED": 192,
+      "OPEN": 239,
+      "RESOLVED": 193,
       "OWNER-GATED": 11,
       "UNVERIFIED": 5,
       "DUPLICATE": 19,
@@ -59,8 +59,8 @@
       "DEFERRED-BY-DESIGN": 14
     },
     "byStatus": {
-      "OPEN": 240,
-      "RESOLVED": 192,
+      "OPEN": 239,
+      "RESOLVED": 193,
       "OWNER-GATED": 11,
       "UNVERIFIED": 5,
       "DUPLICATE": 19,
@@ -4327,10 +4327,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "OPEN",
-      "evidence_updated": "Simple PDF still skips inventory: web-report.mts:1368 pdfSimpleResults vs :1372 pdfInventory branch; REPORT-SPEC.md:16 lists R19-01 as known unfixed inconsistency. OPEN.",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "Simple PDF now renders pdfInventory (products/CVE/EOL) in HTML order (worker 277): poc/src/web-report.mts pdfPages simple branch calls pdfSimpleResults -> pdfInventory -> pdfGaps; external-audience KEV omission inherited from model and asserted by new test in poc/test/web-report.test.mjs. Parent-verified: suites 139 pass, typecheck 0, drift OK, lint 0.",
       "updatedAt": "2026-12-14",
-      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
+      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified. P1-safe subset 2026-12-14"
     },
     {
       "id": "R19-02",

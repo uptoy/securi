@@ -1523,3 +1523,201 @@ test('CODE-3 kev: parseKev normalizes ids and rejects malformed catalogs', async
 });
 
 
+
+// ---- P1SAFE extension (R20-03): policy, normalize/retire, nonpublic ------
+// Same pair-equivalence idiom extended to three more migrated modules with
+// pure, deterministic surfaces (no IO, no clock, no randomness):
+// policy (target classification, URL redaction, mode gate, prospect-text
+// lint), normalize/retire (CVE id extraction, dedupe keys, Retire.js
+// result conversion incl. the node:path urlByFile lookup), and nonpublic
+// (SSRF non-public IPv4 ranges). policy classification depends on
+// SECURI_OWN_HOST, which this file pins to example.test above, so both
+// sides observe the same own-host set.
+
+const P1SAFE_PAIRS = ['policy', 'normalize/retire', 'nonpublic'];
+
+for (const name of P1SAFE_PAIRS) {
+  test(`P1SAFE ${name}: runtime export surface identical (.mjs vs .mts)`, async (t) => {
+    assert.equal(
+      existsSync(fileURLToPath(new URL(`${name}.mts`, SRC_URL))),
+      true,
+      `${name}.mts must exist for pair equivalence`,
+    );
+    const pair = await loadPair(name);
+    assert.deepEqual(Object.keys(pair.mts).sort(), Object.keys(pair.mjs).sort(), `${name} export keys`);
+    for (const key of Object.keys(pair.mjs)) {
+      assert.equal(typeof pair.mts[key], typeof pair.mjs[key], `${name}.${key} typeof`);
+    }
+    comparisons += 1;
+  });
+}
+
+test('P1SAFE policy: classifyTarget covers own/lab/refused incl. credentials and bad ports', async () => {
+  const pair = await loadPair('policy');
+  const inputs = [
+    `https://${OWN_HOST}/`,
+    `https://www.${OWN_HOST}/path?q=1`,
+    'http://127.0.0.1:3000/',
+    'http://localhost:4317/x',
+    'https://example.com/',
+    `https://${OWN_HOST}.evil.example/`,
+    `ftp://${OWN_HOST}/`,
+    `https://user:pass@${OWN_HOST}/`,
+    `https://${OWN_HOST}:8443/`,
+    'http://192.168.1.10:3000/',
+    'not a url',
+    '',
+  ];
+  await assertEquivalent('policy classifyTarget table', pair, (mod) => ({
+    result: inputs.map((value) => mod.classifyTarget(value)),
+  }));
+  await assertEquivalent('policy constants and own hosts', pair, (mod) => ({
+    result: {
+      LOOPBACK_HOSTS: mod.LOOPBACK_HOSTS,
+      LAB_ORIGIN: mod.LAB_ORIGIN,
+      BANNED_PHRASES: [...mod.BANNED_PHRASES],
+      ownHosts: mod.getOwnHosts(),
+    },
+  }));
+});
+
+test('P1SAFE policy: redactUrl strips credentials and query', async () => {
+  const pair = await loadPair('policy');
+  const inputs = [
+    'https://user:secret@example.com/path?token=abc#frag',
+    'http://example.com/',
+    'not a url',
+    '',
+    `https://${OWN_HOST}/a/b?x=1`,
+  ];
+  await assertEquivalent('policy redactUrl table', pair, (mod) => ({
+    result: inputs.map((value) => mod.redactUrl(value)),
+  }));
+});
+
+test('P1SAFE policy: assertModeAllowed gates simple/tls/detail plus unknown modes', async () => {
+  const pair = await loadPair('policy');
+  await assertEquivalent('policy assertModeAllowed matrix', pair, async (mod) => {
+    const targets = {
+      own: mod.classifyTarget(`https://${OWN_HOST}/`),
+      lab: mod.classifyTarget('http://127.0.0.1:3000/'),
+      refused: mod.classifyTarget('https://example.com/'),
+    };
+    const result = {};
+    for (const [kind, target] of Object.entries(targets)) {
+      result[kind] = {};
+      for (const mode of ['simple', 'tls', 'detail', 'detailed', 'bogus']) {
+        result[kind][mode] = await capture(() => mod.assertModeAllowed(mode, target));
+      }
+    }
+    return { result };
+  });
+});
+
+test('P1SAFE policy: lintProspectText flags banned phrases, scores, grades, KEV mentions', async () => {
+  const pair = await loadPair('policy');
+  const inputs = [
+    'この設定は危険です。CVSS 7.5 です。総合 B 等級。',
+    '設定を確認しました。要確認の項目があります。',
+    'CISA KEV 収載を確認しました',
+    '１００点満点で安全を保証します',
+    '',
+  ];
+  await assertEquivalent('policy lintProspectText table', pair, (mod) => ({
+    result: inputs.map((value) => mod.lintProspectText(value)),
+  }));
+});
+
+test('P1SAFE normalize/retire: cveIdsOf accepts string and array CVE fields only', async () => {
+  const pair = await loadPair('normalize/retire');
+  const inputs = [
+    { CVE: 'CVE-2024-0001' },
+    { CVE: ['CVE-2024-0001', 'bad-id', 'CVE-2021-44228', 42] },
+    { CVE: 'not-a-cve' },
+    { summary: 'no cve here' },
+    {},
+    null,
+    'junk',
+  ];
+  await assertEquivalent('retire cveIdsOf table', pair, (mod) => ({
+    result: inputs.map((value) => mod.cveIdsOf(value)),
+  }));
+});
+
+test('P1SAFE normalize/retire: retireDedupeKey prefers CVE, then githubID, summary, index', async () => {
+  const pair = await loadPair('normalize/retire');
+  const inputs = [
+    { component: 'jquery', version: '1.12.4', cve: ['CVE-2020-11022'], identifiers: { githubID: 'GH-1' }, index: 0 },
+    { component: 'jquery', version: '1.12.4', cve: [], identifiers: { githubID: 'GH-1' }, index: 0 },
+    { component: 'bootstrap', version: '4.0.0', cve: [], identifiers: { summary: 'XSS summary' }, index: 2 },
+    { component: 'lodash', version: '4.17.20', cve: [], identifiers: {}, index: 3 },
+    { component: {}, version: null, cve: [], identifiers: null, index: 'x' },
+  ];
+  await assertEquivalent('retire retireDedupeKey table', pair, (mod) => ({
+    result: inputs.map((value) => mod.retireDedupeKey(value)),
+  }));
+});
+
+test('P1SAFE normalize/retire: normalizeRetire converts detections incl. urlByFile and empty targets', async () => {
+  const pair = await loadPair('normalize/retire');
+  const report = {
+    version: '5.0.0',
+    data: [
+      {
+        file: 'js/lib/jquery.min.js',
+        results: [{
+          component: 'jquery', version: '1.12.4', detection: 'filecontent',
+          vulnerabilities: [{
+            identifiers: { CVE: 'CVE-2020-11022', summary: 'XSS in jQuery' },
+            severity: 'medium', below: '3.5.0',
+          }],
+        }],
+      },
+      {
+        file: '/abs/path/bootstrap.js',
+        results: [{
+          component: 'bootstrap', version: '4.0.0',
+          vulnerabilities: [
+            { identifiers: { CVE: ['CVE-2019-8331'] }, below: '4.3.1' },
+            { identifiers: { summary: 'end-of-life component' } },
+          ],
+        }],
+      },
+      { file: '', results: [{ component: 'lodash', vulnerabilities: [{ identifiers: {} }] }] },
+    ],
+  };
+  await assertEquivalent('retire normalizeRetire detected', pair, (mod) => ({
+    result: mod.normalizeRetire(report, {
+      target: 'https://example.com/',
+      urlByFile: { 'js/lib/jquery.min.js': 'https://example.com/js/lib/jquery.min.js' },
+    }),
+  }));
+  await assertEquivalent('retire normalizeRetire empty inputs', pair, (mod) => ({
+    result: [mod.normalizeRetire(null), mod.normalizeRetire({}), mod.normalizeRetire({ data: 'junk' })],
+  }));
+});
+
+test('P1SAFE nonpublic: ranges and isPublicIPv4 boundary table', async () => {
+  const pair = await loadPair('nonpublic');
+  await assertEquivalent('nonpublic constants', pair, (mod) => ({
+    result: {
+      NONPUBLIC_CIDRS: mod.NONPUBLIC_CIDRS,
+      NONPUBLIC_PREFIXES: mod.NONPUBLIC_PREFIXES,
+      NONPUBLIC_SUBNETS: mod.NONPUBLIC_SUBNETS,
+    },
+  }));
+  const inputs = [
+    '8.8.8.8', '1.1.1.1',
+    '0.0.0.0', '0.255.255.255', '10.0.0.1', '10.255.255.255', '11.0.0.0',
+    '100.63.255.255', '100.64.0.0', '100.127.255.255', '100.128.0.0',
+    '127.0.0.1', '169.254.1.1', '172.15.255.255', '172.16.0.1', '172.31.255.255', '172.32.0.0',
+    '192.168.0.1', '198.18.0.1', '198.51.100.1', '203.0.113.1',
+    '223.255.255.255', '224.0.0.1', '240.0.0.1',
+    '999.1.1.1', '1.2.3', '1.2.3.4.5', '01.2.3.4', 'a.b.c.d', '', '::1',
+  ];
+  await assertEquivalent('nonpublic isPublicIPv4 table', pair, (mod) => ({
+    result: inputs.map((value) => mod.isPublicIPv4(value)),
+  }));
+});
+
+

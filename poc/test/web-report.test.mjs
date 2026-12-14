@@ -143,6 +143,23 @@ test('explicit modes share their report totals and detailed-only findings have a
   assert.ok(pages(simplePdf) < pages(detailedPdf));
 });
 
+test('simple PDF carries the product inventory and CVE/EOL sections like HTML (R19-01)', () => {
+  const simple = { ...full, checks: selectModeChecks(full.checks, 'simple'), auditMode: 'simple' };
+  const text = pdfText(renderAuditPdf(simple));
+  assert.ok(text.includes('検出した製品・版'), 'simple PDF shows detected products');
+  assert.ok(text.includes('jQuery'), 'simple PDF lists product names');
+  assert.ok(text.includes('CVE 候補（2件）'), 'simple PDF shows CVE candidate count');
+  assert.ok(text.includes('CVE-2099-10001'), 'simple PDF lists CVE candidates');
+  assert.ok(text.includes('サポート終了（EOL）の照合（1件）'), 'simple PDF shows EOL matches');
+  // 順序は HTML と同じく所見 → 製品・版 → 未確認・対象外。
+  assert.ok(text.indexOf('診断所見の一覧') < text.indexOf('検出した製品・版'));
+  assert.ok(text.indexOf('検出した製品・版') < text.indexOf('未確認・対象外・診断範囲外'));
+  // 外部提示では CISA KEV（内部用）の行が出ない（詳細PDFと同じモデル側の制御）。
+  const externalText = pdfText(renderAuditPdf(simple, { audience: 'external' }));
+  assert.ok(externalText.includes('検出した製品・版'));
+  assert.doesNotMatch(externalText, /CISA KEV（内部用）/);
+});
+
 test('detailed-only observed findings sit in the additional section in both HTML and PDF (a9-2)', () => {
   const detailed = {
     ...full,

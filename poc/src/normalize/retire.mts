@@ -10,8 +10,8 @@
 //   data / results / vulnerabilities が配列でなければ 0 件にする（従来は反復できない値で例外になった）。
 // - Finding / makeFinding / CONFIDENCE は着地済みの normalize/common.mts から取る
 //   （実行時 import は './common.mjs' のまま。NodeNext では common.mts へ解決される）。
-// - @types/node が無いため node:path は直接 import せず、probe.mts と同じく
-//   動的読込で絞る（下のモジュール初期化を参照）。
+// - node:path は @types/node 導入済みのため静的に import する（R06-02）。
+import { basename, resolve } from 'node:path';
 import { CONFIDENCE, makeFinding } from './common.mjs';
 import type { Finding } from './common.mjs';
 
@@ -59,24 +59,7 @@ function asRecord(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};
 }
 
-// @types/node が無いため、node:path は probe.mts と同じく動的読込で絞る。
-// urlLookup は同期 API のため、読み込みはモジュール初期化時（top-level await）に行う。
-type PathFunction = (path: string) => string;
-
-/** node:path の basename / resolve（関数であるもの）を判定する型述語。 */
-function isPathFunction(value: unknown): value is PathFunction {
-  return typeof value === 'function';
-}
-
-const pathSpecifier: string = 'node:path';
-const pathModule: unknown = await import(pathSpecifier);
-const basenameValue: unknown = isRecord(pathModule) ? pathModule['basename'] : undefined;
-const resolveValue: unknown = isRecord(pathModule) ? pathModule['resolve'] : undefined;
-if (!isPathFunction(basenameValue) || !isPathFunction(resolveValue)) {
-  throw new TypeError('node:path の basename / resolve を取得できませんでした');
-}
-const basename: PathFunction = basenameValue;
-const resolve: PathFunction = resolveValue;
+// node:path の basename / resolve は冒頭で静的に import する（R06-02）。
 
 // 文字列・数値・論理値・bigint だけを文字列にする。オブジェクトや配列は undefined にし、"[object Object]" を作らない（fail-closed）。
 function scalarText(value: unknown): string | undefined {
