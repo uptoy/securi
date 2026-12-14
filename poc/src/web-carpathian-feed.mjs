@@ -5,38 +5,86 @@
 // 実行時 import のまま最小の局所型へ絞る（carpathian-projection.mts / web-feodo-cache.mts と同じ作法）。
 import { MAX_LIST_BYTES, MAX_MANIFEST_BYTES, projectCarpathian } from './carpathian-projection.mjs';
 import { isRecord } from './web-types.mjs';
+function isCreateHashFn(value) {
+    return typeof value === 'function';
+}
+function isFunctionRecord(value) {
+    return typeof value === 'function';
+}
+function isBufferConcatFn(value) {
+    return typeof value === 'function';
+}
+function isBufferFromFn(value) {
+    return typeof value === 'function';
+}
+function isPrepareCarpathianSnapshotFn(value) {
+    return typeof value === 'function';
+}
+function isValidateReputationSnapshotFn(value) {
+    return typeof value === 'function';
+}
+function isRequestRedirect(value) {
+    return value === 'follow' || value === 'error' || value === 'manual';
+}
+/** 既定の fetch。呼び出し時に global fetch を解決し、テストの差し替えに追従する。 */
+const defaultFetchImpl = async (url, init) => {
+    if (!isRequestRedirect(init.redirect)) {
+        throw new TypeError('Carpathian feed redirect must be follow, error, or manual.');
+    }
+    const response = await globalThis.fetch(url, { method: init.method, redirect: init.redirect, signal: init.signal });
+    if (response.body === null) {
+        return { ok: response.ok, body: null };
+    }
+    const body = response.body;
+    return {
+        ok: response.ok,
+        body: {
+            getReader: () => {
+                const reader = body.getReader();
+                return {
+                    read: async () => {
+                        const result = await reader.read();
+                        return result.done ? { done: true } : { done: false, value: result.value };
+                    },
+                    cancel: () => reader.cancel(),
+                    releaseLock: () => { reader.releaseLock(); },
+                };
+            },
+        },
+    };
+};
 const cryptoSpecifier = 'node:crypto';
 const cryptoModule = await import(cryptoSpecifier);
 const createHashValue = isRecord(cryptoModule) ? cryptoModule['createHash'] : undefined;
-if (typeof createHashValue !== 'function') {
+if (!isCreateHashFn(createHashValue)) {
     throw new TypeError('node:crypto の createHash を取得できませんでした');
 }
 const createHash = createHashValue;
 const bufferSpecifier = 'node:buffer';
 const bufferModule = await import(bufferSpecifier);
 const bufferValue = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (typeof bufferValue !== 'function') {
+if (!isFunctionRecord(bufferValue)) {
     throw new TypeError('node:buffer の Buffer を取得できませんでした');
 }
 const bufferConcatValue = bufferValue['concat'];
-if (typeof bufferConcatValue !== 'function') {
+if (!isBufferConcatFn(bufferConcatValue)) {
     throw new TypeError('node:buffer の Buffer.concat を取得できませんでした');
 }
 const bufferConcat = bufferConcatValue;
 const bufferFromValue = bufferValue['from'];
-if (typeof bufferFromValue !== 'function') {
+if (!isBufferFromFn(bufferFromValue)) {
     throw new TypeError('node:buffer の Buffer.from を取得できませんでした');
 }
 const bufferFrom = bufferFromValue;
 const reputationSpecifier = './web-reputation.mjs';
 const reputationModule = await import(reputationSpecifier);
 const prepareCarpathianSnapshotValue = isRecord(reputationModule) ? reputationModule['prepareCarpathianSnapshot'] : undefined;
-if (typeof prepareCarpathianSnapshotValue !== 'function') {
+if (!isPrepareCarpathianSnapshotFn(prepareCarpathianSnapshotValue)) {
     throw new TypeError('./web-reputation.mjs の prepareCarpathianSnapshot を取得できませんでした');
 }
 const prepareCarpathianSnapshot = prepareCarpathianSnapshotValue;
 const validateReputationSnapshotValue = isRecord(reputationModule) ? reputationModule['validateReputationSnapshot'] : undefined;
-if (typeof validateReputationSnapshotValue !== 'function') {
+if (!isValidateReputationSnapshotFn(validateReputationSnapshotValue)) {
     throw new TypeError('./web-reputation.mjs の validateReputationSnapshot を取得できませんでした');
 }
 const validateReputationSnapshot = validateReputationSnapshotValue;
@@ -70,7 +118,7 @@ async function fetchBounded(fetchImpl, name, maxBytes, signal) {
     return bufferConcat(chunks);
 }
 // No target, caller identity, or request headers enter the provider request.
-export function createCarpathianFeed({ initial, fetchImpl = fetch, now = Date.now } = {}) {
+export function createCarpathianFeed({ initial, fetchImpl = defaultFetchImpl, now = Date.now } = {}) {
     validateReputationSnapshot(initial, 'carpathian');
     let current = initial;
     let pending;
