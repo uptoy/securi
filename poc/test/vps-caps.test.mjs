@@ -254,6 +254,7 @@ test('70% rule: Trivy advisories is lab-only, never scheduled in production', ()
   assert.match(script, /systemctl is-active --quiet securi-public\.service/);
   assert.match(script, /systemctl is-active --quiet securi-replay\.service/);
   assert.match(script, /SECURI_TRIVY_OVERRIDE/);
+  assert.match(script, /SECURI_TRIVY_MAINTENANCE_EVIDENCE/);
   assert.match(script, /flock -w 180 9/);
   assert.ok(
     script.indexOf('systemctl is-active') < script.indexOf('flock -w 180 9'),

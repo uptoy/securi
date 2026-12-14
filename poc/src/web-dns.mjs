@@ -1,9 +1,4 @@
-// MX / CAA / A / AAAA / CNAME / NS の公開 DNS 照会（応答の有無と件数だけを観測し、配送先・認証局名・IP・別名や権威サーバーのホスト名は表示しない）。
-// 実行時動作は従来の web-dns.mjs と同一に保つ。
-// @types/node が無いため、node:dns/promises の Resolver は文字列指定子の動的読込で
-// 最小型に絞る（inspectPublicDns が同期的に Resolver を作るため top-level await で初期化時に読む。
-// web-dnssec-unbound.mts と同じ作法）。本モジュールは MX / CAA / A / AAAA / CNAME / NS の照会のみで、接続も IP 固定もしない。
-import { isRecord } from './web-types.mjs';
+import { Resolver } from 'node:dns/promises';
 /**
  * 欄を直接読める値（オブジェクト・配列・関数）かを判定する型述語。
  * Error や関数に付けられた code 欄も読むため、配列と関数を除く isRecord とは別にする。
@@ -15,17 +10,6 @@ function isObjectLike(value) {
 function recordField(record, key) {
     return isObjectLike(record) ? record[key] : undefined;
 }
-/** node:dns/promises の Resolver コンストラクタ（関数であるもの）を判定する型述語。 */
-function isResolverCtor(value) {
-    return typeof value === 'function';
-}
-const dnsSpecifier = 'node:dns/promises';
-const dnsModule = await import(dnsSpecifier);
-const resolverValue = isRecord(dnsModule) ? dnsModule['Resolver'] : undefined;
-if (!isResolverCtor(resolverValue)) {
-    throw new TypeError('node:dns/promises の Resolver を取得できませんでした');
-}
-const Resolver = resolverValue;
 const HOST_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 // Node が「その名前・型のレコードは無い」と返すコードだけをレコードなしとする。
 // ETIMEOUT・ESERVFAIL・EREFUSED・ECONNREFUSED・ECANCELLED・EBADRESP・コードなし等は取得失敗（未確認）。

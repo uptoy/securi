@@ -191,6 +191,10 @@ make_app() {
       -e "PORTFOLIO_AUDIT_TLS_REFERENCE_SHA256=$reference_sha"
   fi
   if [ -n "$shared_lease" ]; then set -- "$@" -e PORTFOLIO_DIAGNOSTIC_LEASE=1; fi
+  # Deploy-side crawl kill switch (R21-07): when the operator shell sets
+  # PORTFOLIO_AUDIT_CRAWL_MAX_PAGES, pass it through (clamped in app code;
+  # can only lower the mode budgets). Unset keeps startup exactly as before.
+  if [ -n "${PORTFOLIO_AUDIT_CRAWL_MAX_PAGES:-}" ]; then set -- "$@" -e "PORTFOLIO_AUDIT_CRAWL_MAX_PAGES=$PORTFOLIO_AUDIT_CRAWL_MAX_PAGES"; fi
   # Consent ledger mount, prep only (SECURI_CONSENT_DIR guard above):
   # active container only, so the preview container never shares the
   # production ledger (exactly one writer process per ledger file).

@@ -12,17 +12,22 @@ set -eu
 # securi-public.service or securi-replay.service (the production replay
 # broker, enabled by install-public-replay.sh) is active on this host, the
 # run is refused unless the operator explicitly sets SECURI_TRIVY_OVERRIDE=1
-# (maintenance window where co-residency is accepted). Applies only where
+# together with SECURI_TRIVY_MAINTENANCE_EVIDENCE (approval/ticket id string;
+# maintenance window where co-residency is accepted). Applies only where
 # systemd is present; hosts without it (dev/lab) run unchanged. Fail-closed:
 # any doubt aborts.
 
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   if systemctl is-active --quiet securi-public.service || systemctl is-active --quiet securi-replay.service; then
     if [ "${SECURI_TRIVY_OVERRIDE:-}" != "1" ]; then
-      printf '%s\n' 'error: securi-public.service or securi-replay.service is active; refusing to run Trivy advisories beside production (70% peak rule). Stop the services first, or set SECURI_TRIVY_OVERRIDE=1 to proceed anyway.' >&2
+      printf '%s\n' 'error: securi-public.service or securi-replay.service is active; refusing to run Trivy advisories beside production (70% peak rule). Stop the services first, or set SECURI_TRIVY_OVERRIDE=1 with SECURI_TRIVY_MAINTENANCE_EVIDENCE to proceed anyway.' >&2
       exit 1
     fi
-    printf '%s\n' 'warning: securi-public.service or securi-replay.service is active; proceeding under SECURI_TRIVY_OVERRIDE=1.' >&2
+    if [ -z "${SECURI_TRIVY_MAINTENANCE_EVIDENCE:-}" ]; then
+      printf '%s\n' 'error: SECURI_TRIVY_OVERRIDE=1 requires SECURI_TRIVY_MAINTENANCE_EVIDENCE (approval/ticket id for the maintenance window). Refusing to run beside production without evidence.' >&2
+      exit 1
+    fi
+    printf '%s\n' "warning: securi-public.service or securi-replay.service is active; proceeding under SECURI_TRIVY_OVERRIDE=1 (maintenance evidence: $SECURI_TRIVY_MAINTENANCE_EVIDENCE)." >&2
   fi
 fi
 

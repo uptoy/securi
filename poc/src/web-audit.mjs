@@ -27,27 +27,11 @@ import { combineSignals, isAbortError, throwIfAborted } from './web-abort.mjs';
 import { ConsentWatchError, createConsentWatch } from './web-consent-watch.mjs';
 import { checkConsentForDiagnosis, isConsentRecord } from './web-consent.mjs';
 import { isRecord } from './web-types.mjs';
-function isFunctionRecord(value) {
-    return typeof value === 'function';
-}
-function isIsBufferFn(value) {
-    return typeof value === 'function';
-}
-function isByteLengthFn(value) {
-    return typeof value === 'function';
-}
-const bufferSpecifier = 'node:buffer';
-const bufferModule = await import(bufferSpecifier);
-const bufferValue = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (!isFunctionRecord(bufferValue)) {
-    throw new TypeError('node:buffer の Buffer を取得できませんでした');
-}
-const isBufferRaw = bufferValue['isBuffer'];
-const byteLengthRaw = bufferValue['byteLength'];
-if (!isIsBufferFn(isBufferRaw) || !isByteLengthFn(byteLengthRaw)) {
-    throw new TypeError('node:buffer の Buffer.isBuffer / Buffer.byteLength を取得できませんでした');
-}
-const Buffer = { isBuffer: isBufferRaw, byteLength: byteLengthRaw };
+import { Buffer as NodeBuffer } from 'node:buffer';
+const Buffer = {
+    isBuffer: (value) => NodeBuffer.isBuffer(value),
+    byteLength: (data) => NodeBuffer.byteLength(data),
+};
 export const WEB_DIAGNOSTIC_PHASES = Object.freeze({
     resolving: '対象ホストの接続先を確認しています。',
     requesting: '公開 HTTPS 応答・証明書・転送を確認しています。',

@@ -43,43 +43,18 @@ import type { ProductAdvisorySnapshot } from './web-product-advisories.mjs';
 import type { OfflineReplayInput, OfflineReplayRequests } from './web-score.mjs';
 import type { TlsCrlEvidence, TlsIntermediateCrlEvidence, TlsReference, TlsRevocationState, TlsProtocolId } from './tls-reference.mjs';
 
+import { Buffer as NodeBuffer } from 'node:buffer';
+
 /** node:buffer の Buffer（使うメソッドだけの最小型）。 */
 interface BufferCtorLike {
   isBuffer(value: unknown): boolean;
   byteLength(data: string): number;
 }
 
-interface FunctionRecord {
-  readonly [key: string]: unknown;
-}
-
-function isFunctionRecord(value: unknown): value is FunctionRecord {
-  return typeof value === 'function';
-}
-
-type IsBufferFn = (value: unknown) => boolean;
-type ByteLengthFn = (data: string) => number;
-
-function isIsBufferFn(value: unknown): value is IsBufferFn {
-  return typeof value === 'function';
-}
-
-function isByteLengthFn(value: unknown): value is ByteLengthFn {
-  return typeof value === 'function';
-}
-
-const bufferSpecifier: string = 'node:buffer';
-const bufferModule: unknown = await import(bufferSpecifier);
-const bufferValue: unknown = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (!isFunctionRecord(bufferValue)) {
-  throw new TypeError('node:buffer の Buffer を取得できませんでした');
-}
-const isBufferRaw: unknown = bufferValue['isBuffer'];
-const byteLengthRaw: unknown = bufferValue['byteLength'];
-if (!isIsBufferFn(isBufferRaw) || !isByteLengthFn(byteLengthRaw)) {
-  throw new TypeError('node:buffer の Buffer.isBuffer / Buffer.byteLength を取得できませんでした');
-}
-const Buffer: BufferCtorLike = { isBuffer: isBufferRaw, byteLength: byteLengthRaw };
+const Buffer: BufferCtorLike = {
+  isBuffer: (value: unknown): boolean => NodeBuffer.isBuffer(value),
+  byteLength: (data: string): number => NodeBuffer.byteLength(data),
+};
 
 /** assetBudgetForMode の戻り値。 */
 export interface AssetBudget {

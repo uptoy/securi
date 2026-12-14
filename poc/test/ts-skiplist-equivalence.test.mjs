@@ -1347,7 +1347,7 @@ test('AL04 target-lock baseline: stale/legacy owners (mjs only, 未移行)', { t
 // Each invoke builds fresh inputs because norm() comparison is value-based
 // and makeFinding/detect results are frozen objects.
 
-const EXTRA_PAIRS = ['normalize/common', 'web-cms-detect', 'kev'];
+const EXTRA_PAIRS = ['normalize/common', 'web-cms-detect', 'kev', 'normalize/semgrep', 'normalize/zap', 'normalize/wapiti', 'html'];
 
 for (const name of EXTRA_PAIRS) {
   test(`CODE-3 ${name}: runtime export surface identical (.mjs vs .mts)`, async (t) => {
