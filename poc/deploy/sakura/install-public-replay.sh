@@ -79,6 +79,45 @@ if [ -n "${SECURI_CONSENT_DIR:-}" ]; then
   SECURI_CONSENT_DIR=$_securi_consent_dir
 fi
 
+# Audit database mount (opt-in): when SECURI_DB_DIR names an existing host
+# directory, containers get it bind-mounted read-write at /run/securi-db and
+# SECURI_DB_PATH=/run/securi-db/audit.db is passed explicitly. The preview
+# container gets its own throwaway DB directory under $proof/db. The
+# directory must pre-exist (mode 0700, owned by the container uid) and must
+# not be /, /run or /run/securi-replay. Unset keeps startup exactly as
+# before (file consent ledger, in-memory jobs, 30-minute retention).
+if [ -n "${SECURI_DB_DIR:-}" ]; then
+  case "$SECURI_DB_DIR" in
+    /*) ;;
+    *) echo 'SECURI_DB_DIR must be an absolute path.' >&2; exit 2 ;;
+  esac
+  case "$SECURI_DB_DIR" in
+    *,*) echo 'SECURI_DB_DIR must not contain a comma.' >&2; exit 2 ;;
+  esac
+  _securi_db_dir=
+  if command -v realpath >/dev/null 2>&1; then
+    if _securi_db_dir=$(realpath -- "$SECURI_DB_DIR" 2>/dev/null); then
+      case "$_securi_db_dir" in
+        /*) ;;
+        *) _securi_db_dir= ;;
+      esac
+    fi
+  fi
+  case "$_securi_db_dir" in
+    /)
+      echo 'SECURI_DB_DIR must not be the host root directory.' >&2; exit 2 ;;
+    /run|/run/securi-replay)
+      echo 'SECURI_DB_DIR must not be /run or /run/securi-replay (the replay run directory).' >&2; exit 2 ;;
+  esac
+  if [ ! -d "$SECURI_DB_DIR" ]; then
+    echo 'SECURI_DB_DIR must name an existing directory (pre-create it 0700, owned by the container uid).' >&2; exit 2
+  fi
+  if [ -z "$_securi_db_dir" ]; then
+    echo 'SECURI_DB_DIR could not be canonicalized (realpath failed); refusing to mount an unverified directory.' >&2; exit 2
+  fi
+  SECURI_DB_DIR=$_securi_db_dir
+fi
+
 # Staging base holding the unit files, broker, checker and works-auth.env.
 # The root-owned deployer (deploy-public-replay.sh) overrides this to its
 # root-owned staging directory; the default keeps the established path.
@@ -213,6 +252,16 @@ make_app() {
       set -- "$@" --mount "type=bind,src=$proof/consent,dst=/run/securi-consent"
     fi
   fi
+  # Audit database mount (opt-in, SECURI_DB_DIR guard above): the active
+  # container uses the production DB directory; the preview container gets
+  # its own empty DB under $proof/db so candidate checks never share it.
+  if [ -n "${SECURI_DB_DIR:-}" ]; then
+    if [ "$name" = "$active" ]; then
+      set -- "$@" --mount "type=bind,src=$SECURI_DB_DIR,dst=/run/securi-db" -e SECURI_DB_PATH=/run/securi-db/audit.db
+    elif [ -d "$proof/db" ]; then
+      set -- "$@" --mount "type=bind,src=$proof/db,dst=/run/securi-db" -e SECURI_DB_PATH=/run/securi-db/audit.db
+    fi
+  fi
   # Heap cap (R16-01): --memory 512m bounds the cgroup, but Node's default
   # heap ignores it and can OOM-kill mid-diagnosis. Cap old-space at 384
   # (the Dockerfile.basic image ENV value), leaving 128m of the cgroup for
@@ -235,6 +284,8 @@ make_app() {
 }
 mkdir -m 0700 "$proof/consent"
 chown 1000:1000 "$proof/consent"
+mkdir -m 0700 "$proof/db"
+chown 1000:1000 "$proof/db"
 make_app "$preview" 18790 "$proof/app.env"
 trap 'docker rm -f "$preview" >/dev/null 2>&1 || true' EXIT
 docker start "$preview" >/dev/null
