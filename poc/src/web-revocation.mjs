@@ -35,6 +35,17 @@ const MAX_SERIAL_HEX_LENGTH = 40;
 function isRecord(value) {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+function isUnknownArray(value) {
+    return Array.isArray(value);
+}
+/**
+ * Injected fetcher at the unknown boundary. Only the callable check is
+ * runtime-verifiable; a wrong-signature fetcher throws when called (callers
+ * catch it fail-closed) and its return value is re-validated as unknown.
+ */
+function isRevocationEvidenceFetcher(value) {
+    return typeof value === "function";
+}
 /**
  * シリアル・ハッシュ等の16進文字列を正規化する（`0x` 接頭辞・コロン・空白を除去し小文字化）。
  * 形式外は null。呼び出し側は null を「一致しない」として扱い、決して一致扱いにしない。
@@ -264,7 +275,7 @@ function verifyCrlRevocationValue(certificate, crlEvidence, now, options) {
             });
         }
         const entriesRaw = crlEvidence["revokedEntries"];
-        if (!Array.isArray(entriesRaw)) {
+        if (!isUnknownArray(entriesRaw)) {
             failures.push({
                 code: "invalid-revoked-entry",
                 message: "CRL の失効エントリの一覧を判読できないため判定できませんでした。",
@@ -641,7 +652,7 @@ function certificateForRequest(certificate) {
     };
 }
 async function fetchAndVerifyCrlValue(certificate, fetcher, url, now, options) {
-    if (typeof fetcher !== "function") {
+    if (!isRevocationEvidenceFetcher(fetcher)) {
         const missing = verifyCrlRevocationValue(certificate, null, now, options);
         return prependCrlFailure(missing, "fetcher-missing", "CRL の取得関数が指定されていないため、失効状態は未確認です。");
     }
@@ -660,7 +671,7 @@ async function fetchAndVerifyCrlValue(certificate, fetcher, url, now, options) {
     return verifyCrlRevocationValue(certificate, fetched, now, options);
 }
 async function fetchAndVerifyOcspValue(certificate, fetcher, url, now, options) {
-    if (typeof fetcher !== "function") {
+    if (!isRevocationEvidenceFetcher(fetcher)) {
         const missing = verifyOcspRevocationValue(certificate, null, now, options);
         return prependOcspFailure(missing, "fetcher-missing", "OCSP の取得関数が指定されていないため、失効状態は未検証です。");
     }

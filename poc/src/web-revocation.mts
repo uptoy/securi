@@ -178,8 +178,39 @@ interface ParsedCertificateRef {
   readonly issuerKeyHash: string | null;
 }
 
+/** Mutable accumulators filled while evidence is parsed; builders read them. */
+interface CrlResultFields {
+  serialNumber: string | null;
+  thisUpdate: number | null;
+  nextUpdate: number | null;
+  checkedAt: number | null;
+}
+
+interface OcspResultFields {
+  serialNumber: string | null;
+  producedAt: number | null;
+  thisUpdate: number | null;
+  nextUpdate: number | null;
+  checkedAt: number | null;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isUnknownArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
+/**
+ * Injected fetcher at the unknown boundary. Only the callable check is
+ * runtime-verifiable; a wrong-signature fetcher throws when called (callers
+ * catch it fail-closed) and its return value is re-validated as unknown.
+ */
+function isRevocationEvidenceFetcher(
+  value: unknown,
+): value is RevocationEvidenceFetcher {
+  return typeof value === "function";
 }
 
 /**
@@ -306,12 +337,7 @@ function buildCrlResult(
   status: CrlRevocationStatus,
   failures: readonly Failure[],
   successEvidence: string | null,
-  fields: {
-    readonly serialNumber: string | null;
-    readonly thisUpdate: number | null;
-    readonly nextUpdate: number | null;
-    readonly checkedAt: number | null;
-  },
+  fields: CrlResultFields,
 ): CrlRevocationResult {
   const frozen = freezeFailures(failures);
   return Object.freeze({
@@ -345,10 +371,10 @@ function verifyCrlRevocationValue(
   const cert = parseCertificateRef(certificate);
   const nowMs = parseInstant(now);
   const maxAgeMs = resolveMaxAgeMs(options);
-  const fields = {
+  const fields: CrlResultFields = {
     serialNumber: cert?.serialNumber ?? null,
-    thisUpdate: null as number | null,
-    nextUpdate: null as number | null,
+    thisUpdate: null,
+    nextUpdate: null,
     checkedAt: nowMs,
   };
   if (cert === null) {
@@ -460,13 +486,13 @@ function verifyCrlRevocationValue(
     }
 
     const entriesRaw: unknown = crlEvidence["revokedEntries"];
-    if (!Array.isArray(entriesRaw)) {
+    if (!isUnknownArray(entriesRaw)) {
       failures.push({
         code: "invalid-revoked-entry",
         message: "CRL の失効エントリの一覧を判読できないため判定できませんでした。",
       });
     } else {
-      for (const entryRaw of entriesRaw as unknown[]) {
+      for (const entryRaw of entriesRaw) {
         if (!isRecord(entryRaw)) {
           failures.push({
             code: "invalid-revoked-entry",
@@ -561,13 +587,7 @@ function buildOcspResult(
   failures: readonly Failure[],
   successReason: string,
   successEvidence: string | null,
-  fields: {
-    readonly serialNumber: string | null;
-    readonly producedAt: number | null;
-    readonly thisUpdate: number | null;
-    readonly nextUpdate: number | null;
-    readonly checkedAt: number | null;
-  },
+  fields: OcspResultFields,
 ): OcspRevocationResult {
   const frozen = freezeFailures(failures);
   return Object.freeze({
@@ -600,11 +620,11 @@ function verifyOcspRevocationValue(
   const cert = parseCertificateRef(certificate);
   const nowMs = parseInstant(now);
   const maxAgeMs = resolveMaxAgeMs(options);
-  const fields = {
-    serialNumber: null as string | null,
-    producedAt: null as number | null,
-    thisUpdate: null as number | null,
-    nextUpdate: null as number | null,
+  const fields: OcspResultFields = {
+    serialNumber: null,
+    producedAt: null,
+    thisUpdate: null,
+    nextUpdate: null,
     checkedAt: nowMs,
   };
   if (cert === null) {
@@ -964,7 +984,7 @@ async function fetchAndVerifyCrlValue(
   now: unknown,
   options: unknown,
 ): Promise<CrlRevocationResult> {
-  if (typeof fetcher !== "function") {
+  if (!isRevocationEvidenceFetcher(fetcher)) {
     const missing = verifyCrlRevocationValue(certificate, null, now, options);
     return prependCrlFailure(
       missing,
@@ -975,7 +995,7 @@ async function fetchAndVerifyCrlValue(
   const certForRequest = certificateForRequest(certificate);
   let fetched: unknown;
   try {
-    fetched = await (fetcher as RevocationEvidenceFetcher)({
+    fetched = await fetcher({
       url: typeof url === "string" && url.length > 0 ? url : null,
       certificate: certForRequest,
     });
@@ -997,7 +1017,7 @@ async function fetchAndVerifyOcspValue(
   now: unknown,
   options: unknown,
 ): Promise<OcspRevocationResult> {
-  if (typeof fetcher !== "function") {
+  if (!isRevocationEvidenceFetcher(fetcher)) {
     const missing = verifyOcspRevocationValue(certificate, null, now, options);
     return prependOcspFailure(
       missing,
@@ -1008,7 +1028,7 @@ async function fetchAndVerifyOcspValue(
   const certForRequest = certificateForRequest(certificate);
   let fetched: unknown;
   try {
-    fetched = await (fetcher as RevocationEvidenceFetcher)({
+    fetched = await fetcher({
       url: typeof url === "string" && url.length > 0 ? url : null,
       certificate: certForRequest,
     });
