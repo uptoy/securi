@@ -25,12 +25,12 @@ import { ALLOWED_WEB_CHECK_HANDLERS, createWebCheckBridge } from './web-check-br
 import { adaptWebCheckFindings, unconfirmedWebCheckChecks } from './web-check-adapter.mjs';
 import { combineSignals, isAbortError, throwIfAborted } from './web-abort.mjs';
 import { ConsentWatchError, createConsentWatch } from './web-consent-watch.mjs';
-import { checkConsentForDiagnosis } from './web-consent.mjs';
+import { checkConsentForDiagnosis, isConsentRecord } from './web-consent.mjs';
 import { isRecord } from './web-types.mjs';
 import type { WebCheck } from './web-types.mjs';
 import type { CertificateEvidence, ErrorResponseInput as PassiveErrorResponseInput, PassiveAuditResult, ScriptResponseResult, SecondModernTlsResult, TlsCallbackValue } from './web-passive.mjs';
 import type { ScriptEvidenceResult, ScriptEvidenceSummary } from './web-advisories.mjs';
-import type { ConsentRecord } from './web-consent.mjs';
+import type { DiagnosisConsentCheckResult } from './web-consent.mjs';
 import type { ConsentWatch, ConsentRecordSource } from './web-consent-watch.mjs';
 import type { CarpathianFeed } from './web-carpathian-feed.mjs';
 import type { ValidateDnssecFn } from './web-dns.mjs';
@@ -49,17 +49,37 @@ interface BufferCtorLike {
   byteLength(data: string): number;
 }
 
+interface FunctionRecord {
+  readonly [key: string]: unknown;
+}
+
+function isFunctionRecord(value: unknown): value is FunctionRecord {
+  return typeof value === 'function';
+}
+
+type IsBufferFn = (value: unknown) => boolean;
+type ByteLengthFn = (data: string) => number;
+
+function isIsBufferFn(value: unknown): value is IsBufferFn {
+  return typeof value === 'function';
+}
+
+function isByteLengthFn(value: unknown): value is ByteLengthFn {
+  return typeof value === 'function';
+}
+
 const bufferSpecifier: string = 'node:buffer';
 const bufferModule: unknown = await import(bufferSpecifier);
 const bufferValue: unknown = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (typeof bufferValue !== 'function') {
+if (!isFunctionRecord(bufferValue)) {
   throw new TypeError('node:buffer の Buffer を取得できませんでした');
 }
-const bufferRecord: Record<string, unknown> = bufferValue as unknown as Record<string, unknown>;
-if (typeof bufferRecord['isBuffer'] !== 'function' || typeof bufferRecord['byteLength'] !== 'function') {
+const isBufferRaw: unknown = bufferValue['isBuffer'];
+const byteLengthRaw: unknown = bufferValue['byteLength'];
+if (!isIsBufferFn(isBufferRaw) || !isByteLengthFn(byteLengthRaw)) {
   throw new TypeError('node:buffer の Buffer.isBuffer / Buffer.byteLength を取得できませんでした');
 }
-const Buffer: BufferCtorLike = bufferValue as unknown as BufferCtorLike;
+const Buffer: BufferCtorLike = { isBuffer: isBufferRaw, byteLength: byteLengthRaw };
 
 /** assetBudgetForMode の戻り値。 */
 export interface AssetBudget {
@@ -227,8 +247,9 @@ const INCOMPLETE_TRANSPORT = new Map([
 ]);
 
 function incompleteTransportReport(target: string, error: unknown): PassiveAuditResult {
-  const evidence = error instanceof PassiveAuditError && INCOMPLETE_TRANSPORT.get(error.code);
-  if (!evidence) throw error;
+  const evidence: string | undefined = error instanceof PassiveAuditError
+    ? INCOMPLETE_TRANSPORT.get(error.code) : undefined;
+  if (evidence === undefined) throw error;
   return {
     target, observedAt: new Date().toISOString(), httpStatus: null,
     checks: [
@@ -298,7 +319,7 @@ function rejectionError(error: unknown): Error {
 
 function withWebCheckDeadline<T>(promise: Promise<T>, deadlineMs: number): Promise<T> {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { reject(new Error(`request timed out after ${deadlineMs} ms`)); }, deadlineMs);
+    const timer = setTimeout(() => { reject(new Error(`request timed out after ${String(deadlineMs)} ms`)); }, deadlineMs);
     promise.then(
       (value) => { clearTimeout(timer); resolve(value); },
       (error: unknown) => { clearTimeout(timer); reject(rejectionError(error)); },
@@ -332,17 +353,47 @@ function tlsReferenceTime(value: unknown): number {
   return Number.isFinite(time) && new Date(time).toISOString() === value.replace(/(\d{2}:\d{2}:\d{2})Z$/, '$1.000Z') ? time : NaN;
 }
 
-function matchingTlsReference(reference: TlsReference | undefined, host: string, observed: TlsCallbackValue | undefined, now: number): TlsReference | undefined {
-  if (reference?.host !== host || observed?.authorized !== true
-      || !SHA256.test(reference.leafSha256 ?? '') || reference.leafSha256 !== observed.leafSha256
-      || !TLS_REFERENCE_PROTOCOLS.every((protocol) => TLS_REFERENCE_STATES.has(reference.protocols?.[protocol]))
-      || !CRL_REFERENCE_STATES.has(reference.crl?.status) || !SHA256.test(reference.crl.sha256 ?? '')) return undefined;
+interface TlsReferenceView {
+  readonly host?: unknown;
+  readonly observedAt?: unknown;
+  readonly leafSha256?: unknown;
+  readonly protocols?: unknown;
+  readonly crl?: unknown;
+  readonly intermediateCrl?: unknown;
+}
+
+function isMatchingTlsReference(
+  reference: TlsReferenceView | undefined,
+  host: string,
+  observed: TlsCallbackValue | undefined,
+  now: number,
+): reference is TlsReference {
+  if (reference === undefined || observed === undefined) return false;
+  const authorizedUnknown: unknown = observed.authorized;
+  if (reference.host !== host || authorizedUnknown !== true) return false;
+  const leafSha256: unknown = reference.leafSha256;
+  if (typeof leafSha256 !== 'string' || !SHA256.test(leafSha256) || leafSha256 !== observed.leafSha256) return false;
+  const protocols: unknown = reference.protocols;
+  if (!isRecord(protocols)) return false;
+  if (!TLS_REFERENCE_PROTOCOLS.every((protocol) => {
+    const state: unknown = protocols[protocol];
+    return typeof state === 'string' && TLS_REFERENCE_STATES.has(state);
+  })) return false;
+  const crl: unknown = reference.crl;
+  if (!isRecord(crl)) return false;
+  const crlStatus: unknown = crl['status'];
+  if (typeof crlStatus !== 'string' || !CRL_REFERENCE_STATES.has(crlStatus)) return false;
+  const crlSha256: unknown = crl['sha256'];
+  if (typeof crlSha256 !== 'string' || !SHA256.test(crlSha256)) return false;
   const measured = tlsReferenceTime(reference.observedAt);
-  const verified = tlsReferenceTime(reference.crl.verifiedAt);
-  const expiry = tlsReferenceTime(reference.crl.expiresAt);
-  if (!(measured <= now && now - measured <= TLS_REFERENCE_MAX_AGE_MS
-      && verified <= now && now - verified <= TLS_REFERENCE_MAX_AGE_MS && now < expiry)) return undefined;
-  return reference;
+  const verified = tlsReferenceTime(crl['verifiedAt']);
+  const expiry = tlsReferenceTime(crl['expiresAt']);
+  return measured <= now && now - measured <= TLS_REFERENCE_MAX_AGE_MS
+    && verified <= now && now - verified <= TLS_REFERENCE_MAX_AGE_MS && now < expiry;
+}
+
+function matchingTlsReference(reference: TlsReference | undefined, host: string, observed: TlsCallbackValue | undefined, now: number): TlsReference | undefined {
+  return isMatchingTlsReference(reference, host, observed, now) ? reference : undefined;
 }
 
 // Saved-CRL evidence from the offline loader (modes.mjs
@@ -362,7 +413,8 @@ function offlineCrlEvidence(result: OfflineRevocationEntry | null | undefined): 
   const crlSha256: string | undefined = result?.crlSha256;
   const verifiedAt: string | undefined = result?.verifiedAt;
   const nextUpdate: string | undefined = result?.nextUpdate;
-  if (!status || !leafSha256 || !SHA256.test(leafSha256) || !crlSha256 || !SHA256.test(crlSha256)
+  if (status === null || leafSha256 === undefined || leafSha256 === '' || !SHA256.test(leafSha256)
+    || crlSha256 === undefined || crlSha256 === '' || !SHA256.test(crlSha256)
     || typeof verifiedAt !== 'string' || typeof nextUpdate !== 'string') return null;
   return {
     leafSha256,
@@ -379,7 +431,7 @@ function offlineRevocationReference(
     .map(offlineCrlEvidence).filter((entry): entry is OfflineCrlEvidence => entry !== null);
   if (!list.length) return fallback;
   const intermediates: ReadonlySet<string> = new Set((observation?.intermediateOcsp ?? [])
-    .map(({ fingerprint }) => fingerprint).filter(fingerprint => SHA256.test(fingerprint ?? '')));
+    .map(({ fingerprint }) => fingerprint).filter(fingerprint => SHA256.test(fingerprint)));
   const leaf: OfflineCrlEvidence | undefined = list.find((entry) => entry.leafSha256 === observation?.leafSha256)
     ?? list[0];
   const intermediate: OfflineCrlEvidence | undefined = list.find((entry) => entry.leafSha256 !== leaf?.leafSha256
@@ -417,11 +469,12 @@ function expandUnavailableModeChecks(checks: WebCheck[], selectors: readonly str
     ['tls-negotiated', '接続で選択された TLS バージョンと暗号スイート', true, 'tls'],
     ['cookie-flags', '公開ルートの Cookie 属性', false, 'cookies'],
   ];
+  const fallbackDkimRow: ModeCheckRow = ['dkim', 'DKIM（公開鍵）', false];
   const mail: readonly ModeCheckRow[] = [
     ['spf', 'SPF（送信元の認証）'],
     ['dmarc', 'DMARC（なりすまし対策）'],
-    ...(selectors.length ? selectors.map((selector, index): ModeCheckRow => [`dkim-${index + 1}`, `DKIM（公開鍵）— ${selector}`, index === 0])
-      : [['dkim', 'DKIM（公開鍵）', false] as ModeCheckRow]),
+    ...(selectors.length ? selectors.map((selector, index): ModeCheckRow => [`dkim-${String(index + 1)}`, `DKIM（公開鍵）— ${selector}`, index === 0])
+      : [fallbackDkimRow]),
   ];
   const dns: readonly ModeCheckRow[] = [
     ['dns-mx', 'MX（メール配送先）', false], ['dns-caa', 'CAA（証明書発行の認可）', false],
@@ -445,7 +498,7 @@ function isolatedReplayCheck(observation: { readonly requests: { readonly asset:
     id: 'offline-isolated-browser', category: 'external', title: '隔離ブラウザーでのページ実行',
     scoreable: false, status: observation ? 'observed' : 'unverified',
     source: '保存した公開応答の隔離ブラウザー再生',
-    observedValue: observation ? `文書 1 件、資産 ${observation.requests.asset} 件を再生` : '隔離再生の観測を取得できませんでした。',
+    observedValue: observation ? `文書 1 件、資産 ${String(observation.requests.asset)} 件を再生` : '隔離再生の観測を取得できませんでした。',
     evidence: '保存素材の実行結果です。実サイトのブラウザー動作、操作後の挙動、遮断された宛先の応答は未確認です。',
     criterion: 'ネットワークを隔離した再生の観測を取得できた場合に確認済みとします。',
   };
@@ -457,15 +510,20 @@ function referenceEvidence(
   retire: ReturnType<typeof prepareRetireCatalog> | undefined,
   referenceConflicts: readonly { readonly url: string; readonly name: string }[],
 ): ReferenceComponent[] {
-  const inventoryView = inventory as { readonly components?: unknown } | null | undefined;
-  if (!Array.isArray(inventoryView?.components)) return [];
-  const inventoryComponents: readonly unknown[] = inventoryView.components;
+  if (!isRecord(inventory)) return [];
+  const componentsValue: unknown = inventory['components'];
+  if (!Array.isArray(componentsValue)) return [];
+  const inventoryComponents: readonly unknown[] = componentsValue;
   const components: ReferenceComponent[] = inventoryComponents.flatMap((entry: unknown): ReferenceComponent[] => {
-    const { name, version } = entry as { readonly name: unknown; readonly version: unknown };
+    if (!isRecord(entry)) return [];
+    const name: unknown = entry['name'];
+    const version: unknown = entry['version'];
     const id: string | undefined = typeof name === 'string' ? COMPONENT_IDS.get(name) : undefined;
-    return id ? [{ name: id, version }] : [];
+    return id !== undefined ? [{ name: id, version }] : [];
   });
-  if (!references.length || !retire?.format) return components;
+  if (references.length === 0 || retire === undefined) return components;
+  const retireFormat: unknown = retire.format;
+  if (retireFormat === undefined || retireFormat === '') return components;
   // Scan observed URL text locally; no script bodies or additional requests are involved.
   return [...components, ...detectReferenceComponents(references, retire, { referenceConflicts })];
 }
@@ -476,8 +534,8 @@ async function captureReplayScript(
   assets: ReplayAsset[],
 ): Promise<ScriptResponseResult> {
   const response = await read(url);
-  const responseBody = response?.body;
-  if (response?.status !== 200 || response.truncated || !Buffer.isBuffer(responseBody)
+  const responseBody = response.body;
+  if (response.status !== 200 || response.truncated === true || !Buffer.isBuffer(responseBody)
       || responseBody === undefined || responseBody.length === 0
       || responseBody.length > MAX_REPLAY_SCRIPT_BYTES || assets.length >= MAX_REPLAY_SCRIPTS
       || !REPLAY_SCRIPT_TYPE.test(response.contentType ?? '')) return response;
@@ -494,11 +552,12 @@ async function captureReplayScript(
 export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian = false, inspectOwnScripts = false, validateDnssec, inspectModernTls = false,
   replayOwnPage, tlsReference, offlineRevocation, inspectCrawl = false, pinnedPageReader = createPinnedPageReader, pinnedAssetReader = createPinnedAssetReader, scriptEvidenceCollector = collectScriptEvidence,
   inspectWebCheck = false, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs,
-  transport = runPassiveAudit, mail = inspectMailDns, dns = inspectPublicDns, signal: factorySignal, consentRecord, consentIntervalMs, consentNowFn, consentSetTimeoutFn, consentClearTimeoutFn }: CreateWebAuditOptions = {} as CreateWebAuditOptions): WebAuditFn {
+  transport = runPassiveAudit, mail = inspectMailDns, dns = inspectPublicDns, signal: factorySignal, consentRecord, consentIntervalMs, consentNowFn, consentSetTimeoutFn, consentClearTimeoutFn }: CreateWebAuditOptions = { allowedHosts: [] }): WebAuditFn {
   // A bad signal stops startup, not each diagnosis (same contract as the
   // Web-Check bridge validation below). combineSignals throws TypeError.
   if (factorySignal != null) combineSignals([factorySignal]);
-  if (!dkimByHost || typeof dkimByHost !== 'object' || Array.isArray(dkimByHost)) {
+  const dkimByHostUnknown: unknown = dkimByHost;
+  if (!isRecord(dkimByHostUnknown)) {
     throw new Error('Invalid DKIM selector configuration.');
   }
   validateReputationSnapshot(feodo, 'feodo');
@@ -508,14 +567,15 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
   const retire = advisories === undefined ? undefined : prepareRetireCatalog(advisories);
   const eol = lifecycle === undefined ? undefined : prepareLifecycle(lifecycle);
   const kev = kevCatalog === undefined ? undefined : prepareKevCatalog(kevCatalog);
-  const selectors = new Map(Object.entries(dkimByHost).map(([host, values]) => {
+  const selectors = new Map(Object.entries(dkimByHostUnknown).map(([host, values]) => {
     validatePassiveTarget('https://' + host + '/', allowedHosts);
     return [host, validateDkimSelectors(values)];
   }));
   // A bad Web-Check config stops startup, not each diagnosis. Bridge
   // construction throws TypeError for a missing fetchJson, a non-loopback
   // baseUrl, or a bad timeout; validate that contract once here.
-  if (webCheck !== undefined && typeof webCheck?.fetchChecks !== 'function') {
+  const webCheckUnknown: unknown = webCheck;
+  if (webCheck !== undefined && (!isRecord(webCheckUnknown) || typeof webCheckUnknown['fetchChecks'] !== 'function')) {
     throw new TypeError('Invalid Web-Check bridge configuration.');
   }
   if (webCheckFetchJson !== undefined) {
@@ -557,7 +617,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
     const abortedNow = () => effectiveSignal?.aborted === true;
     const abortError = (error: unknown): boolean => abortedNow() || isAbortError(error);
     const abortedReport = (checks: WebCheck[], httpStatus: number | null | undefined = null): WebAuditReport => {
-      const projection = projectForMode(checks, auditMode as string);
+      const projection = projectForMode(checks, auditMode ?? '');
       return {
         target: canonical, observedAt: new Date().toISOString(), httpStatus,
         checks: projection.displayed, aborted: true,
@@ -594,7 +654,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
     const effectiveConsentRecord = callConsentRecord !== undefined ? callConsentRecord : consentRecord;
     if (effectiveConsentRecord !== undefined) {
       consentWatch = createConsentWatch({
-        record: effectiveConsentRecord as ConsentRecordSource, host, diagnosisKind: 'passive-check',
+        record: effectiveConsentRecord === null ? () => null : effectiveConsentRecord, host, diagnosisKind: 'passive-check',
         intervalMs: consentIntervalMs, nowFn: consentNowFn,
         setTimeoutFn: consentSetTimeoutFn, clearTimeoutFn: consentClearTimeoutFn,
       });
@@ -606,14 +666,14 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
     // the last scheduled check, so revocation is never blind for a whole
     // interval at a stage boundary. Without a watch this stays a no-op.
     const assertConsent = async () => { if (consentWatch) await consentWatch.assertValidAsync(); };
-    let markup: string | null = null;
+    const markupRef: { value: string | null } = { value: null };
     let signalHeaders: Record<string, unknown> | undefined;
     let errorResponse: PassiveErrorResponseInput | undefined;
     let upgradeInsecureRequests: boolean | null = null;
     let address: string | undefined;
     let tlsObservation: TlsCallbackValue | undefined;
     let certificateEvidence: CertificateEvidence | undefined;
-    let resolved = false;
+    const transportProgress: { requestingSeen: boolean } = { requestingSeen: false };
     const readDns = () => auxiliaryDns(() => raceWithAbort(dns(host, {
       validateDnssec: !publicOnly && host === getOwnHost() && allowedHosts.includes(host) ? validateDnssec : undefined,
       signal: effectiveSignal,
@@ -625,13 +685,15 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
         allowedHosts: targetHosts, includeHtml: !publicOnly || publicHtml, detailedHeaders: auditMode === 'detailed',
         signal: effectiveSignal,
         onProgress(phase) {
-          if (phase === 'requesting') resolved = true;
+          if (phase === 'requesting') transportProgress.requestingSeen = true;
           if (phase !== 'evaluating') onProgress?.(phase);
         },
         observeHttpRedirect: !publicOnly,
         onHtml: (value, meta) => {
-          markup = value;
-          upgradeInsecureRequests = meta?.upgradeInsecureRequests ?? null;
+          markupRef.value = value;
+          const metaUnknown: unknown = meta;
+          const upgrade: unknown = isRecord(metaUnknown) ? metaUnknown['upgradeInsecureRequests'] : undefined;
+          upgradeInsecureRequests = typeof upgrade === 'boolean' ? upgrade : null;
         },
         onSignalHeaders: (value) => { signalHeaders = value; },
         onErrorResponse: (value) => { errorResponse ??= value; },
@@ -645,7 +707,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
         } : {}),
       }).catch((error: unknown) => {
         const partial = incompleteTransportReport(canonical, error);
-        markup = null;
+        markupRef.value = null;
         signalHeaders = undefined;
         errorResponse = undefined;
         upgradeInsecureRequests = null;
@@ -667,7 +729,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
       // No modeProjection: !publicHtml means no explicit mode was given, so
       // this is never simple mode; the filter below is scope exclusion.
       const checks = result.checks.filter(check => check.category !== 'cookies' && check.category !== 'https');
-      if (resolved) checks.push(...await readDns());
+      if (transportProgress.requestingSeen) checks.push(...await readDns());
       checks.push({ id: 'limited-scope', category: 'dns', title: '公開設定の簡易チェック',
         status: 'observed', scoreable: false, evidence: '公開DNSと、HTTPS HEAD応答の証明書・ヘッダーのみを確認します。' });
       await assertConsent();
@@ -677,8 +739,8 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
     // gets this row by design; only the main includeHtml path reaches here.
     // The id stays out of SIMPLE_IDS and scoreable:false, so simple mode
     // withholds it via projection without any policy change.
-    const errorResponseChecks = inspectErrorResponse(errorResponse) as unknown as WebCheck[];
-    const inspectDns = !publicHtml || resolved;
+    const errorResponseChecks: WebCheck[] = inspectErrorResponse(errorResponse);
+    const inspectDns = !publicHtml || transportProgress.requestingSeen;
     const dnsChecks = inspectDns ? await readDns() : [];
     await assertConsent();
     if (abortedNow()) return abortedReport([
@@ -721,7 +783,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
         // bridges that ignore the signal.
         const deadlineController = new AbortController();
         const deadlineTimer = setTimeout(() => {
-          deadlineController.abort(new Error(`request timed out after ${deadlineMs} ms`));
+          deadlineController.abort(new Error(`request timed out after ${String(deadlineMs)} ms`));
         }, deadlineMs);
         try {
           const bridgeSignal = effectiveSignal
@@ -762,7 +824,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
     let styleReferences: string[] = [];
     let scriptHints: { url: string; name: string; version: string }[] = [];
     let scriptConflicts: { url: string; name: string }[] = [];
-    const signals = inspectPublicHtml(markup, {
+    const signals: WebCheck[] = inspectPublicHtml(markupRef.value, {
       target: canonical,
       headers: signalHeaders,
       separateInfrastructure: publicHtml && auditMode === 'detailed',
@@ -770,25 +832,27 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
         scriptReferences = references;
         scriptHints = hints.flatMap(({ url, name, version }) => {
           const id = COMPONENT_IDS.get(name);
-          return id ? [{ url, name: id, version }] : [];
+          return id !== undefined ? [{ url, name: id, version }] : [];
         });
         scriptConflicts = conflicts.flatMap(({ url, name }) => {
           const id = COMPONENT_IDS.get(name);
-          return id ? [{ url, name: id }] : [];
+          return id !== undefined ? [{ url, name: id }] : [];
         });
       },
       onStyleReferences: (references) => { styleReferences = references; },
-    }) as unknown as WebCheck[];
+    });
     const js = signals.find(check => check.id === 'js-inventory');
     await assertConsent();
     if (abortedNow()) return abortedReport(collectedSoFar(...signals), result.httpStatus);
     let components: readonly ReferenceComponent[] = referenceEvidence(scriptReferences, js, retire, scriptConflicts);
     let scripts: ScriptEvidenceSummary | undefined;
+    const replayHttpStatus: number | null | undefined = result.httpStatus;
     const replayAllowed = detailed && typeof replayOwnPage === 'function'
-      && Number.isInteger(result.httpStatus) && (result.httpStatus as number) >= 200 && (result.httpStatus as number) < 300
-      && typeof markup === 'string' && (markup as unknown as string).trim() && Buffer.byteLength(markup) <= MAX_REPLAY_HTML_BYTES;
+      && typeof replayHttpStatus === 'number' && Number.isInteger(replayHttpStatus) && replayHttpStatus >= 200 && replayHttpStatus < 300
+      && typeof markupRef.value === 'string' && markupRef.value.trim() !== '' && Buffer.byteLength(markupRef.value) <= MAX_REPLAY_HTML_BYTES;
     const replayAssets: ReplayAsset[] = [];
-    if (inspectOwnScripts && detailed && address && retire?.format) {
+    if (inspectOwnScripts && detailed && address !== undefined && address !== ''
+      && retire !== undefined && retire.format !== undefined && retire.format !== '') {
       const origin = new URL(canonical).origin;
       const readBase = createPinnedScriptReader(host, address, { signal: effectiveSignal });
       // R16-02: never start a new script fetch after abort/deadline;
@@ -816,7 +880,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
         if (js) {
           const versions = [...new Set(inspected.detections.filter(({ method }) => isContentMethod(method))
             .map(({ name, version }) => `${name} ${version}`))];
-          const source = `同一オリジンの JS ${scripts.sameOrigin} 件中、本文を照合 ${scripts.inspected} 件`;
+          const source = `同一オリジンの JS ${String(scripts.sameOrigin)} 件中、本文を照合 ${String(scripts.inspected)} 件`;
           const found = versions.length ? `本文で確認した版: ${versions.slice(0, 10).join('、')}` : '本文から版を確認できたライブラリなし';
           signals[signals.indexOf(js)] = {
             ...js,
@@ -829,7 +893,8 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
     }
     let assetChecks: WebCheck[] = [];
     const assetBudget = assetBudgetForMode(auditMode, publicOnly);
-    if (assetBudget.maxScripts > 0 && address && markup) {
+    const assetMarkup: string | null = markupRef.value;
+    if (assetBudget.maxScripts > 0 && address !== undefined && address !== '' && assetMarkup !== null && assetMarkup !== '') {
       try {
         const baseReader = pinnedAssetReader(host, address, { signal: effectiveSignal });
         // R16-02: no new asset fetch after abort/deadline.
@@ -867,7 +932,8 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
     await assertConsent();
     if (abortedNow()) return abortedReport(collectedSoFar(...signals, ...assetChecks), result.httpStatus);
     let crawlChecks: WebCheck[] = [];
-    if (inspectCrawl && address && markup) {
+    const crawlMarkup: string | null = markupRef.value;
+    if (inspectCrawl && address !== undefined && address !== '' && crawlMarkup !== null && crawlMarkup !== '') {
       const budget = crawlBudgetForMode(auditMode, publicOnly);
       if (budget.maxPages > 0) {
         // Crawl consent gate (C2): subpage fetches (depth >= 1) require a
@@ -882,10 +948,11 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
         if (effectiveConsentRecord !== undefined && budget.maxDepth >= 1) {
           try {
             const rawRecord: unknown = typeof effectiveConsentRecord === 'function'
-              ? (effectiveConsentRecord as unknown as () => unknown)() : effectiveConsentRecord;
+              ? effectiveConsentRecord() : effectiveConsentRecord;
             const currentRecord: unknown = await rawRecord;
-            const verdict = checkConsentForDiagnosis(currentRecord as ConsentRecord, host, 'link-check',
-              consentNowFn ? consentNowFn() : Date.now());
+            const verdict: DiagnosisConsentCheckResult = isConsentRecord(currentRecord)
+              ? checkConsentForDiagnosis(currentRecord, host, 'link-check', consentNowFn ? consentNowFn() : Date.now())
+              : { ok: false, reason: 'invalid-record' };
             if (!verdict.ok) {
               crawlSkipReason = `同意記録にリンク確認（link-check）の許可がないため、下層ページの取得をスキップしました（理由: ${verdict.reason}）。トップページのみを確認しています。`;
             }
@@ -903,11 +970,19 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
             const baseReader = pinnedPageReader(host, address, { signal: effectiveSignal });
             const reader = {
               // R16-02: no new crawl fetch after abort/deadline.
-              fetchPage: async (raw: string): Promise<PageFetchResult> => { await assertConsent(); throwIfAborted(effectiveSignal); return baseReader.fetchPage(raw) as Promise<PageFetchResult>; },
-              fetchText: async (raw: string): Promise<TextFetchResult> => { await assertConsent(); throwIfAborted(effectiveSignal); return baseReader.fetchText(raw) as unknown as Promise<TextFetchResult>; },
+              fetchPage: async (raw: string): Promise<PageFetchResult> => {
+                await assertConsent(); throwIfAborted(effectiveSignal);
+                const pageResult = await baseReader.fetchPage(raw);
+                return { status: pageResult.status, headers: pageResult.headers, html: pageResult.html ?? null };
+              },
+              fetchText: async (raw: string): Promise<TextFetchResult> => {
+                await assertConsent(); throwIfAborted(effectiveSignal);
+                const textResult = await baseReader.fetchText(raw);
+                return { status: textResult.status, text: textResult.text ?? null };
+              },
             };
             const crawl = await raceWithAbort(crawlSite({
-              origin: new URL(canonical).origin, rootHtml: markup,
+              origin: new URL(canonical).origin, rootHtml: crawlMarkup,
               fetchPage: reader.fetchPage, fetchText: reader.fetchText, budget,
             }), effectiveSignal);
             crawlChecks = crawlChecksOf(crawl);
@@ -948,7 +1023,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
     // Own-host detailed (detailed) and public detailed both already fetched
     // the target's pinned address; the second handshake reuses that address.
     if (inspectModernTls && (detailed || (publicOnly && auditMode === 'detailed'))
-        && address && tlsObservation?.authorized && !abortedNow()) {
+        && address !== undefined && address !== '' && tlsObservation?.authorized === true && !abortedNow()) {
       onProgress?.('tls');
       await assertConsent();
       try {
@@ -967,8 +1042,8 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
     const productCheck = productAdvisories
       ? inspectProductAdvisories(signals, productAdvisories, { now: new Date() })
       : buildUnverifiedProductAdvisoryCheck();
-    const advisoryChecks = inspectAdvisoryChecks(components, retire, kev, { scripts, productCandidates: productCheck.candidates })
-      .map(check => check.status === 'review' ? { ...check, evidenceLevel: 'inferred' } : check) as unknown as WebCheck[];
+    const advisoryChecks: WebCheck[] = inspectAdvisoryChecks(components, retire, kev, { scripts, productCandidates: productCheck.candidates })
+      .map((check): WebCheck => check.status === 'review' ? { ...check, evidenceLevel: 'inferred' } : { ...check });
     const advisoryIds = new Set(advisoryChecks.map(check => check.id));
     if (!publicHtml && refreshCarpathian && !carpathianFeed) {
       carpathianFeed ??= import('./web-carpathian-feed.mjs')
@@ -985,32 +1060,33 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
       }
     }
     await assertConsent();
-    const checks = [
+    const checks: WebCheck[] = [
       ...result.checks.filter(check => !publicHtml || check.category !== 'https'),
       ...mailChecks, ...dnsChecks, ...webCheckChecks, ...signals.filter(check => !advisoryIds.has(check.id)), ...errorResponseChecks, ...assetChecks, ...crawlChecks,
-      ...passiveTlsChecks(tlsObservation, secondTls),
+      ...passiveTlsChecks(tlsObservation, secondTls).map((check) => ({ ...check })),
       ...(auditMode === 'detailed' ? [
-        ...(!publicHtml ? [detailedNegotiatedCipherCheck(tlsObservation, secondTls)] : []),
-        ...(publicHtml ? [passiveCertificateSignatureCheck(tlsObservation)] : []),
+        ...(!publicHtml ? [{ ...detailedNegotiatedCipherCheck(tlsObservation, secondTls) }] : []),
+        ...(publicHtml ? [{ ...passiveCertificateSignatureCheck(tlsObservation) }] : []),
         ...detailedTlsRevocationChecks(tlsObservation,
-          offlineRevocationReference(offlineRevocationResults, tlsObservation, tlsReference)),
-        detailedOcspStapleCheck(tlsObservation, certificateEvidence, Date.now()),
+          offlineRevocationReference(offlineRevocationResults, tlsObservation, tlsReference)).map((check) => ({ ...check })),
+        { ...detailedOcspStapleCheck(tlsObservation, certificateEvidence, Date.now()) },
       ] : []),
-      ...inspectResourceLoading(markup, {
+      ...inspectResourceLoading(markupRef.value, {
         target: canonical, upgradeInsecureRequests, includeStaticHostNames: false, includeDynamic: !explicitMode,
       }),
-      ...advisoryChecks, productCheck, inspectLifecycle(components, eol),
-      inspectFeodoSnapshot(address, feodo),
-      inspectLocalPsbl(address, localPsbl),
-      ...(snapshot || refreshCarpathian ? [inspectCarpathianSnapshot(address, snapshot)] : []),
-    ] as unknown as WebCheck[];
-    if (auditMode === 'detailed') checks.push(...(inspectDetailedPublicResponse(signalHeaders) as unknown as WebCheck[]));
+      ...advisoryChecks, { ...productCheck }, { ...inspectLifecycle(components, eol) },
+      { ...inspectFeodoSnapshot(address, feodo) },
+      { ...inspectLocalPsbl(address, localPsbl) },
+      ...(snapshot || refreshCarpathian ? [{ ...inspectCarpathianSnapshot(address, snapshot) }] : []),
+    ];
+    if (auditMode === 'detailed') checks.push(...inspectDetailedPublicResponse(signalHeaders).map((check) => ({ ...check })));
     let offlineReplay: ReplayObservation | undefined;
     if (replayAllowed && !abortedNow()) {
       await assertConsent();
       try {
-        if (typeof markup === 'string') {
-          const observation = await raceWithAbort(replayOwnPage({ html: markup, assets: replayAssets }, leaseId, { signal: effectiveSignal }), effectiveSignal);
+        const replayMarkup: string | null = markupRef.value;
+        if (typeof replayMarkup === 'string') {
+          const observation = await raceWithAbort(replayOwnPage({ html: replayMarkup, assets: replayAssets }, leaseId, { signal: effectiveSignal }), effectiveSignal);
           if (observation?.schemaVersion === 1 && observation.mode === 'offline-fixture-replay'
               && observation.status === 'observed') offlineReplay = observation;
         }
@@ -1024,7 +1100,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
     await assertConsent();
     const reference = detailed ? matchingTlsReference(tlsReference, host, tlsObservation, Date.now()) : undefined;
     const internalChecks = explicitMode ? expandUnavailableModeChecks(checks, configuredSelectors) : checks;
-    const projection = projectForMode(internalChecks, auditMode as string);
+    const projection = projectForMode(internalChecks, auditMode ?? '');
     return {
       ...result, checks: projection.displayed,
       ...(abortedNow() ? { aborted: true } : {}),
