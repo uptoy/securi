@@ -60,7 +60,7 @@ const tlsDetailIdsValue: unknown = isRecord(webTlsChecksModule) ? webTlsChecksMo
 if (!Array.isArray(tlsDetailIdsValue) || !tlsDetailIdsValue.every((value: unknown): value is string => typeof value === 'string')) {
   throw new TypeError('./web-tls-checks.mjs の TLS_DETAIL_IDS を取得できませんでした');
 }
-export const TLS_DETAIL_IDS: readonly string[] = tlsDetailIdsValue as readonly string[];
+export const TLS_DETAIL_IDS: readonly string[] = tlsDetailIdsValue;
 
 const toTlsCheckValue: unknown = isRecord(webTlsChecksModule) ? webTlsChecksModule['toTlsCheck'] : undefined;
 if (typeof toTlsCheckValue !== 'function') {
@@ -102,6 +102,14 @@ type ReadEntriesResult =
 
 // ---- 入力 ----
 
+// 文字列と原始値（数値・真理値・bigint）だけを文字列化する。null・undefined と
+// オブジェクトなどは空に倒す（既定の文字列化 “[object Object]” を判定に使わない）。
+function textOrEmpty(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return String(value);
+  return '';
+}
+
 function readEntries(raw: unknown): ReadEntriesResult {
   if (!Array.isArray(raw)) {
     const pretty = isRecord(raw) && Array.isArray(raw['scanResult']);
@@ -130,10 +138,10 @@ function readEntries(raw: unknown): ReadEntriesResult {
     const portValue: unknown = item['port'];
     entries.push(Object.freeze({
       id,
-      severity: String(severityValue ?? '').toUpperCase(),
+      severity: textOrEmpty(severityValue).toUpperCase(),
       finding: typeof findingValue === 'string' ? findingValue : '',
       ip: typeof ipValue === 'string' ? ipValue : '',
-      port: portValue == null ? '' : String(portValue),
+      port: textOrEmpty(portValue),
     }));
   }
   return { entries, invalid };
@@ -146,7 +154,7 @@ function splitIpField(value: string): { name: string; address: string } {
 }
 
 function normalizeHost(value: unknown): string {
-  return String(value ?? '').trim().toLowerCase().replace(/\.$/, '');
+  return textOrEmpty(value).trim().toLowerCase().replace(/\.$/, '');
 }
 
 /** 接続先ごとにまとめた項目の組。 */
@@ -192,7 +200,7 @@ function indexById(entries: readonly TestsslEntry[]): Map<string, TestsslEntry[]
 // 実行環境の時差（JST と UTC で 9 時間）だけずれるため、分解して UTC で組み立てる。存在しない日付は読まない。
 const TESTSSL_DATE = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/;
 export function parseTestsslDate(value: unknown): Date | null {
-  const match = TESTSSL_DATE.exec(String(value ?? '').trim());
+  const match = TESTSSL_DATE.exec(textOrEmpty(value).trim());
   if (!match) return null;
   const [year, month, day, hour, minute] = match.slice(1).map(Number);
   if (year === undefined || month === undefined || day === undefined || hour === undefined || minute === undefined) return null;
@@ -322,7 +330,7 @@ const OFFER_LABELS: Readonly<Record<string, string>> =
 // 暗号の行（例："TLSv1.2   xc02f   ECDHE-RSA-AES128-GCM-SHA256   ECDH 253   AESGCM   128   TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"）。
 // 鍵交換は "ECDH 253" の 2 語のことも "RSA" の 1 語のこともあるので、先頭（版・番号・OpenSSL 名）と末尾（RFC 名）から読む。
 export function parseCipherLine(text: unknown): ParsedCipherLine | null {
-  const tokens = String(text ?? '').trim().split(/\s+/);
+  const tokens = textOrEmpty(text).trim().split(/\s+/);
   if (tokens.length < 3 || !CIPHER_PROTOCOL.test(tokens[0] ?? '') || !/^x[0-9a-f]{2,6}$/i.test(tokens[1] ?? '')) return null;
   const lastToken: string | undefined = tokens.at(-1);
   const rfc = tokens.length > 3 && lastToken !== undefined && /^(?:TLS|SSL)_[A-Z0-9_]+$/.test(lastToken) ? lastToken : null;

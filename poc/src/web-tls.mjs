@@ -54,6 +54,15 @@ const KNOWN_SEVERITIES = new Set(['OK', 'INFO', 'LOW', 'MEDIUM', 'HIGH', 'CRITIC
 const STATUS_RANK = Object.freeze({ observed: 0, unverified: 1, review: 2 });
 const HOSTNAME = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 // ---- 入力 ----
+// 文字列と原始値（数値・真理値・bigint）だけを文字列化する。null・undefined と
+// オブジェクトなどは空に倒す（既定の文字列化 “[object Object]” を判定に使わない）。
+function textOrEmpty(value) {
+    if (typeof value === 'string')
+        return value;
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint')
+        return String(value);
+    return '';
+}
 function readEntries(raw) {
     if (!Array.isArray(raw)) {
         const pretty = isRecord(raw) && Array.isArray(raw['scanResult']);
@@ -82,10 +91,10 @@ function readEntries(raw) {
         const portValue = item['port'];
         entries.push(Object.freeze({
             id,
-            severity: String(severityValue ?? '').toUpperCase(),
+            severity: textOrEmpty(severityValue).toUpperCase(),
             finding: typeof findingValue === 'string' ? findingValue : '',
             ip: typeof ipValue === 'string' ? ipValue : '',
-            port: portValue == null ? '' : String(portValue),
+            port: textOrEmpty(portValue),
         }));
     }
     return { entries, invalid };
@@ -96,7 +105,7 @@ function splitIpField(value) {
     return slash === -1 ? { name: '', address: value.trim() } : { name: value.slice(0, slash).trim(), address: value.slice(slash + 1).trim() };
 }
 function normalizeHost(value) {
-    return String(value ?? '').trim().toLowerCase().replace(/\.$/, '');
+    return textOrEmpty(value).trim().toLowerCase().replace(/\.$/, '');
 }
 // 接続先（IP とポート）ごとに分ける。複数の IP を持つホストでは testssl が IP ごとに同じ項目を出すため、
 // 先頭の結果だけで判定すると別の接続先の問題を見落とす。接続先を持たない項目（ローカルの警告）は全接続先に付ける。
@@ -136,7 +145,7 @@ function indexById(entries) {
 // 実行環境の時差（JST と UTC で 9 時間）だけずれるため、分解して UTC で組み立てる。存在しない日付は読まない。
 const TESTSSL_DATE = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/;
 export function parseTestsslDate(value) {
-    const match = TESTSSL_DATE.exec(String(value ?? '').trim());
+    const match = TESTSSL_DATE.exec(textOrEmpty(value).trim());
     if (!match)
         return null;
     const [year, month, day, hour, minute] = match.slice(1).map(Number);
@@ -206,7 +215,7 @@ const OFFER_LABELS = Object.freeze({ offered: '提供あり', 'not-offered': '�
 // 暗号の行（例："TLSv1.2   xc02f   ECDHE-RSA-AES128-GCM-SHA256   ECDH 253   AESGCM   128   TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"）。
 // 鍵交換は "ECDH 253" の 2 語のことも "RSA" の 1 語のこともあるので、先頭（版・番号・OpenSSL 名）と末尾（RFC 名）から読む。
 export function parseCipherLine(text) {
-    const tokens = String(text ?? '').trim().split(/\s+/);
+    const tokens = textOrEmpty(text).trim().split(/\s+/);
     if (tokens.length < 3 || !CIPHER_PROTOCOL.test(tokens[0] ?? '') || !/^x[0-9a-f]{2,6}$/i.test(tokens[1] ?? ''))
         return null;
     const lastToken = tokens.at(-1);
