@@ -73,7 +73,7 @@ Securi 本体は `poc/` で、実行は Node の `.mjs` が担う。当初は `.
 
 ## 影響範囲
 
-- 開発手順: `.mts` 編集 → `build:ts` → `check:drift` → `typecheck` → `test` が必須手順になる（AGENTS.md「必須コマンド」）。
+- 開発手順: `.mts` 編集 → `build:ts` → `typecheck` → `check:drift` → `test` が必須手順になる（AGENTS.md「必須コマンド」）。
 - 配置: `poc/deploy/` の各種 Dockerfile とステージングは `.mjs` を対象にし続ける。生成物の配置を止める変更はこの ADR の再検討を伴う。
 - テスト: `poc/test/*.test.mjs` は生成物 `.mjs` を import する。`.mts` を直接 import するテストは例外的な扱いであり、生成物不要と判断したモジュールはその旨をファイル冒頭に残す（例: `poc/src/web-check-bridge.mts`）。
 

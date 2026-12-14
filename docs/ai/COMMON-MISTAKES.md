@@ -2,7 +2,7 @@
 
 | 誤り | 正しい方針 | 出典 |
 |---|---|---|
-| 生成物.mjsだけ編集してdrift赤/陳腐化 | .mts編集→build:ts→check:drift | R01-10/R03-12 |
+| 生成物.mjsだけ編集してdrift赤/陳腐化 | .mts編集→build:ts→typecheck→check:drift | R01-10/R03-12 |
 | 旧skip-list (evaluate/modes未移行) を信じる | 現行はtarget-lockのみ未移行。generatedで確認 | R02-01/D06-02 |
 | 存在しないAPI/型 (--port、/api/*、CSRF検証) を前提にする | ルートはAPI-SCHEMA.jsonが正。roleは権限に使われない | D07-08/D07-09 |
 | 導入済みOSSと実行中OSSの混同 (WhatWeb参照のみ、Semgrep未接続) | docs/specifications/OSS-INTEGRATION.md の接続状態表 | D10 |
