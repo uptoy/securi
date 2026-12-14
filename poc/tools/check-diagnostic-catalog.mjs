@@ -180,7 +180,7 @@ function extractWeb() {
 
   // 利用できない場合の置換行は expandUnavailableModeChecks の組の先頭要素 (web-audit.mjs)。
   const auditText = texts.get('poc/src/web-audit.mjs');
-  const expand = blockBetween(auditText, 'function expandUnavailableModeChecks', '\nfunction ', 'expandUnavailableModeChecks');
+  const expand = blockBetween(auditText, 'function expandUnavailableModeChecks', 'const replacements', 'expandUnavailableModeChecks');
   addMatches(ids, expand, /\['([a-z0-9][a-z0-9-]*)'/g);
   if (/`dkim-\$\{/.test(expand)) ids.add('dkim-<n>');
 
