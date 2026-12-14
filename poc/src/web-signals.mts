@@ -14,17 +14,29 @@ import type { EvidenceCode, EvidenceStrength, FingerprintKind, ServerProductId }
 
 type BufferByteLengthFn = (data: string, encoding?: string) => number;
 
+interface FunctionRecord {
+  readonly [key: string]: unknown;
+}
+
+function isFunctionRecord(value: unknown): value is FunctionRecord {
+  return typeof value === 'function';
+}
+
+function isBufferByteLengthFn(value: unknown): value is BufferByteLengthFn {
+  return typeof value === 'function';
+}
+
 const bufferSpecifier: string = 'node:buffer';
 const bufferModule: unknown = await import(bufferSpecifier);
 const bufferValue: unknown = isRecord(bufferModule) ? bufferModule['Buffer'] : undefined;
-if (typeof bufferValue !== 'function') {
+if (!isFunctionRecord(bufferValue)) {
   throw new TypeError('node:buffer の Buffer を取得できませんでした');
 }
-const bufferByteLengthValue: unknown = (bufferValue as unknown as { byteLength: unknown })['byteLength'];
-if (typeof bufferByteLengthValue !== 'function') {
+const bufferByteLengthValue: unknown = bufferValue['byteLength'];
+if (!isBufferByteLengthFn(bufferByteLengthValue)) {
   throw new TypeError('node:buffer の Buffer.byteLength を取得できませんでした');
 }
-const bufferByteLength: BufferByteLengthFn = bufferByteLengthValue as BufferByteLengthFn;
+const bufferByteLength: BufferByteLengthFn = bufferByteLengthValue;
 
 const MAX_HTML = 512 * 1024;
 const MAX_PLUGIN_HINTS = 24;
@@ -111,7 +123,7 @@ type ConflictReason = 'version-conflict' | 'competing-cms';
 
 /** detection() の出力1件。competingPlatforms() がその場で書き換えるため可変にする。 */
 interface Detection {
-  kind: string;
+  kind: FingerprintKind;
   product: string;
   name: string | null;
   version: string | null;
@@ -141,11 +153,11 @@ function attributes(raw: string): Map<string, string> {
 }
 
 function decodeAttribute(ref: string): string | undefined {
-  let unsupportedEntity = false;
+  const unsupportedEntity: { unsupported: boolean } = { unsupported: false };
   const decoded = ref.replace(/&(?:#(x[0-9a-f]+|[0-9]+);?|([a-z][a-z0-9]*);)/gi, (entity: string, numeric: string, name: string) => {
     if (name) {
       const character = NAMED_ENTITIES.get(name);
-      unsupportedEntity ||= character === undefined;
+      unsupportedEntity.unsupported ||= character === undefined;
       return character ?? entity;
     }
     const hex = (numeric.at(0) ?? '').toLowerCase() === 'x';
@@ -153,7 +165,7 @@ function decodeAttribute(ref: string): string | undefined {
     return codePoint > 0 && codePoint <= 0x10ffff && (codePoint < 0xd800 || codePoint > 0xdfff)
       ? String.fromCodePoint(codePoint) : '�';
   });
-  return unsupportedEntity ? undefined : decoded;
+  return unsupportedEntity.unsupported ? undefined : decoded;
 }
 
 function resolveReference(ref: string, base: URL | string | undefined, alreadyDecoded = false): URL | null | undefined {
@@ -185,9 +197,9 @@ function imageCandidates(raw: string, limit: number): ImageCandidatesResult {
   let position = 0;
   const space = /[\t\n\f\r ]/;
   while (position < value.length) {
-    while (position < value.length && (space.test(value[position] as string) || value[position] === ',')) position += 1;
+    while (position < value.length && (space.test(value.charAt(position)) || value.charAt(position) === ',')) position += 1;
     const start = position;
-    while (position < value.length && !space.test(value[position] as string)) position += 1;
+    while (position < value.length && !space.test(value.charAt(position))) position += 1;
     const token = value.slice(start, position);
     if (!token) break;
     if (token.endsWith(',')) {
@@ -197,7 +209,7 @@ function imageCandidates(raw: string, limit: number): ImageCandidatesResult {
     const descriptorStart = position;
     let parens = 0;
     while (position < value.length) {
-      const char = value[position] as string;
+      const char: string = value.charAt(position);
       if (char === ',' && parens === 0) break;
       if (char === '(') parens += 1;
       else if (char === ')' && parens) parens -= 1;
@@ -344,24 +356,25 @@ function selectMarkup(html: string): SelectMarkupResult {
 
   for (let token: RegExpExecArray | null; (token = scanner.exec(html));) { // secretscan:allow type annotation, not a credential
     const [, end, rawTag, rawAttrs] = token;
-    if (!rawTag) continue;
+    if (rawTag === undefined || rawTag === '') continue;
+    const isEnd: boolean = end !== undefined && end !== '';
     const attrsText: string = rawAttrs ?? '';
     const tag = rawTag.toLowerCase();
     const selfClosing = /\/\s*$/.test(attrsText);
     if (tag === 'svg' || tag === 'math') {
-      if (end && foreignDepth > 0) foreignDepth -= 1;
-      else if (!end && !selfClosing) foreignDepth += 1;
+      if (isEnd && foreignDepth > 0) foreignDepth -= 1;
+      else if (!isEnd && !selfClosing) foreignDepth += 1;
     }
     if (tag === 'template') {
-      if (!end) templateDepth += 1;
+      if (!isEnd) templateDepth += 1;
       else if (templateDepth) templateDepth -= 1;
       continue;
     }
     if (!templateDepth && !foreignDepth && tag === 'picture') {
-      if (end && pictureDepth) pictureDepth -= 1;
-      else if (!end) pictureDepth += 1;
+      if (isEnd && pictureDepth) pictureDepth -= 1;
+      else if (!isEnd) pictureDepth += 1;
     }
-    if (end) continue;
+    if (isEnd) continue;
     if (tag === 'plaintext') break;
     const attrs = attributes(attrsText);
     if (!templateDepth) collectDeclarations(tag, attrs, found, foreignDepth > 0);
@@ -495,7 +508,7 @@ interface MarkupAnalysis {
 
 function analyzeMarkup(html: string, page: URL): MarkupAnalysis {
   const { generators, links, markers, ngVersions, assets, scriptPreloads, baseRef, unparsedAssets, unparsedScripts, signals } = selectMarkup(html);
-  const declaredBase: URL | null | undefined = baseRef?.trim() ? resolveReference(baseRef, page) : page;
+  const declaredBase: URL | null | undefined = baseRef !== undefined && baseRef.trim() !== '' ? resolveReference(baseRef, page) : page;
   const base: URL | undefined = declaredBase === null
     || (declaredBase !== undefined && (declaredBase.protocol === 'data:' || declaredBase.protocol === 'javascript:'))
     ? page : declaredBase;
@@ -522,11 +535,16 @@ function analyzeMarkup(html: string, page: URL): MarkupAnalysis {
   return { generators, links: resolvedLinks, markers, ngVersions, resolved, resolvedScriptPreloads, unresolvedAssets, unresolvedScripts, signals };
 }
 
+function isUnknownArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
 function normalizeHeaders(headers: unknown): HeaderView | undefined {
-  if (!headers || typeof headers !== 'object' || Array.isArray(headers)) return undefined;
-  const view: HeaderView = Object.create(null) as HeaderView;
-  for (const [name, value] of Object.entries(headers as Record<string, unknown>).slice(0, MAX_HEADERS)) {
-    const joined: unknown = Array.isArray(value) ? (value as unknown[]).filter((item: unknown): item is string => typeof item === 'string').join(', ') : value;
+  if (!isRecord(headers)) return undefined;
+  const view: HeaderView = {};
+  Object.setPrototypeOf(view, null);
+  for (const [name, value] of Object.entries(headers).slice(0, MAX_HEADERS)) {
+    const joined: unknown = isUnknownArray(value) ? value.filter((item: unknown): item is string => typeof item === 'string').join(', ') : value;
     view[name.toLowerCase()] = typeof joined === 'string' && joined.length <= MAX_HEADER_VALUE ? joined.trim() : null;
   }
   return view;
@@ -611,7 +629,7 @@ function resolveVersion({ declared = new Set<string | null>(), assets = new Set<
 
 /** detection() の入力。 */
 interface DetectionInput extends VersionInputs {
-  readonly kind: string;
+  readonly kind: FingerprintKind;
   readonly product: string;
   readonly name?: string | null | undefined;
   readonly evidence: readonly EvidenceCode[];
@@ -640,9 +658,9 @@ function versionText(item: Detection): string {
     return '版未確認（複数のCMS候補のため未確認）';
   }
   const texts: Readonly<Partial<Record<VersionBasis, string>>> = {
-    declared: `宣言された版 ${item.version}`,
-    'declared-and-asset': `宣言された版 ${item.version}（資産の ver と一致）`,
-    asset: `資産の版候補 ${item.version}`,
+    declared: `宣言された版 ${item.version ?? ''}`,
+    'declared-and-asset': `宣言された版 ${item.version ?? ''}（資産の ver と一致）`,
+    asset: `資産の版候補 ${item.version ?? ''}`,
     conflict: '版未確認（複数の値）',
     unparsed: '版未確認（解釈できない表記）',
     'core-default': '版未確認（WordPress 本体と同じ ver 値）',
@@ -651,12 +669,12 @@ function versionText(item: Detection): string {
 }
 
 function describeProduct(item: Detection): string {
-  return `${item.name}（${KIND_LABEL[item.kind as FingerprintKind]}・${versionText(item)}・確度 ${CONFIDENCE_LABEL[item.confidence]}`
+  return `${item.name ?? ''}（${KIND_LABEL[item.kind]}・${versionText(item)}・確度 ${CONFIDENCE_LABEL[item.confidence]}`
     + `・根拠: ${item.basis.map(({ label }) => label).join('、')}）`;
 }
 
 function describeComponent(item: Detection): string {
-  return `${item.product}${item.name ? `［${item.name}］` : ''}（${versionText(item)}・確度 ${CONFIDENCE_LABEL[item.confidence]}`
+  return `${item.product}${item.name !== null && item.name !== '' ? `［${item.name}］` : ''}（${versionText(item)}・確度 ${CONFIDENCE_LABEL[item.confidence]}`
     + `・根拠: ${item.basis.map(({ code }) => SHORT_BASIS[code] ?? EVIDENCE[code][0]).join('／')}）`;
 }
 
@@ -696,8 +714,8 @@ function competingPlatforms(products: Detection[]): ConflictRecord[] {
 // the detector emitting version-conflict records independently of competing.
 function versionConflictRecords(products: readonly Detection[]): ConflictRecord[] {
   return products.filter(item => item.versionBasis === 'conflict')
-    .map(item => ({
-      productIds: [item.product], reason: 'version-conflict' as ConflictReason,
+    .map((item): ConflictRecord => ({
+      productIds: [item.product], reason: 'version-conflict',
       detail: `${item.name ?? item.product} の宣言版が複数あるため、版は未確認です。`,
     }));
 }
@@ -717,7 +735,7 @@ function wordpressCore(markup: MarkupAnalysis | null, headers: HeaderView | unde
   const local = [...markup?.resolved ?? [], ...markup?.links ?? []].filter(sameOrigin);
   const linked = (rel: string, test: (url: URL) => boolean = () => true): boolean => (markup?.links ?? []).some(link => link.rels.includes(rel) && sameOrigin(link) && test(link.url));
   const pingbackValue = headerText(headers, 'x-pingback');
-  const pingback = pingbackValue ? URL.parse(pingbackValue, page) : null;
+  const pingback = pingbackValue !== undefined && pingbackValue !== '' ? URL.parse(pingbackValue, page) : null;
   const evidence: EvidenceCode[] = [];
   if ((markup?.generators ?? []).some(content => /^wordpress(?:\s|$)/i.test(content))) evidence.push('generator');
   if (local.some(({ url }) => /\/wp-content\//i.test(url.pathname))) evidence.push('wpContent');
@@ -747,7 +765,7 @@ function pluginDeclarations(markup: MarkupAnalysis | null): PluginDeclaration[] 
     }
   }
   for (const [marker, slug, name] of PLUGIN_MARKERS) {
-    if (markup?.markers.has(marker)) found.push({ slug, name, code: 'schemaClass' });
+    if (markup !== null && markup.markers.has(marker)) found.push({ slug, name, code: 'schemaClass' });
   }
   return found;
 }
@@ -762,7 +780,7 @@ interface ComponentAccumulator {
   coreDefault: boolean;
 }
 
-function inspectComponents(markup: MarkupAnalysis | null, page: URL, pattern: RegExp, kind: string, suppress: ReadonlySet<string>, declarations: readonly PluginDeclaration[] = []): Detection[] {
+function inspectComponents(markup: MarkupAnalysis | null, page: URL, pattern: RegExp, kind: FingerprintKind, suppress: ReadonlySet<string>, declarations: readonly PluginDeclaration[] = []): Detection[] {
   const found = new Map<string, ComponentAccumulator>();
   const entry = (slug: string): ComponentAccumulator => {
     let item = found.get(slug);
@@ -781,7 +799,7 @@ function inspectComponents(markup: MarkupAnalysis | null, page: URL, pattern: Re
   for (const { tag, url } of markup?.resolved ?? []) {
     if (url.origin !== page.origin) continue;
     const slug: string | undefined = pattern.exec(url.pathname)?.[1];
-    if (!slug) continue;
+    if (slug === undefined || slug === '') continue;
     const item = entry(slug);
     if (tag !== 'script' && tag !== 'link') {
       item.evidence.push('componentImage');
@@ -808,11 +826,12 @@ function inspectWordPress(markup: MarkupAnalysis | null, headers: HeaderView | u
   const evidence = wordpressCore(markup, headers, page);
   const xGenerator = headerText(headers, 'x-generator');
   const headerDeclaration = xGenerator !== undefined && /^wordpress(?:\s|$)/i.test(xGenerator);
-  if (headerDeclaration) evidence.push('xGenerator');
-  const versions = wordpressVersions([
-    ...markup?.generators ?? [],
-    ...(headerDeclaration && xGenerator !== undefined ? [xGenerator] : []),
-  ]);
+  const generatorInputs: string[] = [...markup?.generators ?? []];
+  if (headerDeclaration) {
+    evidence.push('xGenerator');
+    generatorInputs.push(xGenerator);
+  }
+  const versions = wordpressVersions(generatorInputs);
   const releases = new Set([...versions].filter((value): value is string => Boolean(value)));
   const suppress = new Set(releases);
   for (const { tag, url } of markup?.resolved ?? []) {
@@ -849,7 +868,7 @@ function detectPlatforms(markup: MarkupAnalysis | null, headers: HeaderView | un
       const match = rule.generator?.exec(content);
       if (match) declare(match, 'generator');
     }
-    if (xGenerator) {
+    if (xGenerator !== undefined && xGenerator !== '') {
       const headerMatch = rule.generator?.exec(xGenerator);
       if (headerMatch) declare(headerMatch, 'xGenerator');
     }
@@ -859,16 +878,16 @@ function detectPlatforms(markup: MarkupAnalysis | null, headers: HeaderView | un
     }
     const serverPattern = rule.server;
     if (serverPattern && servers.some(({ name }) => serverPattern.test(name))) evidence.push('serverToken');
-    if (rule.headers?.some(name => headers?.[name] !== undefined)) evidence.push('productHeader');
-    if (rule.meta?.some(marker => markup?.markers.has(marker))) evidence.push('metaMarker');
-    if (rule.markers?.some(marker => markup?.markers.has(marker))) evidence.push('marker');
-    if (rule.versionAttribute && markup !== null && markup.ngVersions.size) {
+    if (rule.headers !== undefined && rule.headers.some(name => headers?.[name] !== undefined)) evidence.push('productHeader');
+    if (rule.meta !== undefined && rule.meta.some(marker => markup !== null && markup.markers.has(marker))) evidence.push('metaMarker');
+    if (rule.markers !== undefined && rule.markers.some(marker => markup !== null && markup.markers.has(marker))) evidence.push('marker');
+    if (rule.versionAttribute === true && markup !== null && markup.ngVersions.size > 0) {
       evidence.push('versionAttribute');
       for (const value of markup.ngVersions) declared.add(versionToken(value, STABLE_JS_VERSION));
     }
-    if (rule.paths?.some(pattern => local.some(({ url }) => pattern.test(url.pathname)))) evidence.push('path');
-    if (rule.genericPaths?.some(pattern => local.some(({ url }) => pattern.test(url.pathname)))) evidence.push('genericPath');
-    if (rule.hosts?.some(host => remoteHosts.has(host))) evidence.push('host');
+    if (rule.paths !== undefined && rule.paths.some(pattern => local.some(({ url }) => pattern.test(url.pathname)))) evidence.push('path');
+    if (rule.genericPaths !== undefined && rule.genericPaths.some(pattern => local.some(({ url }) => pattern.test(url.pathname)))) evidence.push('genericPath');
+    if (rule.hosts !== undefined && rule.hosts.some(host => remoteHosts.has(host))) evidence.push('host');
     if (evidence.length) found.push(detection({ kind: rule.kind, product: rule.id, name: rule.name, evidence, declared }));
   }
   return found;
@@ -896,7 +915,7 @@ function detectServer(headers: HeaderView): ServerDetectionResult {
   for (const { name, version } of productTokens(headerText(headers, 'server'))) {
     const id = SERVER_TOKENS.get(name.toLowerCase());
     if (id !== undefined) note(id, 'serverToken', version);
-    else if (!PLATFORMS.some(rule => rule.server?.test(name))) unknown += 1;
+    else if (!PLATFORMS.some(rule => rule.server !== undefined && rule.server.test(name))) unknown += 1;
   }
   for (const part of headerList(headerText(headers, 'x-powered-by'))) {
     const known = POWERED_BY.find(([pattern]) => pattern.test(part));
@@ -904,7 +923,7 @@ function detectServer(headers: HeaderView): ServerDetectionResult {
       const match = known[0].exec(part);
       note(known[1], 'poweredBy', match !== null ? match[1] : undefined);
     }
-    else if (!PLATFORMS.some(rule => rule.poweredBy?.test(part))) unknown += 1;
+    else if (!PLATFORMS.some(rule => rule.poweredBy !== undefined && rule.poweredBy.test(part))) unknown += 1;
   }
   for (const [name, id] of SERVER_HEADERS) if (headers[name] !== undefined) note(id, 'productHeader');
   if (/^LiteSpeed$/i.test(headerText(headers, 'x-turbo-charged-by') ?? '')) note('litespeed', 'productHeader');
@@ -981,8 +1000,8 @@ function inspectLibraries(urls: readonly URL[], page: URL, generatorVersions: Re
     const soleDeclaredVersion: string | undefined = [...declaredVersions].at(0);
     const version: string | null = declaredVersions.size === 1 && !disagrees && soleDeclaredVersion !== undefined ? soleDeclaredVersion : null;
     const name: string | undefined = library !== undefined ? NAMES[library] : undefined;
-    if (name && disagrees) conflicts.push({ url: url.href, name });
-    if (name && version) {
+    if (name !== undefined && name !== '' && disagrees) conflicts.push({ url: url.href, name });
+    if (name !== undefined && name !== '' && version !== null && version !== '') {
       hints.push({ url: url.href, name, version });
     }
     const identity = `${url.origin}${url.pathname}|${stockVersion ?? ''}`;
@@ -1236,13 +1255,13 @@ function pageSignalChecks(markup: MarkupAnalysis, headerCharset: boolean): Publi
   return [
     {
       ...INLINE_HANDLERS, status: s.handlers ? 'review' : 'observed',
-      observedValue: `インラインイベントハンドラ属性 ${s.handlers} 件`,
+      observedValue: `インラインイベントハンドラ属性 ${String(s.handlers)} 件`,
       evidence: 'HTML のイベント属性だけを確認しました。属性値の内容と実行結果は扱っていません。',
       metrics: { handlers: s.handlers },
     },
     {
       ...INLINE_SCRIPTS, status: s.inlineScripts ? 'review' : 'observed',
-      observedValue: `インラインスクリプト ${s.inlineScripts} 件` + (s.inertScripts ? ` ／ 実行されない script ${s.inertScripts} 件` : ''),
+      observedValue: `インラインスクリプト ${String(s.inlineScripts)} 件` + (s.inertScripts ? ` ／ 実行されない script ${String(s.inertScripts)} 件` : ''),
       evidence: 'HTML の script 要素だけを確認しました。コードの中身と実行結果は扱っていません。',
       metrics: { inlineScripts: s.inlineScripts, inertScripts: s.inertScripts },
     },
@@ -1250,7 +1269,7 @@ function pageSignalChecks(markup: MarkupAnalysis, headerCharset: boolean): Publi
       ...TARGET_BLANK,
       status: !s.targetBlank ? 'not-applicable' : (s.targetBlankMissing ? 'review' : 'observed'),
       observedValue: !s.targetBlank ? 'target="_blank" のリンクはありません。'
-        : `rel に noopener・noreferrer のない target="_blank" リンク ${s.targetBlankMissing} 件（target="_blank" ${s.targetBlank} 件中）`,
+        : `rel に noopener・noreferrer のない target="_blank" リンク ${String(s.targetBlankMissing)} 件（target="_blank" ${String(s.targetBlank)} 件中）`,
       evidence: 'HTML のリンク属性だけを確認しました。ブラウザーの暗黙の noopener 付与と、実行時のリンクは未確認です。',
       metrics: { targetBlank: s.targetBlank, missing: s.targetBlankMissing },
     },
@@ -1258,7 +1277,7 @@ function pageSignalChecks(markup: MarkupAnalysis, headerCharset: boolean): Publi
       ...IMG_ALT,
       status: !s.images ? 'not-applicable' : (s.imgAltMissing || s.imgAltEmpty ? 'review' : 'observed'),
       observedValue: !s.images ? '画像はありません。'
-        : `alt 属性なし ${s.imgAltMissing} 件 ／ 空の alt ${s.imgAltEmpty} 件${s.imgAltDecorative ? ` ／ 装飾用宣言のある空 alt ${s.imgAltDecorative} 件（要確認対象外）` : ''}（画像 ${s.images} 件中）`,
+        : `alt 属性なし ${String(s.imgAltMissing)} 件 ／ 空の alt ${String(s.imgAltEmpty)} 件${s.imgAltDecorative ? ` ／ 装飾用宣言のある空 alt ${String(s.imgAltDecorative)} 件（要確認対象外）` : ''}（画像 ${String(s.images)} 件中）`,
       evidence: 'HTML の alt 属性だけを確認しました。代替テキストの内容の適切さは判定していません。明示的に装飾用と宣言された画像は要確認に数えていません。',
       metrics: { images: s.images, missing: s.imgAltMissing, empty: s.imgAltEmpty },
     },
@@ -1266,7 +1285,7 @@ function pageSignalChecks(markup: MarkupAnalysis, headerCharset: boolean): Publi
       ...IMG_SIZE,
       status: !s.images ? 'not-applicable' : (s.imgSizeMissing ? 'review' : 'observed'),
       observedValue: !s.images ? '画像はありません。'
-        : `width・height の指定がない画像 ${s.imgSizeMissing} 件（画像 ${s.images} 件中）`,
+        : `width・height の指定がない画像 ${String(s.imgSizeMissing)} 件（画像 ${String(s.images)} 件中）`,
       evidence: 'HTML の width・height 属性だけを確認しました。CSS によるサイズ指定や実際の表示サイズは未確認です。',
       metrics: { images: s.images, missing: s.imgSizeMissing },
     },
@@ -1274,7 +1293,7 @@ function pageSignalChecks(markup: MarkupAnalysis, headerCharset: boolean): Publi
       ...PASSWORD_AUTOCOMPLETE,
       status: !s.passwordInputs ? 'not-applicable' : (s.passwordAutocompleteMissing ? 'review' : 'observed'),
       observedValue: !s.passwordInputs ? 'パスワード入力欄はありません。'
-        : `autocomplete のないパスワード入力欄 ${s.passwordAutocompleteMissing} 件（パスワード入力欄 ${s.passwordInputs} 件中）`,
+        : `autocomplete のないパスワード入力欄 ${String(s.passwordAutocompleteMissing)} 件（パスワード入力欄 ${String(s.passwordInputs)} 件中）`,
       evidence: 'HTML の入力欄属性だけを確認しました。実行時に追加される入力欄と、autocomplete の値の適切さは未確認です。',
       metrics: { passwordInputs: s.passwordInputs, missing: s.passwordAutocompleteMissing },
     },
@@ -1317,9 +1336,9 @@ function inlineSecretsCheck(s: PageSignals): PublicCheck {
     candidateOnly: true, confirmedVulnerability: false,
     detections: shown, metrics,
     observedValue: [
-      `インラインスクリプト ${scanned} 件を解析`,
-      `機密候補 ${detections.length} 件（平文は含めません）${detections.length > shown.length ? `（先頭 ${shown.length} 件を表示）` : ''}`,
-      ...(unscanned ? [`未解析 ${unscanned} 件（上限超過または閉じタグなし）`] : []),
+      `インラインスクリプト ${String(scanned)} 件を解析`,
+      `機密候補 ${String(detections.length)} 件（平文は含めません）${detections.length > shown.length ? `（先頭 ${String(shown.length)} 件を表示）` : ''}`,
+      ...(unscanned ? [`未解析 ${String(unscanned)} 件（上限超過または閉じタグなし）`] : []),
     ].join(' ／ '),
     evidence: detections.length
       ? 'マスクは保守的な文字列置換であり、実際の秘密かどうかは未確認です。出現は候補にすぎず、脆弱性と断定できません。平文は含めません。'
@@ -1375,14 +1394,14 @@ function componentCheck(spec: CheckSpec, markup: MarkupAnalysis | null, items: r
     const shown = items.slice(0, limit);
     return {
       ...spec, status: 'observed', evidenceLevel: 'inferred', detections: shown,
-      observedValue: `${items.length} 件の候補。${shown.map(describeComponent).join('、')}${items.length > limit ? `（先頭 ${limit} 件を表示）` : ''}`,
+      observedValue: `${String(items.length)} 件の候補。${shown.map(describeComponent).join('、')}${items.length > limit ? `（先頭 ${String(limit)} 件を表示）` : ''}`,
     };
   }
   if (!markup) return { ...spec, ...NO_HTML, status: 'unverified', detections: [] };
   if (exclusive) {
     return {
       ...spec, status: 'not-applicable', detections: [],
-      observedValue: `公開ルートから WordPress 以外の基盤（${exclusive.name}）を識別しました。`,
+      observedValue: `公開ルートから WordPress 以外の基盤（${exclusive.name ?? ''}）を識別しました。`,
       evidence: 'WordPress の手がかりがなく、別の CMS・サイト作成サービスを高い確度で識別したため対象外とします。',
     };
   }
@@ -1397,7 +1416,7 @@ function serverCheck(result: ServerDetectionResult | undefined, spec: CheckSpec 
     };
   }
   const { detections, unknown } = result;
-  const unidentified = unknown ? [`識別できない製品表記 ${unknown} 件`] : [];
+  const unidentified = unknown ? [`識別できない製品表記 ${String(unknown)} 件`] : [];
   if (!detections.length) {
     return {
       ...spec, status: 'unverified', detections,
@@ -1409,7 +1428,7 @@ function serverCheck(result: ServerDetectionResult | undefined, spec: CheckSpec 
     ...spec, status: 'observed', evidenceLevel: 'inferred', detections,
     observedValue: [detections.map(describeProduct).join(' ／ '), ...unidentified].join('。'),
     evidence: '応答ヘッダーの製品表記からの推定です。CDN・プロキシの表記は配信経路の手がかりで、配信元サーバーの製品ではありません。稼働中の構成と版は未確認です。'
-      + (detections.some(({ version }) => version) ? '応答ヘッダーで版の表記を公開しています。' : ''),
+      + (detections.some(({ version }) => version !== null && version !== '') ? '応答ヘッダーで版の表記を公開しています。' : ''),
   };
 }
 
@@ -1420,7 +1439,7 @@ function markupChecks(markup: MarkupAnalysis | null, page: URL, releases: Readon
   if (!markup) return [...[JS, EXTERNAL_SCRIPTS, MIXED], ...PAGE_SIGNAL_SPECS].map(check => ({ ...check, ...NO_HTML, status: 'unverified' }));
   const { resolved, unresolvedAssets, unresolvedScripts } = markup;
   const scripts = resolved.filter(({ tag }) => tag === 'script');
-  const scriptUrls = scripts.filter(({ foreign }) => !foreign).map(({ url }) => url);
+  const scriptUrls = scripts.filter(({ foreign }) => foreign !== true).map(({ url }) => url);
   const inventory = inspectLibraries(scriptUrls, page, releases);
   if (onScriptReferences) {
     const preloads = markup.resolvedScriptPreloads;
@@ -1430,12 +1449,12 @@ function markupChecks(markup: MarkupAnalysis | null, page: URL, releases: Readon
   }
   if (onStyleReferences) {
     const styleUrls = resolved.filter(({ tag }) => tag === 'link')
-      .filter(({ foreign }) => !foreign).map(({ url }) => url);
+      .filter(({ foreign }) => foreign !== true).map(({ url }) => url);
     onStyleReferences(styleUrls.map(({ href }) => href));
   }
   // Only the origin is needed by scanHtml to classify the references.
   const originMarkup = scripts.map(({ url: { origin } }) => `<script src="${origin.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}">`).join('\n');
-  const { externalScripts } = scanHtml(originMarkup, page as unknown as string);
+  const { externalScripts } = scanHtml(originMarkup, page.href);
   const externalOrigins = new Set(externalScripts.map(({ url }) => url)).size;
   const mixed = page.protocol === 'https:'
     ? new Set(resolved.filter(({ url }) => url.protocol === 'http:').map(({ url }) => url.origin + url.pathname)).size
@@ -1448,8 +1467,8 @@ function markupChecks(markup: MarkupAnalysis | null, page: URL, releases: Readon
       sourceUrl: inventory.stockVersionHints ? 'https://developer.wordpress.org/reference/functions/wp_default_scripts/' : undefined,
       observedValue: [
         inventory.observed.length ? inventory.observed.join('、') : '既知のライブラリ名を確認できませんでした',
-        ...(inventory.conflicts.length ? [`製品名や版表記が矛盾した資産参照 ${inventory.conflicts.length} 件（未確認）`] : []),
-        ...(inventory.unknown ? [`識別できなかった静的参照 ${inventory.unknown} 件`] : []),
+        ...(inventory.conflicts.length ? [`製品名や版表記が矛盾した資産参照 ${String(inventory.conflicts.length)} 件（未確認）`] : []),
+        ...(inventory.unknown ? [`識別できなかった静的参照 ${String(inventory.unknown)} 件`] : []),
       ].join('。'),
       evidence: (inventory.cdnVersionHints ? '公開 HTML のファイル名・固定 CDN 配布パスからの推定です。'
         : '公開 HTML のファイル名・資産参照からの推定です。')
@@ -1457,12 +1476,12 @@ function markupChecks(markup: MarkupAnalysis | null, page: URL, releases: Readon
     },
     {
       ...EXTERNAL_SCRIPTS, status: unresolvedScripts ? 'unverified' : 'observed',
-      observedValue: `外部オリジンへの静的参照 ${externalScripts.length} 件（${externalOrigins} オリジン）`
-        + (unresolvedScripts ? ` ／ 未解析 ${unresolvedScripts} 件` : ''),
+      observedValue: `外部オリジンへの静的参照 ${String(externalScripts.length)} 件（${String(externalOrigins)} オリジン）`
+        + (unresolvedScripts ? ` ／ 未解析 ${String(unresolvedScripts)} 件` : ''),
     },
     {
       ...MIXED, status: mixed ? 'review' : (unresolvedAssets ? 'unverified' : 'observed'),
-      observedValue: `確認した静的な HTTP 参照 ${mixed} 件` + (unresolvedAssets ? ` ／ 未解析 ${unresolvedAssets} 件` : ''),
+      observedValue: `確認した静的な HTTP 参照 ${String(mixed)} 件` + (unresolvedAssets ? ` ／ 未解析 ${String(unresolvedAssets)} 件` : ''),
       evidence: mixed ? '静的 HTML に HTTP の資産参照があります。ブラウザが実際に読み込んだかは未確認です。'
         : (unresolvedAssets ? '解析できなかった資産参照があるため、HTTP 参照の有無を判定できません。'
           : '解析した静的参照に HTTP はありません。CSS 内部や JavaScript による動的な読み込み、ブラウザが実際に選んだ画像は未確認です。'),
@@ -1496,7 +1515,7 @@ export function inspectPublicHtml(html: unknown, { target, headers, onScriptRefe
       ...servers, { ...UNVERIFIED_CVE },
     ];
   }
-  const page = new URL(target as string);
+  const page = new URL(target ?? '');
   const markup: MarkupAnalysis | null = usable && typeof html === 'string' ? analyzeMarkup(html, page) : null;
   const wordpress = inspectWordPress(markup, view, page);
   const platforms = detectPlatforms(markup, view, page);
@@ -1684,13 +1703,13 @@ export function inspectErrorResponse({ status, headers, body, truncated = false 
   // Headers only annotate the row (spec 4.3): a versioned product header is
   // noted as a boolean observation. Header-only hits never emit a row.
   const view = normalizeHeaders(headers);
-  const versionedHeader = view ? detectServer(view).detections.some(({ version }) => version) : false;
+  const versionedHeader = view ? detectServer(view).detections.some(({ version }) => version !== null && version !== '') : false;
   return [{
     id: 'debug-error-disclosure', category: 'server', analysis: 'static',
     title: 'エラーページ・デバッグ情報の公開', scoreable: false,
     status: 'review', severity: strong ? 'high' : 'info', confidence: 'candidate',
     evidenceLevel: 'inferred', candidateOnly: true, confirmedVulnerability: false,
-    observedValue: `HTTP ${status} / ${classes.join('、')}`
+    observedValue: `HTTP ${String(status)} / ${classes.join('、')}`
       + (versionedHeader ? ' / 版表記のある製品ヘッダーあり' : ''),
     evidence: '既に受信したエラーページ本文に、スタックトレース様式またはデバッグ表示の構造を確認しました。本文そのものは表示しません。'
       + (truncated ? '本文は先頭部分のみ確認しています。' : ''),
