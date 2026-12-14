@@ -525,14 +525,15 @@ test('result page shows category grades without numeric points instead of the ca
   assert.match(results, /href="\/results\/demo\/report\.pdf" download/);
   assert.match(results, /この URL を再診断/);
   assert.doesNotMatch(results, /<script(?![^>]*src="\/assets\/audit-progress\.js")/);
-  // 結果画面とダウンロード用 HTML は、同じ表示モデルから同じ本文を作る。
-  const body = (markup) => markup.slice(markup.indexOf('<section'), markup.lastIndexOf('</section>'));
-  const normalizeBody = (markup) => body(markup)
-    .replace(/<details class="fold-section"><summary[^>]*>([^<]*)<\/summary>/g, '<h2>$1</h2>')
-    .replace(/<details[^>]*>\s*<summary>[\s\S]*?<\/summary>/g, '')
-    .replace(/<\/details>/g, '')
-    .replace(/<h2 id="[^"]*"/g, '<h2');
-  assert.equal(normalizeBody(results), normalizeBody(renderAuditHtml(report)));
+  // 画面の要約・折りたたみと保存用 HTML の構成は異なるが、所見と章は両方で利用できる。
+  const contentIds = (markup) => [...markup.matchAll(/<(?:article|section) (?:id|aria-labelledby)="([^"]+)"/g)]
+    .map(([, id]) => id)
+    .filter((id) => id !== 'rpt-summary')
+    .sort();
+  const download = renderAuditHtml(report);
+  assert.deepEqual(contentIds(results), contentIds(download));
+  assert.match(results, /<dl class="rpt-summary-cards">/);
+  assert.doesNotMatch(download, /<dl class="rpt-summary-cards">/);
   const redirected = renderAuditPage({ job: { ...job, report: { checks: [{ id: 'head-response', status: 'review' }], httpStatus: 302 } } });
   assert.doesNotMatch(redirected, /レーダーチャート/);
   assert.match(redirected, /総合評価：判定不能/);
@@ -541,7 +542,7 @@ test('result page shows category grades without numeric points instead of the ca
   assert.match(renderAuditPage({ job: { ...job, report: kevReport } }), /CISA KEV 収載状況/);
   const external = renderAuditPage({ job: { ...job, report: kevReport }, audience: 'external' });
   assert.doesNotMatch(external.replace(/<style>[\s\S]*?<\/style>/, ''), /KEV/);
-  assert.equal(normalizeBody(external), normalizeBody(renderAuditHtml(kevReport, { audience: 'external' })));
+  assert.deepEqual(contentIds(external), contentIds(renderAuditHtml(kevReport, { audience: 'external' })));
 });
 
 test('result page shows the internal-inspection counts only in simple mode', async () => {
