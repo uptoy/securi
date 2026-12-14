@@ -1,7 +1,10 @@
 #!/bin/bash
-# Generates OCSP staple fixtures (certs + DER responses + meta.json) into $1.
+# Generates OCSP staple fixtures (DER certs + DER responses + meta.json) into $1.
 # Test-only material. Private keys are written next to the certs for local
-# regeneration; only certificates, responses and meta.json are committed.
+# regeneration; only DER certificates, responses and meta.json are committed.
+# Certificates are committed as DER because the root .gitignore ignores *.pem
+# (keys), and the test reads them via X509Certificate(...).raw, which accepts
+# DER directly, so no PEM file is needed in a clean checkout.
 set -euo pipefail
 OUT="${1:?usage: generate.sh <output-dir>}"
 mkdir -p "$OUT"
@@ -101,6 +104,14 @@ with_alarm openssl ocsp -index index.txt -CA ec-ca.pem \
   -rsigner ec-ca.pem -rkey ec-ca-key.pem \
   -reqin req-resp-ec-direct.der -respout resp-ec-direct.der -ndays 3650 -nrequest 1 >/dev/null 2>&1
 test -s resp-ec-direct.der
+
+# Tracked certificate fixtures: DER form of the 7 certs the test loads.
+# responder/unrelated certs stay PEM-only regeneration intermediates;
+# the test never loads them directly (they are embedded in the responses).
+for c in ca ec-ca leaf-good leaf-revoked leaf-must leaf-other leaf-ec; do
+  openssl x509 -in "$c.pem" -outform DER -out "$c.der" 2>/dev/null
+  test -s "$c.der"
+done
 
 node - "$OUT" <<'NODE'
 const { execFileSync } = require('node:child_process');

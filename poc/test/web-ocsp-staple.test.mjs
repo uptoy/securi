@@ -3,6 +3,9 @@
 // Fixtures are OpenSSL-generated (see fixtures/ocsp-staple/generate.sh);
 // meta.json pins each response's validity window so tests inject a fixed
 // "now" inside the window instead of depending on the run date.
+// Certificates are tracked as DER, not PEM: *.pem is gitignored at the repo
+// root, so a clean checkout has no .pem fixtures. X509Certificate accepts
+// DER directly and .raw is byte-identical to the PEM-decoded form.
 import assert from 'node:assert/strict';
 import { createHash, X509Certificate } from 'node:crypto';
 import { EventEmitter } from 'node:events';
@@ -18,7 +21,7 @@ const dir = fileURLToPath(new URL('./fixtures/ocsp-staple/', import.meta.url));
 const der = (name) => new X509Certificate(readFileSync(dir + name)).raw;
 const staple = (name) => readFileSync(dir + name);
 const meta = JSON.parse(readFileSync(dir + 'meta.json', 'utf8')).responses;
-const ca = der('ca.pem');
+const ca = der('ca.der');
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 function assess(leafName, respName, nowKey = 'testNow', issuerDer = ca) {
@@ -51,7 +54,7 @@ function saltTamperedStaple() {
 // --- producer: signature / scope / validity per verifyOcspRevocation ---
 
 test('staple signed by delegated responder (OCSPSigning EKU) verifies good', () => {
-  const result = assess('leaf-good.pem', 'resp-good.der');
+  const result = assess('leaf-good.der', 'resp-good.der');
   assert.equal(result.verification.status, 'good');
   assert.equal(result.verification.checkStatus, 'observed');
   assert.deepEqual([...result.verification.reasons], ['status-good']);
@@ -59,17 +62,17 @@ test('staple signed by delegated responder (OCSPSigning EKU) verifies good', () 
 });
 
 test('staple signed directly by issuer (byKey responderID) verifies good', () => {
-  const result = assess('leaf-good.pem', 'resp-direct.der');
+  const result = assess('leaf-good.der', 'resp-direct.der');
   assert.equal(result.verification.status, 'good');
 });
 
 test('staple signed by EC issuer (ECDSA-SHA256) verifies good', () => {
-  const result = assess('leaf-ec.pem', 'resp-ec-direct.der', 'testNow', der('ec-ca.pem'));
+  const result = assess('leaf-ec.der', 'resp-ec-direct.der', 'testNow', der('ec-ca.der'));
   assert.equal(result.verification.status, 'good');
 });
 
 test('staple signed with RSA-PSS SHA-256/MGF1-SHA-256/salt32 verifies good', () => {
-  const result = assess('leaf-good.pem', 'resp-pss.der');
+  const result = assess('leaf-good.der', 'resp-pss.der');
   assert.equal(result.verification.status, 'good');
   assert.equal(result.verification.checkStatus, 'observed');
   assert.deepEqual([...result.verification.reasons], ['status-good']);
@@ -77,7 +80,7 @@ test('staple signed with RSA-PSS SHA-256/MGF1-SHA-256/salt32 verifies good', () 
 
 test('PSS saltLength rewritten in AlgorithmIdentifier never verifies', () => {
   const result = assessOcspStaple(
-    { leaf: der('leaf-good.pem'), issuer: ca, staple: saltTamperedStaple() },
+    { leaf: der('leaf-good.der'), issuer: ca, staple: saltTamperedStaple() },
     new Date(meta['resp-pss.der'].testNow),
   );
   assert.equal(result.verification.status, 'unverified');
@@ -88,20 +91,20 @@ test('PSS with MGF1 hash differing from PSS hash fails closed', () => {
   // Node crypto.verify ignores mgf1Hash, so PSS-SHA256/MGF1-SHA384 cannot be
   // verified through it and must stay unverified instead of being checked
   // with the wrong mask generation function.
-  const result = assess('leaf-good.pem', 'resp-pss-mgf384.der');
+  const result = assess('leaf-good.der', 'resp-pss-mgf384.der');
   assert.equal(result.verification.status, 'unverified');
   assert.ok(result.verification.reasons.includes('signature-not-verified'));
 });
 
 test('staple reporting revoked verifies revoked', () => {
-  const result = assess('leaf-revoked.pem', 'resp-revoked.der');
+  const result = assess('leaf-revoked.der', 'resp-revoked.der');
   assert.equal(result.verification.status, 'revoked');
   assert.equal(result.verification.checkStatus, 'review');
 });
 
 test('tampered staple bytes never verify (signature-not-verified)', () => {
   const result = assessOcspStaple(
-    { leaf: der('leaf-good.pem'), issuer: ca, staple: tamperedStaple() },
+    { leaf: der('leaf-good.der'), issuer: ca, staple: tamperedStaple() },
     new Date(meta['resp-good.der'].testNow),
   );
   assert.equal(result.verification.status, 'unverified');
@@ -109,31 +112,31 @@ test('tampered staple bytes never verify (signature-not-verified)', () => {
 });
 
 test('unrelated signer is not authorized even though its signature is valid', () => {
-  const result = assess('leaf-good.pem', 'resp-unrelated.der');
+  const result = assess('leaf-good.der', 'resp-unrelated.der');
   assert.equal(result.verification.status, 'unverified');
   assert.ok(result.verification.reasons.includes('signer-not-authorized'));
   assert.ok(!result.verification.reasons.includes('signature-not-verified'));
 });
 
 test('staple for another serial of the same issuer does not transfer', () => {
-  const result = assess('leaf-other.pem', 'resp-good.der');
+  const result = assess('leaf-other.der', 'resp-good.der');
   assert.equal(result.verification.status, 'unverified');
   assert.ok(result.verification.reasons.includes('serial-mismatch'));
   assert.ok(!result.verification.reasons.includes('signature-not-verified'));
 });
 
 test('expired and stale staples are unverified, never good', () => {
-  const expired = assess('leaf-good.pem', 'resp-good.der', 'expiredNow');
+  const expired = assess('leaf-good.der', 'resp-good.der', 'expiredNow');
   assert.equal(expired.verification.status, 'unverified');
   assert.ok(expired.verification.reasons.includes('expired'));
-  const stale = assess('leaf-good.pem', 'resp-good.der', 'staleNow');
+  const stale = assess('leaf-good.der', 'resp-good.der', 'staleNow');
   assert.equal(stale.verification.status, 'unverified');
   assert.ok(stale.verification.reasons.includes('stale'));
 });
 
 test('garbage staple bytes are unparseable and unverified', () => {
   const result = assessOcspStaple(
-    { leaf: der('leaf-good.pem'), issuer: ca, staple: Buffer.from('not a der staple') },
+    { leaf: der('leaf-good.der'), issuer: ca, staple: Buffer.from('not a der staple') },
     new Date(meta['resp-good.der'].testNow),
   );
   assert.equal(result.parseError, 'staple-unparseable');
@@ -141,18 +144,18 @@ test('garbage staple bytes are unparseable and unverified', () => {
 });
 
 test('absent staple reports receipt flags without a verdict', () => {
-  const plain = assessOcspStaple({ leaf: der('leaf-good.pem'), issuer: ca, staple: undefined }, new Date());
+  const plain = assessOcspStaple({ leaf: der('leaf-good.der'), issuer: ca, staple: undefined }, new Date());
   assert.equal(plain.stapleReceived, false);
   assert.equal(plain.verification, null);
   assert.equal(plain.mustStaple, false);
-  const must = assessOcspStaple({ leaf: der('leaf-must.pem'), issuer: ca, staple: undefined }, new Date());
+  const must = assessOcspStaple({ leaf: der('leaf-must.der'), issuer: ca, staple: undefined }, new Date());
   assert.equal(must.stapleReceived, false);
   assert.equal(must.mustStaple, true);
 });
 
 test('must-staple presence is read from leaf extensions only', () => {
-  assert.equal(leafMustStaplePresent(der('leaf-must.pem')), true);
-  assert.equal(leafMustStaplePresent(der('leaf-good.pem')), false);
+  assert.equal(leafMustStaplePresent(der('leaf-must.der')), true);
+  assert.equal(leafMustStaplePresent(der('leaf-good.der')), false);
   assert.equal(leafMustStaplePresent(Buffer.from('junk')), null);
   assert.equal(leafMustStaplePresent(undefined), null);
 });
@@ -172,7 +175,7 @@ function row(leafName, respName, { nowKey = 'testNow', observation = {}, evidenc
 }
 
 test('row mapping: verified good is observed and scoreable false', () => {
-  const check = row('leaf-good.pem', 'resp-good.der');
+  const check = row('leaf-good.der', 'resp-good.der');
   assert.equal(check.id, 'tls-revocation-leaf-ocsp-staple');
   assert.equal(check.category, 'tls');
   assert.equal(check.scoreable, false);
@@ -183,7 +186,7 @@ test('row mapping: verified good is observed and scoreable false', () => {
 });
 
 test('row mapping: verified revoked is review P1 and scoreable false', () => {
-  const check = row('leaf-revoked.pem', 'resp-revoked.der');
+  const check = row('leaf-revoked.der', 'resp-revoked.der');
   assert.equal(check.status, 'review');
   assert.equal(check.priority, 'P1');
   assert.equal(check.scoreable, false);
@@ -194,7 +197,7 @@ test('row mapping: unverifiable staple stays unverified, never observed', () => 
   const bytes = tamperedStaple();
   const check = detailedOcspStapleCheck(
     { authorized: true, host: 'example.com', ocspStapleSha256: sha256(bytes) },
-    { leaf: der('leaf-good.pem'), issuer: ca, staple: bytes },
+    { leaf: der('leaf-good.der'), issuer: ca, staple: bytes },
     new Date(meta['resp-good.der'].testNow).getTime(),
   );
   assert.equal(check.status, 'unverified');
@@ -203,10 +206,10 @@ test('row mapping: unverifiable staple stays unverified, never observed', () => 
 });
 
 test('row mapping: absent staple is unverified unless must-staple is present', () => {
-  const absent = row('leaf-good.pem', null);
+  const absent = row('leaf-good.der', null);
   assert.equal(absent.status, 'unverified');
   assert.equal(absent.scoreable, false);
-  const mustAbsent = row('leaf-must.pem', null);
+  const mustAbsent = row('leaf-must.der', null);
   assert.equal(mustAbsent.status, 'review');
   assert.equal(mustAbsent.priority, 'P2');
   assert.equal(mustAbsent.scoreable, false);
@@ -214,7 +217,7 @@ test('row mapping: absent staple is unverified unless must-staple is present', (
 });
 
 test('row mapping: must-staple leaf with a good staple is observed', () => {
-  const check = row('leaf-must.pem', 'resp-must-good.der');
+  const check = row('leaf-must.der', 'resp-must-good.der');
   assert.equal(check.status, 'observed');
   assert.match(check.evidence, /must-staple/);
 });
@@ -225,7 +228,7 @@ test('row mapping: no evidence or unauthorized observation stays unverified', ()
   const bytes = staple('resp-good.der');
   const unauth = detailedOcspStapleCheck(
     { authorized: false, host: 'example.com' },
-    { leaf: der('leaf-good.pem'), issuer: ca, staple: bytes },
+    { leaf: der('leaf-good.der'), issuer: ca, staple: bytes },
     new Date(meta['resp-good.der'].testNow).getTime(),
   );
   assert.equal(unauth.status, 'unverified');
@@ -246,7 +249,7 @@ function fakeStapleAudit(captured) {
         leafSha256: '0'.repeat(64),
       });
       options.onCertificateEvidence?.({
-        leaf: der('leaf-good.pem'), issuer: ca, staple: staple('resp-good.der'),
+        leaf: der('leaf-good.der'), issuer: ca, staple: staple('resp-good.der'),
       });
       return { target: url, httpStatus: 200, checks: [] };
     },
@@ -284,7 +287,7 @@ test('simple tier never passes the callback and emits no staple row', async () =
 // --- plumbing: web-passive delivers captured staple bytes to the callback ---
 
 test('runPassiveAudit forwards leaf, issuer and staple bytes from one handshake', async () => {
-  const leaf = der('leaf-good.pem');
+  const leaf = der('leaf-good.der');
   const bytes = staple('resp-good.der');
   const socket = new EventEmitter();
   const peer = {
