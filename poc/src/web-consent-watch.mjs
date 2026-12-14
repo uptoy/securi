@@ -33,7 +33,7 @@
  * 配線は呼び出し側の責務 (§ 末尾の配線メモ参照)。本モジュールは
  * `web-audit.mjs` を編集しない。
  */
-import { checkConsentForDiagnosis, DIAGNOSIS_KINDS, } from "./web-consent.mjs";
+import { checkConsent, checkConsentForDiagnosis, DIAGNOSIS_KINDS, } from "./web-consent.mjs";
 import { combineSignals, throwIfAborted } from "./web-abort.mjs";
 /* ------------------------------------------------------------------ */
 /* 定数・エラー・型                                                    */
@@ -64,6 +64,13 @@ export class ConsentWatchError extends Error {
 function lossCodeForReason(reason) {
     return reason === "check-error" ? "CONSENT_CHECK_FAILED" : "CONSENT_LOST";
 }
+function isOkObject(raw) {
+    return raw !== null
+        && typeof raw === "object"
+        && !Array.isArray(raw)
+        && "ok" in raw
+        && typeof raw.ok === "boolean";
+}
 /**
  * 注入チェックの戻り値を正規化する (純粋関数)。`true` と
  * `{ ok: true, ... }` は通過、`false` と `{ ok: false, reason }` は拒否
@@ -75,27 +82,19 @@ export function normalizeConsentCheckResult(raw) {
         return Object.freeze({ ok: true, reason: "valid" });
     if (raw === false)
         return Object.freeze({ ok: false, reason: "denied" });
-    if (raw !== null
-        && typeof raw === "object"
-        && !Array.isArray(raw)
-        && typeof raw.ok === "boolean") {
-        const obj = raw;
-        const reason = typeof obj.reason === "string" && obj.reason !== ""
-            ? obj.reason
-            : obj.ok
+    if (isOkObject(raw)) {
+        const reasonValue = raw.reason;
+        const reason = typeof reasonValue === "string" && reasonValue !== ""
+            ? reasonValue
+            : raw.ok
                 ? "valid"
                 : "denied";
-        return Object.freeze({ ok: obj.ok, reason: reason });
+        return Object.freeze({ ok: raw.ok, reason });
     }
     return Object.freeze({ ok: false, reason: "check-error" });
 }
 function isRecognisableRaw(raw) {
-    return raw === true
-        || raw === false
-        || (raw !== null
-            && typeof raw === "object"
-            && !Array.isArray(raw)
-            && typeof raw.ok === "boolean");
+    return raw === true || raw === false || isOkObject(raw);
 }
 function assertValidHost(host) {
     if (typeof host !== "string" || host === "") {
@@ -103,10 +102,16 @@ function assertValidHost(host) {
     }
     return host;
 }
+function isDiagnosisKind(value) {
+    if (typeof value !== "string")
+        return false;
+    const kinds = DIAGNOSIS_KINDS;
+    return kinds.includes(value);
+}
 function assertValidDiagnosisKind(kind) {
     if (kind === undefined)
         return undefined;
-    if (typeof kind !== "string" || !DIAGNOSIS_KINDS.includes(kind)) {
+    if (!isDiagnosisKind(kind)) {
         throw new TypeError(`diagnosisKind must be one of: ${DIAGNOSIS_KINDS.join(", ")}`);
     }
     return kind;
@@ -121,29 +126,55 @@ function assertValidDiagnosisKind(kind) {
  * "check-error" になる。
  */
 export function createRecordConsentCheck(opts) {
-    const { record, host, diagnosisKind } = opts ?? {};
+    if (opts === null || opts === undefined) {
+        throw new TypeError("host must be a non-empty string");
+    }
+    const { record, host, diagnosisKind } = opts;
     assertValidHost(host);
     const kind = assertValidDiagnosisKind(diagnosisKind);
     return async ({ nowMs }) => {
         const current = typeof record === "function" ? await record() : record;
         if (current == null)
             return { ok: false, reason: "invalid-record" };
+        if (kind === undefined) {
+            const base = checkConsent(current, host, nowMs);
+            return base.ok ? { ok: false, reason: "diagnosis-kind-not-allowed" } : base;
+        }
         return checkConsentForDiagnosis(current, host, kind, nowMs);
     };
 }
 function assertSignalLike(value, label) {
-    if (value === null
-        || typeof value !== "object"
-        || typeof value.aborted !== "boolean"
-        || typeof value.addEventListener !== "function"
-        || typeof value.removeEventListener !== "function") {
+    if (value === null || typeof value !== "object") {
+        throw new TypeError(`${label} must be an AbortSignal-like object`);
+    }
+    if (!("aborted" in value) || typeof value.aborted !== "boolean") {
+        throw new TypeError(`${label} must be an AbortSignal-like object`);
+    }
+    if (!("addEventListener" in value) || typeof value.addEventListener !== "function") {
+        throw new TypeError(`${label} must be an AbortSignal-like object`);
+    }
+    if (!("removeEventListener" in value) || typeof value.removeEventListener !== "function") {
         throw new TypeError(`${label} must be an AbortSignal-like object`);
     }
 }
 function assertBoundedInterval(value) {
     if (!Number.isInteger(value) || value < MIN_RECHECK_INTERVAL_MS || value > MAX_RECHECK_INTERVAL_MS) {
-        throw new ConsentWatchError(`intervalMs must be an integer in ${MIN_RECHECK_INTERVAL_MS}..${MAX_RECHECK_INTERVAL_MS}: ${String(value)}`, { code: "INVALID_INTERVAL", reason: "check-error" });
+        throw new ConsentWatchError(`intervalMs must be an integer in ${String(MIN_RECHECK_INTERVAL_MS)}..${String(MAX_RECHECK_INTERVAL_MS)}: ${String(value)}`, { code: "INVALID_INTERVAL", reason: "check-error" });
     }
+}
+function isNodeTimeoutHandle(value) {
+    return value !== null
+        && typeof value === "object"
+        && "refresh" in value
+        && typeof value.refresh === "function";
+}
+function resolveEffectiveCheck(checkConsentFn, record, host, diagnosisKind) {
+    if (checkConsentFn !== undefined)
+        return checkConsentFn;
+    if (record !== undefined) {
+        return createRecordConsentCheck({ record, host, diagnosisKind });
+    }
+    throw new TypeError("either record or checkConsentFn must be provided");
 }
 /**
  * 同意監視を作成する。既定では `record` / `host` / `diagnosisKind`
@@ -158,7 +189,12 @@ export function createConsentWatch(options) {
         throw new TypeError("createConsentWatch options must be an object");
     }
     const { record, host, diagnosisKind, checkConsentFn, intervalMs = DEFAULT_RECHECK_INTERVAL_MS, nowFn = Date.now, setTimeoutFn = (handler, ms) => setTimeout(handler, ms), clearTimeoutFn = (handle) => {
-        clearTimeout(handle);
+        if (typeof handle === "number" || typeof handle === "string") {
+            clearTimeout(handle);
+        }
+        else if (isNodeTimeoutHandle(handle)) {
+            clearTimeout(handle);
+        }
     }, controller = null, signal: externalSignal = null, onConsentLost = null, } = options;
     assertValidHost(host);
     const kind = assertValidDiagnosisKind(diagnosisKind);
@@ -183,8 +219,7 @@ export function createConsentWatch(options) {
     if (onConsentLost !== null && typeof onConsentLost !== "function") {
         throw new TypeError("onConsentLost must be a function when provided");
     }
-    const effectiveCheck = checkConsentFn
-        ?? createRecordConsentCheck({ record: record, host, diagnosisKind: kind });
+    const effectiveCheck = resolveEffectiveCheck(checkConsentFn, record, host, kind);
     const internal = new AbortController();
     let state = "idle";
     let attempt = 0;
@@ -199,6 +234,12 @@ export function createConsentWatch(options) {
     const finished = new Promise((resolve) => {
         resolveFinished = resolve;
     });
+    function isRunning() {
+        return state === "running";
+    }
+    function wasInvalidated() {
+        return invalidated;
+    }
     function readNowMs() {
         let value;
         try {
@@ -234,7 +275,7 @@ export function createConsentWatch(options) {
         state = "stopped";
         clearTimer();
         detachExternal();
-        const err = new ConsentWatchError(`consent lost (reason=${result.reason}, attempt=${result.attempt})`, { code: lossCodeForReason(result.reason), reason: result.reason, cause: result.cause });
+        const err = new ConsentWatchError(`consent lost (reason=${result.reason}, attempt=${String(result.attempt)})`, { code: lossCodeForReason(result.reason), reason: result.reason, cause: result.cause });
         if (!internal.signal.aborted)
             internal.abort(err);
         if (controller !== null) {
@@ -342,7 +383,7 @@ export function createConsentWatch(options) {
         if (state !== "running")
             return lastResult;
         const result = await runCheck();
-        if (state === "running")
+        if (isRunning())
             scheduleNext();
         return result;
     }
@@ -366,7 +407,7 @@ export function createConsentWatch(options) {
             externalSignal.addEventListener("abort", onExternalAbort, { once: true });
         }
         const result = await runCheck();
-        if (state === "running")
+        if (isRunning())
             scheduleNext();
         return result;
     }
@@ -381,19 +422,29 @@ export function createConsentWatch(options) {
     // 外部失効の即時反映 (R09-04): 信頼を即座に取り消し、実行中なら
     // 間隔を待たずに再検証を始める。検証は重ならないため、途中検証が
     // あればその完了後に世代が残っていればもう一度検証する。
+    async function rerunAfterInvalidation() {
+        await runCheck();
+        if (isRunning() && wasInvalidated())
+            await runCheck();
+        if (isRunning())
+            scheduleNext();
+    }
     function invalidate() {
         invalidated = true;
         invalidationSeq += 1;
         if (state !== "running")
             return;
         clearTimer();
-        void (async () => {
-            await runCheck();
-            if (state === "running" && invalidated)
-                await runCheck();
-            if (state === "running")
-                scheduleNext();
-        })();
+        rerunAfterInvalidation().catch(() => {
+            // runCheck does not reject by design; an injected timer throwing must
+            // still fail closed, so stop the watch (the gate throws WATCH_STOPPED).
+            try {
+                stop();
+            }
+            catch {
+                // Stopping must never mask the original failure.
+            }
+        });
     }
     async function checkNow() {
         if (state === "stopped") {
@@ -414,7 +465,7 @@ export function createConsentWatch(options) {
             });
         }
         const result = await runCheck();
-        if (state === "running")
+        if (isRunning())
             scheduleNext();
         return result;
     }
