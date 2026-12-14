@@ -345,7 +345,13 @@ test('入力は 2 KiB までの 1 件のフォームだけ。超過・別形式�
     assert.equal(response.status, 400, `${type} ${body.slice(0, 40)}`);
   }
   assert.equal((await postForm(base, '/diagnosis', { url: 'https://site.example/' })).status, 303, '拒否した入力で保存枠や間隔を消費しない');
-  assert.deepEqual(calls, []);
+  // Server-side auto-start (UX-F2) executes the admitted job without /run:
+  // poll until exactly the valid target ran once (rejected inputs never call).
+  const deadline = Date.now() + 25_000;
+  while (calls.length === 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.deepEqual(calls, ['https://site.example/']);
 });
 
 test('同時に動く診断は 1 件。実行中の新規受付はキューに入り、待機中の他人の診断も失敗させず、開始間隔は保たれる', async (t) => {
@@ -404,7 +410,15 @@ test('認証の失敗・診断の例外・確認用の秘密を、console の出
   bodies.push((await send(base, '/', { headers: { authorization: basic('owner:' + wrongPassword) } })).body);
   bodies.push((await postForm(base, '/diagnosis', { url: 'https://new.example/', mode: 'challenge' })).body);
   const job = await runJob(base, { url: 'https://new.example/', mode: 'public' });
-  assert.equal(job.state, 'failed');
+  // Auto-start/queue (UX-F2): the terminal state may land after runJob's
+  // snapshot, so poll to terminal before asserting.
+  let terminalState = job.state;
+  const failDeadline = Date.now() + 25_000;
+  while (terminalState !== 'failed' && terminalState !== 'completed' && Date.now() < failDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    terminalState = await stateOf(base, job.route);
+  }
+  assert.equal(terminalState, 'failed');
   bodies.push((await send(base, job.route, { headers: as('owner') })).body);
   bodies.push((await send(base, job.route + '/status', { headers: as('owner') })).body);
   assert.match(bodies[1], /_securi-verify\.new\.example/, '前提：確認コードの画面を取得している');
