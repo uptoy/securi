@@ -116,7 +116,7 @@ const CSS = `
   .mode-option input { width: auto; margin: .32rem 0 0; padding: 0; accent-color: var(--accent); }
   .mode-option label { margin: 0; cursor: pointer; }
   .mode-option p { margin: .12rem 0 0; }
-  .mode-details { display: grid; gap: .18rem; margin-top: .4rem; font-size: .81rem; line-height: 1.5; color: #354d42; }
+  .mode-details { display: grid; gap: .3rem; margin-top: .5rem; font-size: .88rem; line-height: 1.6; color: #354d42; }
   .mode-option-disabled { background: #f2f4f3; border-style: dashed; color: #5a6b63; }
   .mode-option-disabled label, .mode-option-disabled input { cursor: not-allowed; }
   .mode-badge { display: inline-block; margin-left: .3rem; padding: .05rem .4rem; border: 1px solid #93a496; border-radius: 999px; font-size: .72rem; font-weight: 700; color: #435a63; vertical-align: .1rem; }
@@ -143,10 +143,10 @@ const CSS = `
   .actions a:hover { background: #e9f5f1; text-decoration: underline; }
   .actions .download-report { background: var(--accent); border-color: var(--accent); color: #fff; }
   .actions .download-report:hover { background: #124a45; }
-  .categories { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; margin: .7rem 0 0; }
-  .categories > div { padding: .8rem .9rem; background: #f0f5f5; border-radius: .5rem; }
-  .categories dt { font-size: .9rem; color: #435a63; }
-  .categories dd { margin: .15rem 0 0; font-weight: 700; }
+  .categories { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; margin: .85rem 0 0; }
+  .categories > div { padding: 1rem 1.1rem; background: #f0f5f5; border-radius: .5rem; }
+  .categories dt { font-size: .92rem; color: #435a63; }
+  .categories dd { margin: .2rem 0 0; font-weight: 700; line-height: 1.65; }
   .landing {
     --accent: #146044;
     --line: #d1dacf;
@@ -160,52 +160,59 @@ const CSS = `
   .lp-nav-links { display: flex; gap: 1rem; flex-wrap: wrap; font-size: .88rem; }
   .lp-nav-links a { text-decoration: none; }
   .lp-nav-links a:hover { text-decoration: underline; }
-  .lp-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: clamp(1rem, 4vw, 3.5rem); align-items: start; padding: clamp(1rem, 3.4vw, 2.5rem) 0; background: none; border: 0; border-top: 2px solid #1a6047; border-bottom: 1px solid var(--line); border-radius: 0; color: #172a22; }
-  .lp-hero h1 { font-size: clamp(1.55rem, 3.65vw, 3.15rem); font-weight: 760; letter-spacing: -.035em; line-height: 1.2; margin: 0 0 .65rem; }
-  .lp-lead { color: #354d42; font-size: clamp(.9rem, 1.8vw, 1.1rem); }
-  .lp-hero-notes { border-top: 1px solid var(--line); margin-top: 1.15rem; padding-top: .65rem; font-size: .9rem; }
+  .lp-hero { display: grid; grid-template-columns: minmax(0, .92fr) minmax(0, 1.28fr); gap: clamp(1rem, 3vw, 2.5rem); align-items: start; padding: clamp(.75rem, 2.5vw, 1.75rem) 0; background: none; border: 0; border-top: 2px solid #1a6047; border-bottom: 1px solid var(--line); border-radius: 0; color: #172a22; }
+  .lp-hero h1 { max-width: 12em; line-break: strict; font-size: clamp(1.5rem, 3.2vw, 2.7rem); font-weight: 760; letter-spacing: -.035em; line-height: 1.25; margin: 0 0 .65rem; }
+  .lp-lead { color: #354d42; font-size: clamp(.9rem, 1.8vw, 1.1rem); max-width: 34em; line-height: 1.7; }
+  .lp-hero-notes { border-top: 1px solid var(--line); margin-top: 1.15rem; padding-top: .65rem; font-size: .9rem; line-height: 1.65; }
   .landing #diagnosis { margin: 0; color: #172a22; background: #fff; border: 1px solid #bccbc0; border-radius: .25rem; padding: clamp(.75rem, 2.5vw, 1.6rem); }
-  .landing #diagnosis form { margin-top: 1.1rem; }
+  .landing #diagnosis form { margin-top: .9rem; }
   .landing #target-url { font-size: 1rem; min-height: 2.75rem; }
   .landing #diagnosis .hint { color: #426054; }
   .landing .mode-field { margin: 1rem 0; }
-  .landing .mode-option { margin: 0; font-weight: 400; cursor: pointer; border-radius: .2rem; }
-  .landing .mode-option:has(input:checked) { background: #e9f2e9; box-shadow: inset 0 0 0 1px var(--accent); }
-  .landing .mode-option strong { display: block; }
-  .landing .mode-option .hint { display: block; margin-top: .15rem; font-size: .81rem; line-height: 1.45; }
-  .lp-consent { display: flex; align-items: flex-start; gap: .55rem; padding-block: .35rem; min-height: 44px; font-size: .87rem; cursor: pointer; }
+  .landing .mode-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .landing .mode-option-disabled { grid-column: 1 / -1; }
+  .landing .mode-option { margin: 0; min-height: 44px; padding: .8rem .9rem; font-weight: 400; cursor: pointer; border-radius: .2rem; }
+  .landing .mode-option:has(input:checked) { background: #e6f3ec; box-shadow: inset 0 0 0 2px var(--accent); }
+  .landing .mode-option:has(input:focus-visible) { outline: 3px solid #2677b8; outline-offset: 3px; }
+  .landing .mode-option:has(input:checked) strong::after { content: "選択中"; display: inline-block; margin-left: .5rem; padding: .05rem .45rem; border-radius: 999px; background: var(--accent); color: #fff; font-size: .72rem; font-weight: 700; vertical-align: .12rem; }
+  .landing .mode-option strong { display: block; font-size: 1.02rem; }
+  .landing .mode-option .hint { display: block; margin-top: .2rem; font-size: .95rem; font-weight: 600; line-height: 1.55; }
+  .lp-consent { display: flex; align-items: flex-start; gap: .55rem; padding-block: .35rem; min-height: 44px; font-size: .9rem; line-height: 1.6; cursor: pointer; }
   .lp-consent input { width: auto; margin: .37em 0 0; padding: 0; accent-color: var(--accent); }
-  .lp-consent-reason { margin: 0 0 .35rem; font-size: .78rem; color: #405d50; }
-  .lp-consent-details { font-size: .82rem; color: #405d50; }
+  .lp-consent-reason { margin: 0 0 .35rem; font-size: .84rem; line-height: 1.65; color: #405d50; }
+  .lp-consent-details { font-size: .88rem; line-height: 1.65; color: #405d50; }
   .lp-consent-details p { margin: .25rem 0 .5rem; }
   .lp-skip { position: absolute; top: .5rem; left: 1rem; z-index: 1; padding: .55rem; background: #fff; }
   .lp-skip:not(:focus) { width: 1px; height: 1px; padding: 0; clip-path: inset(50%); overflow: hidden; }
   .lp-submit { min-height: 3rem; width: 100%; }
   .landing form:has(.lp-consent input:not(:checked)) .lp-submit { background: #e3e9e2; border-color: #93a496; color: #263c31; }
-  .lp-result-note { color: #426054; font-size: .84rem; margin-top: .55rem; }
+  .lp-result-note { color: #426054; font-size: .88rem; line-height: 1.6; margin-top: .65rem; }
   .lp-access-note { display: flex; flex-wrap: wrap; column-gap: .8rem; }
   .lp-outcome { margin-top: 1rem; font-size: .9rem; }
   .lp-secondary { margin-top: .65rem; background: transparent; color: var(--accent); }
   .lp-secondary:hover { background: #eaf4df; }
   .lp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; }
   .lp-grid > * { min-width: 0; }
-  .landing > section, .lp-grid > section { margin-top: 1.5rem; border-radius: 0; border: 0; border-top: 1px solid var(--line); background: transparent; padding: clamp(1rem, 3.25vw, 2rem) 0; }
-  .landing > #sample { background: #fff; border: 1px solid var(--line); padding: clamp(1rem, 2.5vw, 1.75rem); }
-  .landing > section h2, .lp-grid h2 { font-size: clamp(1.2rem, 2.4vw, 1.65rem); }
-  .lp-grid li + li { margin-top: .45rem; }
-  .lp-mode-comparison { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .91rem; }
-  .lp-mode-comparison th, .lp-mode-comparison td { padding: .55rem .7rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  .landing > section, .lp-grid > section { margin-top: 1.5rem; border-radius: 0; border: 0; border-top: 1px solid var(--line); background: transparent; padding: clamp(1.25rem, 3.5vw, 2.25rem) 0; font-size: .97rem; line-height: 1.75; }
+  .landing > #sample { background: #fff; border: 1px solid var(--line); padding: clamp(1.25rem, 3vw, 2rem); }
+  .landing > section h2, .lp-grid h2 { font-size: clamp(1.2rem, 2.4vw, 1.65rem); line-height: 1.4; margin-bottom: .8rem; }
+  .lp-grid li + li { margin-top: .6rem; }
+  .lp-mode-comparison { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: .95rem; line-height: 1.65; }
+  .lp-mode-comparison th, .lp-mode-comparison td { padding: .7rem .8rem; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
   .lp-mode-comparison thead { background: #eaf4df; }
   .lp-mode-comparison th:first-child { width: 38%; }
-  .lp-actions { margin-top: 1rem; }
-  .lp-footer { border-top: 1px solid var(--line); margin-top: 1.5rem; padding: 1rem 0; color: #426054; font-size: .9rem; }
+  .lp-actions { margin-top: 1.25rem; }
+  .lp-footer { border-top: 1px solid var(--line); margin-top: 1.5rem; padding: 1.25rem 0; color: #426054; font-size: .95rem; line-height: 1.7; }
   .landing details + details { border-top: 1px solid var(--line); }
-  .landing details > summary { padding-block: .65rem; }
+  .landing details > summary { padding-block: .8rem; }
   .audit-stage { padding-left: 1.45rem; }
   .audit-stage li { color: #435a63; padding-block: .15rem; }
   .audit-stage li[aria-current="step"] { color: var(--accent); font-weight: 750; }
   summary { display: list-item; cursor: pointer; color: var(--accent); font-weight: 700; padding: .55rem 0; }
-  @media (max-width: 51rem) { .lp-hero { grid-template-columns: 1fr; } }
+  @media (max-width: 51rem) {
+    .lp-hero { display: flex; flex-direction: column; }
+    .lp-hero > #diagnosis { order: -1; }
+  }
   @media (max-width: 39rem) {
     .row, .mode-options, .categories, .lp-grid { grid-template-columns: minmax(0, 1fr); }
     .retry-form, .retry-form button { width: 100%; }
@@ -218,12 +225,12 @@ const CSS = `
     .landing #diagnosis { padding: .75rem; }
     .landing #diagnosis form { margin-top: .45rem; }
     .landing .mode-field { margin: .5rem 0; }
-    .landing .mode-options { grid-template-columns: minmax(0, 1fr); gap: .35rem; }
-    .landing .mode-option { gap: .3rem; padding: .35rem; }
-    .landing .mode-option .hint { font-size: .75rem; }
+    .landing .mode-options { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+    .landing .mode-option { gap: .4rem; padding: .55rem .6rem; }
+    .landing .mode-option .hint { font-size: .85rem; }
     .lp-submit { min-height: 44px; padding-block: .45rem; }
-    .lp-mode-comparison { font-size: .82rem; }
-    .lp-mode-comparison th, .lp-mode-comparison td { padding: .35rem .3rem; }
+    .lp-mode-comparison { font-size: .88rem; }
+    .lp-mode-comparison th, .lp-mode-comparison td { padding: .5rem .45rem; }
   }
   @media (max-width: 22rem) {
     .landing { width: calc(100% - 1rem); }
@@ -234,7 +241,7 @@ const CSS = `
     .landing .mode-field legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .landing .mode-field { margin: .3rem 0; }
     .landing .mode-options { grid-template-columns: 1fr; gap: .25rem; }
-    .landing .mode-option { align-items: start; padding: .28rem .35rem; min-height: 44px; }
+    .landing .mode-option { align-items: start; padding: .45rem .5rem; min-height: 44px; }
     .landing .mode-option input { margin: 0; }
     .landing .mode-option > span { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: .2rem; min-width: 0; }
     .landing .mode-option > span > * { min-width: 0; overflow-wrap: anywhere; }
@@ -293,16 +300,16 @@ function modeChoice(detailedAllowed: boolean, consentEnabled: boolean = false, s
       <div class="mode-options">
         <label class="mode-option" for="mode-simple">
           <input id="mode-simple" type="radio" name="mode" value="simple" aria-labelledby="mode-simple-title" aria-describedby="mode-simple-summary mode-simple-details"${detailedChecked ? '' : ' checked'}>
-          <span><strong id="mode-simple-title">${MODE_LABELS.simple}</strong><span id="mode-simple-summary" class="hint">迷ったらこちら。通信などの基本を確認</span><span id="mode-simple-details" class="mode-details"><span>費用：無料</span><span>範囲：トップページの公開設定（ヘッダー・証明書の基本・DNSとメール認証・CMSの手がかり）</span><span>時間：数秒〜1分程度の目安（応答時間などによります）</span><span>権限：自分で管理するか、点検の許可を得たサイトのみ</span><span>上限：トップページのみ。資産の本体取得と下層ページの巡回はしません</span></span></span>
+          <span><strong id="mode-simple-title">${MODE_LABELS.simple}</strong><span id="mode-simple-summary" class="hint">迷ったらこちら。通信などの基本を確認</span><span id="mode-simple-details" class="mode-details"><span>費用：無料</span><span>範囲：トップページの公開設定</span><span>時間：数秒〜1分程度</span><span>権限：自分で管理するか、点検の許可を得たサイトのみ</span><span>上限：トップページのみ（下層ページの巡回なし）</span></span></span>
         </label>
         <label class="mode-option" for="mode-detailed">
           <input id="mode-detailed" type="radio" name="mode" value="detailed" aria-labelledby="mode-detailed-title" aria-describedby="mode-detailed-summary mode-detailed-details"${detailedChecked ? ' checked' : ''}${detailedAllowed ? '' : ' disabled'}>
-          <span><strong id="mode-detailed-title">${MODE_LABELS.detailed}</strong><span id="mode-detailed-summary" class="hint">${detailedAllowed ? '証明書と公開リソースの追加確認（受動）' : '現在の登録先では利用できません。'}</span><span id="mode-detailed-details" class="mode-details"><span>範囲：簡易に加え、証明書の追加情報と同一オリジン資産の参照（上限内）など受動的な追加確認</span><span>巡回：巡回が有効な環境では、許可範囲と上限の範囲内で同一オリジン内の下層ページの応答ヘッダーを確認する場合があります（最大6〜10ページ・深さ2・robots遵守。初期設定ではトップページ中心で、確認しない場合もあります）</span><span>時間：簡易より長時間（数十秒かかる場合があります）</span><span>権限：自社ドメイン（登録済み）に限ります。公開検索が有効な場合は公開ドメインも対象です。${consentEnabled ? '同意記録がある環境では、自社ドメインの詳細診断にDNS TXT等の所有権の確認記録が必要です。公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。' : '公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。'}</span><span>上限：同一オリジンのみ。ログイン後の画面は対象外です</span></span></span>
+          <span><strong id="mode-detailed-title">${MODE_LABELS.detailed}</strong><span id="mode-detailed-summary" class="hint">${detailedAllowed ? '証明書と公開リソースの追加確認（受動）' : '現在の登録先では利用できません。'}</span><span id="mode-detailed-details" class="mode-details"><span>範囲：簡易に加えて、証明書の追加情報と同一サイト内の参照を確認</span><span>巡回：巡回が有効な環境では、同一オリジン内の下層ページの応答ヘッダーを確認する場合があります（上限内・robots遵守。初期設定ではトップページ中心で、確認しない場合もあります）</span><span>時間：簡易より長時間（数十秒かかる場合があります）</span><span>権限：${consentEnabled ? '自社ドメインは登録済みのみ。同意記録がある環境では、自社ドメインの詳細診断にDNS TXT等の所有権の確認記録が必要です。公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。' : '登録済みの自社ドメインに限ります（公開検索が有効な場合は公開ドメインも対象）。公開ドメインの詳細診断は公開情報の確認のみで、確認できない項目は未確認と表示します。'}</span><span>上限：同一オリジンのみ。ログイン後の画面は対象外です</span></span></span>
         </label>
         <!-- 本格診断は表示専用です。name と value を持たないため送信されません。 -->
         <label class="mode-option mode-option-disabled" for="mode-honkaku">
           <input id="mode-honkaku" type="radio" disabled aria-disabled="true" aria-labelledby="mode-honkaku-title" aria-describedby="mode-honkaku-summary mode-honkaku-details">
-          <span><strong id="mode-honkaku-title">${HONKAKU_LABEL}</strong><span class="mode-badge">利用できません</span><span id="mode-honkaku-summary" class="hint">${HONKAKU_REASON}</span><span id="mode-honkaku-details" class="mode-details"><span>範囲：許可されたサイトへの能動的な検査（脆弱性スキャン等）</span><span>時間：フォームからは実行できません。Lab環境での個別対応です</span><span>利用条件：厳格な所有権確認（DNS TXT等の証明記録）があること。対象範囲と手法を事前に承認すること。管理者向けLab環境でのみ実施すること</span><span>上限：このフォームから選択・送信できません</span></span></span>
+          <span><strong id="mode-honkaku-title">${HONKAKU_LABEL}</strong><span class="mode-badge">利用できません</span><span id="mode-honkaku-summary" class="hint">${HONKAKU_REASON}</span><span id="mode-honkaku-details" class="mode-details"><span>範囲：許可されたサイトへの能動的な検査</span><span>時間：フォームからは実行できません</span><span>利用条件：厳格な所有権確認と事前承認が必要です</span><span>上限：このフォームから選択・送信できません</span></span></span>
         </label>
       </div>
     </fieldset>`;
