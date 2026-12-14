@@ -9,18 +9,20 @@ set -eu
 # the 1g/2g container fits beside OS + Docker alone. The cap flags below
 # are unchanged for that manual lab use; production totals exclude Trivy.
 # Technical guard (R21-06): refuse to run beside production. While
-# securi-public.service is active on this host, the run is refused unless
-# the operator explicitly sets SECURI_TRIVY_OVERRIDE=1 (maintenance window
-# where co-residency is accepted). Applies only where systemd is present;
-# hosts without it (dev/lab) run unchanged. Fail-closed: any doubt aborts.
+# securi-public.service or securi-replay.service (the production replay
+# broker, enabled by install-public-replay.sh) is active on this host, the
+# run is refused unless the operator explicitly sets SECURI_TRIVY_OVERRIDE=1
+# (maintenance window where co-residency is accepted). Applies only where
+# systemd is present; hosts without it (dev/lab) run unchanged. Fail-closed:
+# any doubt aborts.
 
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-  if systemctl is-active --quiet securi-public.service; then
+  if systemctl is-active --quiet securi-public.service || systemctl is-active --quiet securi-replay.service; then
     if [ "${SECURI_TRIVY_OVERRIDE:-}" != "1" ]; then
-      printf '%s\n' 'error: securi-public.service is active; refusing to run Trivy advisories beside production (70% peak rule). Stop the service first, or set SECURI_TRIVY_OVERRIDE=1 to proceed anyway.' >&2
+      printf '%s\n' 'error: securi-public.service or securi-replay.service is active; refusing to run Trivy advisories beside production (70% peak rule). Stop the services first, or set SECURI_TRIVY_OVERRIDE=1 to proceed anyway.' >&2
       exit 1
     fi
-    printf '%s\n' 'warning: securi-public.service is active; proceeding under SECURI_TRIVY_OVERRIDE=1.' >&2
+    printf '%s\n' 'warning: securi-public.service or securi-replay.service is active; proceeding under SECURI_TRIVY_OVERRIDE=1.' >&2
   fi
 fi
 

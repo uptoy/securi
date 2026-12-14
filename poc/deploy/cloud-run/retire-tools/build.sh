@@ -13,14 +13,16 @@ stage=$(mktemp -d "${TMPDIR:-/tmp}/securi-retire-tools.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
 
-mkdir -p "$stage/poc/bin" "$stage/poc/src" "$stage/tools/retire/node_modules" "$stage/retire.js/repository"
+mkdir -p "$stage/poc/bin" "$stage/poc/src" "$stage/tools/retire" "$stage/retire.js/repository"
 cp "$here/Dockerfile" "$stage/"
 cp "$securi/poc/bin/engine-retire.mjs" "$stage/poc/bin/"
 cp "$securi/poc/src/web-advisories.mjs" "$securi/poc/src/web-types.mjs" "$stage/poc/src/"
-cp "$tool/package-lock.json" "$stage/tools/retire/"
-for dependency in astronomical commander meriyah retire walkdir zod; do
-  cp -R "$tool/node_modules/$dependency" "$stage/tools/retire/node_modules/"
-done
+# Never copy the host's tools/retire/node_modules: its contents are not verified.
+# Install the locked packages inside the stage instead. npm ci checks each
+# tarball against the lockfile integrity, --ignore-scripts runs no install
+# hooks, and --no-bin-links avoids symlinks (the Dockerfile rejects them).
+cp "$tool/package.json" "$tool/package-lock.json" "$stage/tools/retire/"
+(cd "$stage/tools/retire" && npm ci --ignore-scripts --no-bin-links --no-audit --no-fund)
 cp "$upstream/LICENSE.md" "$upstream/NOTICE.md" "$stage/retire.js/"
 cp "$upstream/repository/jsrepository-v5.json" "$stage/retire.js/repository/"
 
