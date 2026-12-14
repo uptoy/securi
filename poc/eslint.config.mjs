@@ -54,6 +54,25 @@ export default tseslint.config(
   {
     ...js.configs.recommended,
     files: ['bin/**/*.mjs', 'tools/**/*.mjs', 'test/**/*.mjs'],
+    languageOptions: {
+      // Node.js runtime globals used by bin/tools/test scripts. Declaring
+      // the environment keeps no-undef at error strength; it is not a
+      // suppression. Names measured from actual usage (ESLint remeasure
+      // 2026-12-14); add a name only when a script uses that global.
+      globals: {
+        AbortController: 'readonly',
+        AbortSignal: 'readonly',
+        Buffer: 'readonly',
+        URL: 'readonly',
+        URLSearchParams: 'readonly',
+        clearTimeout: 'readonly',
+        console: 'readonly',
+        fetch: 'readonly',
+        performance: 'readonly',
+        process: 'readonly',
+        setTimeout: 'readonly',
+      },
+    },
   },
   {
     files: ['test/**/*.mjs'],
