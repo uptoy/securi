@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { getOwnHost, getOwnTarget } from '../src/own-host.mjs';
 import { spawnSync } from 'node:child_process';
 import { closeSync, openSync, readSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -12,7 +13,7 @@ const ORIGINS = new Map([
   ['shared-candidate', 'https://shared-verify---portfolio-sa2557sbaa-an.a.run.app'],
   ['shared-temporary', 'https://shared-temp---portfolio-sa2557sbaa-an.a.run.app'],
 ]);
-const TARGET = 'https://aigent-ace.com/';
+const TARGET = getOwnTarget();
 const JOB_PATH = /^\/results\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const HTML_BYTES = 1_048_576;
 const PDF_BYTES = 2_097_152;
@@ -88,25 +89,96 @@ async function readBody(response, limit, label) {
   }
 }
 
-function formatText(html) {
+export function formatText(html) {
   return html.replace(/<\s*(style|script)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
     .replace(/<[^>]*>/g, ' ').replace(/&nbsp;|&#160;/g, ' ');
 }
 
-function metrics(text, mode) {
+export function metrics(text, mode) {
   // PDF text extraction may insert whitespace inside labels, URLs and decimal values.
-  const compact = text.replace(/\s/g, '');
-  const grade = compact.match(/総合評価[:：]([SABCD])[（(](\d{1,3})\/100[）)]/);
-  const coverage = compact.match(/診断結果(\d+)項目[／/]判定済み(\d+)項目[／/]未確認(\d+)項目[／/]対象外(\d+)項目[／/]診断カバー率(\d{1,3}\.\d)%(?:（判定済み÷診断対象(\d+)項目）)?/);
+  // Strip invisible formatting characters first (zero-width spaces, bidi
+  // controls, word joiners, variation selectors, ...): inside a label or a
+  // fraction they would otherwise cut the token and hide a pre-v3 numeric
+  // headline behind a second, valid-looking one (AL73, ex-AL64).
+  const cleaned = text.replace(
+    /[\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u206A-\u206F\uFE00-\uFE0F\uFEFF\uFFF9-\uFFFB]/g, '');
+  const compact = cleaned.replace(/\s/g, '');
+  // Collapse whitespace runs to one space for the headline: PDF-inserted
+  // whitespace is tolerated, but a collapsed space still marks the boundary
+  // after the grade (removing it entirely would merge the grade with the
+  // following word, as in the compacted text).
+  const spaced = cleaned.replace(/\s+/g, ' ');
+  // v3 headline is letter-only (`総合評価：A`); a trailing `（NN/100）` is the
+  // pre-v3 numeric format and must not match (stale deployment pin). Anchor
+  // to the first headline-shaped occurrence so a later headline cannot rescue
+  // a numeric/withheld first one. A bare section title (`総合評価` without a
+  // colon, as in the HTML overview heading) declares no grade, so the colon
+  // is required. The grade is optional in the match so a first headline with
+  // a missing, lowercase or withheld grade still anchors here and fails
+  // below instead of being skipped.
+  const headline = spaced.match(/総\s*合\s*評\s*価\s*[:：]\s*([SABCD])?/);
+  const headlineGrade = headline?.[1];
+  const gradeEnd = headline ? headline.index + headline[0].length : -1;
+  // Require a boundary right after the single grade character: end of text,
+  // whitespace or a separator. A following letter/digit/mark continues the
+  // grade token (`AB`, `A点`, `A1`, a combining mark) and is not a boundary.
+  const afterGrade = headlineGrade ? spaced[gradeEnd] : undefined;
+  const boundary = headlineGrade
+    ? afterGrade === undefined || !/[\p{L}\p{N}\p{M}]/u.test(afterGrade)
+    : false;
+  // Headline interval: from the grade to the earlier of the coverage block
+  // (`診断結果`, the next block) and 200 characters, extended to the closing
+  // parenthesis when a parenthetical follows the grade immediately. The
+  // pre-v3 numeric suffix lives in that parenthetical, so filler inside it
+  // (Japanese text, a long numerator) must not push the fraction past the
+  // old 12-character window (AL73, ex-AL64). Checked on the compacted
+  // interval text so PDF-inserted whitespace cannot stretch the fraction
+  // past the window either.
+  let intervalEnd = Math.min(spaced.length, gradeEnd + 200);
+  const coverageIdx = headlineGrade ? spaced.indexOf('診断結果', gradeEnd) : -1;
+  if (coverageIdx !== -1) intervalEnd = Math.min(intervalEnd, coverageIdx);
+  if (headlineGrade) {
+    const parenIdx = gradeEnd + (spaced.slice(gradeEnd).match(/^\s*/)?.[0].length ?? 0);
+    const closeCh = spaced[parenIdx] === '（' ? '）' : spaced[parenIdx] === '(' ? ')' : undefined;
+    if (closeCh) {
+      const closeIdx = spaced.indexOf(closeCh, parenIdx + 1);
+      if (closeIdx !== -1) intervalEnd = Math.max(intervalEnd, closeIdx + 1);
+    }
+  }
+  const interval = headlineGrade ? spaced.slice(gradeEnd, intervalEnd) : '';
+  const intervalCompact = interval.replace(/\s/g, '')
+    .replace(/[０-９]/g, (ch) => String(ch.charCodeAt(0) - 0xff10));
+  const numericNearGrade = /\d+[/／]\d+/.test(intervalCompact);
+  // A second headline-shaped occurrence inside the same interval also
+  // rejects: a distant second headline must not rescue (or contradict) the
+  // first. The colon is required, so a bare mention such as the real
+  // report's `総合評価の内訳` summary declares no grade and is not counted.
+  const secondHeadline = /総\s*合\s*評\s*価\s*[:：]/.test(interval);
+  // Grade continuation across a separator (`A 点`, `A-点`, `A（点）`, `A 1`):
+  // the direct forms (`A点`, `A1`) already fail the boundary check, so the
+  // first letter/digit content in the interval must not be `点` or a digit
+  // either. Legitimate reports follow the grade with the status label/note
+  // (letter-first), as in the real HTML/PDF headline blocks.
+  const continuationRest = intervalCompact.replace(/^[^\p{L}\p{N}]+/u, '');
+  const continuation = continuationRest.startsWith('点') || /^[0-9]/.test(continuationRest);
+  const grade = headlineGrade && boundary && !numericNearGrade && !secondHeadline && !continuation
+    ? headlineGrade : undefined;
+  // Coverage line as emitted (`... %（判定済み 17 ÷ 対象 19 項目）`); `compact`
+  // has already removed the whitespace around `÷`, so the fraction is
+  // matched without it. Groups 7/8 are the fraction numerator/denominator.
+  const coverage = compact.match(/診断結果(\d+)項目[／/]判定済み(\d+)項目[／/]未確認(\d+)項目[／/]対象外(\d+)項目(?:[／/]未実施(\d+)項目)?[／/]診断カバー率(\d{1,3}\.\d)%(?:（判定済み(\d+)÷対象(\d+)項目）)?/);
   if (!grade || !coverage || !compact.includes(TARGET)) throw new Error('Report target, assessment or coverage is missing.');
-  const [total, determined, unconfirmed, notApplicable, percent] = coverage.slice(1, 6).map(Number);
-  const applicable = coverage[6] === undefined ? undefined : Number(coverage[6]);
-  const denominator = applicable ?? total;
-  const score = Number(grade[2]);
-  if (score > 100 || !total || total !== determined + unconfirmed + notApplicable
-      || (applicable !== undefined && applicable !== determined + unconfirmed)
+  const [total, determined, unconfirmed, notApplicable] = coverage.slice(1, 5).map(Number);
+  const notRun = coverage[5] === undefined ? 0 : Number(coverage[5]);
+  const percent = Number(coverage[6]);
+  const ratioDetermined = coverage[7] === undefined ? undefined : Number(coverage[7]);
+  const applicable = coverage[8] === undefined ? undefined : Number(coverage[8]);
+  const denominator = applicable ?? (total - notApplicable + notRun);
+  if (!total || total !== determined + unconfirmed + notApplicable
+      || (applicable !== undefined && applicable !== determined + unconfirmed + notRun)
+      || (ratioDetermined !== undefined && ratioDetermined !== determined)
       || Number((100 * determined / denominator).toFixed(1)) !== percent) throw new Error('Report metrics are inconsistent.');
-  const assessment = { grade: grade[1], score, total, determined, unconfirmed, notApplicable, percent,
+  const assessment = { grade, total, determined, unconfirmed, notApplicable, percent,
     ...(applicable === undefined ? {} : { applicable }) };
   if (mode) {
     const modeLabel = mode === 'simple' ? '簡易診断' : '詳細診断';
@@ -131,7 +203,7 @@ function metrics(text, mode) {
   return { ...assessment, ...(mode ? { mode } : {}),
     ...(dnssec.length && { dnssec: dnssec[0] }),
     ...(compact.includes('TLS1.2・TLS1.3で接続成立') && { modernTlsVerified: true }),
-    ...(compact.includes('brevo1._domainkey.aigent-ace.com') && compact.includes('brevo2._domainkey.aigent-ace.com')
+    ...(compact.includes(`brevo1._domainkey.${getOwnHost()}`) && compact.includes(`brevo2._domainkey.${getOwnHost()}`)
       && { registeredDkimSelectorsPresent: true }),
     ...(compact.includes('接続IPの照合（Carpathianの観測リスト）') && { carpathianReportPresent: true }),
     ...(carpathianGeneratedAt && { carpathianGeneratedAt }),
