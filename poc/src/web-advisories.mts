@@ -11,8 +11,7 @@ import { isFreshSnapshot } from './web-data-freshness.mjs';
 
 /** node:crypto の Hash（使うメソッドだけの最小型）。 */
 interface HashLike {
-  update(data: string): HashLike;
-  update(data: Uint8Array): HashLike;
+  update(data: string | Uint8Array): HashLike;
   digest(encoding: string): string;
 }
 type CreateHashFn = (algorithm: string) => HashLike;
@@ -601,7 +600,7 @@ function legacyIndex(snapshot: unknown): LegacyIndex | null {
     const cve: string[] = ids.filter(isCve);
     if (!cve.length) { droppedRules += 1; continue; }
     byName.set(name, [...(byName.get(name) ?? []),
-      { below, ...(from ? { atOrAbove: from as string } : {}), excludes: [], cve, ghsa: [] }]);
+      { below, ...(typeof from === 'string' ? { atOrAbove: from } : {}), excludes: [], cve, ghsa: [] }]);
   }
   // Rules dropped at projection time (snapshot.dropped) plus rules skipped here are surfaced by the caller.
   const projectedDropped = isRecord(snapshotView?.dropped)
@@ -738,7 +737,7 @@ function prepareRepository(snapshot: unknown): PreparedRepository {
   index.contentScan = index.contentJobs.map(({ source: pattern, replacement }): ScannerJob => [pattern, replacement, 'content']);
   index.referenceScan = index.referenceJobs.map(({ source: pattern, target }): ScannerJob => [pattern, null, target]);
   const result: PreparedRepository = Object.freeze({
-    format: format as string, source, digest, publishedAt: index.publishedAt, identifiers: Object.freeze([...identifierList]),
+    format, source, digest, publishedAt: index.publishedAt, identifiers: Object.freeze([...identifierList]),
     ...(counts && { dropped: counts }),
     components: Object.freeze(prepared),
   });
@@ -1046,7 +1045,7 @@ export function detectContentComponents(
     const { name, version } = detection;
     const info = classifyVersion(version);
     const normalized: string | undefined = info.kind === 'invalid' ? undefined : info.version;
-    const versions: Map<string | undefined, ContentDetection> = versionsByName.get(name) ?? new Map();
+    const versions: Map<string | undefined, ContentDetection> = versionsByName.get(name) ?? new Map<string | undefined, ContentDetection>();
     if (!versions.has(normalized)) versions.set(normalized, detection);
     versionsByName.set(name, versions);
   }
@@ -1179,7 +1178,12 @@ export async function collectScriptEvidence(options: CollectScriptEvidenceOption
         readonly truncated?: unknown;
         readonly body?: unknown;
       } | null;
-      const media = (String(responseView?.contentType ?? '').split(';')[0] ?? '').trim().toLowerCase();
+      // Non-string contentType is malformed transport output: treat it as an unknown type (rejected below), not as absent.
+      const contentTypeValue: unknown = responseView?.contentType;
+      const contentTypeText: string = typeof contentTypeValue === 'string'
+        ? contentTypeValue
+        : contentTypeValue == null ? '' : 'unknown';
+      const media = (contentTypeText.split(';')[0] ?? '').trim().toLowerCase();
       const body = responseBody(response);
       if (responseView?.status !== 200 || !body) summary.failed += 1;
       else if (media && !SCRIPT_MEDIA.has(media)) summary.rejectedType += 1;

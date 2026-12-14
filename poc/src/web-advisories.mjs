@@ -253,7 +253,7 @@ function legacyIndex(snapshot) {
             continue;
         }
         byName.set(name, [...(byName.get(name) ?? []),
-            { below, ...(from ? { atOrAbove: from } : {}), excludes: [], cve, ghsa: [] }]);
+            { below, ...(typeof from === 'string' ? { atOrAbove: from } : {}), excludes: [], cve, ghsa: [] }]);
     }
     // Rules dropped at projection time (snapshot.dropped) plus rules skipped here are surfaced by the caller.
     const projectedDropped = isRecord(snapshotView?.dropped)
@@ -377,7 +377,7 @@ function prepareRepository(snapshot) {
     index.contentScan = index.contentJobs.map(({ source: pattern, replacement }) => [pattern, replacement, 'content']);
     index.referenceScan = index.referenceJobs.map(({ source: pattern, target }) => [pattern, null, target]);
     const result = Object.freeze({
-        format: format, source, digest, publishedAt: index.publishedAt, identifiers: Object.freeze([...identifierList]),
+        format, source, digest, publishedAt: index.publishedAt, identifiers: Object.freeze([...identifierList]),
         ...(counts && { dropped: counts }),
         components: Object.freeze(prepared),
     });
@@ -807,7 +807,12 @@ export async function collectScriptEvidence(options = {}) {
                 continue;
             }
             const responseView = response;
-            const media = (String(responseView?.contentType ?? '').split(';')[0] ?? '').trim().toLowerCase();
+            // Non-string contentType is malformed transport output: treat it as an unknown type (rejected below), not as absent.
+            const contentTypeValue = responseView?.contentType;
+            const contentTypeText = typeof contentTypeValue === 'string'
+                ? contentTypeValue
+                : contentTypeValue == null ? '' : 'unknown';
+            const media = (contentTypeText.split(';')[0] ?? '').trim().toLowerCase();
             const body = responseBody(response);
             if (responseView?.status !== 200 || !body)
                 summary.failed += 1;
