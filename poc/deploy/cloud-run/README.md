@@ -50,7 +50,7 @@ Basic 認証版のビルドコンテキストは「拡張診断のビルド」�
 
 - 月100・1,000・10,000件の試算、支出上限の反映遅延と超過課金のリスク、実測の手順は [費用試算（r2）](../../research/cost-model-r2.md) にまとめた。1件あたり2秒と15秒の2つの場合で試算しており、上の10秒の試算より新しい。
 - 月100円の上限の扱いは、文書間で「通知用」と「支出上限 CONFIGURED」の記録が食い違う。再デプロイの前に、対象・動作・判定の基準と遅延をコンソールで確認する。
-- `artifact-cleanup.json` は Artifact Registry の保持方針で、`viewer` で始まるパッケージの最新2版を保持し7日超を削除する。**適用すると削除を伴う履歴の方針であり、現行本番（さくらVPS、`securi-portfolio:sakura-replay`）には関係しない。** 旧リポジトリ `portfolio` には 2026-12-13 の読み取り時点でこの方針が残り、`viewer` パッケージ 41 版が対象だった（[CLOUDRUN-CLEANUP §3](../../../securi-oss-audit-v2/CLOUDRUN-CLEANUP.md)。旧リポジトリの処分は承認 (h) 待ち）。対象 prefix を `portfolio` や `securi-portfolio` に変えて適用しないこと。再適用・解除・prefix 変更は別承認のうえ、削除対象の一覧を先に取得して行う（[INFRASTRUCTURE §6](../../../docs/operations/INFRASTRUCTURE.md)）。
+- `artifact-cleanup.json` は Artifact Registry の保持方針で、`viewer` で始まるパッケージの最新2版を保持し7日超を削除する。**適用すると削除を伴う履歴の方針であり、現行本番（さくらVPS、`securi-portfolio:sakura-replay`）には関係しない。** 旧リポジトリ `portfolio` には 2026-12-13 の読み取り時点でこの方針が残り、`viewer` パッケージ 41 版が対象だった（[CLOUDRUN-CLEANUP §3](../../../securi-oss-audit-v2/CLOUDRUN-CLEANUP.md)。旧リポジトリの処分は承認 (h) 済みで、AK286 により削除完了と台帳に記録されている）。対象 prefix を `portfolio` や `securi-portfolio` に変えて適用しないこと。再適用・解除・prefix 変更は別承認のうえ、削除対象の一覧を先に取得して行う（[INFRASTRUCTURE §6](../../../docs/operations/INFRASTRUCTURE.md)）。
 - Nuclei・ZAP・Wapiti・testssl.sh・Trivy・Nikto はこのイメージに入れない。
 - Cloud Run の診断ルートは受動的な確認だけを行う。
   - 対象は、登録済みホストと所有確認済みホスト。

@@ -10,7 +10,7 @@ scripts が正です。Rust同等の保証（所有権・ライフタイム・�
 |---|---|---|---|
 | 型検査 | `npm run typecheck` | 0件（TS 7.0.2） | 0件（TS 5.9.3、tsc 2.2s） |
 | 型負テスト | `npm run test:types` | なし | `type-tests/`（ts-expect-error はこのdirのみ許可） |
-| 生成ドリフト | `npm run check:drift` | 75ペア0件 | 76ペア0件 |
+| 生成ドリフト | `npm run check:drift` | 0件 | 0件（ペア数は転記しない。`docs/generated/FILE-INVENTORY.json` と drift コマンド出力を参照） |
 | 型付きlint | `npm run lint` | なし | 導入済み。全体でerror級・warn級とも0件（2026-12-14実測）。追跡級5規則は2026-12-14にerrorへ昇格済み。CIはラチェット検査とlintの両方を配線済み |
 | 依存検査 | 未導入 | S7クロージャ試験のみ | `npm run check:deps`（dependency-cruiser）導入済み |
 | 計算import検査 | なし | S7ピン試験のみ | `npm run check:imports`（computed-specifier import の検出）導入済み |
@@ -27,16 +27,14 @@ TS 5.9 と 7.0 の emit は全ペアで同一であることをコピーで確�
   allowUnusedLabels:false、skipLibCheck:false、noUnusedLocals、noUnusedParameters。
 - 修正波で導入済み: noPropertyAccessFromIndexSignature（67件）、
   noUncheckedIndexedAccess（289件。C1波116件＋C2波173件を解消し、試行0件で有効化）。
-- 残件: exactOptionalPropertyTypes は86件のうち68件を解消済み（EO1/EO2波）。
-  残り18件（web-passive 9、web-signals 3、web-report 3、web-mail 3）をEO3波で
-  解消後、試行0件を確認して有効化する。
+- 解消済み: exactOptionalPropertyTypes は残件を解消し、`poc/tsconfig.json` で有効化済み（true）。段階導入の残件はない。
 
 ## lint 違反ベースライン（2026-12-14 再実測、strictTypeChecked + spec03追加規則）
 
 2026-12-14に追跡級5規則（consistent-type-assertions、no-unsafe-type-assertion、
 restrict-template-expressions、strict-boolean-expressions、
 no-unnecessary-condition）を warn から error へ昇格した。昇格時点の実測は
-error級0件・warn級0件（`src/**/*.mts` 76件。`npx eslint "src/**/*.mts" -f json` で計測）で、
+error級0件・warn級0件（`src/**/*.mts`。件数は転記せず `npx eslint "src/**/*.mts" -f json` の計測結果を参照）で、
 `tools/lint-baseline.json` は全エントリ0へ再生成済み。以後、これら規則の新規違反は
 `npm run lint` でもerrorとして報告され、ラチェット検査でもベースライン超過として拒否される。
 昇格前の件数（error級409件・warn級2524件）は履歴として残すが、現行の上限はいずれも0である。

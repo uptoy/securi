@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-14T02:16:39.137Z",
+  "generatedAt": "2026-12-14T07:19:38.001Z",
   "generator": "node tools/quality-metrics.mjs (fast subset, no --with-tests)",
-  "notes": "Measured in isolated copy /tmp/p2ratchet258/poc from a real fast run; values are counts at generation time. test.* metrics are intentionally absent: the isolated copy lacks sibling checkouts (http-observatory etc.), so its npm test run records 2 environmental failures (tests 2564 / pass 2558 / fail 2, ENOENT on ../http-observatory/docker-compose.yml). Baseline test.* from a full-checkout --with-tests run after review; until then the checker reports them as unbaselined notes and fast runs skip them. loc.* are info-direction drift signals and never gate. Update rule: baseline values only move in a reviewed commit with the new measured run attached (improvements) — never edit a value by hand to make the gate pass.",
+  "notes": "Measured at the b2000206 (integrate/20261214) refresh from a real fast run in the integration worktree; values are counts at generation time. test.* metrics are intentionally absent: the isolated copy lacks sibling checkouts (http-observatory etc.), so its npm test run records 2 environmental failures (tests 2564 / pass 2558 / fail 2, ENOENT on ../http-observatory/docker-compose.yml). Baseline test.* from a full-checkout --with-tests run after review; until then the checker reports them as unbaselined notes and fast runs skip them. loc.* are info-direction drift signals and never gate. Update rule: baseline values only move in a reviewed commit with the new measured run attached (improvements) — never edit a value by hand to make the gate pass.",
   "metrics": [
     {
       "name": "eslint.src.errors",
@@ -50,7 +50,7 @@
     },
     {
       "name": "drift.pairs",
-      "value": 76,
+      "value": 77,
       "direction": "higher-better"
     },
     {
@@ -110,22 +110,22 @@
     },
     {
       "name": "loc.src",
-      "value": 86144,
+      "value": 84954,
       "direction": "info"
     },
     {
       "name": "loc.bin",
-      "value": 4835,
+      "value": 5126,
       "direction": "info"
     },
     {
       "name": "loc.tools",
-      "value": 10831,
+      "value": 11134,
       "direction": "info"
     },
     {
       "name": "loc.test",
-      "value": 49675,
+      "value": 51981,
       "direction": "info"
     },
     {

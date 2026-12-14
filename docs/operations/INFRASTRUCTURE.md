@@ -121,7 +121,7 @@ crawl5 の保護規則は従来 `deploy/` 外の DEPLOY-GATES.md にしか無か
 - 一般のロールバックの正本は本書とする（従来の「poc/README.md 運用節が正本」という扱いは廃止する。poc/README の運用節は概要であり、手順の正本ではない）。
 - install スクリプトには復旧の仕組みがある: egress は再作成失敗時に旧コンテナへ名前を戻す `rollback` trap、リプレイ切替は失敗時に旧コンテナ名を復元して `securi-public` と Caddy を起動する `recover` trap。journald 制限の `install-journald-limits.sh`（DRAFT 未適用）は既存 drop-in をバックアップし、再起動失敗時に戻す。guarded startup は失敗時に rollback trap が `securi-public-ready`・`securi-public.service`・public 用 Caddy drop-in を戻し、コンテナを `unless-stopped` で起動し直して Caddy を起動し、reboot せずに終了する（R21-10）。成功後の再実行は禁止（D18-04）。
 - 手動ロールバックの要点: 旧コンテナを保持したまま名前を復元し、`securi-public` と Caddy を起動して、匿名401と認証付き診断を確認する。コンテナ再起動でメモリ内の診断結果は消失する。
-- Artifact Registry の保持方針（`poc/deploy/cloud-run/artifact-cleanup.json`）は、`viewer` で始まるパッケージの最新2版を保持し7日超を削除する。旧リポジトリ `portfolio`（Cloud Run 旧配信、処分は承認 (h) 待ち）に 2026-12-13 時点で残っており、`viewer` 41 版が対象だった（[CLOUDRUN-CLEANUP §3](../../securi-oss-audit-v2/CLOUDRUN-CLEANUP.md)）。第3版以降へのロールバックは削除後に不可能になる（R21 補足）。
+- Artifact Registry の保持方針（`poc/deploy/cloud-run/artifact-cleanup.json`）は、`viewer` で始まるパッケージの最新2版を保持し7日超を削除する。旧リポジトリ `portfolio`（Cloud Run 旧配信）は 2026-12-13 時点で残存が確認され、処分は承認 (h) 済み（AK286 で削除完了と `APPROVAL-REGISTRY.md` に記録）だった。`viewer` 41 版が対象だった（[CLOUDRUN-CLEANUP §3](../../securi-oss-audit-v2/CLOUDRUN-CLEANUP.md)）。第3版以降へのロールバックは削除後に不可能になる（R21 補足）。
 - **注意**: 現行本番（さくらVPS、`securi-portfolio:sakura-replay`）の資産にはこの方針は効かない。対象 prefix を `portfolio` や `securi-portfolio` に変えて適用すると、そのパッケージ名を持つリポジトリで旧版が削除対象になり得る。変更・再適用・解除は承認後に、削除対象の一覧（パッケージ・版・作成日時）を先に取得して行う。
 - リリース tar は非再現である。同一 commit から同一 SHA を再現する手順は未整備のため、配布物ハッシュでの同一性証明はできない（R21-11）。
 

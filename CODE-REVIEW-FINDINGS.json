@@ -10,22 +10,21 @@
   },
   "refresh": {
     "refreshedAt": "2026-12-14",
-    "head": "c6435275bd0914a76d7cd265f289d08df8f11256",
+    "head": "b20002063708db251aa601110ea1c52eb19cea2e",
     "baseReverify": "0d9e9259 (P0P1-REVERIFY-20261214.md, 177 rows)",
-    "deltaCommits": "0d9e925..HEAD (23 commits)",
-    "note": "Original fields preserved verbatim incl. audit-era status/review. Updated classification in status_updated/evidence_updated. Original repo file untouched; this copy lives in /tmp."
+    "deltaCommits": "c6435275..b2000206 (34 commits incl. 8 integ merges into integrate/20261214) + this refresh",
+    "note": "Original fields preserved verbatim incl. audit-era status/review. Updated classification in status_updated/evidence_updated. status_updated in this file is the current classification source; LEDGER-487-REFRESH-20261214.md was regenerated from this file at the same HEAD."
   },
   "summary": {
     "P0": {
       "OWNER-GATED": 2,
-      "RESOLVED": 23,
-      "DUPLICATE": 1,
-      "OPEN": 1
+      "RESOLVED": 24,
+      "DUPLICATE": 1
     },
     "P1": {
-      "OPEN": 14,
-      "RESOLVED": 107,
+      "RESOLVED": 111,
       "DUPLICATE": 14,
+      "OPEN": 10,
       "OWNER-GATED": 5,
       "DEFERRED-BY-DESIGN": 9,
       "FALSE-POSITIVE": 1
@@ -50,22 +49,22 @@
       "OPEN": 3
     },
     "TOTAL": {
-      "OPEN": 239,
-      "RESOLVED": 193,
       "OWNER-GATED": 11,
-      "UNVERIFIED": 5,
+      "RESOLVED": 198,
       "DUPLICATE": 19,
+      "OPEN": 234,
+      "DEFERRED-BY-DESIGN": 14,
       "FALSE-POSITIVE": 6,
-      "DEFERRED-BY-DESIGN": 14
+      "UNVERIFIED": 5
     },
     "byStatus": {
-      "OPEN": 239,
-      "RESOLVED": 193,
       "OWNER-GATED": 11,
-      "UNVERIFIED": 5,
+      "RESOLVED": 198,
       "DUPLICATE": 19,
+      "OPEN": 234,
+      "DEFERRED-BY-DESIGN": 14,
       "FALSE-POSITIVE": 6,
-      "DEFERRED-BY-DESIGN": 14
+      "UNVERIFIED": 5
     }
   },
   "findings": [
@@ -162,10 +161,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "OPEN",
-      "evidence_updated": "Reverse dep persists: poc/src/modes.mts:457-458 ../bin/revocation-process.mjs dynamic import; allowlisted EX-A1 (poc/.dependency-cruiser.mjs:25,39). Gate exists, dependency remains.",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "Resolved at integrate/20261214: revocation verifier moved to poc/src/revocation-process.mts; poc/src/modes.mts:12 static-imports it (src->bin reverse dependency removed). Residual: EX-A1 comment/rule text remains in poc/.dependency-cruiser.mjs, retained because the architecture-fitness test references it (docs/development/TYPE-SAFETY.md EX-A1 marked resolved 2026-12-14).",
       "updatedAt": "2026-12-14",
-      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
+      "method": "HEAD b2000206 (integrate/20261214) re-verification 2026-12-14: code/docs read + grep counts quoted in evidence_updated."
     },
     {
       "id": "R01-06",
@@ -1248,9 +1247,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "OPEN",
-      "evidence_updated": "Partial only: 57 import( sites in .mts at HEAD (grep-counted; was 66, 9 converted static in 0910ac20, rest categorized). @types/node present but string-specifier loaders persist (e.g. modes.mts:457).",
+      "evidence_updated": "Partial only: 54 import( occurrences in poc/src/**/*.mts at integrate/20261214 (grep-counted; was 57 at the previous refresh, 66 originally). Remaining sites are categorized; conversion to static import continues module by module.",
       "updatedAt": "2026-12-14",
-      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
+      "method": "HEAD b2000206 (integrate/20261214) re-verification 2026-12-14: code/docs read + grep counts quoted in evidence_updated."
     },
     {
       "id": "R06-03",
@@ -4665,9 +4664,9 @@
       "status": "partial: drift gate in npm test/CI; runtime equivalence still 3 modules only",
       "review": "pending-independent-review",
       "status_updated": "OPEN",
-      "evidence_updated": "Partial only: runtime equivalence extended to 7 modules (skiplist probe/evaluate/modes/target-lock + CODE-3 normalize/common, web-cms-detect, kev: ts-skiplist-equivalence.test.mjs EXTRA_PAIRS) of 76 pairs; byte-equivalence covered repo-wide by drift gate (76/0 verified). Claim substance (not all pairs runtime-compared) persists. OPEN.",
+      "evidence_updated": "Partial only: runtime equivalence extended to 13 modules (skiplist 4 + CODE-3 EXTRA_PAIRS 3 + P1SAFE_PAIRS 3 + 103ddeeb pure-function comparisons 3); byte-equivalence is covered repo-wide by the drift gate (0 diffs verified at this refresh). Full runtime comparison coverage remains open.",
       "updatedAt": "2026-12-14",
-      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
+      "method": "HEAD b2000206 (integrate/20261214) re-verification 2026-12-14: code/docs read + grep counts quoted in evidence_updated."
     },
     {
       "id": "R20-04",
@@ -4939,9 +4938,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "OPEN",
-      "evidence_updated": "Manual-only exclusion still comment+supervision: poc/deploy/sakura/run-trivy-advisories.sh:3-10 LAB-ONLY comment, --memory 1g --memory-swap 2g caps unchanged; no technical scheduling guard beyond absence of unit (flock added). | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row).",
+      "evidence_updated": "Partially improved, still OPEN: a technical guard now rejects Trivy runs on production-adjacent units (poc/deploy/sakura/run-trivy-advisories.sh:19-20; cea96cdc + 1a8a4baf), but an override variable remains and the memory caps (:51) are unchanged. Override needs maintenance-window evidence.",
       "updatedAt": "2026-12-14",
-      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
+      "method": "HEAD b2000206 (integrate/20261214) re-verification 2026-12-14: code/docs read + grep counts quoted in evidence_updated."
     },
     {
       "id": "R21-07",
@@ -4957,9 +4956,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "OPEN",
-      "evidence_updated": "Budgets code-only: poc/src/web-crawl.mts:49-52 maxPages constants; only on/off env exists (poc/bin/portfolio.mjs:535 PORTFOLIO_AUDIT_CRAWL), no deploy-side budget kill switch. | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row).",
+      "evidence_updated": "Partially resolved, still OPEN: crawl budget kill-switch env now exists in code (poc/src/web-crawl.mts:52 env name, :57 crawlBudgetForMode, PORTFOLIO_AUDIT_CRAWL_MAX_PAGES cea96cdc; parsed in poc/bin/portfolio.mjs), but no deploy-side setting site was found in the sakura installers.",
       "updatedAt": "2026-12-14",
-      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
+      "method": "HEAD b2000206 (integrate/20261214) re-verification 2026-12-14: code/docs read + grep counts quoted in evidence_updated."
     },
     {
       "id": "R21-08",
@@ -5044,10 +5043,10 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "OPEN",
-      "evidence_updated": "poc/deploy/cloud-run/retire-tools/build.sh:22 copies host tools/retire/node_modules/<dep> into stage (lockfile copied :20 but deps not npm-ci'd). | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row).",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "Resolved (1a8a4baf): poc/deploy/cloud-run/retire-tools/build.sh installs dependencies with npm ci inside the stage (:25) instead of copying host tools/retire/node_modules into the stage.",
       "updatedAt": "2026-12-14",
-      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
+      "method": "HEAD b2000206 (integrate/20261214) re-verification 2026-12-14: code/docs read + grep counts quoted in evidence_updated."
     },
     {
       "id": "R21-13",
@@ -8409,10 +8408,10 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "OPEN",
-      "evidence_updated": "Partial only: APPROVAL-REGISTRY.md now in-repo canonical, but securi-oss-audit-v2/APPROVAL-DECISION-SHEET.md still untracked (git ls-files empty; registry itself :9 states tracking incomplete, other session owns); DESIGN approval delegation residual. Commit 4c8ec142 says partially — kept OPEN (literal untracked-sheet claim persists).",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "Resolved (88a5be23): docs/operations/APPROVAL-REGISTRY.md is the sole in-repo canonical approval ledger (title declares canonical; sole-canonical declaration), referenced from AGENTS.md and docs/INDEX.md. securi-oss-audit-v2 approval sheets are untracked operational records by design (.gitignore Operational records) and explicitly non-canonical. Caveat: the registry itself records that no line-by-line reconciliation against the three sheets was performed, so this resolution is by canonical designation.",
       "updatedAt": "2026-12-14",
-      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
+      "method": "HEAD b2000206 (integrate/20261214) re-verification 2026-12-14: code/docs read + grep counts quoted in evidence_updated."
     },
     {
       "id": "D19-05",
@@ -8612,10 +8611,10 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "OPEN",
-      "evidence_updated": "Placeholder <home> links remain in securi-oss-audit-v2 corpus; docs/INDEX.md scoping paragraph limits real-link claim to canonical docs but links/gate unchanged. OPEN (mitigated by scoping, not fixed).",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "Resolved (88a5be23 + docs-infra): no pseudo Markdown links remain. '<home>' placeholders survive only as plain text in the tier-6 history corpus (0 markdown-link occurrences, grep-verified at integrate/20261214); references to untracked files were flattened to text. Canonical docs link census found 0 missing links (docs/INDEX.md).",
       "updatedAt": "2026-12-14",
-      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
+      "method": "HEAD b2000206 (integrate/20261214) re-verification 2026-12-14: code/docs read + grep counts quoted in evidence_updated."
     },
     {
       "id": "D20-05",
@@ -8627,10 +8626,10 @@
       "track": "documentation",
       "status": "open",
       "review": "open",
-      "status_updated": "OPEN",
-      "evidence_updated": "In-file 使用禁止 banners still absent in securi-oss-audit-v2 drafts (INDEX marking only); f6108b9e deferred (other session owns corpus). OPEN.",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "Resolved (88a5be23): in-file history/prohibition banners added across securi-oss-audit-v2 drafts (prohibition banner in 5 files incl. REMAINING-ROUND4/5-DRAFT and TS-NEXT; history banners corpus-wide) plus docs/INDEX.md history marking, so draft documents are no longer presented as current.",
       "updatedAt": "2026-12-14",
-      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
+      "method": "HEAD b2000206 (integrate/20261214) re-verification 2026-12-14: code/docs read + grep counts quoted in evidence_updated."
     },
     {
       "id": "D20-06",
@@ -8646,9 +8645,9 @@
       "status": "open",
       "review": "open",
       "status_updated": "OPEN",
-      "evidence_updated": "Factual duplication across corpus remains in place; canonical pointers exist (INFRASTRUCTURE/API/AGENTS) but historical copies unremoved. OPEN.",
+      "evidence_updated": "Partially mitigated, duplication remains: canonical single-source pointers are now attached (docs/INDEX.md canonical/history table; INFRASTRUCTURE/API/AGENTS), but factual copies remain in the tier-6 corpus as history. Kept OPEN.",
       "updatedAt": "2026-12-14",
-      "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
+      "method": "HEAD b2000206 (integrate/20261214) re-verification 2026-12-14: code/docs read + grep counts quoted in evidence_updated."
     },
     {
       "id": "D20-07",

@@ -1,42 +1,38 @@
-# Securi 487-finding ledger refresh — 2026-12-14 (HEAD c6435275)
+# Securi 487-finding ledger refresh — 2026-12-14 (HEAD b2000206, integrate/20261214)
 
-Read-only refresh. Original repo ledger untouched; updated copy: `/tmp/securi-wave/CODE-REVIEW-FINDINGS.updated.json`.
-Base: audit ledger ad52c90bf4aa (487 rows) + P0/P1 reverify at 0d9e925 (177 rows) + delta 0d9e925..HEAD (23 commits). Gates run this session: `npm run typecheck` exit 0, `check:drift` 76/0/0/0 exit 0, `lint` exit 0 (read-only).
+Read-only refresh. This copy supersedes the earlier c6435275 snapshot section-by-section below;
+classification source of truth is `CODE-REVIEW-FINDINGS.json` (`status_updated`) in this repo.
+Base: audit ledger ad52c90bf4aa (487 rows) + P0/P1 reverify at 0d9e925 (177 rows), refreshed at
+c6435275 and again at b2000206 (`refresh.head` in the JSON). Gates at this refresh (integration
+worktree): `build:ts`, `typecheck`, `check:drift`, `lint`, `check:deps`, `check:ratchet`,
+`test:types`, `check:knip-baseline`, full `npm test` — all exit 0 (counts are not transcribed here;
+re-run the commands for current values per AGENTS.md).
 
 ## Counts (severity x status)
 
 | Sev | RESOLVED | OPEN | OWNER-GATED | DUPLICATE | FALSE-POSITIVE | DEFERRED-BY-DESIGN | UNVERIFIED | Total |
-|---|---|---|---|---|---|---|---:|
-| P0 | 23 | 1 | 2 | 1 | 0 | 0 | 0 | 27 |
-| P1 | 103 | 18 | 5 | 14 | 1 | 9 | 0 | 150 |
-| P2 | 47 | 149 | 4 | 4 | 2 | 1 | 30 | 237 |
-| P3 | 10 | 39 | 0 | 0 | 1 | 1 | 19 | 70 |
-| P4 | 0 | 2 | 0 | 0 | 0 | 0 | 1 | 3 |
-| TOTAL | **183** | **209** | **11** | **19** | **4** | **11** | **50** | **487** |
+|---|---|---|---|---|---|---|---|---:|
+| P0 | 24 | 0 | 2 | 1 | 0 | 0 | 0 | 27 |
+| P1 | 111 | 10 | 5 | 14 | 1 | 9 | 0 | 150 |
+| P2 | 50 | 172 | 4 | 4 | 2 | 2 | 3 | 237 |
+| P3 | 13 | 49 | 0 | 0 | 3 | 3 | 2 | 70 |
+| P4 | 0 | 3 | 0 | 0 | 0 | 0 | 0 | 3 |
+| TOTAL | **198** | **234** | **11** | **19** | **6** | **14** | **5** | **487** |
 
-Schema: original fields preserved verbatim (incl. audit-era `status`); added per-row `status_updated`, `evidence_updated`, `updatedAt=2026-12-14`, `method`. Top-level `summary` mirrors table. Ids/order unchanged (script-asserted).
+Schema: original fields preserved verbatim (incl. audit-era `status`); added per-row `status_updated`, `evidence_updated`, `updatedAt=2026-12-14`, `method`. Top-level `summary` mirrors table. Ids/order unchanged (script-asserted at each refresh).
 
 ## P0/P1 remaining OPEN
 
-- D19-04 (P0): Partial only: APPROVAL-REGISTRY.md now in-repo canonical, but securi-oss-audit-v2/APPROVAL-DECISION-SHEET.md still untracked (git ls-files empty; registry itself :9 states tracking incomplete, other session owns); DESIGN approval delegation residual.
-- D06-14 (P1): Still zero refs: grep TYPESCRIPT/typecheck/drift/build:ts in poc/README.md + poc/DESIGN.md = no hits at HEAD.
-- D16-05 (P1): MODULE-MAP still src-only: docs/generated/MODULE-MAP.json 76 src modules (script-verified, zero bin/ modules); generator extension deferred in f6108b9e (parent follow-up).
-- D20-04 (P1): Placeholder <home> links remain in securi-oss-audit-v2 corpus; docs/INDEX.md scoping paragraph limits real-link claim to canonical docs but links/gate unchanged.
-- D20-05 (P1): In-file 使用禁止 banners still absent in securi-oss-audit-v2 drafts (INDEX marking only); f6108b9e deferred (other session owns corpus).
-- D20-06 (P1): Factual duplication across corpus remains in place; canonical pointers exist (INFRASTRUCTURE/API/AGENTS) but historical copies unremoved.
-- D21-15 (P1): DISCREPANCY vs f6108b9e claim ('dated undated claims D21-03/15'): README.md:40 environment line (Node 26.9.0/Ruby 3.3.5/Python 3.11.6/git 2.47.0) is byte-identical at HEAD with no date framing at the line (verified read).
-- R01-05 (P1): Reverse dep persists: poc/src/modes.mts:457-458 ../bin/revocation-process.mjs dynamic import; allowlisted EX-A1 (poc/.dependency-cruiser.mjs:25,39).
-- R06-02 (P1): Partial only: 57 import( sites in .mts at HEAD (grep-counted; was 66, 9 converted static in 0910ac20, rest categorized).
-- R11-01 (P1): History immutable: inflow gates exist (scripts/check-secrets.sh + CI) but pre-existing history content remains by definition.
-- R17-03 (P1): In-memory jobs/proofKey persist: web-audit-routes.mts:512 jobs Map, :513 proofKey randomBytes(32) unless env; UX-F2 (21f5dc49) auto-start queue is still in-memory (durable store explicitly untouched/gated).
-- R19-01 (P1): Simple PDF still skips inventory: web-report.mts:1368 pdfSimpleResults vs :1372 pdfInventory branch; REPORT-SPEC.md:16 lists R19-01 as known unfixed inconsistency.
-- R20-03 (P1): Partial only: runtime equivalence extended to 7 modules (skiplist probe/evaluate/modes/target-lock + CODE-3 normalize/common, web-cms-detect, kev: ts-skiplist-equivalence.test.mjs EXTRA_PAIRS) of 76 pairs; byte-equivalence covered repo-wide by drift gate (76/0 verified).
-- R21-01 (P1): poc/deploy/sakura/securi-replay.service:15 User=ubuntu + :17 SupplementaryGroups=docker unchanged (root-equivalent via docker socket).
-- R21-02 (P1): poc/deploy/cloud-run/browser-replay/worker.mjs:94 chromiumSandbox:false, :178 'disabled' unchanged.
-- R21-06 (P1): Manual-only exclusion still comment+supervision: poc/deploy/sakura/run-trivy-advisories.sh:3-10 LAB-ONLY comment, --memory 1g --memory-swap 2g caps unchanged; no technical scheduling guard beyond absence of unit (flock added).
-- R21-07 (P1): Budgets code-only: poc/src/web-crawl.mts:49-52 maxPages constants; only on/off env exists (poc/bin/portfolio.mjs:535 PORTFOLIO_AUDIT_CRAWL), no deploy-side budget kill switch.
-- R21-08 (P1): Plaintext env-file injection remains: --env-file works-auth.env in sakura installers (approval (d) console-only distribution is operational mitigation, mechanism unchanged).
-- R21-12 (P1): poc/deploy/cloud-run/retire-tools/build.sh:22 copies host tools/retire/node_modules/<dep> into stage (lockfile copied :20 but deps not npm-ci'd).
+- R06-02 (P1): Partial only: 54 import( occurrences in poc/src/**/*.mts at integrate/20261214 (grep-counted; was 57 at the previous refresh, 66 originally). Remaining sites are categorized; conversion to static import continues module by module.
+- R11-01 (P1): History immutable: inflow gates exist (scripts/check-secrets.sh + CI) but pre-existing history content remains by definition. OPEN.
+- R17-03 (P1): In-memory jobs/proofKey persist: web-audit-routes.mts:512 jobs Map, :513 proofKey randomBytes(32) unless env; UX-F2 (21f5dc49) auto-start queue is still in-memory (durable store explicitly untouched/gated). OPEN.
+- R20-03 (P1): Partial only: runtime equivalence extended to 13 modules (skiplist 4 + CODE-3 EXTRA_PAIRS 3 + P1SAFE_PAIRS 3 + 103ddeeb pure-function comparisons 3); byte-equivalence is covered repo-wide by the drift gate (0 diffs verified at this refresh). Full runtime comparison coverage remains open.
+- R21-01 (P1): poc/deploy/sakura/securi-replay.service:15 User=ubuntu + :17 SupplementaryGroups=docker unchanged (root-equivalent via docker socket). | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row).
+- R21-02 (P1): poc/deploy/cloud-run/browser-replay/worker.mjs:94 chromiumSandbox:false, :178 'disabled' unchanged. | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row).
+- R21-06 (P1): Partially improved, still OPEN: a technical guard now rejects Trivy runs on production-adjacent units (poc/deploy/sakura/run-trivy-advisories.sh:19-20; cea96cdc + 1a8a4baf), but an override variable remains and the memory caps (:51) are unchanged. Override needs maintenance-window evidence.
+- R21-07 (P1): Partially resolved, still OPEN: crawl budget kill-switch env now exists in code (poc/src/web-crawl.mts:52 env name, :57 crawlBudgetForMode, PORTFOLIO_AUDIT_CRAWL_MAX_PAGES cea96cdc; parsed in poc/bin/portfolio.mjs), but no deploy-side setting site was found in the sakura installers.
+- R21-08 (P1): Plaintext env-file injection remains: --env-file works-auth.env in sakura installers (approval (d) console-only distribution is operational mitigation, mechanism unchanged). | HEAD re-check: pattern unchanged (see P0P1 evidence; infra wave 43a6c2c4 assessed needs-owner design, no code change for this row).
+- D20-06 (P1): Partially mitigated, duplication remains: canonical single-source pointers are now attached (docs/INDEX.md canonical/history table; INFRASTRUCTURE/API/AGENTS), but factual copies remain in the tier-6 corpus as history. Kept OPEN.
 
 ## OWNER-GATED (all severities, grouped by decision)
 
@@ -77,58 +73,15 @@ Crawl6 deploy: no row gated on it in this refresh (crawl6 freeze approved separa
 - D21-05 (P1): Code canonical: render.mts radar axes from grade items vs draft 12-axis/split spec; commit 0910ac20. DEFERRED-BY-DESIGN.
 - D21-07 (P1): Code canonical two profiles: web-audit.mts:284-294 (4/128KiB/3s + 8/2MiB/8s) with stale-DESIGN flag comment :286; DESIGN max4 line retained as tier-4 history; commit 0910ac20. DEFERRED-BY-DESIGN.
 
-## UNVERIFIED (50 rows — segment truncated to 200 chars in source; do not guess-classify)
+## UNVERIFIED (5 rows — segment truncated to 200 chars in source; do not guess-classify)
 
-- D05-09 (P2): Per-module doc-density (13 modules 0-comment counts) not recounted; MODULE-MAP responsibility strings mitigate partially, counts undecided. Ledger segment truncated to 200 chars in source JSON; marked
-- D08-11 (P2): Progress-phase vs firing-position alignment needs runtime stage trace; static grep insufficient. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-
-- D10-09 (P2): License-abbreviation diffs per binary need THIRD-PARTY vs README vs render line-by-line check beyond spot probes. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructio
-- D10-10 (P2): Bundle (Wappalyzer mixing + scattered ledgers): ledgers canonicalized (THIRD-PARTY/MODULE-MAP/registry) but Wappalyzer vendored state not re-verified. Ledger segment truncated to 200 chars in source J
-- D11-07 (P2): Sales banned-word layer documented (sales.mts layer notes; D14-04 canonical) but inspection-asymmetry half not traced. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instr
-- D11-08 (P2): Lab isolation port definitions (policy loopback-unlimited vs runner fixed ports) not compared line-by-line this session. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per ins
-- D12-08 (P2): Watch injection/stop surface + delay-cap documentation: CONSENT-POLICY grep for watch terms not decisive; checkConsentFn injection (web-consent-watch.mts) traced only partially. Ledger segment truncat
-- D13-06 (P2): Freshness windows split (KEV tolerance/Retire future-reject per segment) vs shared-module options (evaluateFreshness exports verified, impl windows not read). Ledger segment truncated to 200 chars in 
-- D13-09 (P2): DESIGN:83 KEV line fixed+annotated, but :112/:162 constraint sites cited in segment not re-read at HEAD numbering. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructi
-- D15-10 (P2): PDF link-annotation coverage (write vs out routes) needs doc.write/doc.out call-site census. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-clas
-- R03-08 (P2): Discriminated-union exhaustiveness weak sites: segment truncates before site list; no exhaustive-switch audit run this session. Do not guess. Ledger segment truncated to 200 chars in source JSON; mark
-- R03-09 (P2): API-boundary validation unevenness needs boundary-by-boundary enumeration beyond truncated segment; spot good examples exist (parseDiagnosticFinding) but full claim undecided. Ledger segment truncated
-- R07-01 (P2): Owner-value typing: portfolio wiring now passes owner string (portfolio.mjs:258-268, JWT verify returns owner at HEAD) but full multi-site typing claim truncated; mixed evidence, undecided. Ledger seg
-- R09-11 (P2): Bundle of small sub-claims (punycode-TLD rejection, IDN issuance, etc.) truncated at 200c; sub-claims need enumeration. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per inst
-- R12-09 (P2): Advisory evidence-strength display loss (verified vs estimated version) not traced through CODE-2 display paths. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instruction
-- R12-10 (P2): Low-confidence CMS clue status mapping (observed vs unverified) not traced; catalog shows unverified possible, firing rule undecided. Ledger segment truncated to 200 chars in source JSON; marked UNVER
-- R14-13 (P2): Freshness single-use boundary (staleAfterMs-only, epoch units) impl semantics not read. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify)
-- R16-03 (P2): Three sub-claims (retention hold, lazy expiry sweep, HTML regen): retention values confirmed (routes maxJobs/retentionMs) but sweep timing/regen behavior not traced. Ledger segment truncated to 200 ch
-- R16-05 (P2): Ledger full reread/reparse: store IO abstraction hides read caching; grep inconclusive this session (no direct readFile/cache hit). Needs IO-path trace + measurement. Ledger segment truncated to 200 c
-- R17-14 (P2): diagnose.mjs now masks (diagnose.mjs:358 maskErrorMessage) but offline/shared/engine-profile/fetch-eol stderr paths not all traced; scope undecided. Ledger segment truncated to 200 chars in source JSO
-- R18-01 (P2): web-ui frame() defense specifics truncated (robots meta present web-ui.mts:267; CSP via portfolio SECURITY_HEADERS outer layer); diagnose-offline:141 site not read. Ledger segment truncated to 200 cha
-- R18-03 (P2): Consent-UI misrecognition/input-loss: UX-F1/F2 mitigations landed (details form, 429 preserved input routes:800) but validation-error loss paths not traced. Ledger segment truncated to 200 chars in so
-- R18-04 (P2): aria-describedby error linkage at HEAD lines (shifted by UX waves) not re-read. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).
-- R18-06 (P2): Focus-display unevenness across ui/report CSS not audited rule-by-rule. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).
-- R18-07 (P2): Print info-loss (gapsSection collapsible + print CSS) sites shifted; @media print exists (3 files) but loss specifics not traced. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIE
-- R19-04 (P2): HTML/PDF classification divergence needs fixture-level diff (verified/observed/confidence-unknown buckets); line-shifted segment sites not re-traced. Ledger segment truncated to 200 chars in source JS
-- R19-07 (P2): Public-check PDF annotation specifics (pdfCover publicLookup branches web-report.mts:402-424 inspected) — PDF-only note claim not isolated. Ledger segment truncated to 200 chars in source JSON; marked
-- R19-11 (P2): Control/bidi handling HTML-vs-PDF sanitizer diff not traced (escape paths vs PDF blanking). Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-class
-- R19-12 (P2): Compat summary masking bypass: renderAuditSummary path (web-report.mts:661+) masking call not traced vs maskReportModel. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per ins
-- R20-06 (P2): Coverage exclusion + main-CLI-untested: ratchet metrics exist (tools/quality-metrics.mjs) but no coverage run this session to re-measure per-file exclusion. Ledger segment truncated to 200 chars in so
-- D12-11 (P3): Record-level TTL cap: portfolio env parse caps hours 1..8760, but web-consent.mts record validation (expires>start only per segment) not re-read at HEAD lines. Ledger segment truncated to 200 chars in
-- R02-08 (P3): Local artifact co-location (poc/out, venvs) is checkout-state dependent, not HEAD-determined; .gitignore covers tracked tree. Clean-clone state undecidable here. Ledger segment truncated to 200 chars 
-- R04-06 (P3): Bare numeric tool times: modes timeout literals not censused this session. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).
-- R04-07 (P3): Range-check duplication + bare protocol constants not censused. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).
-- R04-08 (P3): Lab address dual management (loopback constants policy vs runners) not compared. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).
-- R07-10 (P3): Consent host-count cap: targetHosts/excludedHosts parse site not located quickly (parseStringList 100-cap verified only for tools field web-consent.mts:1986; PSL data noise). Cap presence undecided. L
-- R11-10 (P3): Multi-site bundle (free-string retention lengths + installer hostname on command lines) truncated; sites not re-grepped. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per ins
-- R12-08 (P3): KEV review->P3 priority default mapping (web-score) not probed at HEAD lines. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).
-- R12-13 (P3): Mode-name vs notRun-reality naming gap: CODE-2 notRun list mitigates display, naming specifics truncated. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do n
-- R12-14 (P3): Quarantine-asset semantics drift: documentation canonicalized (ADR-008/OSS) but code-semantics comparison not done. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instruct
-- R15-14 (P3): Root-response body-read reject-side hypothetical: exception paths in web-passive readers not traced. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not gu
-- R16-10 (P3): Observation row: deriving cap 4 exists (portfolio.mjs:189 AUTH_BUSY) but residual scrypt memory vs cgroup judgment needs measurement. Ledger segment truncated to 200 chars in source JSON; marked UNVER
-- R18-08 (P3): Heading hierarchy h2->h4 sites shifted by report rewrites; tag sequence not re-read. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).
-- R18-09 (P3): Mobile thead-hiding semantics sites shifted; media-query rules not re-read. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).
-- R18-12 (P3): Numeric-attribute interpolation sites (radar/meter) not traced for validation presence. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify)
-- R18-13 (P3): Consent-button :has disabled-look at HEAD (web-ui rewritten by UX-F1) not re-read. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).
-- R18-14 (P3): A11y detail bundle (multiple surfaces) partially UX-improved; residual unevenness not audited. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-cl
-- R19-14 (P3): PDF-once vs HTML-regen caching: job record storage traced partially (report object retained) but cache invalidation claim undecided. Ledger segment truncated to 200 chars in source JSON; marked UNVERI
-- R20-12 (P3): Bench freeze pins/suite exclusion: precision-guard pins not re-run; bench runner outside-suite status needs invocation trace. Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED pe
-- R04-10 (P4): Generic names raw/run census not done (style row, low value vs cost). Ledger segment truncated to 200 chars in source JSON; marked UNVERIFIED per instructions (do not guess-classify).
+- R03-08 (P2): Probed cited files: policy runtime switch throws on unknown mode (`poc/src/policy.mts:192` default) and AuditMode cases (`:186-191`); dedup `severityRank` switch covers all Severity members with no default (`poc/src/web-finding-dedup.mts:349-364`); `specStatusOf` defaults unknown status to UNKNOWN (`poc/src/web-score.mts:1425-1437`). Weak-site list is beyond the 200-char truncation. Missing: original weak-site enumeration. [triage-276 @9574b9cf, confidence n/a]
+- R03-09 (P2): Strong parsers confirmed (unknown-in, null-out: `poc/src/web-types.mts:314-464`, `poc/src/kev.mts:137` parseKev) and tolerant header parser confirmed (`poc/src/evaluate.mts:147` parseCsp). Unevenness needs the boundary list, which is truncated away. Missing: enumerated weak boundaries beyond segment. [triage-276 @9574b9cf, confidence n/a]
+- R16-10 (P3): Mitigation present: derivation capped at 4 concurrent scrypt operations, excess returns AUTH_BUSY (`poc/bin/portfolio.mjs:190-199`; busy handling `:260-263`). Residual memory judgment undecided. Missing: measured RSS with 4 concurrent derivations against the deployment cgroup limit (owner-supplied limit plus a load measurement). [triage-276 @9574b9cf, confidence n/a]
+- R18-14 (P3): Bundle row: sub-claims beyond the 200-char segment (multiple surfaces at web-ui:537ff and web-report:508ff in the original numbering) were not enumerated. Missing: the original sub-claim list, then a surface-by-surface a11y audit. Partial UX improvements landed (R18-03/R18-04 mitigations) but residual unevenness cannot be bounded without the list. [triage-276 @9574b9cf, confidence n/a]
+- R19-07 (P2): Partially probed: PDF cover in publicLookup simple mode adds counts and priority lines (`poc/src/web-report.mts:1083-1084`) and HTML overview suppresses scoring detail for publicLookup (`:402-424`), but the PDF-only annotation-line claim was not isolated. Missing: an HTML-vs-PDF fixture diff for publicLookup in both simple and detailed modes. [triage-276 @9574b9cf, confidence n/a]
+
+The earlier 50-row UNVERIFIED set was triaged at ee008784 (UNVERIFIED50); the D15-10 row moved to OPEN. Rows above are the current residual UNVERIFIED set in the JSON.
 
 ## Discrepancies vs 177-row reverify (0d9e925) and commit claims
 
@@ -145,12 +98,14 @@ Crawl6 deploy: no row gated on it in this refresh (crawl6 freeze approved separa
 11. R12-07 aligned to D09-05 DEFERRED-BY-DESIGN twin (same asymmetry, CODE-3 assessed intentional).
 12. P2 surprises verified at HEAD (pre-wave fixes after audit snapshot): R14-02 multi-GHSA rows, R14-03 version regex, R14-04 freshness wiring, R12-04/05 coverage formulas, R10-10 nonpublic canonical, R02-02 symmetric drift — each grep/read-verified above, not taken from status field.
 
+13. b2000206 refresh (this revision): counts regenerated from CODE-REVIEW-FINDINGS.json at integrate/20261214. Reclassified on HEAD-verified evidence: R01-05, R21-12, D19-04 (P0), D20-04, D20-05 OPEN->RESOLVED; R21-06, R21-07, R06-02, R20-03, D20-06 evidence updated (still OPEN, partial improvements recorded). P0 OPEN is now 0 (2 P0 remain OWNER-GATED: R09-01/R09-02 prod ledger enablement). Prior c6435275 snapshot values in this file are superseded by the table above.
+
 ## Sanity
 
 - JSON parses; 487 rows in = 487 out; id set/order identical; original fields byte-equal per row (script asserts).
-- Cited-file census: 10 distinct cited paths absent at HEAD (deleted modules e.g. web-finding-types shim, .mjs-only audit refs, /Users absolute segment paths). Full list: /tmp/securi-wave/_refresh-missing.json.
-- No repo writes, no commits by this refresh. Parent commits after review.
+- Cited-file census from the c6435275 refresh (10 distinct cited paths absent at that HEAD) is retained as history; re-run at b2000206 if a current census is needed.
+- This b2000206 refresh writes only the two ledger files (`CODE-REVIEW-FINDINGS.json` and this MD); classification changes are confined to the 10 rows listed in discrepancy 13. Original fields byte-equal per row (script-asserted above).
 
 ## Method note
 
-P0/P1: reverify classifications at 0d9e925 carried forward, then delta overrides HEAD-verified (greps/reads quoted in evidence). P2-P4: each row checked via title + truncated segment + cited files at HEAD; themes probed once (gates, counts, canonical docs, wiring) then applied per-row with row-specific citations where probed. 50 rows UNVERIFIED where truncation + quick probes cannot decide (listed above). Workspace note: parallel-session modifications exist outside poc/ src (git status dirty in securi-oss-audit-v2 etc.); poc/ reads used = HEAD tracked content (poc/test tracked count 128 = ls count).
+P0/P1: reverify classifications at 0d9e925 carried forward, then delta overrides HEAD-verified (greps/reads quoted in evidence). P2-P4: each row checked via title + truncated segment + cited files at HEAD; themes probed once (gates, counts, canonical docs, wiring) then applied per-row with row-specific citations where probed. At the c6435275 refresh, 50 rows were UNVERIFIED where truncation + quick probes could not decide; after the ee008784 triage the current residual UNVERIFIED set is the one listed in the UNVERIFIED section above. Workspace note: parallel-session modifications exist outside poc/ src (git status dirty in securi-oss-audit-v2 etc.); poc/ reads used = HEAD tracked content (poc/test tracked content at HEAD).

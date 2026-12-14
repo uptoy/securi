@@ -6,7 +6,7 @@
 3. docs/specifications/ docs/security/ docs/development/ docs/operations/ docs/architecture/
 4. poc/README.md 運用節 / poc/DESIGN.md
 5. securi-spec-v3/securi-spec-v3/ (目標仕様・現行実装ではない。二重ネスト配置) / poc/research/ (時点記録)
-6. 履歴: RESUME.md / REMAINING-*.md / securi-oss-audit-v2/ (追記のみ。新規の現行主張を書かない)
+6. 履歴: RESUME.md / REMAINING-*.md / securi-oss-audit-v2/ / ルートの監査スナップショット（AI-DOCUMENTATION-AUDIT.md 等）(追記のみ。新規の現行主張を書かない)
 
 ## プロジェクト
 - Securi: 自社ドメイン向けセキュリティ診断PoC。既存OSSを現地実行し結果を統合 (poc/README.md)。
@@ -30,7 +30,7 @@
 ```
 cd poc && npm run build:ts && npm run typecheck && npm run check:drift && npm test
 ```
-- npm test は drift + 全テスト (SECURI_OWN_HOST 既定example.test)。単体: `SECURI_OWN_HOST=example.test node --test test/<file>.test.mjs`
+- npm test は drift + 全テスト (SECURI_OWN_HOST 既定example.test)。単体: `SECURI_OWN_HOST=example.test SECURI_CONSENT_INTEGRITY_KEY=securi-test-only-consent-integrity-key-not-for-production node --test test/<file>.test.mjs`（鍵は `poc/package.json` の test script が設定する test-only 値。未設定では同意系テストが失敗する）
 - CI (.github/workflows/poc-checks.yml) は上記に加えて test:types、check:deps、check:unused、check:knip-baseline、check:imports、check:no-new-violations、check:ratchet、`node tools/check-diagnostic-catalog.mjs`、lint を実行する。push 前にこれらも確認する。
 
 ## 並列開発

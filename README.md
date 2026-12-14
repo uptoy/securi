@@ -37,7 +37,7 @@
 | testssl.sh | `tools/testssl.sh`（vendored） | 3.3dev | 導入済み。自社ホストの TLS 詳細診断を1回実行。loopback lab の安定化コピーは `poc/out/lab-evidence-20261213/testssl-loopback.json`（[BENCHMARK.md §23](securi-oss-audit-v2/BENCHMARK.md)） |
 | webappanalyzer | 未導入 | — | 対象外 |
 
-環境：Mac（arm64）、Node 26.9.0、Ruby 3.3.5、Python 3.11.6、git 2.47.0、Docker Desktop 4.102.0。
+環境（2026-12-14 時点の開発環境例）：Mac（arm64）、Node 26.9.0、Ruby 3.3.5、Python 3.11.6、git 2.47.0、Docker Desktop 4.102.0。
 
 ## 導入と取得
 
