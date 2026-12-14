@@ -303,12 +303,12 @@ function snapshotDelta(
 export function applyScan(
   records: readonly FindingLifecycleRecord[],
   snapshot: LifecycleSnapshot,
-): FindingLifecycleRecord[] {
+): readonly FindingLifecycleRecord[] {
   validateRecords(records);
   validateSnapshot(snapshot);
   const sortedInput = [...records].sort(compareRecords).map(freezeRecord);
   if (snapshot.jobState !== undefined && NO_OP_JOB_STATES.has(snapshot.jobState)) {
-    return Object.freeze(sortedInput) as FindingLifecycleRecord[];
+    return Object.freeze(sortedInput);
   }
 
   const scanId = snapshot.scanId;
@@ -396,7 +396,7 @@ export function applyScan(
   }
 
   output.sort(compareRecords);
-  return Object.freeze(output) as FindingLifecycleRecord[];
+  return Object.freeze(output);
 }
 
 function requireMark(mark: unknown): FalsePositiveMark {
@@ -419,7 +419,7 @@ export function markFalsePositive(
   assetId: string,
   fingerprint: string,
   mark: FalsePositiveMark,
-): FindingLifecycleRecord[] {
+): readonly FindingLifecycleRecord[] {
   validateRecords(records);
   requireId(assetId, 'assetId');
   requireId(fingerprint, 'fingerprint');
@@ -433,7 +433,7 @@ export function markFalsePositive(
       : freezeRecord(record),
   );
   output.sort(compareRecords);
-  return Object.freeze(output) as FindingLifecycleRecord[];
+  return Object.freeze(output);
 }
 
 /**
@@ -444,7 +444,7 @@ export function clearFalsePositiveMark(
   records: readonly FindingLifecycleRecord[],
   assetId: string,
   fingerprint: string,
-): FindingLifecycleRecord[] {
+): readonly FindingLifecycleRecord[] {
   validateRecords(records);
   requireId(assetId, 'assetId');
   requireId(fingerprint, 'fingerprint');
@@ -462,7 +462,7 @@ export function clearFalsePositiveMark(
     });
   });
   output.sort(compareRecords);
-  return Object.freeze(output) as FindingLifecycleRecord[];
+  return Object.freeze(output);
 }
 
 /** §4.5 counting: unverified never decrements open counts. */
