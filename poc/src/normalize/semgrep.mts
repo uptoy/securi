@@ -52,6 +52,11 @@ function asRecord(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};
 }
 
+// unknown の配列だけを readonly unknown[] として取り出す型ガード（境界をアサーションなしで絞る）。
+function isUnknownArray(value: unknown): value is readonly unknown[] {
+  return Array.isArray(value);
+}
+
 // 文字列・数値・真理値・bigint だけを文字列にする。オブジェクトや配列は undefined にし、"[object Object]" を作らない。
 function scalarText(value: unknown): string | undefined {
   if (typeof value === 'string') return value;
@@ -123,7 +128,7 @@ function cweIdsOf(metadata: Record<string, unknown>): string[] {
 function categoryOf({ checkId, message, owaspText, cweIds }: CategoryInput): string {
   for (const cweId of cweIds) {
     const category: string | null = classifyFromCwe(cweId);
-    if (category) return category;
+    if (category !== null && category !== '') return category;
   }
   return classifyText(`${checkId.replace(/[_-]+/g, ' ')} ${message} ${owaspText}`);
 }
@@ -152,7 +157,7 @@ function redactSensitive(text: string): string {
 // （common の short が認証情報らしい値を伏せ、makeFinding が全体を 240 字に収める）。
 function evidenceOf({ target, line, message }: EvidenceInput): string {
   const safeTarget: string = redactSensitive(target);
-  const location: string = safeTarget ? (line === undefined ? safeTarget : `${safeTarget}:${line}`) : '';
+  const location: string = safeTarget ? (line === undefined ? safeTarget : `${safeTarget}:${String(line)}`) : '';
   const text: string = redactSensitive(short(message, 160));
   return [location, text].filter(Boolean).join(' ');
 }
@@ -188,8 +193,8 @@ export function normalizeSemgrep(report: unknown, meta: SemgrepMeta = {}): Findi
   const reportRecord: Record<string, unknown> | null = isRecord(report) ? report : null;
   if (!reportRecord || !Array.isArray(reportRecord['results'])) {
     const rawErrors: unknown = reportRecord?.['errors'];
-    const messages: string[] = Array.isArray(rawErrors)
-      ? (rawErrors as readonly unknown[])
+    const messages: string[] = isUnknownArray(rawErrors)
+      ? rawErrors
           .map((row: unknown) => redactSensitive(short(errorTextOf(row), 120)))
           .filter((text: string) => text !== '')
       : [];
@@ -212,8 +217,7 @@ export function normalizeSemgrep(report: unknown, meta: SemgrepMeta = {}): Findi
     return out;
   }
   const results: Record<string, unknown>[] = childRecords(reportRecord, 'results');
-  for (let index = 0; index < results.length; index++) {
-    const result: Record<string, unknown> = results[index] as Record<string, unknown>;
+  for (const [index, result] of results.entries()) {
     const rawCheckId: unknown = result['check_id'];
     if (typeof rawCheckId !== 'string' || rawCheckId.trim() === '') continue;
     const checkId: string = rawCheckId.trim();
@@ -224,12 +228,13 @@ export function normalizeSemgrep(report: unknown, meta: SemgrepMeta = {}): Findi
     const message: string = typeof rawMessage === 'string' ? rawMessage : '';
     const rawPath: unknown = result['path'];
     const filePath: string = typeof rawPath === 'string' && rawPath !== '' ? rawPath : '';
-    const target: string = filePath || meta.target || '';
+    const target: string = filePath !== '' ? filePath : (meta.target ?? '');
     const safeTarget: string = redactSensitive(target);
     const line: number | undefined = lineOf(result['start']) ?? lineOf(result['end']);
     const evidence: string = evidenceOf({ target, line, message }) || safeCheckId;
-    const baseKey: string = `semgrep|${safeCheckId}|${dedupeTargetOf(safeTarget)}|${line ?? ''}`;
-    const dedupeKey: string = !filePath || line === undefined ? `${baseKey}#${index}` : baseKey;
+    const lineText: string = line === undefined ? '' : String(line);
+    const baseKey: string = `semgrep|${safeCheckId}|${dedupeTargetOf(safeTarget)}|${lineText}`;
+    const dedupeKey: string = !filePath || line === undefined ? `${baseKey}#${String(index)}` : baseKey;
     out.push(
       makeFinding({
         tool: 'semgrep',
@@ -253,7 +258,7 @@ export function normalizeSemgrep(report: unknown, meta: SemgrepMeta = {}): Findi
   }
   // 走査のエラーは結果の指摘と区別する。エラーがあれば未確認の指摘を 1 件だけ添える（黙って捨てない）。
   const rawErrors: unknown = reportRecord['errors'];
-  const errorRows: readonly unknown[] = Array.isArray(rawErrors) ? (rawErrors as readonly unknown[]) : [];
+  const errorRows: readonly unknown[] = isUnknownArray(rawErrors) ? rawErrors : [];
   if (errorRows.length > 0) {
     const messages: string[] = errorRows
       .map((row: unknown) => redactSensitive(short(errorTextOf(row), 120)))
@@ -268,7 +273,7 @@ export function normalizeSemgrep(report: unknown, meta: SemgrepMeta = {}): Findi
         title: 'Semgrep scan errors',
         severity: 'info',
         target: redactSensitive(meta.target ?? ''),
-        evidence: `Semgrep reported ${errorRows.length} error(s)${detail}`,
+        evidence: `Semgrep reported ${String(errorRows.length)} error(s)${detail}`,
         confidence: CONFIDENCE.unverified,
         remediation: '',
         dedupe_key: 'semgrep|scan-errors',

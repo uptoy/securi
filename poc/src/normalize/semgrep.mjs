@@ -25,6 +25,10 @@ function isRecord(value) {
 function asRecord(value) {
     return isRecord(value) ? value : {};
 }
+// unknown の配列だけを readonly unknown[] として取り出す型ガード（境界をアサーションなしで絞る）。
+function isUnknownArray(value) {
+    return Array.isArray(value);
+}
 // 文字列・数値・真理値・bigint だけを文字列にする。オブジェクトや配列は undefined にし、"[object Object]" を作らない。
 function scalarText(value) {
     if (typeof value === 'string')
@@ -94,7 +98,7 @@ function cweIdsOf(metadata) {
 function categoryOf({ checkId, message, owaspText, cweIds }) {
     for (const cweId of cweIds) {
         const category = classifyFromCwe(cweId);
-        if (category)
+        if (category !== null && category !== '')
             return category;
     }
     return classifyText(`${checkId.replace(/[_-]+/g, ' ')} ${message} ${owaspText}`);
@@ -119,7 +123,7 @@ function redactSensitive(text) {
 // （common の short が認証情報らしい値を伏せ、makeFinding が全体を 240 字に収める）。
 function evidenceOf({ target, line, message }) {
     const safeTarget = redactSensitive(target);
-    const location = safeTarget ? (line === undefined ? safeTarget : `${safeTarget}:${line}`) : '';
+    const location = safeTarget ? (line === undefined ? safeTarget : `${safeTarget}:${String(line)}`) : '';
     const text = redactSensitive(short(message, 160));
     return [location, text].filter(Boolean).join(' ');
 }
@@ -159,7 +163,7 @@ export function normalizeSemgrep(report, meta = {}) {
     const reportRecord = isRecord(report) ? report : null;
     if (!reportRecord || !Array.isArray(reportRecord['results'])) {
         const rawErrors = reportRecord?.['errors'];
-        const messages = Array.isArray(rawErrors)
+        const messages = isUnknownArray(rawErrors)
             ? rawErrors
                 .map((row) => redactSensitive(short(errorTextOf(row), 120)))
                 .filter((text) => text !== '')
@@ -181,8 +185,7 @@ export function normalizeSemgrep(report, meta = {}) {
         return out;
     }
     const results = childRecords(reportRecord, 'results');
-    for (let index = 0; index < results.length; index++) {
-        const result = results[index];
+    for (const [index, result] of results.entries()) {
         const rawCheckId = result['check_id'];
         if (typeof rawCheckId !== 'string' || rawCheckId.trim() === '')
             continue;
@@ -194,12 +197,13 @@ export function normalizeSemgrep(report, meta = {}) {
         const message = typeof rawMessage === 'string' ? rawMessage : '';
         const rawPath = result['path'];
         const filePath = typeof rawPath === 'string' && rawPath !== '' ? rawPath : '';
-        const target = filePath || meta.target || '';
+        const target = filePath !== '' ? filePath : (meta.target ?? '');
         const safeTarget = redactSensitive(target);
         const line = lineOf(result['start']) ?? lineOf(result['end']);
         const evidence = evidenceOf({ target, line, message }) || safeCheckId;
-        const baseKey = `semgrep|${safeCheckId}|${dedupeTargetOf(safeTarget)}|${line ?? ''}`;
-        const dedupeKey = !filePath || line === undefined ? `${baseKey}#${index}` : baseKey;
+        const lineText = line === undefined ? '' : String(line);
+        const baseKey = `semgrep|${safeCheckId}|${dedupeTargetOf(safeTarget)}|${lineText}`;
+        const dedupeKey = !filePath || line === undefined ? `${baseKey}#${String(index)}` : baseKey;
         out.push(makeFinding({
             tool: 'semgrep',
             source,
@@ -221,7 +225,7 @@ export function normalizeSemgrep(report, meta = {}) {
     }
     // 走査のエラーは結果の指摘と区別する。エラーがあれば未確認の指摘を 1 件だけ添える（黙って捨てない）。
     const rawErrors = reportRecord['errors'];
-    const errorRows = Array.isArray(rawErrors) ? rawErrors : [];
+    const errorRows = isUnknownArray(rawErrors) ? rawErrors : [];
     if (errorRows.length > 0) {
         const messages = errorRows
             .map((row) => redactSensitive(short(errorTextOf(row), 120)))
@@ -235,7 +239,7 @@ export function normalizeSemgrep(report, meta = {}) {
             title: 'Semgrep scan errors',
             severity: 'info',
             target: redactSensitive(meta.target ?? ''),
-            evidence: `Semgrep reported ${errorRows.length} error(s)${detail}`,
+            evidence: `Semgrep reported ${String(errorRows.length)} error(s)${detail}`,
             confidence: CONFIDENCE.unverified,
             remediation: '',
             dedupe_key: 'semgrep|scan-errors',
