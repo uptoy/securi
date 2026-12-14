@@ -672,5 +672,24 @@ test('gate4: Web-Check and asset budgets carry per-tier timeouts (zero when off)
   assert.equal(own.handlers.length, 13);
 });
 
+test('gate1: detailed on a registered non-own host downgrades to passive tier with checkbox', async () => {
+  // 登録済みだが自社ドメインではないホストで、公開検索が無い構成でも、チェックのみで
+  // 受動ティア (public-detailed) として開始できる (2026-12-14 承認の一般公開方針)。
+  // チェックが無ければ従来どおり拒否する。
+  const { handler, calls, store } = consentRig({ allowedHosts: [getOwnHost(), 'registered.example'] });
+  const denied = await postDiagnosis(handler, { url: 'registered.example', mode: 'detailed' });
+  assert.equal(denied.status, 400);
+  const created = await postDiagnosis(handler, { url: 'registered.example', mode: 'detailed', consent: '1' });
+  assert.equal(created.status, 303);
+  assert.equal((await postRun(handler, jobIdOf(created))).status, 303);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].publicOnly, true);
+  assert.equal(calls[0].auditMode, 'detailed');
+  assert.deepEqual(calls[0].targetHosts, ['registered.example']);
+  const [record] = await store.listAll();
+  assert.equal(record.ownershipVerificationMethod, 'manual-review');
+  assert.deepEqual(record.allowedDiagnosisKinds, ['passive-check']);
+});
+
 
 

@@ -861,7 +861,10 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
       // 本格診断は公開情報の受動検査を最大限実施する方式として常時解決する。
       // 能動検査は実行しない（事前許可済み対象のみ。未実施は報告書に表示する）。
       if (form.mode === 'honkaku' && mode === undefined) mode = 'public-honkaku';
+      // チェックがある場合は拒否せず先へ進める。下の同意判定で、所有権の確認記録が
+      // 無ければ受動ティア (public-detailed) へ降格して受理する (承認済み方針)。
       if (form.mode === 'detailed' && mode !== 'public-detailed'
+          && !(consentValues.length === 1 && consentValues[0] === '1')
           && (target !== getOwnTarget() || !allowedHosts.includes(getOwnHost()))) {
         dashboard(response, '詳細診断は登録済みの自社ドメインに限ります。');
         return true;
