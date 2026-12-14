@@ -1,0 +1,16 @@
+# Securi public replay — production Caddy site (repository source).
+# The live file is /etc/caddy/Caddyfile on the VPS (root-owned). This copy
+# is the staged deployment input (public-candidate/Caddyfile is required
+# by install-public-replay.sh). Applying changes to the live file and
+# reloading Caddy is an operator console step; see INFRASTRUCTURE.md §12.
+securi.aigent-ace.com {
+	encode gzip
+
+	# HTTPS-only site block (Caddy terminates TLS here), so HSTS is safe.
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+	@assets path /assets/*
+	header @assets Cache-Control "public, max-age=60"
+
+	reverse_proxy 127.0.0.1:18788
+}

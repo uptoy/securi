@@ -228,8 +228,8 @@ async function tmpOut(t, prefix) {
 
 // ---- migration status + export surface -----------------------------------
 
-test('AL10 status: probe/evaluate/modes/target-lock have .mts pairs', async (t) => {
-  for (const name of ['probe', 'evaluate', 'modes', 'target-lock']) {
+test('AL10 status: migrated modules have .mts pairs', async (t) => {
+  for (const name of ['probe', 'evaluate', 'modes', 'target-lock', 'policy', 'web-types', 'web-mode-comparison', 'web-score', 'own-host', 'exec']) {
     assert.equal(
       existsSync(fileURLToPath(new URL(`${name}.mts`, SRC_URL))),
       true,
@@ -240,7 +240,7 @@ test('AL10 status: probe/evaluate/modes/target-lock have .mts pairs', async (t) 
   comparisons += 1;
 });
 
-for (const name of ['probe', 'evaluate', 'modes', 'target-lock']) {
+for (const name of ['probe', 'evaluate', 'modes', 'target-lock', 'policy', 'web-types', 'web-mode-comparison', 'web-score', 'own-host', 'exec']) {
   test(`AL10 ${name}: runtime export surface identical (.mjs vs .mts)`, async () => {
     const pair = await loadPair(name);
     assert.deepEqual(Object.keys(pair.mts).sort(), Object.keys(pair.mjs).sort(), `${name} export keys`);

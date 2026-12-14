@@ -296,6 +296,34 @@ function isDiagnosticLease(value) {
     const releaseValue = Reflect.get(value, 'release');
     return typeof idValue === 'string' && idValue.length > 0 && typeof releaseValue === 'function';
 }
+const auditMetricCounts = {
+    started: new Map(), completed: new Map(), failed: new Map(), pdf: new Map(),
+};
+function isMetricStderrLike(value) {
+    return isRecord(value) && typeof value['write'] === 'function';
+}
+function bumpAuditMetric(event, mode) {
+    const key = mode !== undefined && mode !== '' ? mode : 'unspecified';
+    const counts = auditMetricCounts[event];
+    const next = (counts.get(key) ?? 0) + 1;
+    counts.set(key, next);
+    const proc = globalThis.process;
+    const stderr = isRecord(proc) ? proc['stderr'] : undefined;
+    if (isMetricStderrLike(stderr)) {
+        try {
+            stderr.write(`securi_metric event=${event} mode=${key} count=${String(next)}\n`);
+        }
+        catch { /* ログ失敗で診断を壊さない */ }
+    }
+}
+export function auditMetricsSnapshot() {
+    const snapshot = { started: {}, completed: {}, failed: {}, pdf: {} };
+    const events = ['started', 'completed', 'failed', 'pdf'];
+    for (const event of events) {
+        snapshot[event] = Object.fromEntries(auditMetricCounts[event]);
+    }
+    return snapshot;
+}
 export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup = false, proofSecret, reportAudience = 'internal', verificationOrigin, inspectOwnScripts = false, validateDnssec, inspectModernTls = false, inspectCrawl = false, crawlMaxPages, replayOwnPage, tlsReference, offlineRevocation, inspectWebCheck = false, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, beginDiagnosticLease, makeProofResolver = () => new Resolver(), allowedHosts, origin, audit, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian, consentStore, consentIntervalMs, consentTtlMs, roleByOwner, publicAccess = false }) {
     assertValidRoleByOwner(roleByOwner);
     if (reportAudience !== 'internal' && reportAudience !== 'external')
@@ -339,6 +367,10 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     // An injected audit bypasses every forwarded flag below, Web-Check included.
     const runAudit = audit ?? createWebAudit({ allowedHosts, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian, inspectOwnScripts, validateDnssec, inspectModernTls, inspectCrawl, crawlMaxPages, replayOwnPage, tlsReference, offlineRevocation, inspectWebCheck, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, consentIntervalMs });
     const jobs = new Map();
+    const finishRecord = (record, state) => {
+        record.state = state;
+        bumpAuditMetric(state, record.mode);
+    };
     // IP単位の受付制限 (一般公開時): 直前1分あたりの診断受付を上限で抑える。
     // 全体制御は maxJobs と単一実行スロット、ホスト単位は診断リースが担う。
     // 前段プロキシ (Caddy) が付ける X-Forwarded-For の全行を連結し末尾を信頼する
@@ -496,7 +528,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             const host = new URL(record.target).hostname;
             const recordMode = record.mode ?? '';
             if (recordMode === 'verified' && !await hasProof(proofFor(host, owner))) {
-                record.state = 'failed';
+                finishRecord(record, 'failed');
                 record.error = 'DNS TXT の確認コードが見つかりません。DNS 設定と反映状況を確認してください。';
                 return 'failed';
             }
@@ -521,18 +553,18 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             record.phase = 'reporting';
             if (isRecord(report) && report['aborted'] === true) {
                 // 中断した部分結果は完了として扱わない。レポートも保持しないため PDF・HTML も出ない。
-                record.state = 'failed';
+                finishRecord(record, 'failed');
                 record.error = '診断が中断されたため、結果を完了できませんでした。時間をおいて最初からお試しください。';
                 return 'failed';
             }
             record.pdf = renderAuditPdf(report, { audience: effectiveAudience });
             record.report = report;
-            record.state = 'completed';
+            finishRecord(record, 'completed');
             return 'completed';
         }
         catch (error) {
             if (error instanceof ConsentWatchError) {
-                record.state = 'failed';
+                finishRecord(record, 'failed');
                 record.error = '同意の確認が取れなくなったため中止しました。管理者に許可を取り直してからお試しください。';
                 const denialReason = error.reason;
                 if (consentStore && typeof consentStore.appendDenial === 'function'
@@ -552,7 +584,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             // attempt, so they are terminal rather than transient retries.
             const errorCode = isRecord(error) ? error['code'] : undefined;
             if (typeof errorCode === 'string' && terminalRefusalCodes.has(errorCode)) {
-                record.state = 'failed';
+                finishRecord(record, 'failed');
                 record.error = failureMessage;
                 return 'failed';
             }
@@ -596,7 +628,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                 const attempts = (record.attempts ?? 0) + 1;
                 record.attempts = attempts;
                 if (attempts >= maxAttempts) {
-                    record.state = 'failed';
+                    finishRecord(record, 'failed');
                     return true;
                 }
                 record.state = 'queued';
@@ -719,6 +751,8 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                 dashboard(response, 'レポートはまだ生成されていません。', 404);
             }
             else if (artifact === 'report.pdf') {
+                if (request.method === 'GET')
+                    bumpAuditMetric('pdf', record.mode);
                 response.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="diagnosis.pdf"' });
                 response.end(request.method === 'HEAD' ? undefined : record.pdf);
             }
@@ -993,6 +1027,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         }
         const id = randomUUID();
         jobs.set(id, { id, owner, target, ...(mode !== undefined ? { mode } : {}), state: 'queued', expires: now + retentionMs, createdAt: now, ...(consentId !== undefined ? { consentId } : {}) });
+        bumpAuditMetric('started', mode);
         scheduleProcessor();
         redirect(response, id);
         return true;

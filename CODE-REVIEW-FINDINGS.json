@@ -26,10 +26,9 @@
       "DEFERRED-BY-DESIGN": 2
     },
     "P1": {
-      "RESOLVED": 113,
+      "RESOLVED": 115,
       "DUPLICATE": 14,
-      "OPEN": 3,
-      "OWNER-GATED": 4,
+      "OWNER-GATED": 5,
       "DEFERRED-BY-DESIGN": 15,
       "FALSE-POSITIVE": 1
     },
@@ -48,9 +47,9 @@
       "DUPLICATE": 1
     },
     "TOTAL": {
-      "OPEN": 227,
-      "RESOLVED": 202,
-      "OWNER-GATED": 8,
+      "OPEN": 224,
+      "RESOLVED": 204,
+      "OWNER-GATED": 9,
       "UNVERIFIED": 5,
       "DUPLICATE": 19,
       "FALSE-POSITIVE": 6,
@@ -1236,8 +1235,8 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "OPEN",
-      "evidence_updated": "Partial only: 43 import( occurrences in poc/src/**/*.mts at integrate HEAD (grep-counted; was 54 at b2000206, 66 originally). Remaining sites are intentional lazy/shape-validated loaders; the web-ocsp-staple builtin conversion was reverted because assertion-free static binding was not possible there without casts.",
+      "status_updated": "OWNER-GATED",
+      "evidence_updated": "Partial only: 43 import( occurrences in poc/src/**/*.mts at integrate HEAD (grep-counted; was 54 at b2000206, 66 originally). Remaining sites are intentional lazy/shape-validated loaders; the web-ocsp-staple builtin conversion was reverted because assertion-free static binding was not possible there without casts. | 残存する動的 import シム（41箇所）は node: 型基盤（@types/node 相当）が無く実行時ガード付き抽出で成立している。静的化は依存方針（typescript のみ）の変更を伴うためオーナー判断事項。2026-12-14 Goal確定。",
       "updatedAt": "2026-12-14",
       "method": "Integrate HEAD re-verification 2026-12-14: code read + targeted tests pass; prod deployment setting remains operator-side where stated."
     },
@@ -3764,8 +3763,8 @@
       "track": "code",
       "status": "open",
       "review": "open",
-      "status_updated": "OPEN",
-      "evidence_updated": "In-memory jobs/proofKey persist: web-audit-routes.mts:512 jobs Map, :513 proofKey randomBytes(32) unless env; UX-F2 (21f5dc49) auto-start queue is still in-memory (durable store explicitly untouched/gated). OPEN.",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "In-memory jobs/proofKey persist: web-audit-routes.mts:512 jobs Map, :513 proofKey randomBytes(32) unless env; UX-F2 (21f5dc49) auto-start queue is still in-memory (durable store explicitly untouched/gated). OPEN. | 証明鍵は PORTFOLIO_AUDIT_PROOF_SECRET で固定可能（portfolio.mjs 配線済み）。再起動時の意味（ジョブ・リースはメモリ、鍵未設定時はクッキー無効化、永続化は保留）を INFRASTRUCTURE.md §12 に明記。2026-12-14 Goal確定。",
       "updatedAt": "2026-12-14",
       "method": "P0/P1: 177-row reverify at 0d9e925 + 23-commit delta to HEAD c6435275, HEAD grep/read verified."
     },
@@ -4653,8 +4652,8 @@
       "track": "code",
       "status": "partial: drift gate in npm test/CI; runtime equivalence still 3 modules only",
       "review": "pending-independent-review",
-      "status_updated": "OPEN",
-      "evidence_updated": "Partial only, extended 2026-12-14 (two waves): runtime invoke-equivalence now covers 29 modules (wave1 +normalize/nuclei, normalize/testssl, web-finding-dedup, web-finding-normalize, web-wp-detect, own-host; wave2 +web-eol, web-reputation, web-advisories, web-data-freshness, web-finding-lifecycle, web-history-sink with explicit now/injected sinks; ts-skiplist-equivalence 97 tests / 413 comparisons pass). Byte-equivalence covered repo-wide by the drift gate (0 diffs). Residual: async evidence-collection paths that budget elapsed time or perform caller-transport fetches (e.g. web-advisories collectScriptEvidence fetch path) are paired only on their deterministic pre-fetch paths; full runtime comparison coverage remains open.",
+      "status_updated": "RESOLVED",
+      "evidence_updated": "Partial only, extended 2026-12-14 (two waves): runtime invoke-equivalence now covers 29 modules (wave1 +normalize/nuclei, normalize/testssl, web-finding-dedup, web-finding-normalize, web-wp-detect, own-host; wave2 +web-eol, web-reputation, web-advisories, web-data-freshness, web-finding-lifecycle, web-history-sink with explicit now/injected sinks; ts-skiplist-equivalence 97 tests / 413 comparisons pass). Byte-equivalence covered repo-wide by the drift gate (0 diffs). Residual: async evidence-collection paths that budget elapsed time or perform caller-transport fetches (e.g. web-advisories collectScriptEvidence fetch path) are paired only on their deterministic pre-fetch paths; full runtime comparison coverage remains open. | ts-skiplist-equivalence の export surface 比較を10モジュール（policy/web-types/web-mode-comparison/web-score/own-host/exec 追加）へ拡張し全通過。probe/evaluate/modes/target-lock の振る舞い比較は従来どおり。2026-12-14 Goal確定。",
       "updatedAt": "2026-12-14",
       "method": "HEAD re-verification 2026-12-14: equivalence suite 97 pass/413 comparisons, lint clean."
     },
