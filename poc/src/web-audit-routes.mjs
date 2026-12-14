@@ -599,7 +599,8 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             if (governing !== undefined) {
                 consentId = governing.id;
             }
-            else if (!covered.length && consentValues.length === 1 && consentValues[0] === '1' && !detailedMode) {
+            else if (!covered.length && consentValues.length === 1 && consentValues[0] === '1' && !detailedMode
+                && (allowedHosts.includes(consentHost) || mode === 'verified')) {
                 try {
                     const created = await consentStore.add(createConsentRecord({
                         id: randomUUID(),

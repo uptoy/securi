@@ -45,7 +45,8 @@
 import { Buffer } from "node:buffer";
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { constants as fsConstants, realpathSync as fsRealpathSync } from "node:fs";
-import { open as fsOpen, rename as fsRename, stat as fsStat, unlink as fsUnlink } from "node:fs/promises";
+import type { Stats as FsStats } from "node:fs";
+import { lstat as fsLstat, open as fsOpen, rename as fsRename, stat as fsStat, unlink as fsUnlink } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { basename as pathBasename, dirname as pathDirname, resolve as pathResolve } from "node:path";
 
@@ -106,7 +107,11 @@ export class ConsentStoreError extends Error {
  * (`createFileConsentLedgerIO` がこの契約を実装する)。同一プロセスで同じ
  * 台帳を共有するストア同士は直列化するが (ファイル I/O は台帳パス単位、
  * 注入 I/O は ledger オブジェクトの同一性単位、AL22)、プロセスを跨ぐ
- * 排他は持たない。台帳ファイル 1 つに書き込むプロセスは 1 つだけとする。
+ * 排他はファイル I/O のロック (`withWriteLock`) が担う: ストアは変更系
+ * 操作の読込みから書込みまでをロック内で直列化し、別プロセスの失効・
+ * 追加が古いスナップショットで上書きされる競合 (R09-03) を防ぐ。
+ * 注入 I/O が `withWriteLock` を持たない場合は従来どおりプロセス内
+ * 直列化のみであり、別 ledger オブジェクト越しの共有は前提としない。
  * 台帳パスは絶対パスで生成し、IO 生成後に cwd を変えないこと。
  * ハードリンク別名・ケース違い別名は直列化されない
  * (AL71。CONSENT_LEDGER_ALIAS_POLICY 参照)。
@@ -114,6 +119,14 @@ export class ConsentStoreError extends Error {
 export interface ConsentLedgerIO {
   read(): Promise<string | null>;
   write(text: string): Promise<void>;
+  /**
+   * プロセスを跨ぐ書込みロック (R09-03)。実装する I/O (ファイル) に
+   * 対してストアは変更系操作全体 (読込みから台帳とヘッドの書込みまで)
+   * をこのロック内で実行し、別プロセスの古いスナップショットによる
+   * 上書き (失効の復活・追加の消失) を防ぐ。未実装の注入 I/O では
+   * プロセス内キューだけが効く。ロック解放はタスクの成否によらない。
+   */
+  withWriteLock?<T>(task: () => Promise<T>): Promise<T>;
 }
 
 /** 1 行ずつの追記シンク (履歴 / 拒否ログ共通の形)。 */
@@ -823,8 +836,9 @@ export function serializeConsentLedger(
 /* ハードリンク別名・ケース違い別名は別キーであり直列化されない       */
 /* (AL71。CONSENT_LEDGER_ALIAS_POLICY 参照)。相対パスは生成時点の     */
 /* cwd でキーが固定されるため、絶対パスで生成すること。               */
-/* 書き込み者は台帳ファイルにつき 1 プロセスのみとする (プロセス間     */
-/* ロックは持たないため、複数プロセスでの共有は前提にしない)。          */
+/* プロセスを跨ぐ排他は台帳パス単位のロックファイルで担う (R09-03、    */
+/* withWriteLock): 変更系操作はロック内で読書きするため、複数         */
+/* プロセスが同じ台帳ファイルを共有しても競合で失効が復活しない。      */
 /* ------------------------------------------------------------------ */
 
 const FILE_LEDGER_MAX_BYTES = 1024 * 1024;
@@ -856,6 +870,7 @@ const LEDGER_O_CREAT = requireModuleNumber(fsConstantsValue, "O_CREAT", "node:fs
 // 防ぐ要の定数のため、欠落した環境では同意台帳を扱わない。
 const LEDGER_O_NOFOLLOW = requireModuleNumber(fsConstantsValue, "O_NOFOLLOW", "node:fs");
 const LEDGER_O_NONBLOCK = requireModuleNumber(fsConstantsValue, "O_NONBLOCK", "node:fs");
+const LEDGER_O_EXCL = requireModuleNumber(fsConstantsValue, "O_EXCL", "node:fs");
 
 async function assertConsentDirHardened(
   dirPath: string,
@@ -892,6 +907,99 @@ function thrownErrorCode(err: unknown): unknown {
 }
 
 /* ------------------------------------------------------------------ */
+/* プロセス間書込みロック (R09-03)                                     */
+/*                                                                      */
+/* 台帳パス単位のロックファイルを排他作成 (wx) して保持し、変更系      */
+/* 操作の読込みから書込みまでを直列化する。別プロセスの古いスナップ    */
+/* ショットが新しい世代を上書きして失効を復活させたり追加を消失させたり */
+/* する競合を防ぐ。保持者が異常終了するとロックファイルが残るため、    */
+/* 一定時間より古いロックは stale として奪い直す。通常の変更操作は      */
+/* ミリ秒で終わるため、奪い直し閾値はこの値より長く取る。取得が時間    */
+/* 切れする場合は例外とし、台帳は書き換えない (fail-closed)。          */
+/* ------------------------------------------------------------------ */
+
+/** ロック奪い直しの閾値 (ms): この間更新されないロックを stale とみなす。 */
+const LEDGER_LOCK_STALE_MS = 30_000;
+/** ロック取得の上限 (ms)。超過時は台帳を変更せず例外にする。 */
+const LEDGER_LOCK_TIMEOUT_MS = 35_000;
+const LEDGER_LOCK_RETRY_MS = 10;
+
+interface ConsentLedgerLock {
+  readonly handle: FileHandle;
+  readonly lockPath: string;
+  readonly dev: number;
+  readonly ino: number;
+}
+
+async function acquireConsentLedgerLock(lockPath: string, dirPath: string): Promise<ConsentLedgerLock> {
+  await assertConsentDirHardened(dirPath);
+  const deadlineMs = Date.now() + LEDGER_LOCK_TIMEOUT_MS;
+  for (;;) {
+    try {
+      const handle = await fsOpen(
+        lockPath,
+        LEDGER_O_WRONLY | LEDGER_O_CREAT | LEDGER_O_EXCL | LEDGER_O_NOFOLLOW,
+        0o600,
+      );
+      try {
+        const stat = await handle.stat();
+        await handle.writeFile(`${String(process.pid)}:${randomUUID()}\n`, "utf8");
+        return { handle, lockPath, dev: stat.dev, ino: stat.ino };
+      } catch (err) {
+        await handle.close().catch(() => undefined);
+        await fsUnlink(lockPath).catch(() => undefined);
+        throw err;
+      }
+    } catch (err) {
+      if (thrownErrorCode(err) !== "EEXIST") throw err;
+    }
+    let existing: FsStats;
+    try {
+      existing = await fsLstat(lockPath);
+    } catch (err) {
+      if (thrownErrorCode(err) === "ENOENT") continue;
+      throw err;
+    }
+    if (!existing.isFile()) {
+      throw new ConsentStoreError(
+        "invalid-ledger",
+        `同意台帳ロック "${lockPath}" は通常ファイルでなければなりません`,
+      );
+    }
+    if (Date.now() - existing.mtimeMs > LEDGER_LOCK_STALE_MS) {
+      try {
+        await fsUnlink(lockPath);
+      } catch (err) {
+        if (thrownErrorCode(err) !== "ENOENT") throw err;
+      }
+      continue;
+    }
+    if (Date.now() >= deadlineMs) {
+      throw new ConsentStoreError(
+        "invalid-ledger",
+        "同意台帳のロックを取得できませんでした (タイムアウト)。台帳は変更していません",
+      );
+    }
+    await new Promise<undefined>((resolve) => {
+      setTimeout(resolve, LEDGER_LOCK_RETRY_MS);
+    });
+  }
+}
+
+async function releaseConsentLedgerLock(lock: ConsentLedgerLock): Promise<void> {
+  try {
+    const stat = await fsStat(lock.lockPath);
+    if (stat.dev === lock.dev && stat.ino === lock.ino) {
+      await fsUnlink(lock.lockPath);
+    }
+  } catch (err) {
+    if (thrownErrorCode(err) !== "ENOENT") throw err;
+  } finally {
+    await lock.handle.close();
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* 台帳パス別名ポリシー (AL71)                                         */
 /*                                                                     */
 /* 直列化キーは正規化パス文字列であり inode では同一視しないため、   */
@@ -915,6 +1023,9 @@ function thrownErrorCode(err: unknown): unknown {
 /**
  * 台帳パス別名への対応範囲 (AL71)。"unsupported" は直列化されず、
  * 同時書込みで一方が消失しうることを示す (検知はこの定数で行う)。
+ * crossProcess はファイル I/O のロック (`withWriteLock`) による
+ * プロセス間排他を指す (R09-03)。ロックを持たない注入 I/O を別
+ * オブジェクトで共有する場合は、従来どおり直列化されない。
  */
 export const CONSENT_LEDGER_ALIAS_POLICY = Object.freeze({
   sameResolvedPath: "supported",
@@ -924,7 +1035,7 @@ export const CONSENT_LEDGER_ALIAS_POLICY = Object.freeze({
   caseVariantAlias: "unsupported",
   spreadlessDelegationWrapper: "unsupported",
   relativePathAcrossCwdChange: "unsupported",
-  crossProcess: "unsupported",
+  crossProcess: "supported",
 } as const);
 
 /** CONSENT_LEDGER_ALIAS_POLICY の型。 */
@@ -940,8 +1051,10 @@ export type ConsentLedgerAliasPolicy = typeof CONSENT_LEDGER_ALIAS_POLICY;
 /* パスを持たない注入 I/O は ledger オブジェクト自体の同一性をキーと  */
 /* する (同じ ledger を共有するストア同士が直列化される)。別々の注入  */
 /* オブジェクトへ委譲するラッパー同士は同一キューにならない。         */
-/* プロセスを跨ぐ排他は持たない (台帳ファイルにつき書き込みは 1 プロ  */
-/* セスを前提とする)。                                                */
+/* プロセスを跨ぐ排他はファイル I/O のロックが担う (R09-03): ストアは  */
+/* 変更系タスクを `withWriteLock` 内で実行するため、別プロセスの競合   */
+/* でも古いスナップショットによる上書きは起きない。注入 I/O でロック    */
+/* を実装しない場合はプロセス内キューだけが効く。                       */
 /* スプレッドなし委譲ラッパー ({ read: (...a) => io.read(...a), ... }) */
 /* は enumerable な記号キーを継承しないため同一性キーに落ち、別々の   */
 /* ラッパー同士は直列化されない (AL71 実測 0/6、同一オブジェクト       */
@@ -1119,6 +1232,16 @@ export function createFileConsentLedgerIO(ledgerPath: string): ConsentLedgerIO {
         if (handle !== undefined) await handle.close().catch(() => undefined);
         await fsUnlink(tempPath).catch(() => undefined);
         throw err;
+      }
+    },
+    async withWriteLock<T>(task: () => Promise<T>): Promise<T> {
+      // ロックファイルは台帳と同じディレクトリに置く (0700 前提を共有)。
+      // 解放失敗は書き込み済みの結果を覆さない (残骸は stale 奪い直しで回収する)。
+      const lock = await acquireConsentLedgerLock(`${ledgerPath}.lock`, dirPath);
+      try {
+        return await task();
+      } finally {
+        await releaseConsentLedgerLock(lock).catch(() => undefined);
       }
     },
   };
@@ -1377,14 +1500,20 @@ interface LedgerReadState {
  * 台帳を読み直して検証する。変更系 (add / revoke / pruneExpired) は、
  * 同一台帳を共有する別ストアともモジュールレベルのキューで直列化し (AL22: ファイル
  * I/O は台帳パス、注入 I/O は ledger オブジェクトの同一性がキー)、
- * 全体を検証した JSON 文字列を 1 回だけ write へ渡す。プロセスを跨ぐ
- * 排他は対象外とし、台帳ファイルにつき書き込みプロセスは 1 つとする。
+ * 全体を検証した JSON 文字列を 1 回だけ write へ渡す。台帳 I/O が
+ * `withWriteLock` を実装する場合は変更タスク全体 (読込みから台帳と
+ * ヘッドの書込みまで) をプロセス間ロック内で実行し、別プロセスの
+ * 古いスナップショットによる上書きを防ぐ (R09-03)。
  * スプレッドなしで委譲するラッパーは直列化されないため、ファイル
  * I/O のラッパーはスプレッドで包むこと (AL71)。
  */
 export function createConsentStore(deps: ConsentStoreDeps): ConsentStore {
   function enqueue<T>(task: () => Promise<T>): Promise<T> {
-    return enqueueLedgerMutation(deps.ledger, task);
+    return enqueueLedgerMutation(deps.ledger, async () => {
+      const ledger = deps.ledger;
+      if (ledger.withWriteLock === undefined) return task();
+      return ledger.withWriteLock(task);
+    });
   }
 
   const integrityKey: ConsentIntegrityKeyInput | undefined =
