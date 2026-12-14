@@ -6,7 +6,7 @@
 
 インフラ値（イメージ名・サービス名・ポート・ダイジェスト）の正本は [INFRASTRUCTURE](../docs/operations/INFRASTRUCTURE.md) です。本節の URL は正本を写した参照で、数値の正本ではありません。
 
-現行の正規URLは https://securi.aigent-works.com/ です。入口は Caddy と Basic 認証です。トップの許可対象は登録済みホスト（[自社ドメイン] など）が基本ですが、公開設定チェック（`PORTFOLIO_AUDIT_PUBLIC_LOOKUP=1`）を有効にした環境では、登録されていない公開ドメインも対象にできます（下表および「さくらのVPS公開版の運用」を参照）。入力フォーム、結果画面、HTML・PDF に対応します。旧 Cloud Run 版は履歴であり、現行の公開先ではありません。
+現行の正規URLは https://securi.aigent-works.com/ です。入口は Caddy です。一般利用者向けに会員登録・ログインを求めない方針が2026-12-14に正式承認されています（詳細は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md) を参照。反映状況はコード・配置の実物で確認してください）。トップの許可対象は登録済みホスト（[自社ドメイン] など）が基本ですが、公開設定チェック（`PORTFOLIO_AUDIT_PUBLIC_LOOKUP=1`）を有効にした環境では、登録されていない公開ドメインも対象にできます（下表および「さくらのVPS公開版の運用」を参照）。入力フォーム、結果画面、HTML・PDF に対応します。旧 Cloud Run 版は履歴であり、現行の公開先ではありません。
 
 公開設定チェックを有効にした環境では、登録されていない公開ドメインにも HTTPS の証明書・ヘッダーと公開DNSの簡易チェックを実行できます。通常診断は登録済みホスト、または DNS TXT を使って所有権を確認したホストで利用できます。入力URLは同じホストのHTTPSルートに正規化します。設定方法は [Cloud Run の配置手順](deploy/cloud-run/README.md) を参照してください。
 
@@ -19,32 +19,32 @@
 
 自社サイト `[自社ドメイン]` をローカルの入力フォームから2回診断し、いずれも HTTPS 200、A・90点を得ました。【r2時点（2026-12-13）の実測であり、現行の等級ではない】実測・画面・HTML・PDF・未確認事項は [r2 実サイト検証](research/R2-LIVE-VERIFICATION.md) を参照してください。
 
-Basic 認証後のトップ `/` に登録済み URL の入力欄を表示します。`/results/:id` に進捗、総合所見、設定別結果、改善方法、HTML・PDF の取得リンクを表示します。登録対象の通常診断は公開 HTTPS ルートの GET、HTTP 転送確認の HEAD、公開 DNS を使います。取得できなかった版、外部資料未設定の照合、TLS 詳細は未確認とします。[Cloud Run 設定](deploy/cloud-run/README.md)
+トップ `/` に登録済み URL の入力欄を表示します。`/results/:id` に進捗、総合所見、設定別結果、改善方法、HTML・PDF の取得リンクを表示します。登録対象の通常診断は公開 HTTPS ルートの GET、HTTP 転送確認の HEAD、公開 DNS を使います。取得できなかった版、外部資料未設定の照合、TLS 詳細は未確認とします。[Cloud Run 設定](deploy/cloud-run/README.md)
 
 Web診断のHTTP経路は次のとおりです（コードの正本は `src/web-audit-routes.mjs` と `bin/portfolio.mjs`）。JSON APIはなく、診断の受付はフォームPOSTだけです。
 
 | 経路 | 方法 | 認証・条件 |
 |---|---|---|
 | `/healthz` | GET、HEAD | 認証不要。正確なパスのみ。本文は `ok`。他の方法は405 |
-| `/` | GET、HEAD | Basic認証必須。診断フォーム |
-| `/assets/audit-progress.js` | GET、HEAD | Basic認証必須。進捗ポーリングのスクリプト |
-| `/diagnosis` | POST | Basic認証必須。`Origin` が自オリジンと完全一致すること（不一致は403）。`application/x-www-form-urlencoded` で `url` 必須、`mode` は `simple`、`detailed`、`public`、`verified`、`challenge` のいずれか（`verified` と `challenge` は公開設定チェック有効時だけ）、フォームの同意チェック（`consent=1`）付き。成功時は303で `/results/:id` へ転送し、`challenge` はジョブを作らず確認コードを表示します |
-| `/results/:id` | GET、HEAD | Basic認証必須。本人（診断した資格情報）のみ。他人の結果と期限切れ（30分保持）は404 |
-| `/results/:id/status` | GET、HEAD | Basic認証必須。本人のみ。JSON（`state`、`step`、`message`）を返します |
-| `/results/:id/report.html`、`report.pdf` | GET、HEAD | Basic認証必須。本人のみ。生成前は404 |
-| `/results/:id/run` | POST | Basic認証必須。`Origin` 一致必須（不一致は403）。待機中の診断を開始し、303で結果画面へ戻ります。JavaScript無し環境の開始ボタンも同じ経路です |
+| `/` | GET、HEAD | ログイン不要（一般公開方針）。診断フォーム |
+| `/assets/audit-progress.js` | GET、HEAD | ログイン不要（一般公開方針）。進捗ポーリングのスクリプト |
+| `/diagnosis` | POST | ログイン不要（一般公開方針）。`Origin` が自オリジンと完全一致すること（不一致は403）。`application/x-www-form-urlencoded` で `url` 必須、`mode` は `simple`、`detailed`、`public`、`verified`、`challenge` のいずれか（`verified` と `challenge` は公開設定チェック有効時だけ）、フォームの同意チェック（`consent=1`）付き。成功時は303で `/results/:id` へ転送し、`challenge` はジョブを作らず確認コードを表示します |
+| `/results/:id` | GET、HEAD | ログイン不要（一般公開方針）。診断を実行した利用者のみ。他人の結果と期限切れ（30分保持）は404 |
+| `/results/:id/status` | GET、HEAD | ログイン不要（一般公開方針）。診断した利用者のみ。JSON（`state`、`step`、`message`）を返します |
+| `/results/:id/report.html`、`report.pdf` | GET、HEAD | ログイン不要（一般公開方針）。診断した利用者のみ。生成前は404 |
+| `/results/:id/run` | POST | ログイン不要（一般公開方針）。`Origin` 一致必須（不一致は403）。待機中の診断を開始し、303で結果画面へ戻ります。JavaScript無し環境の開始ボタンも同じ経路です |
 
 診断は同時に1件だけで、次の受付は10秒あけて直列です。保存枠は20件で、空くまでの時間は `Retry-After` 付きの429で返します。結果はプロセス内に30分保持します（再起動で消えます）。
 
-診断設定が無い閲覧専用の配信では、認証後に `/`、`report.html`、`report.pdf` が静的な見本ファイルを返します（GET、HEADのみ。他の方法は405）。診断の経路は Basic認証の配信でのみ有効で、閲覧専用の Cloudflare Access と IAP では診断を開始できません。同意台帳（`PORTFOLIO_CONSENT=1`）を有効にした場合、チェックだけでは簡易診断までで、詳細診断には DNS TXTによる所有権確認の記録が必要です。
+診断設定が無い閲覧専用の配信では `/`、`report.html`、`report.pdf` が静的な見本ファイルを返します（GET、HEADのみ。他の方法は405）。診断の経路は診断設定のある配信でのみ有効で、閲覧専用の Cloudflare Access と IAP では診断を開始できません。一般利用者向けのログイン要否は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md) の方針に従います。同意台帳（`PORTFOLIO_CONSENT=1`）を有効にした場合、チェックだけでは簡易診断までで、詳細診断には DNS TXTによる所有権確認の記録が必要です。
 
-（履歴）通常の本番配信は `portfolio-r3-b0a50f` の100%でした。現行はさくらVPS（https://securi.aigent-works.com/）です。招待制LPから診断を始められます。LP には診断例、分野別レーダー、対象範囲、利用条件、データの取り扱い、上下の診断フォームがあります。以下の M1 配信構成は従来案です。
+（履歴）通常の本番配信は `portfolio-r3-b0a50f` の100%でした。現行はさくらVPS（https://securi.aigent-works.com/）です。LPから診断を始められます。LP には診断例、分野別レーダー、対象範囲、利用条件、データの取り扱い、上下の診断フォームがあります。以下の M1 配信構成は従来案です。
 
 Cloud Run の r3 実測では DNSSEC の A 応答、TLS 1.2・1.3、登録済み DKIM 公開鍵、Carpathian の観測リストを照合しました。判定済み28/39、未確認10、対象外1、カバー率71.8%、A・91点です。【r3 Cloud Run時点の実測であり、現行の等級ではない】[実測とリリース状況](research/R2-LIVE-VERIFICATION.md)
 
 ## 限定閲覧ポートフォリオ
 
-Cloudflare Tunnel＋Access と M1 Mac を採用する。閲覧サービスは招待者に架空データの HTML・PDF を配信する。診断処理と生の結果は運営側のローカル環境で管理する。営業・集客・収益化・一般公開は未定。
+Cloudflare Tunnel＋Access と M1 Mac を採用する。閲覧サービスは架空データの HTML・PDF を配信する。診断処理と生の結果は運営側のローカル環境で管理する。一般公開の方針は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md) を参照する。
 
 Node.js 22 以上で `node bin/build-portfolio-demo.mjs <未作成の出力ディレクトリ>` を実行すると見本を生成する。既定では製品の `src/web-report.mjs` の `renderAuditHtml`・`renderAuditPdf` で HTML と PDF を生成する（Chrome で印刷しない）。HTML のみは `--html-only`（従来の見本 HTML）。閲覧サービスの設定と検証は [M1 配置手順](deploy/README.md) を参照。Cloudflare の設定変更と外部公開は別途承認後に実施する。
 
@@ -257,11 +257,11 @@ TLS 詳細は取得済み出力の6項目を表示します。証明書期限の
 
 ## さくらのVPS公開版の運用
 
-正規URLは [Securi](https://securi.aigent-works.com/)。入口は Caddy と Basic 認証です。許可済みのURLを入力して簡易・詳細を選び、進捗の後に結果画面、HTML、PDFを開きます。簡易は公開情報の基本点検。詳細では登録済み対象に対する追加の通常TLS接続を行い、診断時の観測と、該当する保存済みの測定や隔離再生を表示します。実サイトの署名付き失効応答を取得できない場合は未確認です。承認の状態は [APPROVAL-REGISTRY.md](../docs/operations/APPROVAL-REGISTRY.md) を参照してください。
+正規URLは [Securi](https://securi.aigent-works.com/)。入口は Caddy です。一般利用者向けのログイン要否は [APPROVAL-REGISTRY](../docs/operations/APPROVAL-REGISTRY.md) の方針に従い、反映状況はコード・配置の実物で確認してください。許可済みのURLを入力して簡易・詳細・本格を選び、進捗の後に結果画面、HTML、PDFを開きます。簡易は公開情報の基本点検。詳細では登録済み対象に対する追加の通常TLS接続を行い、診断時の観測と、該当する保存済みの測定や隔離再生を表示します。実サイトの署名付き失効応答を取得できない場合は未確認です。承認の状態は [APPROVAL-REGISTRY.md](../docs/operations/APPROVAL-REGISTRY.md) を参照してください。
 
-公開ポートは Caddy が受け、アプリはループバックに限定します。現行の公開コンテナは systemd が起動順序を管理します。VPSには Docker Compose もあります。候補と公開版を同じ共有ロックに接続し、切り替えるときは稼働イメージと旧コンテナを残します。起動できない場合は旧コンテナの名前を復元して `securi-public` と Caddy を起動し、匿名401と許可済み診断の帳票を確認します。コンテナ再起動に伴いメモリ内の診断結果は消失します。
+公開ポートは Caddy が受け、アプリはループバックに限定します。現行の公開コンテナは systemd が起動順序を管理します。VPSには Docker Compose もあります。候補と公開版を同じ共有ロックに接続し、切り替えるときは稼働イメージと旧コンテナを残します。起動できない場合は旧コンテナの名前を復元して `securi-public` と Caddy を起動し、公開状態と許可済み診断の帳票を確認します（認証を設定した配置では匿名401もあわせて確認します）。コンテナ再起動に伴いメモリ内の診断結果は消失します。
 
-Basic 認証の現行パスワードは推測されやすいため、変更する場合はパスワードマネージャーで固有の長いランダム値を生成してください。保護された操作端末で招待者ごとの scrypt ハッシュを作成し、候補版で新しい認証の成功と旧認証の拒否を確認してから本番を切り替えます。認証情報はチャット・リポジトリ・作業ログに貼り付けないでください。
+Basic 認証の現行パスワードは推測されやすいため、変更する場合はパスワードマネージャーで固有の長いランダム値を生成してください。保護された操作端末で資格情報ごとの scrypt ハッシュを作成し、候補版で新しい認証の成功と旧認証の拒否を確認してから本番を切り替えます。認証情報はチャット・リポジトリ・作業ログに貼り付けないでください。
 
 モード別カバー率は対象外を除いた診断対象のうち、判定済みの割合です。詳細固有の所見は別枠に表示し、共通スコアは同じ基準です。診断フォームと両PDFの1ページ目で、簡易・詳細の確認範囲を比較できます。
 

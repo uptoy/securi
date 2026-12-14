@@ -38,6 +38,8 @@
 
 対象範囲: `poc/bin/portfolio.mjs` と `poc/src/web-audit-routes.mjs`。
 
+- 一般利用者向けに会員登録・ログインを求めない方針が2026-12-14に正式承認されています（[APPROVAL-REGISTRY](../operations/APPROVAL-REGISTRY.md)）。以下の記述はコード上の認証条件の説明であり、一般公開面への反映状況はコード・配置の実物で確認してください。
+
 - `/healthz` だけが認証前に処理される。GET と HEAD のみを受け付け、固定の平文 `ok` を返す。それ以外の経路は認証子の検証を通らなければ 401 で終わる。
 - 診断設定がある場合は Basic 認証が必須である。`createPortfolioServer` は `auditSettings` があるのに `auth` が `basic` でなければ起動時に例外を投げる。
 - 結果は所有者にスコープされる。結果 ID の経路（状態・報告書・再実行）は、記録の所有者と一致しない場合や期限切れの場合に HTML の 404 を返す。他人の ID で結果を読めない。

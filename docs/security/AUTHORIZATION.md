@@ -1,11 +1,11 @@
 # AUTHORIZATION
 
-本書は Web 入口の認証と認可の実効条件を、コードの分岐に対応付けて書く。正本は `SECURITY-POLICY.md` の認証・所有者スコープ・Origin の節であり、矛盾する場合はコード実物を優先する。本書の対象は `poc/bin/portfolio.mjs` と `poc/src/web-audit-routes.mjs` の経路である。CLI の入口（`poc/bin/diagnose.mjs`）は Basic 認証の対象ではなく、対象の分類とモードの許可が境界であり、`poc/src/policy.mts` の `classifyTarget` と `assertModeAllowed` が正本である。
+本書は Web 入口の認証と認可の実効条件を、コードの分岐に対応付けて書く。正本は `SECURITY-POLICY.md` の認証・所有者スコープ・Origin の節であり、矛盾する場合はコード実物を優先する。本書の対象は `poc/bin/portfolio.mjs` と `poc/src/web-audit-routes.mjs` の経路である。一般利用者向けに会員登録・ログインを求めない方針が2026-12-14に正式承認されています（[APPROVAL-REGISTRY](../operations/APPROVAL-REGISTRY.md)）。本書の認証記述はコード上の切替機構の説明であり、一般公開面への反映状況はコード・配置の実物で確認してください。CLI の入口（`poc/bin/diagnose.mjs`）は Basic 認証の対象ではなく、対象の分類とモードの許可が境界であり、`poc/src/policy.mts` の `classifyTarget` と `assertModeAllowed` が正本である。
 
 ## 認証（コードで強制される）
 
 - `/healthz` だけが認証前に処理される。`createPortfolioServer` はこの経路を認証子の検証より前に処理し、GET と HEAD だけを受け付けて固定の平文を返す。それ以外の経路は、認証子の検証で所有者が解決されなければ `401` で終わる。
-- 認証方式は `createAuthenticator` が切り替える。`basic` は `createBasicAuthenticator` が招待者ごとの資格情報ハッシュを検証し、`cloudflare` と `iap` はローカル JWKS で署名を検証する `validAccessToken` が所有者を解決する。未知の方式は起動時に例外になる。いずれの方式でも、トークンは正確に1件でなければならない（`headersDistinct` の確認）。
+- 認証方式は `createAuthenticator` が切り替える。`basic` は `createBasicAuthenticator` が資格情報ハッシュを検証し、`cloudflare` と `iap` はローカル JWKS で署名を検証する `validAccessToken` が所有者を解決する。未知の方式は起動時に例外になる。いずれの方式でも、トークンは正確に1件でなければならない（`headersDistinct` の確認）。
 - Basic の資格情報ハッシュは二つの形式を受ける。`parseBasicCredentialEntries` が JSON オブジェクト形式とカンマ区切り形式を同じ入口の一覧へ寄せ、`createBasicAuthenticator` が不正な形式、重複した利用者、件数の上限超過を起動時エラーにする。検証は `timingSafeEqual` で比較し、存在しない利用者に対してもダミーの比較を行う。scrypt の導出が混み合った場合は `AUTH_BUSY` を返し、サーバーは `503` を返す。
 
 - Cloudflare 方式では issuer の形式が固定される。`createAuthenticator` は `*.cloudflareaccess.com` の形式でない issuer を拒否し、`validAccessToken` は `aud` の一致、`type`、`exp`、`iat`、`nbf` を検査する。JWKS は `readLocalFile` がシンボリックリンクを拒否して上限付きで読み、`loadKeys` が鍵の種別と用途と重複を検査する。
@@ -40,7 +40,7 @@
 
 ## 運用規則（コードの強制ではない）
 
-- 新しい経路を追加する場合は、認証後に配置すること、所有者スコープを掛けること、フォーム送信には Origin 一致を掛けることの三点を前提にテストする。
+- 新しい経路を追加する場合は、認証を設定した配置では認証後に配置すること、所有者スコープを掛けること、フォーム送信には Origin 一致を掛けることの三点を前提にテストする。
 - role による認可分岐を足す変更は、本書と `SECURITY-POLICY.md` の該当節の同時訂正を必要とする。解決されるだけの役割を、権限のように扱わない。
 
 ## 照合の範囲

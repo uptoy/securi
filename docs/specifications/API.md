@@ -15,7 +15,7 @@
 | /report.html /report.pdf | GET/HEAD | 静的帳票モード時のみ (portfolio.mjs登録) |
 
 エラー形式は三系統: 診断失敗=HTML、入口失敗=短い平文、進捗成功=JSON。POST+未対応経路は405、GET+未対応は404 (D07-02)。
-認証はBasic/Cloudflare/IAP切替 (portfolio.mjs)。診断設定がある場合はBasic必須。設定は起動引数ではなく環境変数で行う（正本は各モジュールの `process.env` 読み取り。件数は転記しない）。roleは解決されるが権限判定に使われない (D07-08/R08-02)。
+認証はBasic/Cloudflare/IAP/none切替 (portfolio.mjs)。診断設定がある場合はBasicまたは明示的公開モード (none) 必須。一般利用者向けに会員登録・ログインを求めない方針が2026-12-14に正式承認されています（[APPROVAL-REGISTRY](../operations/APPROVAL-REGISTRY.md)）。設定は起動引数ではなく環境変数で行う（正本は各モジュールの `process.env` 読み取り。件数は転記しない）。roleは解決されるが権限判定に使われない (D07-08/R08-02)。
 CLI契約は入口ごとに違う (diagnose/diagnose-shared/diagnose-offline/run-lab)。終了コードと--helpの有無はD07-10/11/12参照。OpenAPI自動生成は不可 (手書き部分スキーマのみ可、D07-13)。
 
 ## フォーム mode の写像 (`/diagnosis`、D07-04)
@@ -89,7 +89,7 @@ Lab の実行には stage-engine の共通イメージを使わない（Lab は�
 | `PORTFOLIO_AUDIT_TLS_REFERENCE_SHA256` | なし | TLS 参照証跡の期待 SHA-256 | `poc/bin/portfolio.mjs:507` |
 | `PORTFOLIO_AUDIT_VERIFICATION_ORIGIN` | なし | タグ付き Cloud Run 検証用 origin の例外許可 | `poc/bin/portfolio.mjs:489` |
 | `PORTFOLIO_AUTH` | `cloudflare` | 認証方式の切替（`basic` / `cloudflare` / `iap`） | `poc/bin/portfolio.mjs:570` |
-| `PORTFOLIO_BASIC_CREDENTIALS` | なし（Basic 時は必須） | 招待者ごとの Basic 資格情報ハッシュ列 | `poc/bin/portfolio.mjs:579` |
+| `PORTFOLIO_BASIC_CREDENTIALS` | なし（Basic 時は必須） | Basic 資格情報ハッシュ列 | `poc/bin/portfolio.mjs:579` |
 | `PORTFOLIO_CONSENT` | 無効 | 同意台帳ストアを有効にする（正確な `'1'` のみ） | `poc/bin/portfolio.mjs:484` |
 | `PORTFOLIO_CONSENT_DENIAL_FILE` | 同意台帳パス＋`.denials.jsonl` | 拒否行の追記先ファイル | `poc/bin/portfolio.mjs:418` |
 | `PORTFOLIO_CONSENT_FILE` | なし（同意有効時は必須） | 同意台帳ファイルのパス | `poc/bin/portfolio.mjs:410` |
