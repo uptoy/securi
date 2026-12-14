@@ -847,7 +847,7 @@ export const CHECK_HEADLINES: Readonly<Record<string, string>> = Object.freeze({
 });
 
 /** 項目IDの日常の言葉の見出し。辞書に無ければ undefined。DKIM のセレクタ付きIDも寄せる。 */
-export function checkHeadline(id: unknown): string | undefined {
+function checkHeadline(id: unknown): string | undefined {
   if (typeof id === 'string' && id !== '') {
     if (Object.hasOwn(CHECK_HEADLINES, id)) return CHECK_HEADLINES[id];
     if (/^dkim-\d{1,2}$/.test(id)) return CHECK_HEADLINES['dkim'];

@@ -16,7 +16,7 @@ import { Buffer } from 'node:buffer';
 import { describeFeodoSnapshot, FEODO_FAILURE_REASONS, FEODO_MAX_AGE, FEODO_PAGE, FEODO_TERMS, prepareFeodoSnapshot, } from './web-reputation.mjs';
 import { DEFAULT_FEODO_DIR, FEODO_DATA_FILE, FEODO_META_FILE, loadFeodoCache, MAX_BYTES, META_FORMAT, readMeta, } from './web-feodo-cache.mjs';
 import { isRecord } from './web-types.mjs';
-export { DEFAULT_FEODO_DIR, FEODO_DATA_FILE, FEODO_META_FILE, loadFeodoCache } from './web-feodo-cache.mjs';
+export { FEODO_DATA_FILE, FEODO_META_FILE, loadFeodoCache } from './web-feodo-cache.mjs';
 export const FEODO_FEED = Object.freeze({
     url: 'https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt',
     page: FEODO_PAGE,
@@ -25,7 +25,7 @@ export const FEODO_FEED = Object.freeze({
     termsNote: '利用規約 §2.1 は abuse.ch の各サービスの利用を認証済み利用者に限ると定めている。認証なしの公開ダウンロードとの関係は未確認（人の判断事項）。',
 });
 // 提供元の生成間隔（5分）より短い間隔では取得しない（利用規約 §7.3 の高頻度収集の禁止）。
-export const FEODO_MIN_INTERVAL_MS = 5 * 60 * 1000;
+const FEODO_MIN_INTERVAL_MS = 5 * 60 * 1000;
 const TIMEOUT_MS = 15_000;
 const USER_AGENT = 'site-check-poc';
 const failure = (reason) => Object.assign(new Error(reason), { reason });

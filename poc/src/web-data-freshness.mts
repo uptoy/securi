@@ -60,7 +60,7 @@ export interface MergedFreshnessAssessment {
 }
 
 /** 併合時の重み。expired > unknown > stale > fresh（最弱が全体を決める）。 */
-export const FRESHNESS_RANK: Readonly<Record<FreshnessStatus, number>> = {
+const FRESHNESS_RANK: Readonly<Record<FreshnessStatus, number>> = {
   fresh: 0,
   stale: 1,
   unknown: 2,
@@ -68,7 +68,7 @@ export const FRESHNESS_RANK: Readonly<Record<FreshnessStatus, number>> = {
 };
 
 /** Date / epoch ms / ISO 文字列を epoch ms に変換する。不正値は null。 */
-export function parseSnapshotTime(value: unknown): number | null {
+function parseSnapshotTime(value: unknown): number | null {
   if (value instanceof Date) {
     const time = value.getTime();
     return Number.isFinite(time) ? time : null;

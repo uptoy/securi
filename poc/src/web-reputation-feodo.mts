@@ -23,7 +23,7 @@ import type { FeodoDatasetDescription, FeodoFailureReason } from './web-reputati
 import type { FeodoFailureView, FeodoSnapshotView } from './web-feodo-cache.mjs';
 import { isRecord } from './web-types.mjs';
 
-export { DEFAULT_FEODO_DIR, FEODO_DATA_FILE, FEODO_META_FILE, loadFeodoCache } from './web-feodo-cache.mjs';
+export { FEODO_DATA_FILE, FEODO_META_FILE, loadFeodoCache } from './web-feodo-cache.mjs';
 
 /** 取得に使う fetch の最小形（注入される検証用フェイクもこの形で受ける）。 */
 export interface FeodoFetchBodyLike {
@@ -113,7 +113,7 @@ export const FEODO_FEED: FeodoFeed = Object.freeze({
   termsNote: '利用規約 §2.1 は abuse.ch の各サービスの利用を認証済み利用者に限ると定めている。認証なしの公開ダウンロードとの関係は未確認（人の判断事項）。',
 });
 // 提供元の生成間隔（5分）より短い間隔では取得しない（利用規約 §7.3 の高頻度収集の禁止）。
-export const FEODO_MIN_INTERVAL_MS = 5 * 60 * 1000;
+const FEODO_MIN_INTERVAL_MS = 5 * 60 * 1000;
 const TIMEOUT_MS = 15_000;
 const USER_AGENT = 'site-check-poc';
 

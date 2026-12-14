@@ -50,7 +50,7 @@ function isRevocationEvidenceFetcher(value) {
  * シリアル・ハッシュ等の16進文字列を正規化する（`0x` 接頭辞・コロン・空白を除去し小文字化）。
  * 形式外は null。呼び出し側は null を「一致しない」として扱い、決して一致扱いにしない。
  */
-export function normalizeHexNumber(value, minLength, maxLength) {
+function normalizeHexNumber(value, minLength, maxLength) {
     if (typeof value !== "string")
         return null;
     const normalized = value
@@ -571,7 +571,7 @@ export function verifyOcspRevocation(certificate, ocspEvidence, now, options) {
  * 「失効あり > 失効なし（確認済み） > 未確認」。一方に good があっても、他方が
  * revoked を示せば revoked とする（食い違いは失効を優先する）。
  */
-export function combineRevocationResults(crl, ocsp) {
+function combineRevocationResults(crl, ocsp) {
     const status = crl.status === "revoked" || ocsp.status === "revoked"
         ? "revoked"
         : crl.status === "good" || ocsp.status === "good"

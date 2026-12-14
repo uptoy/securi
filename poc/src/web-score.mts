@@ -588,12 +588,12 @@ export const WEB_SCORE_METHOD: WebScoreMethod = Object.freeze({
 
 const STANDARDS_SCOPE: string = '国際的な規格や公的な脆弱性情報を参考に、外部から観測できた設定を点検します。';
 const STANDARDS_LIMIT: string = '公開情報の点検であり、規格全体の準拠、認定、安全性を保証するものではありません。';
-export const STANDARDS_OVERVIEW = STANDARDS_SCOPE + '等級はSecuriの独自基準で決めます。' + STANDARDS_LIMIT;
+const STANDARDS_OVERVIEW = STANDARDS_SCOPE + '等級はSecuriの独自基準で決めます。' + STANDARDS_LIMIT;
 
 const HTTP_HEADER_REFERENCE: StandardReference = { label: 'OWASP Secure Headers Project', href: 'https://owasp.org/projects/secure-headers-project', scope: 'ブラウザーの保護に使うHTTPヘッダー' };
 const MIXED_REFERENCE: StandardReference = { label: 'W3C Mixed Content（2023年勧告候補草案）', href: 'https://www.w3.org/TR/2023/CRD-mixed-content-20230223/', scope: '暗号化されていない参照の扱い' };
 const COOKIE_REFERENCE: StandardReference = { label: 'MDN Set-Cookie', href: 'https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie', scope: 'Cookie属性の意味とブラウザーでの制約' };
-export const STANDARDS_REFERENCES: readonly StandardReference[] = Object.freeze([
+const STANDARDS_REFERENCES: readonly StandardReference[] = Object.freeze([
   HTTP_HEADER_REFERENCE,
   { label: 'RFC 9325（2022）', href: 'https://www.rfc-editor.org/rfc/rfc9325.html', scope: '暗号化通信の推奨設定' },
   { label: 'RFC 5280（2008）', href: 'https://www.rfc-editor.org/rfc/rfc5280.html', scope: '証明書と失効リスト' },
@@ -984,9 +984,9 @@ export function summarizeWebAudit(report: ScoreReportInput | null | undefined): 
 // 表示する値と文言は、ここで一度だけ作る。各形式はこのモデルを描画するだけにして、情報量と点数を揃える。
 // Cloud Run のイメージは src のファイルを個別に複製するため、表示モデルは既存のこのファイルに置く。
 
-export const REPORT_TITLE: string = 'Web セキュリティ設定レポート';
-export const REPORT_DISCLAIMER: string = '今回確認した範囲の設定評価であり、安全性を保証するものではありません。';
-export const REPORT_AUDIENCES: Readonly<Record<string, string>> = Object.freeze({
+const REPORT_TITLE: string = 'Web セキュリティ設定レポート';
+const REPORT_DISCLAIMER: string = '今回確認した範囲の設定評価であり、安全性を保証するものではありません。';
+const REPORT_AUDIENCES: Readonly<Record<string, string>> = Object.freeze({
   internal: '内部用（CISA KEV の照合結果を含む）',
   external: '外部提示用',
 });
@@ -1060,10 +1060,6 @@ function count(value: unknown): number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : 0;
 }
 
-export function isValidScore(value: unknown): boolean {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100;
-}
-
 function textPair(label: string, value: string): [string, string] {
   return [label, value];
 }
@@ -1129,7 +1125,7 @@ function durationText(durationMs: unknown): string {
   return durationMs < 100 ? '0.1 秒未満（実測）' : `${(durationMs / 1000).toFixed(1)} 秒（実測）`;
 }
 
-export function categoryText(category: CategoryTextInput): string {
+function categoryText(category: CategoryTextInput): string {
   if (!count(category.planned)) return '採点対象外（参考・棚卸し）';
   const items = `${String(count(category.evaluated))} / ${String(count(category.planned))} 項目`;
   const grade = text(category.grade);

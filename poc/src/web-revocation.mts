@@ -217,7 +217,7 @@ function isRevocationEvidenceFetcher(
  * シリアル・ハッシュ等の16進文字列を正規化する（`0x` 接頭辞・コロン・空白を除去し小文字化）。
  * 形式外は null。呼び出し側は null を「一致しない」として扱い、決して一致扱いにしない。
  */
-export function normalizeHexNumber(
+function normalizeHexNumber(
   value: unknown,
   minLength: number,
   maxLength: number,
@@ -868,7 +868,7 @@ export function verifyOcspRevocation(
  * 「失効あり > 失効なし（確認済み） > 未確認」。一方に good があっても、他方が
  * revoked を示せば revoked とする（食い違いは失効を優先する）。
  */
-export function combineRevocationResults(
+function combineRevocationResults(
   crl: CrlRevocationResult,
   ocsp: OcspRevocationResult,
 ): CombinedRevocationResult {

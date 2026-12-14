@@ -18,8 +18,8 @@
 import { maskSecrets } from "./web-assets.mjs";
 import { maskSecretValues } from "./web-js-analysis.mjs";
 import { findPrivateKeyBlockSpans } from "./normalize/common.mjs";
-export const HISTORY_KINDS = ["start", "end", "rejected"];
-export const HISTORY_OUTCOMES = ["success", "failure"];
+const HISTORY_KINDS = ["start", "end", "rejected"];
+const HISTORY_OUTCOMES = ["success", "failure"];
 const KNOWN_FIELDS = new Set([
     "ts",
     "kind",

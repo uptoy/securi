@@ -1,16 +1,16 @@
 {
-  "generatedAt": "2026-12-14T03:46:57Z",
+  "generatedAt": "2026-12-14T09:50:00Z",
   "generator": "knip 6.56.0 --include-entry-exports --reporter json, counted per category (duplicates counted as groups), measured in isolated copy /tmp/knip271/poc",
   "notes": {
     "exports": "161 true-positive unused exports frozen as the ratchet ceiling; delete in dedicated cleanup waves and lower this count in the same commit, never raise it. False positives fixed at root in this wave (knip cannot see bracket access on dynamic-import namespace objects or string-keyed dispatch): parsePublicAuditTarget via static named import in src/web-audit-routes.mts (web-passive.mts already statically imported by web-audit.mts; no cycle), USER_AGENT via static named import in src/modes.mts (probe.mjs is a leaf: policy/nonpublic/web-abort/web-types only), parseCsp via named import + typeof assertion in test/ts-skiplist-equivalence.test.mjs (was invoked by name through tableEquivalence string dispatch). Config defaults (eslint.config.mjs, .dependency-cruiser.mjs are tool-consumed and export only default) suppressed via knip.json ignoreIssues exports for those two files only.",
     "files": "0 at baseline. knip.json rule set to error, so npm run check:unused fails immediately on any unused file; this checker also ratchets at 0.",
     "dependencies": "0 at baseline. knip.json rule set to error (together with devDependencies); this checker also ratchets at 0.",
     "devDependencies": "0 at baseline. knip.json rule set to error (together with dependencies); this checker also ratchets at 0.",
-    "duplicates": "5 groups kept visible at warn and frozen here: intentional lab aliases \u2014 tools/lab/nuclei-runner.mjs timeout alias pairs (DEFAULT_TIMEOUT_MS/DEFAULT_EXEC_TIMEOUT_MS, MIN_/MIN_PER_REQUEST_, MAX_/MAX_PER_REQUEST_), tools/lab/wapiti-runner.mjs READ_ONLY_MODULES/DEFAULT_MODULES (same module list), tools/lab/run-lab.mjs parseArgs/parseCliArgs (same parser under two names). Count is groups, matching knip --reporter json.",
-    "unresolved": "0 after knip.json ignoreUnresolved exact-specifier patterns for Docker staging artifacts: deploy/cloud-run retire-tools/trivy services import siblings copied into the image at build time (./engine-retire.mjs, ./trivy-config-evidence.mjs) and deploy/sakura capture fixture imports container-absolute /app/... paths. test/fixtures/fitness/** unresolved suppressed via knip.json ignoreIssues (intentional architecture-violation fixtures staged into a temp mirror tree; their import paths are deliberately unresolvable in-tree \u2014 mirrors the eslint.config.mjs ignore). A new staging specifier surfaces here first: review it, then extend ignoreUnresolved in the same commit.",
+    "duplicates": "5 groups kept visible at warn and frozen here: intentional lab aliases — tools/lab/nuclei-runner.mjs timeout alias pairs (DEFAULT_TIMEOUT_MS/DEFAULT_EXEC_TIMEOUT_MS, MIN_/MIN_PER_REQUEST_, MAX_/MAX_PER_REQUEST_), tools/lab/wapiti-runner.mjs READ_ONLY_MODULES/DEFAULT_MODULES (same module list), tools/lab/run-lab.mjs parseArgs/parseCliArgs (same parser under two names). Count is groups, matching knip --reporter json.",
+    "unresolved": "0 after knip.json ignoreUnresolved exact-specifier patterns for Docker staging artifacts: deploy/cloud-run retire-tools/trivy services import siblings copied into the image at build time (./engine-retire.mjs, ./trivy-config-evidence.mjs) and deploy/sakura capture fixture imports container-absolute /app/... paths. test/fixtures/fitness/** unresolved suppressed via knip.json ignoreIssues (intentional architecture-violation fixtures staged into a temp mirror tree; their import paths are deliberately unresolvable in-tree — mirrors the eslint.config.mjs ignore). A new staging specifier surfaces here first: review it, then extend ignoreUnresolved in the same commit.",
     "binaries": "0 after knip.json ignoreBinaries pdftotext: host Poppler binary invoked via execFile in bin/diagnose-offline.mjs and bin/verify-cloud-run.mjs; not an npm-provided binary.",
     "other": "types, nsExports, nsTypes, enumMembers, namespaceMembers, unlisted, catalog, catalogReferences, subpaths, optionalPeerDependencies are all 0 at baseline, warn in knip.json, and ratcheted at 0 by tools/check-knip-baseline.mjs.",
-    "provenance": "Worker 256 baseline (/tmp/p2knip256/knip-baseline.json) measured 165 exports / 8 unresolved / 2 binaries / 5 duplicates / 0 files+deps. This measurement differs by the root fixes and config suppressions above (exports -5 FP, unresolved -8 staging, binaries -2) plus shared-tree drift since worker 256 (exports: checkHeadline and collectMetrics added, severityRank now used; +11 fitness-fixture unresolved, now suppressed per-file). Update rule: counts only move down, in a reviewed commit attaching the fresh knip JSON measurement."
+    "provenance": "Worker 256 baseline (/tmp/p2knip256/knip-baseline.json) measured 165 exports / 8 unresolved / 2 binaries / 5 duplicates / 0 files+deps. This measurement differs by the root fixes and config suppressions above (exports -5 FP, unresolved -8 staging, binaries -2) plus shared-tree drift since worker 256 (exports: checkHeadline and collectMetrics added, severityRank now used; +11 fitness-fixture unresolved, now suppressed per-file). Update rule: counts only move down, in a reviewed commit attaching the fresh knip JSON measurement. Update 2026-12-14 (commit on integrate/20261214): 16 unused src exports unexported (declarations kept, whole-repo grep verified) and dead isValidScore removed; fresh knip measurement 161 -> 144 exports, all other categories unchanged."
   },
   "counts": {
     "binaries": 0,
@@ -20,7 +20,7 @@
     "devDependencies": 0,
     "duplicates": 5,
     "enumMembers": 0,
-    "exports": 161,
+    "exports": 144,
     "files": 0,
     "namespaceMembers": 0,
     "nsExports": 0,

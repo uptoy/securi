@@ -12,7 +12,7 @@
 
 import { isRecord, parseCoverage, SCAN_JOB_STATES, type Coverage, type ScanJobState } from './web-types.mjs';
 
-export const FINDING_LIFECYCLE_STATES = [
+const FINDING_LIFECYCLE_STATES = [
   'new',
   'continuing',
   'fixed',

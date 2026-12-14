@@ -10,7 +10,7 @@
 // this module never hashes, guesses, or rewrites identity. No I/O, no storage:
 // persistence is the gated P2 store.
 import { isRecord, parseCoverage, SCAN_JOB_STATES } from './web-types.mjs';
-export const FINDING_LIFECYCLE_STATES = [
+const FINDING_LIFECYCLE_STATES = [
     'new',
     'continuing',
     'fixed',

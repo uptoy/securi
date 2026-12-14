@@ -20,10 +20,10 @@ import { maskSecrets } from "./web-assets.mjs";
 import { maskSecretValues } from "./web-js-analysis.mjs";
 import { findPrivateKeyBlockSpans } from "./normalize/common.mjs";
 
-export const HISTORY_KINDS = ["start", "end", "rejected"] as const;
+const HISTORY_KINDS = ["start", "end", "rejected"] as const;
 export type HistoryKind = (typeof HISTORY_KINDS)[number];
 
-export const HISTORY_OUTCOMES = ["success", "failure"] as const;
+const HISTORY_OUTCOMES = ["success", "failure"] as const;
 export type HistoryOutcome = (typeof HISTORY_OUTCOMES)[number];
 
 /** 書き込み・保存の双方で使う正規化済み診断履歴エントリ。 */

@@ -4,14 +4,14 @@
 // 境界の約束: ちょうど有効期限 (now >= expiresAt) は expired。ちょうど stale 閾値
 // (age == staleAfterMs) は fresh のまま。ちょうど expiredAfterMs は expired。
 /** 併合時の重み。expired > unknown > stale > fresh（最弱が全体を決める）。 */
-export const FRESHNESS_RANK = {
+const FRESHNESS_RANK = {
     fresh: 0,
     stale: 1,
     unknown: 2,
     expired: 3,
 };
 /** Date / epoch ms / ISO 文字列を epoch ms に変換する。不正値は null。 */
-export function parseSnapshotTime(value) {
+function parseSnapshotTime(value) {
     if (value instanceof Date) {
         const time = value.getTime();
         return Number.isFinite(time) ? time : null;

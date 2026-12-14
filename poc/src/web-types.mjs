@@ -536,7 +536,7 @@ export const CHECK_HEADLINES = Object.freeze({
     'tls-revocation-leaf-ocsp-staple': '証明書の失効確認（OCSP）',
 });
 /** 項目IDの日常の言葉の見出し。辞書に無ければ undefined。DKIM のセレクタ付きIDも寄せる。 */
-export function checkHeadline(id) {
+function checkHeadline(id) {
     if (typeof id === 'string' && id !== '') {
         if (Object.hasOwn(CHECK_HEADLINES, id))
             return CHECK_HEADLINES[id];
