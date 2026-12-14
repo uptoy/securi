@@ -7,10 +7,20 @@ services:
     ports:
       # Loopback-only on the host by default; override the host bind, e.g.
       # WEB_CHECK_PORT_BIND=0.0.0.0:3000 docker compose up -d
-      - "${WEB_CHECK_PORT_BIND:-127.0.0.1:3000}:3000"
+      # Container side is 8080 (PORT=8080 below), aligned with the poc
+      # images' ENV PORT=8080 convention (M10). Host 3000 stays the default
+      # so local callers keep working unchanged: the poc bridge default is
+      # http://127.0.0.1:3000. Override only the host bind via
+      # WEB_CHECK_PORT_BIND; never override the container PORT, or the
+      # published target would silently diverge from the server listener.
+      - "${WEB_CHECK_PORT_BIND:-127.0.0.1:3000}:8080"
     mem_limit: 512m
+    memswap_limit: 512m
+    cpus: "1.0"
+    pids_limit: 128
     environment:
       - WEB_CHECK_BIND=0.0.0.0
+      - PORT=8080
     restart: unless-stopped
     logging:
       driver: json-file
