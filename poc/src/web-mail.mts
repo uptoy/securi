@@ -164,7 +164,7 @@ async function walkDmarc(
     parents.set(domain, record);
   }
   const shortest = [...parents].at(-1);
-  if (shortest) return { state: 'found', domain: shortest[0] as string, record: shortest[1] as string, searched, duplicates };
+  if (shortest) return { state: 'found', domain: shortest[0], record: shortest[1], searched, duplicates };
   return { state: 'none', searched, duplicates };
 }
 
@@ -197,7 +197,7 @@ function interpretDmarc(record: string, inherited: boolean): DmarcInterpretation
     || ['adkim', 'aspf'].some(name => !['r', 's'].includes(lower(name) ?? 'r'))
     || !['y', 'n'].includes(testMode) || !(pct >= 0 && pct <= 100);
   const usesSp = inherited && sp !== undefined && POLICIES.includes(sp);
-  const applied: string = usesSp ? sp as string : p !== undefined && POLICIES.includes(p) ? p : 'none';
+  const applied: string = usesSp ? sp : p !== undefined && POLICIES.includes(p) ? p : 'none';
   const partial = testMode === 'y' || pct < 100;
   const index = POLICIES.indexOf(applied);
   return {
@@ -296,7 +296,7 @@ function validSpfMechanismArgument(name: string, rest: string): boolean {
   const match = /^(?::((?:%\{[^{}]+\}|[^/%])+))?(?:\/(0|[1-9]\d?))?(?:\/\/(0|[1-9]\d{0,2}))?$/.exec(rest);
   if (!match) return false;
   const [, domain, ipv4, ipv6] = match;
-  return (domain === undefined || validSpfDomainSpec(domain as string))
+  return (domain === undefined || validSpfDomainSpec(domain))
     && (ipv4 === undefined || Number(ipv4) <= 32) && (ipv6 === undefined || Number(ipv6) <= 128);
 }
 
@@ -538,7 +538,7 @@ export async function inspectMailDns(host: string, {
     }, timeoutMs);
   });
   const abortOutcome: Promise<null> = new Promise((resolve) => {
-    signal?.addEventListener('abort', () => resolve(null), { once: true });
+    signal?.addEventListener('abort', () => { resolve(null); }, { once: true });
   });
   const query = (name: string): Promise<readonly string[] | null> => {
     // 中断後に新規照会を開始しない (R09-05/R16-02)。DMARC 遡上もここで止まる。
@@ -579,7 +579,7 @@ export async function inspectMailDns(host: string, {
     },
   ];
   const dkimRow = (selector: string | null, index: number, result: MailResultFields): MailCheck => ({
-    id: selector ? 'dkim-' + (index + 1) : 'dkim', title: selector ? `DKIM（公開鍵）— ${selector}` : 'DKIM（公開鍵）',
+    id: selector ? 'dkim-' + String(index + 1) : 'dkim', title: selector ? `DKIM（公開鍵）— ${selector}` : 'DKIM（公開鍵）',
     category: 'mail', field: selector ? dkimQueries[index] : undefined, source: [RFC(6376) + '#section-3.6.1', RFC(8301) + '#section-3.2', RFC(8463) + '#section-4'],
     criterion: '管理者が登録したセレクタの TXT だけを照会し、単一の鍵レコードの公開鍵、鍵長、試験モード、ハッシュ・用途の指定を確認します。セレクタの推測はしません。',
     recommendation: '送信メールの DKIM-Signature の s= と d= を確認し、送信ドメインの管理者がセレクタを登録してください。',
@@ -598,9 +598,17 @@ export async function inspectMailDns(host: string, {
   })];
   const outcomes = dkimRecords.map(reportDkim);
   const scored = dkimScoreIndex(outcomes);
-  return [...checks, ...outcomes.map(({ kind, ...result }, index) => dkimRow(configured[index] as string, index, index === scored ? result : {
-    ...result, scoreable: false,
-    evidence: result.evidence + (outcomes[scored]?.kind === 'valid' ? '他のセレクタで公開鍵を確認したため、この行は採点に含めません。'
-      : '複数のセレクタのうち1行だけを採点に含めます。'),
-  }))];
+  return [...checks, ...outcomes.map((outcome, index) => {
+    // kind は採点選出にだけ使う内部区分。行には含めず、任意欄は有るときだけ付ける。
+    const result: MailResultFields = {
+      status: outcome.status, observedValue: outcome.observedValue, evidence: outcome.evidence,
+      ...(outcome.recommendation !== undefined ? { recommendation: outcome.recommendation } : {}),
+      ...(outcome.priority !== undefined ? { priority: outcome.priority } : {}),
+    };
+    return dkimRow(configured[index] as string, index, index === scored ? result : {
+      ...result, scoreable: false,
+      evidence: result.evidence + (outcomes[scored]?.kind === 'valid' ? '他のセレクタで公開鍵を確認したため、この行は採点に含めません。'
+        : '複数のセレクタのうち1行だけを採点に含めます。'),
+    });
+  })];
 }

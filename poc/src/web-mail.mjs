@@ -448,7 +448,7 @@ export async function inspectMailDns(host, { selectors = [], makeResolver = () =
         }, timeoutMs);
     });
     const abortOutcome = new Promise((resolve) => {
-        signal?.addEventListener('abort', () => resolve(null), { once: true });
+        signal?.addEventListener('abort', () => { resolve(null); }, { once: true });
     });
     const query = (name) => {
         // 中断後に新規照会を開始しない (R09-05/R16-02)。DMARC 遡上もここで止まる。
@@ -490,7 +490,7 @@ export async function inspectMailDns(host, { selectors = [], makeResolver = () =
         },
     ];
     const dkimRow = (selector, index, result) => ({
-        id: selector ? 'dkim-' + (index + 1) : 'dkim', title: selector ? `DKIM（公開鍵）— ${selector}` : 'DKIM（公開鍵）',
+        id: selector ? 'dkim-' + String(index + 1) : 'dkim', title: selector ? `DKIM（公開鍵）— ${selector}` : 'DKIM（公開鍵）',
         category: 'mail', field: selector ? dkimQueries[index] : undefined, source: [RFC(6376) + '#section-3.6.1', RFC(8301) + '#section-3.2', RFC(8463) + '#section-4'],
         criterion: '管理者が登録したセレクタの TXT だけを照会し、単一の鍵レコードの公開鍵、鍵長、試験モード、ハッシュ・用途の指定を確認します。セレクタの推測はしません。',
         recommendation: '送信メールの DKIM-Signature の s= と d= を確認し、送信ドメインの管理者がセレクタを登録してください。',
@@ -510,9 +510,17 @@ export async function inspectMailDns(host, { selectors = [], makeResolver = () =
             })];
     const outcomes = dkimRecords.map(reportDkim);
     const scored = dkimScoreIndex(outcomes);
-    return [...checks, ...outcomes.map(({ kind, ...result }, index) => dkimRow(configured[index], index, index === scored ? result : {
-            ...result, scoreable: false,
-            evidence: result.evidence + (outcomes[scored]?.kind === 'valid' ? '他のセレクタで公開鍵を確認したため、この行は採点に含めません。'
-                : '複数のセレクタのうち1行だけを採点に含めます。'),
-        }))];
+    return [...checks, ...outcomes.map((outcome, index) => {
+            // kind は採点選出にだけ使う内部区分。行には含めず、任意欄は有るときだけ付ける。
+            const result = {
+                status: outcome.status, observedValue: outcome.observedValue, evidence: outcome.evidence,
+                ...(outcome.recommendation !== undefined ? { recommendation: outcome.recommendation } : {}),
+                ...(outcome.priority !== undefined ? { priority: outcome.priority } : {}),
+            };
+            return dkimRow(configured[index], index, index === scored ? result : {
+                ...result, scoreable: false,
+                evidence: result.evidence + (outcomes[scored]?.kind === 'valid' ? '他のセレクタで公開鍵を確認したため、この行は採点に含めません。'
+                    : '複数のセレクタのうち1行だけを採点に含めます。'),
+            });
+        })];
 }
