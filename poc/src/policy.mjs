@@ -101,6 +101,12 @@ export function assertModeAllowed(mode, target) {
                 throw new Error(`能動的な診断の対象は検証環境 ${LAB_ORIGIN}/ だけです（localhost の名前や別のポートは扱いません）。`);
             }
             return;
+        case 'detailed':
+        case 'public':
+        case 'public-simple':
+        case 'public-detailed':
+        case 'verified':
+            throw new Error(`未知のモードです: ${mode}`);
         default:
             throw new Error(`未知のモードです: ${mode}`);
     }
