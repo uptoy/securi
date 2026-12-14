@@ -51,22 +51,22 @@
       "UNVERIFIED": 1
     },
     "TOTAL": {
-      "RESOLVED": 183,
-      "OPEN": 209,
       "OWNER-GATED": 11,
+      "RESOLVED": 184,
       "DUPLICATE": 19,
-      "FALSE-POSITIVE": 4,
+      "OPEN": 208,
       "DEFERRED-BY-DESIGN": 11,
+      "FALSE-POSITIVE": 4,
       "UNVERIFIED": 50
     },
     "byStatus": {
-      "OPEN": 208,
-      "RESOLVED": 184,
       "OWNER-GATED": 11,
-      "UNVERIFIED": 50,
+      "RESOLVED": 184,
       "DUPLICATE": 19,
+      "OPEN": 208,
+      "DEFERRED-BY-DESIGN": 11,
       "FALSE-POSITIVE": 4,
-      "DEFERRED-BY-DESIGN": 11
+      "UNVERIFIED": 50
     }
   },
   "findings": [
