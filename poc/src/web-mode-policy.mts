@@ -1,5 +1,5 @@
 // Registered-host modes share the passive assessment. Simple reports show the core observations.
-import type { AuditMode, WebCheck } from './web-types.mts';
+import type { WebCheck } from './web-types.mts';
 
 const SIMPLE_IDS = new Set([
   'tls-certificate', 'tls-negotiated', 'https-redirect',
@@ -14,7 +14,7 @@ const SCORING_CATEGORIES = new Set(['tls', 'https', 'headers', 'mail', 'mixed'])
 
 export function selectModeChecks<T extends WebCheck | null | undefined>(
   checks: T[],
-  mode: AuditMode | string,
+  mode: string,
 ): T[] {
   if (mode !== 'simple') return checks;
   // Keep all configured DKIM selectors and any scoreable item in a scoring category.
