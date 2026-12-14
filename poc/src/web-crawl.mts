@@ -72,7 +72,7 @@ export function extractSameOriginLinks(html: string, origin: string): string[] {
   const baseHref = baseMatch?.[1];
   if (baseHref !== undefined) {
     const resolved = normalizePageUrl(new URL(baseHref, base).href, origin);
-    if (resolved) base = resolved;
+    if (resolved !== null) base = resolved;
   }
   const found: string[] = [];
   const seen = new Set<string>();
@@ -86,7 +86,7 @@ export function extractSameOriginLinks(html: string, origin: string): string[] {
       continue;
     }
     const normalized = normalizePageUrl(resolved, origin);
-    if (normalized && !seen.has(normalized)) {
+    if (normalized !== null && !seen.has(normalized)) {
       seen.add(normalized);
       found.push(normalized);
     }
@@ -152,7 +152,7 @@ export async function crawlSite(args: {
     const robots = await fetchText(`${origin}/robots.txt`);
     robotsStatus = robots.status;
     robotsTextRead = robots.text !== null;
-    if (robots.text) {
+    if (robots.text !== null && robots.text !== '') {
       rules = parseRobotsPathRules(robots.text);
       robotsRuleCount = rules.length;
     }
@@ -166,7 +166,7 @@ export async function crawlSite(args: {
     const sitemap = await fetchText(`${origin}/sitemap.xml`);
     sitemapStatus = sitemap.status;
     sitemapTextRead = sitemap.text !== null;
-    if (sitemap.text) sitemapUrls = parseSitemapUrls(sitemap.text, 5000);
+    if (sitemap.text !== null && sitemap.text !== '') sitemapUrls = parseSitemapUrls(sitemap.text, 5000);
   } catch {
     sitemapStatus = null;
   }
@@ -176,12 +176,12 @@ export async function crawlSite(args: {
   const queue: { url: string; depth: number }[] = [];
   const enqueue = (raw: string, depth: number): void => {
     const normalized = normalizePageUrl(raw, origin);
-    if (!normalized || visited.has(normalized)) return;
+    if (normalized === null || visited.has(normalized)) return;
     visited.add(normalized);
     queue.push({ url: normalized, depth });
   };
   for (const url of sitemapUrls) enqueue(url, 1);
-  if (rootHtml) {
+  if (rootHtml !== null && rootHtml !== '') {
     for (const url of extractSameOriginLinks(rootHtml, origin)) enqueue(url, 1);
   }
   const pages: CrawledPage[] = [];
@@ -206,7 +206,7 @@ export async function crawlSite(args: {
       hasCsp: headerPresent(result.headers, 'content-security-policy'),
       hasNosniff: headerPresent(result.headers, 'x-content-type-options'),
     });
-    if (result.html && item.depth < budget.maxDepth) {
+    if (result.html !== null && result.html !== '' && item.depth < budget.maxDepth) {
       for (const url of extractSameOriginLinks(result.html, origin)) enqueue(url, item.depth + 1);
     }
   }
@@ -246,7 +246,7 @@ export function crawlChecksOf(result: CrawlResult): WebCheck[] {
     ? {
       id: 'robots-txt', category: 'other', title: 'robots.txt の公開', status: 'observed', scoreable: false,
       source: 'クロール確認',
-      observedValue: `robots.txt を取得しました（User-agent: * の Disallow ${result.robotsRuleCount}件）`,
+      observedValue: `robots.txt を取得しました（User-agent: * の Disallow ${String(result.robotsRuleCount)}件）`,
       evidence: 'クロール時に robots.txt を取得し、対象範囲の確認に使いました。検索エンジンへの指示が適切かは別途確認が必要です。',
     }
     : result.robotsStatus === 404
@@ -267,7 +267,7 @@ export function crawlChecksOf(result: CrawlResult): WebCheck[] {
     ? {
       id: 'sitemap-xml', category: 'other', title: 'sitemap.xml の公開', status: 'observed', scoreable: false,
       source: 'クロール確認',
-      observedValue: `サイトマップに記載されたURL ${result.sitemapCount}件を確認しました`,
+      observedValue: `サイトマップに記載されたURL ${String(result.sitemapCount)}件を確認しました`,
       evidence: 'クロール時に sitemap.xml を取得し、記載URLを下層ページ探索の材料にしました。記載URLの網羅性は未確認です。',
     }
     : result.sitemapStatus === 404
@@ -300,7 +300,7 @@ export function crawlChecksOf(result: CrawlResult): WebCheck[] {
       page.hasHsts ? null : 'HSTS', page.hasCsp ? null : 'CSP', page.hasNosniff ? null : 'X-Content-Type-Options',
     ].filter(Boolean).join('・');
     return `${page.path}（不足: ${missing}）`;
-  }).join('、') + (lacking.length > 5 ? `、ほか${lacking.length - 5}件` : '');
+  }).join('、') + (lacking.length > 5 ? `、ほか${String(lacking.length - 5)}件` : '');
   const subpages: WebCheck = okPages.length === 0
     ? {
       id: 'subpage-headers', category: 'other', title: '下層ページのセキュリティヘッダー', status: 'unconfirmed', scoreable: false,
@@ -312,13 +312,13 @@ export function crawlChecksOf(result: CrawlResult): WebCheck[] {
       ? {
         id: 'subpage-headers', category: 'other', title: '下層ページのセキュリティヘッダー', status: 'observed', scoreable: false,
         source: 'クロール確認',
-        observedValue: `取得した下層ページ ${okPages.length}件すべてに HSTS・CSP・nosniff がありました`,
+        observedValue: `取得した下層ページ ${String(okPages.length)}件すべてに HSTS・CSP・nosniff がありました`,
         evidence: '取得した下層ページの応答ヘッダーを確認しました。取得範囲外のページは未確認です。ヘッダーの値の妥当性は未確認です。',
       }
       : {
         id: 'subpage-headers', category: 'other', title: '下層ページのセキュリティヘッダー', status: 'missing', scoreable: false,
         source: 'クロール確認',
-        observedValue: `取得した下層ページ ${okPages.length}件中 ${lacking.length}件に必要なヘッダーがありませんでした`,
+        observedValue: `取得した下層ページ ${String(okPages.length)}件中 ${String(lacking.length)}件に必要なヘッダーがありませんでした`,
         evidence: `不足しているページ: ${lackingDetail}。ヘッダーの設定はサーバー全体で共通化されていることが多く、影響範囲は管理側の確認が必要です。`,
         recommendation: '不足しているヘッダーを下層ページの応答にも設定してください。サーバー全体の設定で共通化できるか管理者に確認してください。',
       };
