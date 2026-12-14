@@ -66,9 +66,14 @@ function displayText(value) {
 function headerValueText(value) {
     return headerText(value) ?? displayText(value);
 }
+// JS の falsy 判定を明示比較で表す（null・undefined・空文字・false・0・0n・NaN）。
+function isPresent(value) {
+    return value !== null && value !== undefined && value !== '' && value !== false && value !== 0 && value !== 0n
+        && !(typeof value === 'number' && Number.isNaN(value));
+}
 // ---- 安全なブラウザ設定 ----
 export function evaluateHsts(value) {
-    if (!value)
+    if (!isPresent(value))
         return { grade: 'C', status: 'Strict-Transport-Security なし' };
     // web-passive observedHsts と同じ読み方：重複・値付き includeSubDomains・解釈できない
     // ディレクティブがあれば解釈できない値として D。max-age は引用符付きも認める。
@@ -97,10 +102,10 @@ export function evaluateHsts(value) {
     const maxAge = Number(age[1] ?? age[2]);
     const includeSubDomains = directives.has('includesubdomains');
     if (maxAge >= ONE_YEAR && includeSubDomains)
-        return { grade: 'S', status: `max-age=${maxAge}、includeSubDomains あり` };
+        return { grade: 'S', status: `max-age=${String(maxAge)}、includeSubDomains あり` };
     if (maxAge >= SIX_MONTHS)
-        return { grade: 'A', status: `max-age=${maxAge}` };
-    return { grade: 'B', status: `max-age=${maxAge}（短い）` };
+        return { grade: 'A', status: `max-age=${String(maxAge)}` };
+    return { grade: 'B', status: `max-age=${String(maxAge)}（短い）` };
 }
 // CSP を解析する。ディレクティブ名 → ソースの配列。
 export function parseCsp(value) {
@@ -215,7 +220,7 @@ const CSP_RESOURCE_DIRECTIVES = new Set([
 ]);
 export function evaluateCsp(value) {
     const text = headerText(value);
-    if (!text || !text.trim())
+    if (text === undefined || text.trim() === '')
         return { grade: 'C', status: 'Content-Security-Policy なし', unsafeScript: [], wildcards: [], hasFrameAncestors: false, frameAncestorsAllows: false };
     const directives = parseCsp(text);
     const allSources = Object.entries(directives).flatMap(([name, sources]) => sources.map((source) => ({ name, source })));
@@ -237,7 +242,7 @@ export function evaluateCsp(value) {
         ]))];
     const notes = [
         unsafe.length ? `unsafe 指定: ${unsafe.map(({ name, source }) => `${name} ${source}`).join(', ')}` : '',
-        wildcards.length ? `ワイルドカード: ${wildcards.length} 件` : '',
+        wildcards.length ? `ワイルドカード: ${String(wildcards.length)} 件` : '',
     ].filter(Boolean);
     // frame-ancestors はソースがあり許可ソース（*・http:/https:・scheme://*）を含まない
     // 場合だけ埋め込みを制限する（* 'self' のような併記も制限なし。R5-20、AK317 で
@@ -279,15 +284,15 @@ export function evaluateCsp(value) {
     };
 }
 export function evaluateFrame({ xfo, csp }) {
-    if (csp?.hasFrameAncestors)
+    if (csp?.hasFrameAncestors === true)
         return { grade: 'S', status: 'CSP の frame-ancestors あり' };
     // CSP3 では frame-ancestors が X-Frame-Options に優先する。許可ソース
     // （*・http:/https:・scheme://*）を含む場合は XFO が DENY/SAMEORIGIN でも
     // 埋め込みを制限できず C とする（web-passive frame と同じ）。
-    if (csp?.frameAncestorsAllows)
+    if (csp?.frameAncestorsAllows === true)
         return { grade: 'C', status: 'CSP の frame-ancestors が埋め込みを許可（X-Frame-Options では制限できません）' };
     const xfoText = headerText(xfo);
-    if (!xfoText)
+    if (xfoText === undefined || xfoText === '')
         return { grade: 'C', status: 'X-Frame-Options なし。frame-ancestors なし' };
     const v = xfoText.trim().toUpperCase();
     if (v === 'DENY' || v === 'SAMEORIGIN')
@@ -297,14 +302,14 @@ export function evaluateFrame({ xfo, csp }) {
 }
 export function evaluateNosniff(value) {
     const text = headerText(value);
-    if (!text)
+    if (text === undefined || text === '')
         return { grade: 'C', status: 'X-Content-Type-Options なし' };
     if (text.trim().toLowerCase() === 'nosniff')
         return { grade: 'S', status: 'nosniff' };
     return { grade: 'C', status: `X-Content-Type-Options: ${text}（規則外。暫定で C）` };
 }
 export function evaluateReferrer(value) {
-    if (!value)
+    if (!isPresent(value))
         return { grade: 'C', status: 'Referrer-Policy なし' };
     // web-passive observedReferrerPolicy と同じ：引用符・制御文字を含む値には既知ポリシーがない。
     // カンマ区切りのうち最後の既知ポリシーを読む（未知のトークンは読み飛ばす）。
@@ -387,7 +392,7 @@ export function evaluateCookies(setCookies) {
             problems.push(`${name}: Secure なし`);
             grade = 'C';
         }
-        else if (!sameSite) {
+        else if (sameSite === null) {
             problems.push(`${name}: SameSite なし`);
             if (grade !== 'C')
                 grade = 'B';
@@ -400,11 +405,11 @@ export function evaluateCookies(setCookies) {
     }
     if (problems.length) {
         if (unreadable)
-            problems.push(`判読できない Cookie ${unreadable} 件`);
+            problems.push(`判読できない Cookie ${String(unreadable)} 件`);
         return { grade, status: problems.join('。') };
     }
     if (unreadable) {
-        return { grade: UNCONFIRMED, status: `Cookie 名を判読できないものがあり、判定できない（判読不能 ${unreadable} 件）` };
+        return { grade: UNCONFIRMED, status: `Cookie 名を判読できないものがあり、判定できない（判読不能 ${String(unreadable)} 件）` };
     }
     return { grade, status: 'Secure・SameSite あり' };
 }
@@ -418,13 +423,23 @@ export function evaluateCookies(setCookies) {
 //   （web-mail analyzeSpf と同じ）。
 // - DKIM: 途中で切れた短い RSA 鍵（0x30 始まりのみ確認）・RSA 512/1024 ビットを S とする
 //   （review は鍵を解析してビット数を見て review）。
+// DNS レコード一覧の境界。null・undefined は空として読む。配列でない値は移行前の
+// TypeError（`(records ?? []).filter/map is not a function`）をそのまま再現する
+// （ts-skiplist-equivalence の string-not-array-throws が固定する契約）。
+function recordsArray(records, method) {
+    if (records === null || records === undefined)
+        return [];
+    if (Array.isArray(records))
+        return records;
+    throw new TypeError(`(records ?? []).${method} is not a function`);
+}
 // records が null は「DNS の一時的な失敗で確認できなかった」（未確認）。[] は「レコードなし」（C）。
 export function evaluateDmarc(records) {
     if (records === null)
         return { grade: UNCONFIRMED, status: '確認できず（DNS の一時的な失敗）', policy: null };
     // バージョンは完全一致で読む（v=DMARC10 を DMARC1 と取り違えない。R5-12）。
     // 値は大文字小文字を区別し、= の周りの空白は許す（web-mail の DMARC フィルタと同じ）。
-    const matches = (records ?? []).filter((r) => /^\s*[Vv]\s*=\s*DMARC1\s*(?:;|$)/.test(r));
+    const matches = recordsArray(records, 'filter').filter((r) => typeof r === 'string' && /^\s*[Vv]\s*=\s*DMARC1\s*(?:;|$)/.test(r));
     if (matches.length === 0)
         return { grade: 'C', status: 'DMARC レコードなし', policy: null };
     if (matches.length > 1)
@@ -484,9 +499,10 @@ export function evaluateDmarc(records) {
     const effective = policies[testMode === 'y' || pct < 100 ? Math.max(0, index - 1) : index];
     if (effective === undefined)
         return { grade: 'D', status: 'DMARC レコードの構文が不正（p の値）', policy: null };
-    const grade = { reject: 'S', quarantine: 'A', none: 'B' }[effective] ?? 'D';
+    const dmarcGrades = { reject: 'S', quarantine: 'A', none: 'B' };
+    const grade = dmarcGrades[effective] ?? 'D';
     const note = testMode === 'y' ? '（試験モードのため実効方針は一段階下）'
-        : pct < 100 ? `（pct=${pct} のため実効方針は一段階下）` : '';
+        : pct < 100 ? `（pct=${String(pct)} のため実効方針は一段階下）` : '';
     return { grade, status: `p=${declared}${pPresent ? '' : '（p の省略時の扱い）'}${note}`, policy: effective };
 }
 const SPF_MECHANISMS = new Set(['all', 'include', 'a', 'mx', 'ptr', 'ip4', 'ip6', 'exists']);
@@ -495,7 +511,7 @@ export function evaluateSpf(records, { dmarcPolicy, dmarcUnconfirmed = false }) 
         return { grade: UNCONFIRMED, status: '確認できず（DNS の一時的な失敗）' };
     // バージョンは完全一致で読む（v=spf10 を SPF と取り違えない。R5-13）。
     // 先頭の空白も認めず、版の直後は空白か末尾だけ（web-mail の SPF フィルタと同じ）。
-    const matches = (records ?? []).filter((r) => /^v=spf1(?: |$)/i.test(r));
+    const matches = recordsArray(records, 'filter').filter((r) => typeof r === 'string' && /^v=spf1(?: |$)/i.test(r));
     if (matches.length === 0)
         return { grade: 'C', status: 'SPF レコードなし' };
     if (matches.length > 1)
@@ -532,7 +548,8 @@ export function evaluateSpf(records, { dmarcPolicy, dmarcUnconfirmed = false }) 
         }
         if (name === 'all' && !hasAll) {
             hasAll = true;
-            qualifier = mechanism?.[1] || '+';
+            const qualifierRaw = mechanism?.[1];
+            qualifier = qualifierRaw === undefined || qualifierRaw === '' ? '+' : qualifierRaw;
         }
     }
     if (qualifier === '-')
@@ -582,14 +599,14 @@ function dkimKeyPlausible(data, type) {
     return der.length > 0 && der[0] === 0x30;
 }
 export function evaluateDkim({ selector, records }) {
-    if (!selector)
+    if (!isPresent(selector))
         return { grade: UNCONFIRMED, status: 'セレクタ未指定' };
     const selectorText = displayText(selector);
     if (records === null)
         return { grade: UNCONFIRMED, status: `セレクタ ${selectorText}：確認できず（DNS の一時的な失敗）` };
     // タグの読み方は web-mail dkimTags と同じ（名前は大文字小文字を区別し、重複タグと "=" の無い断片を構文エラーとする）。
     // 空白で折り畳まれた鍵も読む。
-    const parsed = (records ?? []).map((record) => {
+    const parsed = recordsArray(records, 'map').map((record) => {
         const tags = new Map();
         let first = null;
         let invalid = false;
@@ -653,7 +670,7 @@ export function evaluateDkim({ selector, records }) {
     const hTags = tagList('h');
     const sTags = tagList('s');
     const tTags = tagList('t');
-    if ((hTags && !hTags.includes('sha256')) || (sTags && !sTags.some((value) => value === '*' || value === 'email')) || tTags?.includes('y')) {
+    if ((hTags !== undefined && !hTags.includes('sha256')) || (sTags !== undefined && !sTags.some((value) => value === '*' || value === 'email')) || (tTags !== undefined && tTags.includes('y'))) {
         return { grade: 'D', status: `セレクタ ${selectorText} の公開鍵レコードの構文が不正（t・h・s タグの値）` };
     }
     return { grade: 'S', status: `セレクタ ${selectorText} の公開鍵あり` };
@@ -679,38 +696,50 @@ function sameSecureOriginOf(location, host) {
         return false;
     }
 }
+// 応答ステータスの表示。文字列・数値・真理値・bigint はそのまま、null・undefined は
+// 移行前のテンプレート表記（"null"・"undefined"）を保つ。それ以外（オブジェクト等）は空にする。
+function redirectStatusText(status) {
+    if (typeof status === 'string' || typeof status === 'number' || typeof status === 'boolean' || typeof status === 'bigint')
+        return String(status);
+    if (status === null)
+        return 'null';
+    if (status === undefined)
+        return 'undefined';
+    return '';
+}
 export function evaluateHttpsRedirect(redirect, host) {
     if (!redirect)
         return { grade: UNCONFIRMED, status: '確認できず' };
     const { status, location } = redirect;
     const toHttps = /^https:\/\//i.test(location ?? '');
     // 別のホスト・別のポートなど別のオリジンへの転送は、同じサイトの HTTPS への転送とは数えない（R3-15）。
-    if (toHttps && host && !sameSecureOriginOf(location, host))
-        return { grade: 'C', status: `別のホストへ転送（応答 ${status}）` };
+    if (toHttps && isPresent(host) && !sameSecureOriginOf(location, host))
+        return { grade: 'C', status: `別のホストへ転送（応答 ${redirectStatusText(status)}）` };
     if (toHttps && (status === 301 || status === 308))
-        return { grade: 'S', status: `${status} で HTTPS へ転送` };
+        return { grade: 'S', status: `${String(status)} で HTTPS へ転送` };
     if (toHttps && (status === 302 || status === 307))
-        return { grade: 'A', status: `${status} で HTTPS へ転送` };
-    return { grade: 'C', status: `HTTPS への転送なし（応答 ${status}）` };
+        return { grade: 'A', status: `${String(status)} で HTTPS へ転送` };
+    return { grade: 'C', status: `HTTPS への転送なし（応答 ${redirectStatusText(status)}）` };
 }
 // 接続そのものが失敗した（証明書を取得できなかった）場合は、証明書の不備（D）ではなく未確認にする（R3-18）。
 const CONNECTION_FAILURES = ['timeout', 'ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'EHOSTUNREACH', 'ECONNRESET', 'EAI_AGAIN'];
 export function evaluateCert(cert, now) {
-    if (cert && !cert.validTo && CONNECTION_FAILURES.includes(cert.error)) {
-        return { grade: UNCONFIRMED, status: `接続できず（${cert.error}）。証明書は確認できず` };
+    const certError = cert?.error;
+    if (cert !== null && cert !== undefined && !isPresent(cert.validTo) && certError !== null && certError !== undefined && CONNECTION_FAILURES.includes(certError)) {
+        return { grade: UNCONFIRMED, status: `接続できず（${certError}）。証明書は確認できず` };
     }
     // 日付を解釈できない場合も、検証の失敗として扱う（R5-16）。
-    if (!cert || cert.error || cert.authorized === false || !(cert.validTo instanceof Date) || Number.isNaN(cert.validTo.getTime())) {
+    if (cert === null || cert === undefined || (cert.error !== null && cert.error !== undefined && cert.error !== '') || cert.authorized === false || !(cert.validTo instanceof Date) || Number.isNaN(cert.validTo.getTime())) {
         return { grade: 'D', status: `検証に失敗: ${cert?.error ?? '不明'}` };
     }
     const daysLeft = Math.floor((cert.validTo.getTime() - now.getTime()) / DAY_MS);
     if (daysLeft < 0)
         return { grade: 'D', status: '期限切れ' };
     if (daysLeft >= 60)
-        return { grade: 'S', status: `残り ${daysLeft} 日` };
+        return { grade: 'S', status: `残り ${String(daysLeft)} 日` };
     if (daysLeft >= 30)
-        return { grade: 'B', status: `残り ${daysLeft} 日` };
-    return { grade: 'C', status: `残り ${daysLeft} 日` };
+        return { grade: 'B', status: `残り ${String(daysLeft)} 日` };
+    return { grade: 'C', status: `残り ${String(daysLeft)} 日` };
 }
 export function evaluateMixed(mixedUrls) {
     // HTML を走査していない（値が無い）場合は、混在コンテンツなし（S）と判定しない。
@@ -718,7 +747,7 @@ export function evaluateMixed(mixedUrls) {
         return { grade: UNCONFIRMED, status: 'HTML を確認できず、http の読み込みの有無を判定していない' };
     if (mixedUrls.length === 0)
         return { grade: 'S', status: 'http の読み込みなし' };
-    return { grade: 'C', status: `http の読み込み ${mixedUrls.length} 件` };
+    return { grade: 'C', status: `http の読み込み ${String(mixedUrls.length)} 件` };
 }
 // ---- ソフトウェア（JavaScript ライブラリ）----
 // 状態の分け方（REPORT_DESIGN.md §3「検出したソフトウェア」の表に従い、理由を status に書く）：
@@ -737,7 +766,7 @@ function hasVersion(result) {
 export function scrubPaths(text) {
     const raw = text instanceof Error ? `${text.name}: ${text.message}` : headerValueText(text);
     return raw
-        .replace(/(?:<[a-z]+>)?(?:\/[^\s'"`]*)+/g, (path) => `…/${path.split('/').pop()}`)
+        .replace(/(?:<[a-z]+>)?(?:\/[^\s'"`]*)+/g, (path) => `…/${String(path.split('/').pop())}`)
         .replace(/\s+/g, ' ')
         .trim();
 }
@@ -748,45 +777,48 @@ function shortText(text, limit = 160) {
 // scan：{ sameOriginCount（HTML が読む同一オリジンの JS の数）, fetchedCount（取得できた数）, error（実行の失敗の文面） }。
 // 値が無い（undefined）ものは、その確認をしなかったものとして扱う。
 export function evaluateJsLibraries(retire, scan = {}) {
-    if (scan.sameOriginCount === 0) {
+    const sameOriginCount = scan.sameOriginCount;
+    const fetchedCount = scan.fetchedCount;
+    if (sameOriginCount === 0) {
         return { grade: NOT_APPLICABLE, status: '対象外。トップページが読む同一オリジンの JS がなく、検査の対象がない', basis: '', radar: false };
     }
-    if (scan.sameOriginCount > 0 && scan.fetchedCount === 0) {
-        return { grade: UNCONFIRMED, status: `同一オリジンの JS ${scan.sameOriginCount} 件を取得できず、検査していない` };
+    if (sameOriginCount !== undefined && sameOriginCount > 0 && fetchedCount === 0) {
+        return { grade: UNCONFIRMED, status: `同一オリジンの JS ${String(sameOriginCount)} 件を取得できず、検査していない` };
     }
     if (!retire) {
-        const reason = scan.error ? `Retire.js を実行できなかった（${shortText(scan.error)}）` : 'Retire.js の結果を取得していない';
+        const reason = isPresent(scan.error) ? `Retire.js を実行できなかった（${shortText(scan.error)}）` : 'Retire.js の結果を取得していない';
         return { grade: UNCONFIRMED, status: `${reason}。版を確認できず評価していない` };
     }
     const results = (retire.data ?? []).flatMap((f) => f.results ?? []);
     const errors = (retire.errors ?? []).map((e) => shortText(e));
-    const missing = scan.sameOriginCount > 0 && scan.fetchedCount !== undefined ? Math.max(0, scan.sameOriginCount - scan.fetchedCount) : 0;
+    const missing = sameOriginCount !== undefined && sameOriginCount > 0 && fetchedCount !== undefined ? Math.max(0, sameOriginCount - fetchedCount) : 0;
     const basis = results.map((r) => `${displayText(r.component)} ${hasVersion(r) ? displayText(r.version) : UNVERSIONED}（${displayText(r.detection ?? '署名')}）`).join('、');
     const versioned = results.filter(hasVersion);
     const vulnerable = versioned.filter((r) => (r.vulnerabilities ?? []).length > 0);
-    const names = (list) => list.map((r) => `${r.component} ${r.version}`).join(', ');
+    const names = (list) => list.map((r) => `${displayText(r.component)} ${displayText(r.version)}`).join(', ');
     if (vulnerable.length > 0) {
-        const gaps = [errors.length > 0 ? `Retire.js のエラー ${errors.length} 件` : '', missing > 0 ? `未取得の JS ${missing} 件` : ''].filter(Boolean);
+        const gaps = [errors.length > 0 ? `Retire.js のエラー ${String(errors.length)} 件` : '', missing > 0 ? `未取得の JS ${String(missing)} 件` : ''].filter(Boolean);
         const partial = gaps.length > 0 ? `。照合は一部のみ（${gaps.join('、')}）` : '';
         return { grade: 'C', status: `Retire.js の既知データと版が一致（該当の可能性）: ${names(vulnerable)}。修正の有無は未確認。KEV の照合は未実施${partial}`, basis };
     }
     if (errors.length > 0 || missing > 0) {
         const parts = [];
         if (errors.length > 0) {
-            const more = errors.length > 1 ? ` ほか ${errors.length - 1} 件` : '';
-            parts.push(`Retire.js がエラーを返したため照合を完了できていない（${errors[0]}${more}）`);
+            const more = errors.length > 1 ? ` ほか ${String(errors.length - 1)} 件` : '';
+            const firstError = errors[0] ?? '';
+            parts.push(`Retire.js がエラーを返したため照合を完了できていない（${firstError}${more}）`);
         }
         if (missing > 0)
-            parts.push(`同一オリジンの JS のうち ${missing} 件を取得できず、照合を完了できていない`);
+            parts.push(`同一オリジンの JS のうち ${String(missing)} 件を取得できず、照合を完了できていない`);
         return { grade: UNCONFIRMED, status: parts.join('。'), basis };
     }
     if (versioned.length > 0) {
         const unversioned = results.length - versioned.length;
-        const note = unversioned > 0 ? `。版を取得できなかった ${unversioned} 件は評価していない` : '';
-        return { grade: 'A', status: `版を取得した ${versioned.length} 件（${names(versioned)}）は既知データと一致しない（照合範囲内）${note}`, basis };
+        const note = unversioned > 0 ? `。版を取得できなかった ${String(unversioned)} 件は評価していない` : '';
+        return { grade: 'A', status: `版を取得した ${String(versioned.length)} 件（${names(versioned)}）は既知データと一致しない（照合範囲内）${note}`, basis };
     }
     if (results.length > 0) {
-        return { grade: UNCONFIRMED, status: `ライブラリの署名を ${results.length} 件検出したが、版を取得できず評価していない`, basis };
+        return { grade: UNCONFIRMED, status: `ライブラリの署名を ${String(results.length)} 件検出したが、版を取得できず評価していない`, basis };
     }
     return { grade: UNCONFIRMED, status: '版付きの既知の署名に一致するライブラリは検出されず、評価していない（署名に合わないライブラリの有無は判定できない）', basis: '' };
 }
@@ -877,8 +909,10 @@ function countGrades(members) {
 // 入力（取得済みの値）から、項目・分野・総合の結果を作る。
 export function evaluateSite(input) {
     // 応答ヘッダーそのものが無い（取得していない）場合は、各ヘッダーを「なし」ではなく未確認にする。
-    const headersKnown = input.headers !== null && typeof input.headers === 'object';
-    const headers = headersKnown ? input.headers : {};
+    const rawHeaders = input.headers;
+    const headersKnown = rawHeaders !== null && typeof rawHeaders === 'object';
+    const headers = headersKnown ? rawHeaders : {};
+    const now = input.now ?? new Date();
     const fromHeaders = (result) => (headersKnown ? result : { grade: UNCONFIRMED, status: '応答ヘッダーを取得できず、判定していない' });
     const csp = evaluateCsp(headers['content-security-policy']);
     const dmarc = evaluateDmarc(input.dns?.dmarc);
@@ -891,7 +925,7 @@ export function evaluateSite(input) {
         item({ id: 'dmarc', area: 'メール認証', label: 'DMARC', ...dmarc, scope: 'DNS の公開 TXT レコード（_dmarc）', notChecked: 'rua の送信先、実際の受信結果', source: 'DNS の公開レコード' }),
         item({ id: 'dkim', area: 'メール認証', label: 'DKIM', ...dkim, scope: '指定したセレクタの公開鍵', notChecked: 'セレクタ未指定の場合は、探さない（推測しない）', source: 'DNS の公開レコード' }),
         item({ id: 'https', area: '通信の暗号化', label: 'HTTPS転送', ...evaluateHttpsRedirect(input.httpRedirect, input.host), scope: 'http の応答 1 件', notChecked: '転送先の内容', source: 'HTTP 応答' }),
-        item({ id: 'cert', area: '通信の暗号化', label: '証明書', ...evaluateCert(input.cert, input.now), scope: 'TLS 接続の証明書 1 件', notChecked: '暗号スイート（testssl で確認）', source: 'TLS 接続' }),
+        item({ id: 'cert', area: '通信の暗号化', label: '証明書', ...evaluateCert(input.cert, now), scope: 'TLS 接続の証明書 1 件', notChecked: '暗号スイート（testssl で確認）', source: 'TLS 接続' }),
         item({ id: 'mixed', area: '通信の暗号化', label: '混在コンテンツ', ...evaluateMixed(input.html?.mixedContent), scope: 'トップページの HTML', notChecked: 'JS が動的に読む先', source: 'HTML' }),
         item({ id: 'hsts', area: '安全なブラウザ設定', label: 'HSTS', ...fromHeaders(evaluateHsts(headers['strict-transport-security'])), scope: 'トップページの応答ヘッダ', notChecked: 'プリロード登録の状態', source: 'HTTP 応答' }),
         item({ id: 'csp', area: '安全なブラウザ設定', label: 'CSP', ...fromHeaders(csp), scope: 'トップページの応答ヘッダ', notChecked: '読み込み後の実際の違反', source: 'HTTP 応答' }),
@@ -923,18 +957,19 @@ function referenceItems(input, scripts, headers, headersKnown = true) {
     const header = (name, absent, present = (value) => value) => {
         if (!headersKnown)
             return '未確認（応答ヘッダーを取得できず）';
-        return headers[name] ? present(headers[name]) : absent;
+        return isPresent(headers[name]) ? present(headers[name]) : absent;
     };
     // 分子も外部スクリプトに限る（分母と同じ対象。R5-21）。
-    const withIntegrity = scripts.filter((s) => s.external && s.integrity).length;
-    const caa = input.dns?.caa; // null は確認できず。undefined と [] は「なし」。
-    const caaText = caa === null ? '確認できず（DNS の一時的な失敗）' : caa?.length ? caa.join('、') : 'なし（参考）';
+    const withIntegrity = scripts.filter((s) => isPresent(s.external) && isPresent(s.integrity)).length;
+    const caaRaw = input.dns?.caa; // null は確認できず。undefined と [] は「なし」。
+    const caa = caaRaw === null ? null : Array.isArray(caaRaw) ? caaRaw.filter((v) => typeof v === 'string') : undefined;
+    const caaText = caa === null ? '確認できず（DNS の一時的な失敗）' : caa !== undefined && caa.length > 0 ? caa.join('、') : 'なし（参考）';
     return Object.freeze([
-        { label: '外部スクリプトの読み込み元', value: `${new Set(scripts.filter((s) => s.external).map((s) => s.host)).size} ホスト` },
-        { label: 'SRI（外部スクリプト）', value: `${withIntegrity} / ${scripts.filter((s) => s.external).length} 件に integrity あり（参考。動的スクリプトには付けられないことが多い）` },
+        { label: '外部スクリプトの読み込み元', value: `${String(new Set(scripts.filter((s) => isPresent(s.external)).map((s) => s.host)).size)} ホスト` },
+        { label: 'SRI（外部スクリプト）', value: `${String(withIntegrity)} / ${String(scripts.filter((s) => isPresent(s.external)).length)} 件に integrity あり（参考。動的スクリプトには付けられないことが多い）` },
         { label: 'CAA', value: caaText },
         { label: 'Permissions-Policy', value: header('permissions-policy', 'なし（参考）') },
-        { label: 'X-XSS-Protection（廃止）', value: header('x-xss-protection', 'なし', (value) => `${value}（廃止されたヘッダ。等級なし）`) },
+        { label: 'X-XSS-Protection（廃止）', value: header('x-xss-protection', 'なし', (value) => `${headerValueText(value)}（廃止されたヘッダ。等級なし）`) },
         { label: 'Server', value: header('server', 'なし') },
         { label: 'DNSSEC', value: '未確認（この PoC では確認しない）' },
         { label: 'ブラックリスト', value: '未確認（外部照会は行わない）' },
