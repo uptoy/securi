@@ -257,7 +257,7 @@ function isDiagnosticLease(value) {
     const releaseValue = Reflect.get(value, 'release');
     return typeof idValue === 'string' && idValue.length > 0 && typeof releaseValue === 'function';
 }
-export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup = false, proofSecret, reportAudience = 'internal', verificationOrigin, inspectOwnScripts = false, validateDnssec, inspectModernTls = false, inspectCrawl = false, crawlMaxPages, replayOwnPage, tlsReference, offlineRevocation, inspectWebCheck = false, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, beginDiagnosticLease, makeProofResolver = () => new Resolver(), allowedHosts, origin, audit, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian, consentStore, consentIntervalMs, consentTtlMs, roleByOwner }) {
+export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup = false, proofSecret, reportAudience = 'internal', verificationOrigin, inspectOwnScripts = false, validateDnssec, inspectModernTls = false, inspectCrawl = false, crawlMaxPages, replayOwnPage, tlsReference, offlineRevocation, inspectWebCheck = false, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, beginDiagnosticLease, makeProofResolver = () => new Resolver(), allowedHosts, origin, audit, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian, consentStore, consentIntervalMs, consentTtlMs, roleByOwner, publicAccess = false }) {
     assertValidRoleByOwner(roleByOwner);
     if (reportAudience !== 'internal' && reportAudience !== 'external')
         throw new Error('Unknown report audience.');
@@ -299,6 +299,41 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     // An injected audit bypasses every forwarded flag below, Web-Check included.
     const runAudit = audit ?? createWebAudit({ allowedHosts, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian, inspectOwnScripts, validateDnssec, inspectModernTls, inspectCrawl, crawlMaxPages, replayOwnPage, tlsReference, offlineRevocation, inspectWebCheck, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, consentIntervalMs });
     const jobs = new Map();
+    // IP単位の受付制限 (一般公開時): 直前1分あたりの診断受付を上限で抑える。
+    // 全体制御は maxJobs と単一実行スロット、ホスト単位は診断リースが担う。
+    // 前段プロキシ (Caddy) が付ける X-Forwarded-For を第一値で使い、無ければ
+    // 直接接続としてまとめて数える (本番はループバック公開+前段経由が前提)。
+    const admissionWindowMs = 60_000;
+    const admissionMaxPerIp = 12;
+    const admissionLog = new Map();
+    const clientIpKey = (request) => {
+        // 前段プロキシが実IPを末尾へ追記するため、先頭値ではなく末尾を信頼する
+        // (先頭値はクライアントが詐称できる)。アプリはループバック公開が前提で、
+        // 直接接続では XFF 自体が無いため 'direct' の共有バケットに倒れる。
+        const forwarded = request.headersDistinct['x-forwarded-for']?.[0];
+        const last = forwarded?.split(',').pop()?.trim() ?? '';
+        return /^[0-9a-fA-F.:[\]-]{2,64}$/.test(last) ? last : 'direct';
+    };
+    // 一般公開時はIP単位の疑似ownerに分離する (台帳の同意者・ジョブ所有者・否認記録の
+    // operator が全匿名者で潰れないようにし、他IPからの結果閲覧をowner不一致で遮断する)。
+    const publicOwnerFor = (request) => 'public:' + createHmac('sha256', 'securi-public-owner-v1').update(clientIpKey(request)).digest('hex').slice(0, 16);
+    const admissionLimited = (request, now) => {
+        const key = clientIpKey(request);
+        const recent = (admissionLog.get(key) ?? []).filter((at) => now - at < admissionWindowMs);
+        if (recent.length >= admissionMaxPerIp) {
+            admissionLog.set(key, recent);
+            return true;
+        }
+        recent.push(now);
+        admissionLog.set(key, recent);
+        if (admissionLog.size > 1000) {
+            for (const [other, stamps] of admissionLog) {
+                if (!stamps.some((at) => now - at < admissionWindowMs))
+                    admissionLog.delete(other);
+            }
+        }
+        return false;
+    };
     const proofKey = allowPublicChecks ? (proofSecret ?? randomBytes(32)) : null;
     function proofFor(host, owner) {
         if (proofKey === null) {
@@ -521,7 +556,8 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             ...(record.mode !== undefined ? { mode: record.mode } : {}),
         }));
     }
-    return async (request, response, owner) => {
+    return async (request, response, authenticatedOwner) => {
+        const owner = publicAccess ? publicOwnerFor(request) : authenticatedOwner;
         // 役割は当面ゲートでは消費しない（所有者一致のみで判定する。resolveActorRole は設定解決のみで未使用）。
         void resolveActorRole(owner, roleByOwner);
         const path = request.url;
@@ -624,9 +660,13 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             // どちらも無い構成では登録済みホスト以外を拒否する（従来の登録モードと同じ）。
             target = normalizeWebTarget(form.url);
             const host = new URL(target).hostname;
+            if (publicAccess && admissionLimited(request, Date.now())) {
+                dashboard(response, '診断の受付が密集しています。1分ほど時間をおいてお試しください。', 429);
+                return true;
+            }
             // DNS 所有権確認（challenge/verified）は proofKey を持つ公開チェック
             // 構成でのみ有効。それ以外は黙って別の診断に落とさず、使えない旨を伝える。
-            if ((form.mode === 'challenge' || form.mode === 'verified') && !allowPublicChecks) {
+            if ((form.mode === 'challenge' || form.mode === 'verified') && (!allowPublicChecks || publicAccess)) {
                 dashboard(response, 'DNSによる所有権の確認はこの環境では利用できません。簡易診断をお試しください。');
                 return true;
             }
@@ -818,6 +858,18 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         for (const [id, record] of jobs) {
             if (record.expires < now)
                 jobs.delete(id);
+        }
+        if (publicAccess) {
+            // 同一IPが保持枠を埋め尽くす枯渇を防ぐ (全体上限とは別にIP単位で抑える)。
+            let owned = 0;
+            for (const record of jobs.values()) {
+                if (record.owner === owner && record.expires >= now)
+                    owned += 1;
+            }
+            if (owned >= 4) {
+                dashboard(response, 'この接続からの診断結果の保存枠が埋まっています。保存期限を過ぎてからお試しください。', 429, preservedInput());
+                return true;
+            }
         }
         if (jobs.size >= maxJobs) {
             const nextExpiry = Math.min(...[...jobs.values()].map(record => record.expires));

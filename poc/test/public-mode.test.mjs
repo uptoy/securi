@@ -1,0 +1,206 @@
+// 一般公開モード (PORTFOLIO_AUTH=none, 2026-12-14 承認) のE2E:
+// ログインなしでトップ/3方式だった受動診断/PDFが利用でき、同意なしは拒否され、
+// IP単位の受付制限が働き、社内向け表示に寄らないことを固定する。
+import { getOwnHost } from '../src/own-host.mjs';
+import assert from 'node:assert/strict';
+import { request } from 'node:http';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { createPortfolioServer, loadPortfolioAuditSettings } from '../bin/portfolio.mjs';
+import { createConsentStore } from '../src/web-consent-store.mjs';
+
+const ORIGIN = 'https://portfolio.example';
+const htmlFixture = '<!doctype html><title>public fixture</title>';
+const pdfFixture = '%PDF-1.7\n%%EOF\n';
+
+function okReport(target) {
+  return {
+    target,
+    observedAt: '2026-12-14T00:00:00Z',
+    httpStatus: 200,
+    checks: [{ id: 'hsts', title: 'HSTS', status: 'missing', evidence: 'なし', recommendation: '設定する' }],
+  };
+}
+
+async function boot(t, { consentStore } = {}) {
+  const directory = await mkdtemp(join(tmpdir(), 'public-mode-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(join(directory, 'report.html'), htmlFixture);
+  await writeFile(join(directory, 'report.pdf'), pdfFixture);
+  const calls = [];
+  const server = await createPortfolioServer({
+    directory,
+    auth: 'none',
+    auditSettings: {
+      allowedHosts: [getOwnHost()],
+      origin: ORIGIN,
+      allowPublicLookup: true,
+      publicAccess: true,
+      ...(consentStore ? { consentStore } : {}),
+      audit: async (target, options) => {
+        calls.push({ target, options });
+        return okReport(target);
+      },
+    },
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  t.after(() => new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+  }));
+  return { port: server.address().port, calls };
+}
+
+function http(port, { path = '/', method = 'GET', headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port, path, method, agent: false, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (chunk) => chunks.push(chunk));
+      res.on('error', reject);
+      res.on('end', () => resolve({
+        status: res.statusCode,
+        headers: res.headers,
+        body: Buffer.concat(chunks).toString('utf8'),
+      }));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+function postDiagnosis(port, fields, headers = {}) {
+  return http(port, {
+    path: '/diagnosis',
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      origin: ORIGIN,
+      ...headers,
+    },
+    body: new URLSearchParams(fields).toString(),
+  });
+}
+
+const jobIdOf = (response) => response.headers.location.split('/').pop();
+
+async function waitForPdf(port, id, headers = {}) {
+  let last;
+  // 後続ジョブは開始間隔 (10s) のため、完了まで最長で数十秒かかる。
+  for (let attempt = 0; attempt < 2000; attempt += 1) {
+    last = await http(port, { path: `/results/${id}/report.pdf`, headers });
+    if (last.status === 200) return last;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  return last;
+}
+
+test('public mode: anonymous landing, sample PDF, and 3 passive tiers need no login', async (t) => {
+  const { port, calls } = await boot(t);
+  const landing = await http(port, { path: '/' });
+  assert.equal(landing.status, 200);
+  assert.match(landing.body, /id="diagnosis"/, 'anonymous landing shows the diagnosis form');
+  const samplePdf = await http(port, { path: '/report.pdf' });
+  assert.equal(samplePdf.status, 200);
+  assert.match(samplePdf.headers['content-type'], /^application\/pdf/);
+
+  for (const [mode, auditMode] of [['simple', 'simple'], ['detailed', 'detailed'], ['honkaku', 'honkaku']]) {
+    const created = await postDiagnosis(port, { url: `public-${mode}.example`, mode, consent: '1' });
+    assert.equal(created.status, 303, `${mode} admitted anonymously`);
+    const id = jobIdOf(created);
+    const ran = await http(port, { path: `/results/${id}/run`, method: 'POST', headers: { origin: ORIGIN } });
+    assert.equal(ran.status, 303, `${mode} run`);
+    const pdf = await waitForPdf(port, id);
+    assert.equal(pdf.status, 200, `${mode} job PDF downloadable without auth`);
+    assert.match(pdf.headers['content-type'], /^application\/pdf/);
+  }
+  assert.deepEqual(calls.map((c) => c.options.auditMode), ['simple', 'detailed', 'honkaku']);
+  assert.ok(calls.every((c) => c.options.publicOnly === true), 'all public tiers stay passive-only');
+});
+
+test('public mode: another client IP cannot view a job result', async (t) => {
+  const { port } = await boot(t);
+  const created = await postDiagnosis(port, { url: 'iso-owner.example', mode: 'simple', consent: '1' }, { 'x-forwarded-for': '198.51.100.10' });
+  assert.equal(created.status, 303);
+  const id = jobIdOf(created);
+  const other = await http(port, { path: `/results/${id}/report.pdf`, headers: { 'x-forwarded-for': '198.51.100.99' } });
+  assert.equal(other.status, 404, 'different client IP must not read another client result');
+  const own = await waitForPdf(port, id, { 'x-forwarded-for': '198.51.100.10' });
+  assert.equal(own.status, 200, 'owning client IP can download');
+});
+
+test('public mode: per-IP retained job cap returns 429', async (t) => {
+  const { port } = await boot(t);
+  const forwarded = { 'x-forwarded-for': '192.0.2.55' };
+  for (let i = 0; i < 4; i += 1) {
+    const created = await postDiagnosis(port, { url: `cap-${i}.example`, mode: 'simple', consent: '1' }, forwarded);
+    assert.equal(created.status, 303, `admission ${i + 1} within retained cap`);
+  }
+  const fifth = await postDiagnosis(port, { url: 'cap-5.example', mode: 'simple', consent: '1' }, forwarded);
+  assert.equal(fifth.status, 429, 'fifth retained job for the same IP is limited');
+});
+
+test('public mode: unknown job id is 404 (capability URL isolation)', async (t) => {
+  const { port } = await boot(t);
+  const missing = await http(port, { path: `/results/${randomUUID()}/report.pdf` });
+  assert.equal(missing.status, 404);
+  const missingPage = await http(port, { path: `/results/${randomUUID()}` });
+  assert.equal(missingPage.status, 404);
+});
+
+test('public mode with ledger: consent checkbox required, record created internally', async (t) => {
+  let text = null;
+  const consentStore = createConsentStore({
+    ledger: {
+      async read() { return text; },
+      async write(value) { text = value; },
+    },
+    denialLog: { async appendLine() {} },
+  });
+  const { port } = await boot(t, { consentStore });
+  const denied = await postDiagnosis(port, { url: 'ledger-public.example', mode: 'simple' });
+  assert.equal(denied.status, 400, 'no checkbox must be denied when the ledger is enabled');
+  const admitted = await postDiagnosis(port, { url: 'ledger-public.example', mode: 'simple', consent: '1' }, { 'x-forwarded-for': '198.51.100.1' });
+  assert.equal(admitted.status, 303);
+  const records = await consentStore.loadByHost('ledger-public.example', Date.now());
+  assert.equal(records.length, 1, 'internal passive record created without user burden');
+  assert.equal(records[0].ownershipVerificationMethod, 'manual-review');
+  assert.deepEqual(records[0].allowedDiagnosisKinds, ['passive-check']);
+  assert.match(records[0].consenterId, /^public:/, 'consent is scoped per client IP, not shared across anonymous users');
+  // 別IPからは記録が共有されず、チェックなしでは通らない。
+  const otherIp = await postDiagnosis(port, { url: 'ledger-public.example', mode: 'simple' }, { 'x-forwarded-for': '198.51.100.2' });
+  assert.equal(otherIp.status, 400, 'a different client IP needs its own checkbox');
+});
+
+test('public mode: per-IP admission limit returns 429, other IPs unaffected', async (t) => {
+  // 台帳有効時はチェックなし受付が拒否されジョブを作らないため、保持枠ではなく
+  // 受付回数の制限だけを分離して検証できる (制限は同意判定より前に数える)。
+  const consentStore = createConsentStore({
+    ledger: { async read() { return null; }, async write() {} },
+    denialLog: { async appendLine() {} },
+  });
+  const { port } = await boot(t, { consentStore });
+  const forwarded = { 'x-forwarded-for': '203.0.113.7' };
+  for (let i = 0; i < 12; i += 1) {
+    const attempt = await postDiagnosis(port, { url: 'rl.example', mode: 'simple' }, forwarded);
+    assert.equal(attempt.status, 400, `denied attempt ${i + 1} is counted but not limited yet`);
+  }
+  const limited = await postDiagnosis(port, { url: 'rl.example', mode: 'simple' }, forwarded);
+  assert.equal(limited.status, 429, '13th admission attempt in a minute from the same IP is limited');
+  const otherIp = await postDiagnosis(port, { url: 'rl.example', mode: 'simple' }, { 'x-forwarded-for': '203.0.113.8' });
+  assert.equal(otherIp.status, 400, 'a different IP is not limited (reaches the consent gate)');
+});
+
+test('public mode settings force external audience (no internal views for anonymous users)', async () => {
+  const settings = await loadPortfolioAuditSettings({
+    PORTFOLIO_AUTH: 'none',
+    PORTFOLIO_AUDIT_HOSTS: getOwnHost(),
+    PORTFOLIO_AUDIT_ORIGIN: ORIGIN,
+    PORTFOLIO_AUDIT_AUDIENCE: 'internal',
+  });
+  assert.equal(settings.reportAudience, 'external');
+});

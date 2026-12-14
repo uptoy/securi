@@ -205,7 +205,15 @@ function createBasicAuthenticator(credentials) {
   };
 }
 
+// 一般公開モード (2026-12-14 承認): ログインなしで診断を受け付ける固定の公開owner。
+// ジョブの閲覧は推測困難なUUID能力URLで行い (保持30分)、ownerによる分離はしない。
+// 管理者向けの内部表示は reportAudience/role 側で分離し、Lab/CLI の権限確認は不変。
+export const PUBLIC_OWNER = 'public';
+
 async function createAuthenticator({ issuer, audience, jwksPath, auth, basicCredentials }) {
+  if (auth === 'none') {
+    return { header: 'authorization', publicMode: true, verify: async () => PUBLIC_OWNER, challenge: {} };
+  }
   if (auth === 'basic') {
     return { header: 'authorization', verify: createBasicAuthenticator(basicCredentials), challenge: BASIC_CHALLENGE };
   }
@@ -230,7 +238,7 @@ export async function createPortfolioServer({ directory, issuer, audience, jwksP
     readLocalFile(join(directory, 'report.pdf'), MAX_REPORT_BYTES),
     createAuthenticator({ issuer, audience, jwksPath, auth, basicCredentials }),
   ]);
-  if (auditSettings && auth !== 'basic') throw new Error('Web diagnosis requires Basic authentication.');
+  if (auditSettings && auth !== 'basic' && auth !== 'none') throw new Error('Web diagnosis requires Basic authentication or explicit public mode (PORTFOLIO_AUTH=none).');
   const auditRoute = auditSettings && (await import('../src/web-audit-routes.mjs')).createAuditRoutes(auditSettings);
   const reports = new Map([
     ['/report.html', { body: html, type: 'text/html; charset=utf-8' }],
@@ -255,8 +263,9 @@ export async function createPortfolioServer({ directory, issuer, audience, jwksP
         return;
       }
 
-      const tokens = request.headersDistinct[authenticator.header];
-      const owner = tokens?.length === 1 && await authenticator.verify(tokens[0]);
+      const publicMode = authenticator.publicMode === true;
+      const tokens = publicMode ? undefined : request.headersDistinct[authenticator.header];
+      const owner = publicMode ? PUBLIC_OWNER : tokens?.length === 1 && await authenticator.verify(tokens[0]);
       if (owner === AUTH_BUSY) {
         sendText(response, 503, 'Authentication temporarily busy.\n', { 'Retry-After': '1' });
         return;
@@ -554,7 +563,8 @@ export async function loadPortfolioAuditSettings(env = process.env) {
     ? await buildOfflineRevocationLoader(env) : undefined;
   const consent = isConsentGateEnabled(env) ? await buildConsentStore(env) : undefined;
   return env.PORTFOLIO_AUDIT_HOSTS ? {
-    reportAudience: env.PORTFOLIO_AUDIT_AUDIENCE,
+    // 一般公開時は内部向け表示に寄せない (権限ある旧認証デプロイ時のみ内部表示可)。
+    reportAudience: env.PORTFOLIO_AUTH === 'none' ? 'external' : env.PORTFOLIO_AUDIT_AUDIENCE,
     allowedHosts: env.PORTFOLIO_AUDIT_HOSTS.split(',').map(host => host.trim()),
     origin: env.PORTFOLIO_AUDIT_ORIGIN,
     verificationOrigin: env.PORTFOLIO_AUDIT_VERIFICATION_ORIGIN,
@@ -586,6 +596,7 @@ export async function loadPortfolioAuditSettings(env = process.env) {
     // Consent ledger (see buildConsentStore). Absent keys when the gate is
     // off; routes keep the store for admission/run checks and forward the
     // interval plus a per-call record getter to the audit.
+    ...(env.PORTFOLIO_AUTH === 'none' ? { publicAccess: true } : {}),
     ...(consent ? {
       consentStore: consent.consentStore,
       ...(consent.consentIntervalMs !== undefined ? { consentIntervalMs: consent.consentIntervalMs } : {}),
@@ -653,7 +664,7 @@ export const portfolioEnvSchema = v.object({
   PORT: v.optional(envInteger(1, 65535)),
   PORTFOLIO_PORT: v.optional(envInteger(1, 65535)),
   PORTFOLIO_RUNTIME: v.optional(v.picklist(['cloud-run', ''])),
-  PORTFOLIO_AUTH: v.optional(v.picklist(['cloudflare', 'iap', 'basic'])),
+  PORTFOLIO_AUTH: v.optional(v.picklist(['cloudflare', 'iap', 'basic', 'none'])),
   PORTFOLIO_REPORT_DIR: v.optional(v.string()),
   PORTFOLIO_BASIC_CREDENTIALS: v.optional(v.string()),
   PORTFOLIO_ACCESS_ISSUER: v.optional(v.string()),

@@ -410,7 +410,7 @@ function landingDetails(internal: boolean, allowPublicChecks: boolean | undefine
 ${scopeSummary(internal, publicLookup)}
 <footer class="lp-footer">
   <h2>運営・利用条件・データの取り扱い</h2>
-  <p>運営は AIGENT ACE株式会社です。本サービスは招待制です。</p>
+  <p>運営は AIGENT ACE株式会社です。本サービスは一般公開のPoCです。ログインや会員登録は不要です。</p>
   <details><summary>診断対象の許可と免責</summary><p>許可されたサイトだけを診断してください。公開設定の結果は観測した範囲に限り、サイト全体の安全性を保証しません。</p></details>
   <details><summary>取得するデータと保存期間</summary><p>入力URL、公開応答・DNSから得た所見、実行時刻を診断結果に使います。実行した利用者が、診断終了後30分間、結果を閲覧・ダウンロードできます。ダウンロード後のファイルはご自身で管理してください。</p></details>
 </footer>`;
