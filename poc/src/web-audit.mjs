@@ -108,10 +108,22 @@ export function webCheckBudgetForMode(auditMode, publicOnly) {
 // signal (R09-05), so a late result is discarded and no handler fetch
 // starts after the deadline. Handlers then show up as unconfirmed rows
 // instead of shrinking the report.
+// Promise の拒否理由を Error に正規化する。DOMException の中断理由
+// (AbortError 等) は名前を保持し、isAbortError の名前判定を保つ。
+function rejectionError(error) {
+    if (error instanceof Error)
+        return error;
+    if (error instanceof DOMException) {
+        const wrapped = new Error(error.message);
+        wrapped.name = error.name;
+        return wrapped;
+    }
+    return new Error(String(error));
+}
 function withWebCheckDeadline(promise, deadlineMs) {
     return new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error(`request timed out after ${deadlineMs} ms`)), deadlineMs);
-        promise.then((value) => { clearTimeout(timer); resolve(value); }, (error) => { clearTimeout(timer); reject(error); });
+        const timer = setTimeout(() => { reject(new Error(`request timed out after ${deadlineMs} ms`)); }, deadlineMs);
+        promise.then((value) => { clearTimeout(timer); resolve(value); }, (error) => { clearTimeout(timer); reject(rejectionError(error)); });
     });
 }
 // Races a stage promise against the external signal so a hanging stage
@@ -128,11 +140,11 @@ function raceWithAbort(promise, signal) {
                 throwIfAborted(signal);
             }
             catch (error) {
-                reject(error);
+                reject(rejectionError(error));
             }
         };
         signal.addEventListener('abort', onAbort, { once: true });
-        Promise.resolve(promise).then((value) => { signal.removeEventListener('abort', onAbort); resolve(value); }, (error) => { signal.removeEventListener('abort', onAbort); reject(error); });
+        Promise.resolve(promise).then((value) => { signal.removeEventListener('abort', onAbort); resolve(value); }, (error) => { signal.removeEventListener('abort', onAbort); reject(rejectionError(error)); });
         if (signal.aborted)
             onAbort();
     });
@@ -274,13 +286,15 @@ function referenceEvidence(references, inventory, retire, referenceConflicts) {
 }
 async function captureReplayScript(read, url, assets) {
     const response = await read(url);
-    if (response?.status !== 200 || response.truncated || !Buffer.isBuffer(response.body) || !response.body?.length
-        || response.body.length > MAX_REPLAY_SCRIPT_BYTES || assets.length >= MAX_REPLAY_SCRIPTS
+    const responseBody = response?.body;
+    if (response?.status !== 200 || response.truncated || !Buffer.isBuffer(responseBody)
+        || responseBody === undefined || responseBody.length === 0
+        || responseBody.length > MAX_REPLAY_SCRIPT_BYTES || assets.length >= MAX_REPLAY_SCRIPTS
         || !REPLAY_SCRIPT_TYPE.test(response.contentType ?? ''))
         return response;
     try {
         const { pathname, search } = new URL(url);
-        const body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(response.body);
+        const body = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(responseBody);
         assets.push({ path: pathname + search, contentType: 'application/javascript', body });
     }
     catch {
@@ -441,7 +455,7 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
                     ...(auditMode === 'detailed' ? {
                         onCertificateEvidence: (value) => { certificateEvidence = value; },
                     } : {}),
-                }).catch(error => {
+                }).catch((error) => {
                     const partial = incompleteTransportReport(canonical, error);
                     markup = null;
                     signalHeaders = undefined;
@@ -617,19 +631,21 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
                 await assertConsent();
                 if (abortedNow())
                     return abortedReport(collectedSoFar(...signals), result.httpStatus);
-                scripts = inspected.summary;
-                components = inspected.detections;
-                if (js) {
-                    const versions = [...new Set(inspected.detections.filter(({ method }) => isContentMethod(method))
-                            .map(({ name, version }) => `${name} ${version}`))];
-                    const source = `同一オリジンの JS ${scripts.sameOrigin} 件中、本文を照合 ${scripts.inspected} 件`;
-                    const found = versions.length ? `本文で確認した版: ${versions.slice(0, 10).join('、')}` : '本文から版を確認できたライブラリなし';
-                    signals[signals.indexOf(js)] = {
-                        ...js,
-                        status: versions.length ? 'observed' : js.status,
-                        observedValue: [source, found, js['observedValue']].filter(Boolean).join(' ／ '),
-                        evidence: '取得済み本文を Retire.js の版・ハッシュ規則とライセンスヘッダーの版表記に照らしました。未取得・外部・動的資産は未確認です。',
-                    };
+                if (inspected !== undefined) {
+                    scripts = inspected.summary;
+                    components = inspected.detections;
+                    if (js) {
+                        const versions = [...new Set(inspected.detections.filter(({ method }) => isContentMethod(method))
+                                .map(({ name, version }) => `${name} ${version}`))];
+                        const source = `同一オリジンの JS ${scripts.sameOrigin} 件中、本文を照合 ${scripts.inspected} 件`;
+                        const found = versions.length ? `本文で確認した版: ${versions.slice(0, 10).join('、')}` : '本文から版を確認できたライブラリなし';
+                        signals[signals.indexOf(js)] = {
+                            ...js,
+                            status: versions.length ? 'observed' : js.status,
+                            observedValue: [source, found, js['observedValue']].filter(Boolean).join(' ／ '),
+                            evidence: '取得済み本文を Retire.js の版・ハッシュ規則とライセンスヘッダーの版表記に照らしました。未取得・外部・動的資産は未確認です。',
+                        };
+                    }
                 }
             }
             let assetChecks = [];
@@ -825,10 +841,12 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
             if (replayAllowed && !abortedNow()) {
                 await assertConsent();
                 try {
-                    const observation = await raceWithAbort(replayOwnPage({ html: markup, assets: replayAssets }, leaseId, { signal: effectiveSignal }), effectiveSignal);
-                    if (observation?.schemaVersion === 1 && observation.mode === 'offline-fixture-replay'
-                        && observation.status === 'observed')
-                        offlineReplay = observation;
+                    if (typeof markup === 'string') {
+                        const observation = await raceWithAbort(replayOwnPage({ html: markup, assets: replayAssets }, leaseId, { signal: effectiveSignal }), effectiveSignal);
+                        if (observation?.schemaVersion === 1 && observation.mode === 'offline-fixture-replay'
+                            && observation.status === 'observed')
+                            offlineReplay = observation;
+                    }
                 }
                 catch {
                     // Replay evidence is optional and does not change the passive assessment.
