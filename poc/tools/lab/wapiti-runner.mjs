@@ -28,7 +28,7 @@ const execFileAsync = promisify(execFile);
  * W-P0（LAB-PASSIVE-EXPANSION.md §4.3）: 既定 4 件に http_headers /
  * https_redirect / htp を追加した 7 件。いずれも取得済み応答の判定のみ。
  */
-export const READ_ONLY_MODULES = Object.freeze([
+const READ_ONLY_MODULES = Object.freeze([
   'cookieflags',
   'csp',
   'ssl',
@@ -107,9 +107,12 @@ function isAbortedRun(signal, err) {
 
 function assertNoControlChars(value, label) {
   // 制御文字・空白混入は argv の意図せぬ分割や経路汚染のもとになるため拒否する。
-  // eslint-disable-next-line no-control-regex -- 制御文字の検出自体が目的のため許可する。
-  if (/[\0-\x1f\x7f]/.test(value)) {
-    fail('INVALID_OPTION', `${label} に制御文字を含めることはできません`);
+  // 文字コード単位で判定する（0x00〜0x1f と 0x7f）。正規表現の制御文字を使わない。
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x1f || code === 0x7f) {
+      fail('INVALID_OPTION', `${label} に制御文字を含めることはできません`);
+    }
   }
 }
 

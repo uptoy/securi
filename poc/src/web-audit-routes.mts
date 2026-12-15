@@ -674,7 +674,7 @@ function optionalIntField(body: Record<string, unknown>, key: string): number | 
 }
 
 /** レポートの評価基準版を取り出す (比較の同一条件判定用)。 */
-export function reportMethodVersion(report: unknown): string {
+function reportMethodVersion(report: unknown): string {
   if (!isRecord(report)) return 'unknown';
   const summary: unknown = report['summary'];
   if (isRecord(summary) && typeof summary['methodVersion'] === 'string') return summary['methodVersion'];
@@ -692,7 +692,7 @@ export interface JobComparison {
  * 前回診断との差分 (同一方式・同一評価基準のときだけ)。版が食い違う場合は null。
  * 差分は状態変化の一覧として表し、スコアにはしない。
  */
-export function buildJobComparison(beforeReport: unknown, afterReport: unknown): JobComparison | null {
+function buildJobComparison(beforeReport: unknown, afterReport: unknown): JobComparison | null {
   if (reportMethodVersion(beforeReport) !== reportMethodVersion(afterReport)) return null;
   let afterIds: readonly string[];
   try {
@@ -727,7 +727,7 @@ export function buildJobComparison(beforeReport: unknown, afterReport: unknown):
   };
 }
 
-export function buildAdminDashboardHtml(input: {
+function buildAdminDashboardHtml(input: {
   readonly days: readonly DailyJobStatistics[];
   readonly storage: { readonly dbBytes: number; readonly walBytes: number };
   readonly queue: Readonly<Record<string, number>>;

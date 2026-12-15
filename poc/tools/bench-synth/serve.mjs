@@ -59,7 +59,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const HERE = dirname(fileURLToPath(import.meta.url)); // poc/tools/bench-synth
 
-export const BENCH_SITES = Object.freeze(['vulnerable', 'healthy']);
+const BENCH_SITES = Object.freeze(['vulnerable', 'healthy']);
 
 // Real response headers per site. `vulnerable` intentionally sends none of
 // the security headers; `healthy` sends the full set the fixture's meta
@@ -99,13 +99,13 @@ const CONTENT_TYPES = new Map([
 // no meta charset, so its leading UTF-8 BOM (EF BB BF) is the only
 // declaration — the highest-priority source in the WHATWG encoding
 // determination, credited by production document-charset (W4-70).
-export const PAGE_CONTENT_TYPE_OVERRIDES = Object.freeze({
+const PAGE_CONTENT_TYPE_OVERRIDES = Object.freeze({
   'vulnerable/charset.html': 'text/html',
   'vulnerable/bom.html': 'text/html',
 });
 
 /** Content-Type this server sends for one fixture page. */
-export function benchContentType(site, relPath) {
+function benchContentType(site, relPath) {
   return PAGE_CONTENT_TYPE_OVERRIDES[`${site}/${relPath}`]
     ?? CONTENT_TYPES.get(extname(relPath).toLowerCase())
     ?? 'application/octet-stream';

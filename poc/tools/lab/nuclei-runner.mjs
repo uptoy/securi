@@ -611,7 +611,7 @@ export function parseCliArgs(argv = []) {
   return o;
 }
 
-export async function main(argv = process.argv.slice(2), deps = {}) {
+async function main(argv = process.argv.slice(2), deps = {}) {
   let o;
   try {
     o = parseCliArgs(argv);

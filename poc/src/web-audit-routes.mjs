@@ -440,7 +440,7 @@ function optionalIntField(body, key) {
     return value;
 }
 /** レポートの評価基準版を取り出す (比較の同一条件判定用)。 */
-export function reportMethodVersion(report) {
+function reportMethodVersion(report) {
     if (!isRecord(report))
         return 'unknown';
     const summary = report['summary'];
@@ -452,7 +452,7 @@ export function reportMethodVersion(report) {
  * 前回診断との差分 (同一方式・同一評価基準のときだけ)。版が食い違う場合は null。
  * 差分は状態変化の一覧として表し、スコアにはしない。
  */
-export function buildJobComparison(beforeReport, afterReport) {
+function buildJobComparison(beforeReport, afterReport) {
     if (reportMethodVersion(beforeReport) !== reportMethodVersion(afterReport))
         return null;
     let afterIds;
@@ -488,7 +488,7 @@ export function buildJobComparison(beforeReport, afterReport) {
         truncated: Math.max(0, entries.length - capped.length),
     };
 }
-export function buildAdminDashboardHtml(input) {
+function buildAdminDashboardHtml(input) {
     const maxStarted = input.days.reduce((max, day) => Math.max(max, day.started ?? 0), 1);
     const rows = input.days.map((day) => {
         const width = day.suppressed ? 0 : Math.round(((day.started ?? 0) / maxStarted) * 100);
