@@ -13,6 +13,7 @@
     "check:drift": "node bin/check-ts-drift.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build:ts": "tsc -p tsconfig.build.json",
+    "ci:local": "bash tools/ci-local.sh",
     "lint": "node --stack-size=4000 node_modules/eslint/bin/eslint.js \"src/**/*.mts\" \"bin/**/*.mjs\" \"tools/**/*.mjs\" \"test/**/*.mjs\" \"deploy/**/*.mjs\" \"eslint.config.mjs\" \".dependency-cruiser.mjs\" --max-warnings 0",
     "test:types": "tsc --noEmit -p type-tests/tsconfig.json",
     "check:deps": "depcruise --config .dependency-cruiser.mjs src bin",

@@ -32,7 +32,7 @@ cd poc && npm run build:ts && npm run typecheck && npm run check:drift && npm te
 ```
 - 必ず Node 22 で実行する（poc/.nvmrc、CI、本番コンテナ node:22-slim と同じ版。package.json の engines は 22.x、poc/.npmrc の engine-strict により他の版では npm install / npm ci が止まる）。nvm なら `cd poc && nvm use`。他の版で通っても完了とみなさない
 - npm test は drift + 全テスト (SECURI_OWN_HOST 既定example.test)。単体: `SECURI_OWN_HOST=example.test SECURI_CONSENT_INTEGRITY_KEY=securi-test-only-consent-integrity-key-not-for-production node --test test/<file>.test.mjs`（鍵は `poc/package.json` の test script が設定する test-only 値。未設定では同意系テストが失敗する）
-- CI (.github/workflows/poc-checks.yml) は上記に加えて test:types、check:deps、check:unused、check:knip-baseline、check:imports、check:no-new-violations、check:ratchet、`node tools/check-diagnostic-catalog.mjs`、lint を実行する。push 前にこれらも確認する。
+- CI (.github/workflows/poc-checks.yml) は上記に加えて test:types、check:deps、check:unused、check:knip-baseline、check:imports、check:no-new-violations、check:ratchet、`node tools/check-diagnostic-catalog.mjs`、lint を実行する。push 前にこれらも確認する。`cd poc && npm run ci:local` で、同じ手順を Linux・Node 22 の Docker コンテナ（一般ユーザー）で一括実行できる（手順は poc-checks.yml から読む。手元のファイルは書き換えない）。
 
 ## 並列開発
 - 同一ファイルの同時編集禁止。編集前に所有者を確認し、完了したら共有版を更新する (docs/ai/PARALLEL-DEVELOPMENT.md)
