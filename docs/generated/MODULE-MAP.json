@@ -205,7 +205,6 @@
       "responsibility": "CISA KEV（Known Exploited Vulnerabilities）の一覧を読む（CLI の内部報告用）。所有：S2。 取得（refreshKev）は人が明示的に指示したときだけ実行する。通常の診断からは呼ばない。 保存済みの一覧は data/kev/known_exploited_vulnerabilities.json。出典・取得日・SHA-256 は data/kev/SOURCE.json に記録する。 利用条件：research/A4-licenses.md は CC0 1.0 と記録。本 PoC の方針として内部用の報告にだけ載せ、営業向けの資料には載せない。 照合に",
       "exports": [
         "KEV_FEED_URL",
-        "KEV_MAX_AGE_DAYS",
         "KevCatalog",
         "KevCatalogStatus",
         "KevCatalogStatusOptions",
@@ -1008,7 +1007,6 @@
         "ReferenceDetection",
         "RetireClassification",
         "RetireCliRow",
-        "SCRIPT_LIMITS",
         "SameOriginScriptSelection",
         "ScriptEvidenceDetection",
         "ScriptEvidenceResult",
@@ -1189,12 +1187,9 @@
         "JobComparison",
         "JobState",
         "auditMetricsSnapshot",
-        "buildAdminDashboardHtml",
         "buildDailyJobStatistics",
-        "buildJobComparison",
         "createAuditRoutes",
         "formatJobRetentionLabel",
-        "reportMethodVersion",
         "resolveActorRole"
       ],
       "imports": [
@@ -1636,7 +1631,6 @@
         "CreateConsentWatchOptions",
         "DEFAULT_RECHECK_INTERVAL_MS",
         "MAX_RECHECK_INTERVAL_MS",
-        "MIN_RECHECK_INTERVAL_MS",
         "createConsentWatch",
         "createRecordConsentCheck",
         "normalizeConsentCheckResult"
@@ -1668,10 +1662,7 @@
       "lines": 2031,
       "responsibility": "",
       "exports": [
-        "CONSENT_ACTOR_KINDS",
         "CONSENT_INTEGRITY_KEY_ENV",
-        "CONSENT_RECORD_SCHEMA_VERSION",
-        "CONSENT_STATUSES",
         "ConsentActorKind",
         "ConsentCheckReason",
         "ConsentCheckRejectReason",
@@ -1690,7 +1681,6 @@
         "DiagnosisConsentCheckResult",
         "DiagnosisKind",
         "HostScopeEntry",
-        "OWNERSHIP_VERIFICATION_METHODS",
         "OwnershipVerificationMethod",
         "PUBLIC_SUFFIX_LIST_VERSION",
         "RevokeConsentInput",
@@ -1817,7 +1807,6 @@
       "lines": 913,
       "responsibility": "SQLite 永続化基盤 (同意台帳・診断ジョブ)。  設計方針 (docs/additional-design-20261214/01-database.md 等): - Node 標準の node:sqlite (DatabaseSync) を使う。追加依存なし。   利用できない実行環境では openAuditDatabaseIfAvailable が null を返し、   呼び出し側は従来のファイル台帳 + インメモリジョブへフォールバックする。 - WAL モード + busy_timeout。書き込み主体は単一プロセスを前提とする。 - 所有者は生文字列を保存せず SHA-256",
       "exports": [
-        "AUDIT_DB_SCHEMA_VERSION",
         "AuditDatabase",
         "CompanyRecord",
         "CrmActivityRecord",
@@ -2694,13 +2683,11 @@
       "lines": 125,
       "responsibility": "営業スコアリング (設計資料10)。スコアは仮説であり受注確率ではない。 未知の項目は加点せず、全部そろったときだけ合計を出す。情報充足率を併記する。",
       "exports": [
-        "LEAD_SCORE_COMPONENTS",
         "LEAD_SCORE_RUBRIC_VERSION",
         "LeadScoreComponentDef",
         "LeadScoreComponentKey",
         "LeadScoreInput",
         "LeadScoreResult",
-        "PROPOSAL_CATEGORIES",
         "PROPOSAL_CATEGORY_LABELS_JA",
         "ProposalCategory",
         "computeLeadScore",
@@ -3433,7 +3420,6 @@
       "responsibility": "Fetch endoflife.date API v1 products already projected in data/eol-projection.json and rewrite that projection. Operator-run maintenance script only: it is not imported by the diagnosis path and registers no scheduler. Mirrors refreshKev (src/kev.mjs): fetchImpl must be supplied explicitly, only off",
       "exports": [
         "EOL_API_BASE_URL",
-        "EOL_MAX_AGE_DAYS",
         "EOL_PRODUCTS",
         "eolSourceUrl",
         "refreshEol",
@@ -4043,10 +4029,7 @@
       "lines": 209,
       "responsibility": "serve.mjs — loopback-only HTTP server for the synthetic bench fixtures. Serves vulnerable/ and healthy/ (pages and assets) on 127.0.0.1 with an ephemeral port, adding per-site response headers. This is the transport layer that poc/src/web-passive.mjs cannot use directly: its target validator only ac",
       "exports": [
-        "BENCH_SITES",
-        "PAGE_CONTENT_TYPE_OVERRIDES",
         "SITE_HEADERS",
-        "benchContentType",
         "headerDeclaresCharset",
         "startBenchServer"
       ],
@@ -4187,7 +4170,6 @@
         "evaluateGate",
         "findNucleiBinary",
         "loadOptionalNormalize",
-        "main",
         "normalizeAllowedHosts",
         "parseCliArgs",
         "parseNucleiOutput",
@@ -4494,7 +4476,7 @@
       "path_mts": null,
       "path_mjs": "poc/tools/lab/wapiti-runner.mjs",
       "pair_status": "standalone",
-      "lines": 836,
+      "lines": 839,
       "responsibility": "Wapiti 条件付きランナー（GPL-2.0 ツールは別プロセスとしてのみ実行する）。  方針: - Wapiti 本体は同梱・import・リンクしない。利用者が別途導入した   `wapiti` バイナリを argv 配列で子プロセス起動するだけに留める。 - 対象ホストが引数で明示された許可リストにある場合のみ実行する（fail-closed）。 - 攻撃的モジュールは既定で無効。読み取り中心モジュールだけを明示し、   破壊的・攻撃的モジュールの有効化引数は拒否する。 - 実行は直列（プロセス内キュー）・タイムアウト付き・shell 禁止。 - 未導入環境では例外にせず status",
       "exports": [
         "DEFAULT_BIN",
@@ -4504,7 +4486,6 @@
         "FORBIDDEN_MODULES",
         "MAX_TIMEOUT_MS",
         "MIN_TIMEOUT_MS",
-        "READ_ONLY_MODULES",
         "USAGE",
         "WapitiRunnerError",
         "buildExecOptions",
