@@ -949,7 +949,16 @@ async function loadOfflineCrlForCertificate(certificate, shared, { now, host, op
     }, now);
     return Object.freeze({ ...result, ...extra, verifier: verifierLabel, verifiedAt: provenance.verifiedAt });
 }
-export async function loadOfflineCrlRevocation(manifest, { now = new Date(), host, opensslCommand = TOOLS.openssl3, runVerifier } = {}) {
+// manifest のローカルファイルだけから保存 CRL の判定結果を作る。通信はしない。
+// 証明書が1件なら単一結果、複数なら証明書番号順の配列を返す（web-tls.mjs の offlineCrl の形）。
+/**
+ * CRL 検証に使う既定の OpenSSL。macOS の Homebrew 版があればそれを使い、
+ * 無ければ（Linux の本番コンテナや CI など）PATH 上の openssl を使う。
+ */
+function defaultOpensslCommand() {
+    return existsSync(TOOLS.openssl3) ? TOOLS.openssl3 : "openssl";
+}
+export async function loadOfflineCrlRevocation(manifest, { now = new Date(), host, opensslCommand = defaultOpensslCommand(), runVerifier } = {}) {
     if (!(now instanceof Date) || Number.isNaN(now.getTime()))
         throw new TypeError('now は有効な Date を指定してください。');
     if (host !== undefined && (typeof host !== 'string' || !host.trim()))

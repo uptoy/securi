@@ -17,7 +17,7 @@ export interface LeadScoreComponentDef {
   readonly max: number;
 }
 
-export const LEAD_SCORE_COMPONENTS: readonly LeadScoreComponentDef[] = [
+const LEAD_SCORE_COMPONENTS: readonly LeadScoreComponentDef[] = [
   { key: 'improvementNeed', labelJa: '改善必要性', max: 20 },
   { key: 'eol', labelJa: 'EOL技術の使用', max: 15 },
   { key: 'refreshNeed', labelJa: 'システム刷新需要', max: 15 },
@@ -68,7 +68,7 @@ export function computeLeadScore(input: LeadScoreInput): LeadScoreResult {
   };
 }
 
-export const PROPOSAL_CATEGORIES = [
+const PROPOSAL_CATEGORIES = [
   'web-improvement',
   'ec-improvement',
   'cms-refresh',

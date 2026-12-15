@@ -1,7 +1,7 @@
 // 営業スコアリング (設計資料10)。スコアは仮説であり受注確率ではない。
 // 未知の項目は加点せず、全部そろったときだけ合計を出す。情報充足率を併記する。
 export const LEAD_SCORE_RUBRIC_VERSION = '2026-12-14-v1';
-export const LEAD_SCORE_COMPONENTS = [
+const LEAD_SCORE_COMPONENTS = [
     { key: 'improvementNeed', labelJa: '改善必要性', max: 20 },
     { key: 'eol', labelJa: 'EOL技術の使用', max: 15 },
     { key: 'refreshNeed', labelJa: 'システム刷新需要', max: 15 },
@@ -39,7 +39,7 @@ export function computeLeadScore(input) {
         componentCount: LEAD_SCORE_COMPONENTS.length,
     };
 }
-export const PROPOSAL_CATEGORIES = [
+const PROPOSAL_CATEGORIES = [
     'web-improvement',
     'ec-improvement',
     'cms-refresh',

@@ -61,9 +61,9 @@ function waitForAbort(signal, onAbort) {
 const rejectAborted = (_resolve, reject) => reject(abortError());
 
 function scheduleAbort(controller, ms = 60) {
-  const timer = setTimeout(() => controller.abort(new Error('stop now')), ms);
-  timer.unref?.();
-  return timer;
+  // unref しない: 中断を発火させる唯一のタイマーなので、これがイベントループを維持する。
+  // unref すると Node 22 では中断前にループが空になり、テストが cancelled 扱いになる。
+  return setTimeout(() => controller.abort(new Error('stop now')), ms);
 }
 
 describe('(a) pre-aborted signal spawns nothing', () => {

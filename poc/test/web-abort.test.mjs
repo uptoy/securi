@@ -5,7 +5,12 @@ import { combineSignals, isAbortError, throwIfAborted, withTimeoutSignal } from 
 
 function waitAbort(signal) {
   if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+  return new Promise((resolve) => {
+    // AbortSignal.timeout の内部タイマーは unref のため、参照付きの保険タイマーでイベントループを保つ。
+    // これがないと Node 22 では中断前にループが空になり、テストが cancelled 扱いになる。
+    const keepAlive = setTimeout(resolve, 5000);
+    signal.addEventListener('abort', () => { clearTimeout(keepAlive); resolve(); }, { once: true });
+  });
 }
 
 function sleep(ms) {

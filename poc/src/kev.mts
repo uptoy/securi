@@ -41,7 +41,7 @@ const writeFile: WriteFileTextFn = async (path: string, data: string,
 const dirname: DirnameFn = (path: string): string => nodeDirname(path);
 
 export const KEV_FEED_URL = 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json';
-export const KEV_MAX_AGE_DAYS = MAX_DATA_AGE_DAYS;
+const KEV_MAX_AGE_DAYS = MAX_DATA_AGE_DAYS;
 
 const CVE_PATTERN = /^CVE-\d{4}-\d{4,}$/;
 const SHA256 = /^[a-f0-9]{64}$/;

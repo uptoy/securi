@@ -130,7 +130,10 @@ test('transient audit failure retries inside the same job and can succeed', asyn
   assert.equal(calls, 2);
 });
 
-test('contention: /run while another job runs requeues instead of failing', async () => {
+test('contention: /run while another job runs requeues instead of failing', async (t) => {
+  // ジョブ処理タイマーは unref のため、参照付きタイマーでイベントループを保つ（Node 22 で cancelled を防ぐ）。
+  const keepAlive = setTimeout(() => {}, 30_000);
+  t.after(() => clearTimeout(keepAlive));
   let release;
   let entered;
   const gate = new Promise((resolve) => { release = resolve; });

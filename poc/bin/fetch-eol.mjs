@@ -14,7 +14,7 @@ import { prepareLifecycle, projectLifecycle } from '../src/web-eol.mjs';
 
 export const EOL_PRODUCTS = Object.freeze(['jquery', 'vue', 'bootstrap']);
 export const EOL_API_BASE_URL = 'https://endoflife.date/api/v1/products/';
-export const EOL_MAX_AGE_DAYS = MAX_DATA_AGE_DAYS;
+const EOL_MAX_AGE_DAYS = MAX_DATA_AGE_DAYS;
 const MAX_RESPONSE_BYTES = 512 * 1024; // Same per-product bound as bin/verify-release-feeds.mjs.
 const DAY_MS = 86_400_000;
 

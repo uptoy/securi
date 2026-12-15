@@ -1180,7 +1180,10 @@ test('external abort during DNS resolution labels dns-aborted, not dns-unavailab
   await assert.rejects(pending, { code: 'dns-aborted' });
 });
 
-test('local request timeout still labels request-timeout without an external signal', { timeout: 15_000 }, async () => {
+test('local request timeout still labels request-timeout without an external signal', { timeout: 15_000 }, async (t) => {
+  // 内部の AbortSignal.timeout は unref のため、参照付きタイマーでイベントループを保つ（Node 22 で cancelled を防ぐ）。
+  const keepAlive = setTimeout(() => {}, 14_000);
+  t.after(() => clearTimeout(keepAlive));
   await assert.rejects(runPassiveAudit(target, {
     allowedHosts, observeHttpRedirect: false, makeResolver: dnsWith('8.8.8.8'),
     httpsRequest(options) {
