@@ -243,7 +243,7 @@
       "path_mts": "poc/src/modes.mts",
       "path_mjs": "poc/src/modes.mjs",
       "pair_status": "paired",
-      "lines": 2054,
+      "lines": 2062,
       "responsibility": "モードごとの組み立て。通信と実行はここ、判定と変換は pure な関数（evaluate・normalize）に任せる。 実行時動作は従来の modes.mjs と同一に保つ。モードは簡易 (runSimple)／TLS 詳細 (runTls)／ 詳細 Lab (runDetailLab)／内部 (runInternal)。本格診断（能動診断）にはこのモジュールにも 入口が無い: policy の assertModeAllowed が未知モードを理由付きで拒否し、詳細は loopback 検証環境だけに限る従来のゲートをそのまま守る（型付けで緩めない）。 @types/node が無いため ",
       "exports": [
         "CLI_CONSENT_KIND_BY_MODE",
