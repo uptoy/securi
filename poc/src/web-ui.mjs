@@ -272,7 +272,7 @@ function mechanismDiagram() {
 </section>`;
 }
 const HONKAKU_LABEL = '本格診断';
-const HONKAKU_REASON = '本格診断では、簡易診断と詳細診断の確認項目をすべて受動的に確認します。ページの巡回は行いません。能動的な検査は事前許可済みの対象に限るため、このフォームでは実施せず、報告書に未実施として表示します。';
+const HONKAKU_REASON = '本格診断は、詳細診断と同じ項目を公開されている情報の読み取りだけで確認します。他のページは見て回りません。サイトに強く働きかける検査（能動検査）は、この画面では行いません。能動検査は事前に許可を得た対象に限って管理者が行い、この画面の報告書では「未実施」と表示します。「本格」という名前ですが、深さは詳細診断と同じです。';
 function modeChoice(detailedAllowed, selectedMode) {
     const detailedChecked = selectedMode === 'detailed' && detailedAllowed;
     const honkakuChecked = selectedMode === 'honkaku';
@@ -281,15 +281,15 @@ function modeChoice(detailedAllowed, selectedMode) {
       <div class="mode-options">
         <label class="mode-option" for="mode-simple">
           <input id="mode-simple" type="radio" name="mode" value="simple" aria-labelledby="mode-simple-title" aria-describedby="mode-simple-summary"${detailedChecked || honkakuChecked ? '' : ' checked'}>
-          <span>${icon('globe')}<strong id="mode-simple-title">${MODE_LABELS.simple}</strong><span id="mode-simple-summary" class="hint">トップページの公開設定<br>数秒〜1分程度<br>無料</span></span>
+          <span>${icon('globe')}<strong id="mode-simple-title">${MODE_LABELS.simple}</strong><span id="mode-simple-summary" class="hint">トップページの基本的な公開設定を確認<br>数秒〜1分程度<br>無料</span></span>
         </label>
         <label class="mode-option" for="mode-detailed">
           <input id="mode-detailed" type="radio" name="mode" value="detailed" aria-labelledby="mode-detailed-title" aria-describedby="mode-detailed-summary"${detailedChecked ? ' checked' : ''}${detailedAllowed ? '' : ' disabled'}>
-          <span>${icon('shield')}<strong id="mode-detailed-title">${MODE_LABELS.detailed}</strong><span id="mode-detailed-summary" class="hint">${detailedAllowed ? '証明書の追加情報と同一サイト内の参照を確認<br>数十秒かかる場合があります<br>費用は未定です' : '現在の登録先では利用できません。'}</span></span>
+          <span>${icon('shield')}<strong id="mode-detailed-title">${MODE_LABELS.detailed}</strong><span id="mode-detailed-summary" class="hint">${detailedAllowed ? 'トップページに加え、証明書や公開ファイルも確認<br>数十秒かかる場合があります<br>無料' : '現在の登録先では利用できません。'}</span></span>
         </label>
         <label class="mode-option" for="mode-honkaku">
           <input id="mode-honkaku" type="radio" name="mode" value="honkaku" aria-labelledby="mode-honkaku-title" aria-describedby="mode-honkaku-summary"${honkakuChecked ? ' checked' : ''}>
-          <span>${icon('layers')}<strong id="mode-honkaku-title">${MODE_LABELS.honkaku}</strong><span id="mode-honkaku-summary" class="hint">公開情報の受動確認を詳細診断と同じ公開範囲で実施<br>詳細診断と同程度かかる場合があります<br>費用は未定です</span></span>
+          <span>${icon('layers')}<strong id="mode-honkaku-title">${MODE_LABELS.honkaku}</strong><span id="mode-honkaku-summary" class="hint">詳細診断と同じ項目を確認。他のページは見て回りません<br>詳細診断と同程度かかる場合があります<br>無料</span></span>
         </label>
       </div>
     </fieldset>`;
@@ -308,17 +308,18 @@ function modeComparison(publicLookup) {
     const note = isPublicLookup ? PUBLIC_MODE_COMPARISON_NOTE : MODE_COMPARISON_NOTE;
     return `<section id="mode-comparison" aria-labelledby="mode-comparison-title">
   <h2 id="mode-comparison-title">${isPublicLookup ? '一般の公開ドメインで確認できる項目' : '診断方法の比較（簡易診断・詳細診断・本格診断）'}</h2>
-  <p>本格診断でも、確認は公開情報の読み取りに限ります。公開ルートのHTTPS応答と公開DNS、同一サイト内の参照ファイルの上限内取得を確認し、ログイン後の画面、外部サイトのファイル本体、攻撃を用いた動作確認は範囲外です。能動的な検査は事前許可済みの対象に限るため、このフォームでは実施せず、報告書に未実施として表示します。</p>
-  <p class="hint">○ = 確認します ／ ― = 確認しません ／ 基本 = 簡易の範囲 ／ 詳細 = 簡易に加えた確認</p>
+  <p>3つの違いは、<strong>どこまで見て回るか</strong>です。<strong>簡易診断</strong>はトップページだけを見ます。<strong>詳細診断</strong>は、それに加えて証明書とサイトが読み込むファイルも確認します。<strong>本格診断</strong>は詳細診断と同じ項目を確認しますが、他のページは見て回りません。どれも公開されている情報を読むだけで、この画面ではサイトに強く働きかける検査は行いません。</p>
   <div class="lp-table-scroll" role="region" aria-label="診断方法の違い" tabindex="0"><table class="lp-mode-comparison" aria-label="診断方法の違い（簡易診断・詳細診断・本格診断）">
     <thead><tr><th scope="col">項目</th><th scope="col">簡易診断</th><th scope="col">詳細診断</th><th scope="col">本格診断</th></tr></thead>
     <tbody>
+      <tr><th scope="row">一言で</th><td data-label="簡易診断">まずざっと確認したいとき</td><td data-label="詳細診断">証明書や関連ファイルまで詳しく確認したいとき</td><td data-label="本格診断">詳細診断と同じ項目を確認し、他のページは見て回らないとき</td></tr>
       <tr><th scope="row">対象サイト</th><td data-label="簡易診断">${isPublicLookup ? '登録不要の公開サイト' : '管理者が許可したサイト'}</td><td data-label="詳細診断">${isPublicLookup ? '登録不要の公開サイト' : '登録済みの自社ドメイン'}</td><td data-label="本格診断">${isPublicLookup ? '登録不要の公開サイト' : '管理者が許可したサイト'}</td></tr>
-      <tr><th scope="row">確認範囲</th><td data-label="簡易診断">トップページの公開設定（公開ルートの応答と公開DNS）</td><td data-label="詳細診断">簡易に加えて証明書の追加情報と同一サイト内の参照。巡回が有効な環境では同一オリジン内の下層ページを上限（最大6ページ）まで確認する場合があります</td><td data-label="本格診断">詳細診断と同じ公開範囲の受動確認。下層ページの巡回はしません</td></tr>
+      <tr><th scope="row">確認範囲</th><td data-label="簡易診断">トップページ1ページだけ（公開ルートの応答と公開DNS）</td><td data-label="詳細診断">トップページに加えて、証明書の追加情報と同一サイト内の参照ファイル。巡回が有効な環境では同一オリジン内の下層ページを上限（最大6ページ）まで確認する場合があります</td><td data-label="本格診断">詳細診断と同じ項目を確認。他のページは見て回りません</td></tr>
       <tr><th scope="row">項目数の目安</th><td data-label="簡易診断">24項目程度（サイトの応答で変わります）</td><td data-label="詳細診断">51項目程度（サイトの応答で変わります）</td><td data-label="本格診断">詳細診断と同範囲（項目数はサイトの応答で変わります）</td></tr>
+      <tr><th scope="row">料金</th><td data-label="簡易診断">無料</td><td data-label="詳細診断">無料</td><td data-label="本格診断">無料</td></tr>
       <tr><th scope="row">所要時間の目安</th><td data-label="簡易診断">数秒〜1分程度</td><td data-label="詳細診断">数十秒かかる場合があります</td><td data-label="本格診断">詳細診断と同程度かかる場合があります</td></tr>
-      <tr><th scope="row">制限事項</th><td data-label="簡易診断">下層ページの巡回なし。ログイン後の画面は対象外です</td><td data-label="詳細診断">同一オリジンのみ。外部サイトのファイル本体は取得しません。ログイン後の画面は対象外です</td><td data-label="本格診断">同一オリジンのみ。外部サイトのファイル本体は取得しません。ログイン後の画面は対象外です。能動検査は含みません</td></tr>
-      <tr><th scope="row">結果の出し方</th><td data-label="簡易診断">項目別の結果と簡易版のPDF</td><td data-label="詳細診断">項目別の結果と詳細版のPDF。確認できない項目は未確認と表示します</td><td data-label="本格診断">項目別の結果と詳細版のPDF。能動検査の項目は未実施として表示します</td></tr>
+      <tr><th scope="row">制限事項</th><td data-label="簡易診断">下層ページの巡回なし。ログイン後の画面は対象外です</td><td data-label="詳細診断">同一オリジンのみ。外部サイトのファイル本体は取得しません。ログイン後の画面は対象外です</td><td data-label="本格診断">同一オリジンのみ。外部サイトのファイル本体は取得しません。ログイン後の画面は対象外です。サイトに強く働きかける検査（能動検査）は含みません</td></tr>
+      <tr><th scope="row">結果の出し方</th><td data-label="簡易診断">項目別の結果と簡易版のPDF</td><td data-label="詳細診断">項目別の結果と詳細版のPDF。確認できない項目は未確認と表示します</td><td data-label="本格診断">項目別の結果と詳細版のPDF。サイトに強く働きかける検査の項目は「未実施」と表示します</td></tr>
       <tr><th scope="row">事前準備</th><td data-label="簡易診断">URL入力とチェックのみ</td><td data-label="詳細診断">URL入力とチェックのみ（自社ドメインで深い確認をする場合は所有権の確認が必要です）</td><td data-label="本格診断">URL入力とチェックのみ。会員登録やドメイン事前登録は不要です</td></tr>
     </tbody>
   </table></div>
@@ -403,10 +404,10 @@ function landingDetails(internal, allowPublicChecks, allowPublicLookup, retentio
     <p><a href="#diagnosis">診断フォームに戻る</a></p>
   </section>
   <section id="faq"><h2>よくある質問</h2>
-    <details><summary>費用と所要時間は？</summary><p>簡易診断の利用料は無料です。詳細診断の利用料は未定です。${DURATION_ESTIMATE}${publicChecks ? '' : ' 詳細診断は追加確認があるため、簡易診断より時間がかかり、数十秒かかる場合があります。'}</p></details>
+    <details><summary>費用と所要時間は？</summary><p>簡易診断・詳細診断・本格診断の利用料は無料です。${DURATION_ESTIMATE}${publicChecks ? '' : ' 詳細診断は追加確認があるため、簡易診断より時間がかかり、数十秒かかる場合があります。'}</p></details>
     ${publicChecks
         ? '<details><summary>攻撃や侵入を伴いますか？</summary><p>公開ルートと公開DNSの読み取りで確認します。本格診断でも能動的な検査は含みません。事前許可済みの対象への能動検査は管理者向けLab環境でのみ実施し、未実施項目として報告書に表示します。Webの詳細診断も受動的な確認のみで、侵入や悪用の再現は行いません。</p></details>'
-        : `<details><summary>簡易診断と詳細診断の違いは？</summary><p>${publicLookup ? '一般の公開ドメインでは、両モードで公開設定と公開ページの手がかりを確認します。詳細では追加のHTTPSヘッダー、証明書、静的な混在コンテンツを確認します。' : '簡易診断では、サイトの公開設定を中心に点検します。詳細診断では、証明書や公開リソースを追加で確認し、条件に合う保存素材を隔離ブラウザーで再生します。'} 本格診断では簡易診断と詳細診断の確認項目をすべて受動的に確認します（ページの巡回は行いません）。能動的な検査は事前許可済みの対象に限るため実施せず、未実施として表示します。確認できない項目は未確認と表示します。</p></details>
+        : `<details><summary>簡易診断と詳細診断の違いは？</summary><p>${publicLookup ? '一般の公開ドメインでは、両モードで公開設定と公開ページの手がかりを確認します。詳細では追加のHTTPSヘッダー、証明書、静的な混在コンテンツを確認します。' : '簡易診断では、サイトの公開設定を中心に点検します。詳細診断では、証明書や公開リソースを追加で確認し、条件に合う保存素材を隔離ブラウザーで再生します。'} 本格診断は、詳細診断と同じ項目を公開されている情報の読み取りだけで確認します（他のページは見て回りません）。サイトに強く働きかける検査は行わず、報告書では「未実施」と表示します。確認できない項目は未確認と表示します。</p></details>
     <details><summary>カバー率は何を表しますか？</summary><p>選んだ診断で対象になる項目のうち、判定できた割合です。未確認は分母に含み、対象外は除きます。</p></details>`}
     <details><summary>結果でサイトの安全性を判断できますか？</summary><p>結果は観測できた公開設定の評価です。取得できなかった情報と、版などから推定した候補は分けて表示します。</p></details>
     <p><a href="#diagnosis">診断フォームに戻る</a></p>

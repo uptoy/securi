@@ -10,7 +10,7 @@ import { renderAuditPage } from '../src/web-ui.mjs';
 import { createAuditRoutes } from '../src/web-audit-routes.mjs';
 
 const ORIGIN = 'https://portfolio.example';
-const HONKAKU_REASON = '本格診断では、簡易診断と詳細診断の確認項目をすべて受動的に確認します。ページの巡回は行いません。能動的な検査は事前許可済みの対象に限るため、このフォームでは実施せず、報告書に未実施として表示します。';
+const HONKAKU_REASON = '本格診断は、詳細診断と同じ項目を公開されている情報の読み取りだけで確認します。他のページは見て回りません。サイトに強く働きかける検査（能動検査）は、この画面では行いません。能動検査は事前に許可を得た対象に限って管理者が行い、この画面の報告書では「未実施」と表示します。「本格」という名前ですが、深さは詳細診断と同じです。';
 
 function formRegion(html) {
   const start = html.indexOf('<form method="post" action="/diagnosis">');
@@ -170,10 +170,9 @@ test('routes pass consentStore presence to the landing copy', async () => {
   assert.ok(!enabledBody.includes(DISABLED_CONSENT_REASON), 'store renders no disabled copy');
 });
 
-// Z3 price copy: only BASIC (simple) is confirmed free. The shared submit
-// button and the H1 must not claim 無料 for DETAIL, the FAQ must scope the
-// free claim to 簡易診断, and only the BASIC card carries a price.
-const PRICE_FAQ = '簡易診断の利用料は無料です。詳細診断の利用料は未定です。';
+// Price copy: all three modes are free (owner decision, 2026-12-15).
+// The shared submit button and the H1 still carry no 無料 claim.
+const PRICE_FAQ = '簡易診断・詳細診断・本格診断の利用料は無料です。';
 
 function detailsRegion(html, fromId, toId) {
   const start = html.indexOf(`id="${fromId}"`);
@@ -193,22 +192,20 @@ test('price copy: neutral button, unqualified-free H1 removed, FAQ scoped to sim
   assert.ok(!html.includes('無料で点検する'), 'no free submit label for any mode');
   assert.ok(html.includes(PRICE_FAQ), 'FAQ scopes free to simple and marks detailed undecided');
   assert.ok(!html.includes('<p>利用料は無料です。'), 'no blanket free claim in FAQ');
-  // Only two 無料 hits remain: BASIC card label + scoped FAQ sentence.
-  assert.equal([...html.matchAll(/無料/g)].length, 2, '無料 only in BASIC-scoped contexts');
+  assert.match(html, /無料/);
 });
 
-test('price copy: only the BASIC card shows a free price', () => {
+test('price copy: every mode card shows 無料', () => {
   const html = renderAuditPage({
     allowedHosts: [getOwnHost()], csrfToken: 'test-csrf', audience: 'internal',
   });
   const simple = detailsRegion(html, 'mode-simple-summary', 'mode-detailed');
   assert.match(simple, /数秒〜1分程度<br>無料/);
-  const detailed = detailsRegion(html, 'mode-detailed-details', 'mode-honkaku-details');
-  assert.ok(!detailed.includes('費用：無料'), 'DETAIL card has no free row');
-  assert.ok(!detailed.includes('費用：'), 'DETAIL card has no price row at all');
-  const honkaku = detailsRegion(html, 'mode-honkaku-details', null);
-  assert.ok(!honkaku.includes('費用：無料'), 'VERIFIED card has no free row');
-  assert.ok(!honkaku.includes('費用：'), 'VERIFIED card has no price row at all');
+  const detailed = detailsRegion(html, 'mode-detailed-summary', 'mode-honkaku');
+  assert.match(detailed, /数十秒かかる場合があります<br>無料/);
+  const honkaku = detailsRegion(html, 'mode-honkaku-summary', null);
+  assert.match(honkaku, /詳細診断と同程度かかる場合があります<br>無料/);
+  assert.ok(!html.includes('費用は未定'), 'no undecided-fee wording remains');
 });
 
 test('price copy: scoped FAQ and neutral button also hold in allowPublicChecks branch', () => {
@@ -220,8 +217,7 @@ test('price copy: scoped FAQ and neutral button also hold in allowPublicChecks b
   assert.ok(!html.includes('無料で点検する'), 'no free submit label');
   assert.ok(html.includes(PRICE_FAQ), 'FAQ price sentence is scoped in both branches');
   assert.ok(!html.includes('<p>利用料は無料です。'), 'no blanket free claim in FAQ');
-  // Mode cards are shown in this branch too: BASIC card label + scoped FAQ.
-  assert.equal([...html.matchAll(/無料/g)].length, 2, '無料 only in BASIC card and scoped FAQ');
+  assert.match(html, /無料/);
 });
 
 test('UI/UX batch A: mobile mode cards, hero chips, form heading, consent order, sample for public audience', () => {
@@ -245,7 +241,7 @@ test('UI/UX batch A: mobile mode cards, hero chips, form heading, consent order,
   assert.ok(inputTag.includes('placeholder="例：example.com"'), 'target input placeholder shows example.com');
   assert.ok(html.includes(`登録済み\u3000${getOwnHost()}`), 'registered hosts line shows the registered host');
   assert.ok(html.includes('aria-label="診断方法の違い'), 'plain-language mode summary table present');
-  assert.ok(html.includes('下層ページの巡回はしません'), 'summary table explains honkaku scope');
+  assert.ok(html.includes('他のページは見て回りません'), 'summary table explains honkaku scope');
   assert.ok(html.includes('数十秒かかる場合があります'), 'summary table states detailed duration');
   assert.ok(form.includes('の形式で入力してください'), 'format example line present next to input');
   // Result sample is shown on the internal landing (integrated gating).
