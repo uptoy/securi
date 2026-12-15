@@ -130,7 +130,9 @@ function eslintBucket(relPosix) {
 
 function measureEslint(add) {
   const eslintBin = join(root, 'node_modules/eslint/bin/eslint.js');
-  const result = runNodeScript(eslintBin, [...ESLINT_GLOBS, '--format', 'json'], 'eslint');
+  if (!existsSync(eslintBin)) fail(`eslint: tool not found at ${eslintBin}`);
+  // Node 22 では src/web-consent.mts の構文解析が既定スタックであふれることがあるため広げる。
+  const result = runProcess(process.execPath, ['--stack-size=4000', eslintBin, ...ESLINT_GLOBS, '--format', 'json'], 'eslint');
   let report;
   try {
     report = JSON.parse(result.stdout);

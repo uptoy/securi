@@ -56,7 +56,7 @@ export const DIAGNOSIS_KINDS = [
 export type DiagnosisKind = (typeof DIAGNOSIS_KINDS)[number];
 
 /** 同意者の種別。 */
-export const CONSENT_ACTOR_KINDS = [
+const CONSENT_ACTOR_KINDS = [
   "site-owner",
   "authorized-agent",
   "platform-operator",
@@ -64,7 +64,7 @@ export const CONSENT_ACTOR_KINDS = [
 export type ConsentActorKind = (typeof CONSENT_ACTOR_KINDS)[number];
 
 /** 所有権確認の方法。 */
-export const OWNERSHIP_VERIFICATION_METHODS = [
+const OWNERSHIP_VERIFICATION_METHODS = [
   "dns-txt",
   "well-known-file",
   "html-meta-tag",
@@ -75,11 +75,11 @@ export type OwnershipVerificationMethod =
   (typeof OWNERSHIP_VERIFICATION_METHODS)[number];
 
 /** 同意台帳レコードの状態。 */
-export const CONSENT_STATUSES = ["active", "revoked"] as const;
+const CONSENT_STATUSES = ["active", "revoked"] as const;
 export type ConsentStatus = (typeof CONSENT_STATUSES)[number];
 
 /** 現在の台帳スキーマ版。将来の移行用にレコードへ埋め込む。 */
-export const CONSENT_RECORD_SCHEMA_VERSION = 1;
+const CONSENT_RECORD_SCHEMA_VERSION = 1;
 
 /* ------------------------------------------------------------------ */
 /* 型                                                                  */

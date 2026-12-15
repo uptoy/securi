@@ -29,8 +29,8 @@ jobs:
       - run: node tools/check-diagnostic-catalog.mjs
       # 生成台帳 (docs/generated) の鮮度をゲート化する: 再生成して差分があれば失敗。
       - run: |
-          node poc/bin/gen-codemap.mjs
-          git diff --exit-code -- docs/generated/
+          node bin/gen-codemap.mjs
+          git diff --exit-code -- ../docs/generated/
       - run: npm run lint
       # test:coverage runs the full test suite (with drift) under coverage
       # thresholds, so it replaces `npm test` here instead of running both.

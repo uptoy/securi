@@ -50,7 +50,7 @@ import { combineSignals, throwIfAborted } from "./web-abort.mjs";
 /* ------------------------------------------------------------------ */
 
 /** 再検証間隔の下限 (ms)。 */
-export const MIN_RECHECK_INTERVAL_MS = 10;
+const MIN_RECHECK_INTERVAL_MS = 10;
 /** 再検証間隔の上限 (ms)。取消しの検出遅延はこの値以下に閉じる (R09-04)。 */
 export const MAX_RECHECK_INTERVAL_MS = 60_000;
 /** 再検証間隔の既定値 (ms)。 */

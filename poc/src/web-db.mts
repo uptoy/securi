@@ -12,7 +12,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 
-export const AUDIT_DB_SCHEMA_VERSION = 2;
+const AUDIT_DB_SCHEMA_VERSION = 2;
 
 /** ジョブ所有者の照合用ハッシュ。生の所有者文字列は DB に保存しない。 */
 export function hashAuditOwner(owner: string): string {

@@ -5,7 +5,7 @@
   "type": "module",
   "description": "自社ドメインの診断ツール（PoC）。securi/ 配下、親リポジトリで git 除外済み。",
   "engines": {
-    "node": ">=22"
+    "node": "22.x"
   },
   "scripts": {
     "test": "node bin/check-ts-drift.mjs && SECURI_OWN_HOST=${SECURI_OWN_HOST:-example.test} SECURI_CONSENT_INTEGRITY_KEY=${SECURI_CONSENT_INTEGRITY_KEY:-securi-test-only-consent-integrity-key-not-for-production} node --test test/*.test.mjs",
@@ -13,7 +13,8 @@
     "check:drift": "node bin/check-ts-drift.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build:ts": "tsc -p tsconfig.build.json",
-    "lint": "eslint \"src/**/*.mts\" \"bin/**/*.mjs\" \"tools/**/*.mjs\" \"test/**/*.mjs\" \"deploy/**/*.mjs\" \"eslint.config.mjs\" \".dependency-cruiser.mjs\" --max-warnings 0",
+    "ci:local": "bash tools/ci-local.sh",
+    "lint": "node --stack-size=4000 node_modules/eslint/bin/eslint.js \"src/**/*.mts\" \"bin/**/*.mjs\" \"tools/**/*.mjs\" \"test/**/*.mjs\" \"deploy/**/*.mjs\" \"eslint.config.mjs\" \".dependency-cruiser.mjs\" --max-warnings 0",
     "test:types": "tsc --noEmit -p type-tests/tsconfig.json",
     "check:deps": "depcruise --config .dependency-cruiser.mjs src bin",
     "check:imports": "node bin/check-computed-imports.mjs",

@@ -50,13 +50,13 @@ export const DIAGNOSIS_KINDS = [
     "active-check",
 ];
 /** 同意者の種別。 */
-export const CONSENT_ACTOR_KINDS = [
+const CONSENT_ACTOR_KINDS = [
     "site-owner",
     "authorized-agent",
     "platform-operator",
 ];
 /** 所有権確認の方法。 */
-export const OWNERSHIP_VERIFICATION_METHODS = [
+const OWNERSHIP_VERIFICATION_METHODS = [
     "dns-txt",
     "well-known-file",
     "html-meta-tag",
@@ -64,9 +64,9 @@ export const OWNERSHIP_VERIFICATION_METHODS = [
     "manual-review",
 ];
 /** 同意台帳レコードの状態。 */
-export const CONSENT_STATUSES = ["active", "revoked"];
+const CONSENT_STATUSES = ["active", "revoked"];
 /** 現在の台帳スキーマ版。将来の移行用にレコードへ埋め込む。 */
-export const CONSENT_RECORD_SCHEMA_VERSION = 1;
+const CONSENT_RECORD_SCHEMA_VERSION = 1;
 /** 完全性鍵の環境変数名。 */
 export const CONSENT_INTEGRITY_KEY_ENV = "SECURI_CONSENT_INTEGRITY_KEY";
 export class ConsentValidationError extends Error {

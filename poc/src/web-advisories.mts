@@ -458,7 +458,7 @@ const BANNER_COMPONENTS = new Map([
   ['vue', 'vue'], ['reactdom', 'react-dom'], ['react', 'react'], ['lodash', 'lodash'], ['angularjs', 'angularjs'],
 ]);
 const KNOWN_SCRIPT_FILE = /^(?:jquery(?:-migrate)?|bootstrap|vue|react(?:-dom)?|lodash|angular(?:js)?)(?:[.-](\d{1,6}\.\d{1,6}\.\d{1,6}))?(?:[.-](?:slim|bundle|esm|global|prod|production|runtime|common|umd|cjs|min))*\.(?:js|mjs)$/i;
-export const SCRIPT_LIMITS = Object.freeze({ maxFiles: 8, maxBytes: 1_048_576, timeoutMs: 750, budgetMs: 8_000 });
+const SCRIPT_LIMITS = Object.freeze({ maxFiles: 8, maxBytes: 1_048_576, timeoutMs: 750, budgetMs: 8_000 });
 const SCRIPT_MEDIA = new Set([
   'application/javascript', 'text/javascript', 'application/x-javascript', 'text/x-javascript',
   'application/ecmascript', 'text/ecmascript', 'text/plain', 'application/octet-stream',
