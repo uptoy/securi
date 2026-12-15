@@ -136,7 +136,7 @@ if [ "$dry_run" -eq 0 ] && [ "$(id -u)" -ne 0 ]; then
   echo 'install-public-replay.sh must run as root (writes /etc/systemd/system and /usr/local/libexec/securi).' >&2; exit 1
 fi
 if [ "$dry_run" -eq 1 ]; then
-  for _required in securi-public-replay.conf securi-replay.service replay-broker.mjs check-replay-candidate.py works-auth.env; do
+  for _required in securi-public-replay.conf securi-replay.service replay-broker.mjs own-host.mjs web-types.mjs check-replay-candidate.py works-auth.env; do
     if [ ! -f "$base/$_required" ]; then
       echo "dry-run precheck failed: missing staged file $_required" >&2; exit 1
     fi
@@ -201,12 +201,19 @@ install -d -m 0755 /usr/local/libexec/securi
 # Bounded like every sibling create/run below (audit F4): this container
 # is never started (/bin/true entrypoint, removed after `docker cp`), but
 # it must not be the one unbounded create in the tree.
-node_source=$(docker create --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network none --memory 512m --memory-swap 512m --cpus 1 --pids-limit 128 --entrypoint /bin/true "$(docker inspect --format '{{.Image}}' "$active")")
+# 既存のアクティブコンテナのイメージを優先し、無ければ既定イメージ（新規ホスト）を使う。
+node_image=$(docker inspect --format '{{.Image}}' "$active" 2>/dev/null || true)
+if [ -z "$node_image" ]; then node_image=$image; fi
+node_source=$(docker create --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --network none --memory 512m --memory-swap 512m --cpus 1 --pids-limit 128 --entrypoint /bin/true "$node_image")
 trap 'docker rm -f "$node_source" >/dev/null' EXIT
 docker cp "$node_source:/usr/local/bin/node" /usr/local/libexec/securi/node
 docker rm "$node_source" >/dev/null
 trap - EXIT
 /usr/local/libexec/securi/node --check "$base/replay-broker.mjs"
+# replay-broker.mjs は ../../src/own-host.mjs を読む（/usr/local/libexec/securi から見て /usr/local/src）。
+# 依存の2ファイル（own-host.mjs → web-types.mjs）を同じ相対位置へ配置する。
+install -d -m 0755 /usr/local/src
+install -m 0644 "$base/own-host.mjs" "$base/web-types.mjs" /usr/local/src/
 install -m 0644 "$base/replay-broker.mjs" /usr/local/libexec/securi/replay-broker.mjs
 install -m 0644 "$base/securi-replay.service" /etc/systemd/system/securi-replay.service
 install_replay_dropin
@@ -300,14 +307,20 @@ docker rm -f "$preview" >/dev/null
 trap - EXIT
 
 systemctl stop securi-public.service
-previous="securi-works-pre-replay-$(date +%s)"
-docker rename "$active" "$previous"
+# 新規ホスト（既存のアクティブコンテナが無い）では改名を飛ばす。既存がある場合だけ改名し、失敗時に戻す。
+previous=
+if docker inspect "$active" >/dev/null 2>&1; then
+  previous="securi-works-pre-replay-$(date +%s)"
+  docker rename "$active" "$previous"
+fi
 recover() {
   if docker inspect "$active" >/dev/null 2>&1; then
     systemctl stop securi-public.service || true
     docker rename "$active" "securi-works-replay-failed-$(date +%s)"
   fi
-  docker rename "$previous" "$active"
+  if [ -n "$previous" ]; then
+    docker rename "$previous" "$active"
+  fi
   systemctl start securi-public.service
   systemctl start caddy.service
 }

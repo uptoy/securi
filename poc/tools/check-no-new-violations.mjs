@@ -13,7 +13,9 @@ const baseline = JSON.parse(readFileSync(join(root, 'tools/lint-baseline.json'),
 
 const result = spawnSync(
   process.execPath,
-  [join(root, 'node_modules/eslint/bin/eslint.js'), 'src/**/*.mts', '--format', 'json'],
+  // Node 22 では src/web-consent.mts の型付き構文解析が既定スタックであふれることがあるため広げる
+  // （4000 KB は Linux/macOS の主スレッドの既定 8 MB 未満）。
+  ['--stack-size=4000', join(root, 'node_modules/eslint/bin/eslint.js'), 'src/**/*.mts', '--format', 'json'],
   { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
 );
 if (result.error) throw result.error;

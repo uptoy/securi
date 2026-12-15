@@ -943,7 +943,7 @@
       "path_mts": "poc/src/web-abort.mts",
       "path_mjs": "poc/src/web-abort.mjs",
       "pair_status": "paired",
-      "lines": 193,
+      "lines": 195,
       "responsibility": "外部中断（AbortSignal）と局所タイムアウトを合成し、区別できる形で伝える補助。 a13 設計レビュー C1・C2 への対応: 工程境界での既中断確認（throwIfAborted）、 中断理由を保持する信号合成（combineSignals）、 「外部中断」と「タイムアウト」を timedOut() と理由（AbortError／TimeoutError）で区別する withTimeoutSignal。",
       "exports": [
         "TimeoutSignalHandle",

@@ -55,7 +55,9 @@ export function combineSignals(signals: readonly (AbortSignal | null | undefined
   }
   const list = signals.filter((signal): signal is AbortSignal => signal != null);
   for (const signal of list) assertSignalLike(signal, "signals の要素");
-  if (typeof AbortSignal.any === "function") {
+  // Node 22 の AbortSignal.any は信号様オブジェクトを例外なしで受け取り、決して中断しない信号を返す。
+  // そのため、全要素が本物の AbortSignal のときだけ使い、それ以外は手動合成にする（L8）。
+  if (typeof AbortSignal.any === "function" && list.every((signal) => signal instanceof AbortSignal)) {
     try {
       return AbortSignal.any(list);
     } catch {
