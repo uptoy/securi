@@ -5,7 +5,7 @@
   "type": "module",
   "description": "自社ドメインの診断ツール（PoC）。securi/ 配下、親リポジトリで git 除外済み。",
   "engines": {
-    "node": ">=22"
+    "node": "22.x"
   },
   "scripts": {
     "test": "node bin/check-ts-drift.mjs && SECURI_OWN_HOST=${SECURI_OWN_HOST:-example.test} SECURI_CONSENT_INTEGRITY_KEY=${SECURI_CONSENT_INTEGRITY_KEY:-securi-test-only-consent-integrity-key-not-for-production} node --test test/*.test.mjs",
