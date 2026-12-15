@@ -3025,7 +3025,7 @@
       "path_mts": "poc/src/web-ui.mts",
       "path_mjs": "poc/src/web-ui.mjs",
       "pair_status": "paired",
-      "lines": 708,
+      "lines": 709,
       "responsibility": "入力画面・進捗・結果画面。結果画面は HTML・PDF レポートと同じ表示モデルと本文の部品を使う。 実行時動作は従来の web-ui.mjs と同一に保つ。 移行済みの web-report.mjs / web-score.mjs / web-audit.mjs / own-host.mjs / web-mode-comparison.mjs / web-types.mjs は実行時 import のまま型ごと受ける。",
       "exports": [
         "renderAuditPage"
