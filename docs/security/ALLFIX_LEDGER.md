@@ -18,8 +18,8 @@ BLOCKED / ACCEPTED_RISK。「ローカル修正済み」と「本番修正済み
 | F-06 WP認証 | High | コード側は既存対策（列挙制限・ログイン抑止・XML-RPC無効化フィルタ）を確認。列挙ゲートのログイン済み迂回を `list_users` 権限所持者のみに限定（購読者相当の列挙を遮断） | SecurityHardenerテスト6件通過 | 未適用 | 未検証 | **プラグイン棚卸し・MFA・アプリケーションパスワード利用状況は承認待ち** |
 | F-07 GAS・PII | Medium→Low | 送信側は項目allowlist・サニタイズ・TLS検証・エラー時PII非記録を確認。堅牢化を追加: 送信先https強制、form_type許可リスト、フィールド長上限（レビュー指摘）。v4.0で送信側の受信認証準備を追加: 共有シークレット設定時にHMAC署名（`ts.form_type.lead_key.transaction_id`）＋タイムスタンプを付与（受信側は±5分窓で検証する仕様をコードコメントに明記） | GasLeadKeyPayloadTest 4件通過（署名検証含む）＋コードレビュー | 未適用 | 未検証 | **GAS受信側の認証・保持期間はリポジトリ外（承認待ち）** |
 | F-08 監視・通知 | Medium→Low | prod-audit.sh/check-headers.shを実装（FAIL≠沈黙、SKIP明示） | ローカル実行でSKIP/FAIL意味論を検証 | 未適用（VPS結線は承認待ち） | 未検証 | 定期実行・通知経路の到達確認は未実施 |
-| F-09 self-hostedランナー | High | persist-credentials無効化を全checkoutに展開。ランナー分離自体は未実施 | check-workflowsで自己ホスト検出可能（deploy-controlledが対象） | 未適用 | 未検証 | **themeデプロイが開発Mac上のself-hosted（本番SSH鍵保持）に依存（承認待ちで移行判断）**。v3.0: デプロイ側CI検証ゲートを実装（ローカル）。分離自体は未実施 |
-| F-10 Actions権限 | Medium→Low | 全Actions SHA固定・permissions値検証・persist無効化をFAILゲート化 | フィクスチャ＋実リポジトリ0 FAIL | 未適用 | 未検証 | **ブランチ保護・必須チェック・陳腐化FTPシークレット削除は承認待ち**。v3.0: 無料＋プライベートでは保護不可をAPI確認。WF-REQUIRED-GATE強化・Compose全域発見・FTP未使用（main）を実証。削除は承認待ち |
+| F-09 self-hostedランナー | High | persist-credentials無効化を全checkoutに展開。ランナー分離自体は未実施 | check-workflowsで自己ホスト検出可能（deploy-controlledが対象） | 未適用 | 未検証 | **themeデプロイが開発Mac上のself-hosted（本番SSH鍵保持）に依存（承認待ちで移行判断）**。v3.0: デプロイ側CI検証ゲートを実装（ローカル）。分離自体は未実施。v2.0(残存修正): 緊急ゲートv3＝自己申告廃止・ランナーでの固定版再検証・台帳主導の一回限り消費・成果物ハッシュ記録（push済み・模擬検証済み）。self-hosted timeout必須ルール追加。専用ユーザー移行は手順書のみ（実施は承認待ち） |
+| F-10 Actions権限 | Medium→Low | 全Actions SHA固定・permissions値検証・persist無効化をFAILゲート化 | フィクスチャ＋実リポジトリ0 FAIL | 未適用 | 未検証 | **ブランチ保護・必須チェック・陳腐化FTPシークレット削除は承認待ち**。v3.0: 無料＋プライベートでは保護不可をAPI確認。WF-REQUIRED-GATE強化・Compose全域発見・FTP未使用（main）を実証。削除は承認待ち。v2.0: FTP_*×8削除済み（DEPLOY_PATHは現役参照のため存続）。E2E差分フィルタv4化＋PR権限修正。利用量監視（ローカルlaunchd登録済み・ハートビート検証済み securi 1244分/30d）。クラウド再検証は枠回復後に実施（未実施・PASS主張なし） |
 | F-11 web-check SSRF | Medium（単独公開時High）→Medium | web-check API取得経路にSSRFガードを追加（リテラルprivate/localhost/解決結果の遮断＋リダイレクト毎ホップ再検証）。CORSの `*` 既定を廃止（env明示時のみ）。bindはコード既定loopback、コンテナ内0.0.0.0はポート公開に必要でホスト側公開は127.0.0.1:3000既定。v4.0でTOCTOUを解消: 検証済みIPへ接続をピン留め（Host/SNIは元のホスト名、poc側probeと同型）し、リダイレクトもホップ毎に再解決・再検証。実取得はpoc側nonpublicガード＋回帰テスト（既存） | http-guard.test.mjs 8/8通過（ピン留め・リダイレクト・gzip含む） | 未適用 | 未検証 | fly.tomlの実利用は未確認 |
 | F-12 AI課金経路 | Medium | demo Goはreserve/settle＋緊急停止を回帰テストで固定。レビュー指摘を是正: 送信後失敗（unknown）の決済で予約円を消費計上、緊急停止を `AI_EMERGENCY_STOP=1` で再起動不要のlive確認に。theme DemoProxyは多層制限を確認。**未制御だったGemini埋め込みに長さ上限＋日次予算ガードを追加**し、OpenAI再試行は試行ごとに予約するよう是正 | Goセキュリティテスト（新規2件含む）・PHP埋め込み2件通過（モックのみ・実課金なし） | 未適用 | 未検証 | **プロバイダー側ハードキャップは承認待ち**（アラート≠ハードキャップ） |
 | F-13 バックアップ・復旧 | Medium | securi同意台帳SQLiteのバックアップ→削除→復元drillを `scripts/security/restore-drill.sh` として永続化（pocツールで複製、sha256一致＋integrity_check＋3行復旧を検証）。合成データのみ | restore-drill PASS（2026-12-22実測） | 未適用 | 未検証 | **オフサイト保存・世代・WP/demo復元は承認待ち** |
@@ -69,10 +69,10 @@ BLOCKED / ACCEPTED_RISK。「ローカル修正済み」と「本番修正済み
 | A4 | VPS rootスナップショット監査（F-14） | 読み取り専用で sshd -T / iptables / sudo・docker群 / 公開ポートを取得 | なし（読み取りのみ） | 無料 | 不要 |
 | A5 | prod-audit/check-headersのVPS結線（F-08） | systemd timer（日次）＋失敗時通知。期待ハッシュ登録 | VPSにスクリプト配置のみ。本番設定は変更しない | 無料（healthchecks.io等の死活通知は登録判断） | timer停止で即時無効化 |
 | A6 | バックアップのオフサイト化＋復元検証（F-13） | 暗号化バックアップをVPS外へ世代保持。WP/demoの隔離復元drill実施 | ストレージ追加。復元は隔離環境のみ | 低額（保存先による） | バックアップ側の削除のみ |
-| A7 | self-hostedデプロイランナーの分離（F-09） | GitHub-hosted化または専用機化＋短命認証の検討 | themeデプロイ経路 | 無料〜専用機費用 | 旧ランナー再有効化 |
+| A7 | self-hostedデプロイランナーの分離（F-09） | GitHub-hosted化または専用機化＋短命認証の検討 | themeデプロイ経路 | 無料〜専用機費用 | 旧ランナー再有効化 | v2.0: 手順書を作成（CI_COST_OPTIMIZATION.md §6）。実施はマシン設定変更のため承認待ち |
 | A8 | WPプラグイン/MFA棚卸し（F-06）＋GAS受信側確認（F-07）＋MediaOS本番読み取り（F-01） | 本番読み取り棚卸し（プラグイン一覧・MFA状態・アプリケーションパスワード利用、GAS受信側の認証・保持期間、MediaOSの名前空間登録有無とテーブル実在）と保持ポリシー確定 | なし（棚卸し）／削除は別途承認 | 無料 | 不要 |
 | A9 | AIプロバイダー側ハードキャップ（F-12） | プロジェクト分離・クォータ・請求アラート設定の確認と可能な範囲での上限化 | AI連携全体 | 無料（超過時の課金リスク低減） | 設定戻し |
-| A10 | クラウドCI実行検証（Phase 6） | 検証ブランチでpush→CI成功/失敗・デプロイ阻止を確認 | GitHub上のみ。本番secretsは検証ジョブに渡さない構成で実施 | 無料 | ブランチ削除 |
+| A10 | クラウドCI実行検証（Phase 6） | 検証ブランチでpush→CI成功/失敗・デプロイ阻止を確認 | GitHub上のみ。本番secretsは検証ジョブに渡さない構成で実施 | 無料 | ブランチ削除 | v3.0で方式B push実施（securi/demo成功Run実証。theme成功Runと異常系は支払い/上限失敗で保留中）。v2.0再検証計画をCI_COST_OPTIMIZATION.md §5に確定。未実施項目はPASSとしない |
 | A11 | Semgrepイメージのdigest固定 | `semgrep/semgrep:1.189.0` のdigestを取得して全CI参照を固定 | CIのみ | 無料 | タグ参照へ戻す |
 | A12 | 死活監視の登録可否（F-08） | healthchecks.io等の死活通知サービスへの登録判断（VPS上のprod-audit/バックアップジョブのdead-man検知） | 外部サービス登録。ジョブ内容は送信しない設計が前提 | 無料枠〜低額 | 登録解除 |
 | A13 | 本番Environmentのレビュアー設定（F-10） | theme deploy-controlled / securi本番Environmentに承認レビュアーを設定 | デプロイ運用フロー | 無料 | ルール無効化 |
