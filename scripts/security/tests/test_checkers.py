@@ -632,6 +632,68 @@ class RequiredGateTest(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("WF-SELFHOSTED-TIMEOUT", out)
 
+    def test_selfhosted_multiline_runs_on_without_timeout_fails(self):
+        wf = GATE_WORKFLOW + """  deploy-production:
+    runs-on:
+      - self-hosted
+      - aigent-deploy
+    steps:
+      - run: echo deploy
+"""
+        d = make_bad_root({
+            ".github/workflows/security-policy.yml": wf,
+            "docker-compose.yml": "services:\\n  app:\\n    image: busybox:latest\\n",
+        })
+        rc, out = run_checker("check-workflows.py", d)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("WF-SELFHOSTED-TIMEOUT", out)
+
+    def test_selfhosted_case_insensitive_label_fails(self):
+        wf = GATE_WORKFLOW + """  deploy-production:
+    runs-on: [Self-Hosted]
+    steps:
+      - run: echo deploy
+"""
+        d = make_bad_root({
+            ".github/workflows/security-policy.yml": wf,
+            "docker-compose.yml": "services:\\n  app:\\n    image: busybox:latest\\n",
+        })
+        rc, out = run_checker("check-workflows.py", d)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("WF-SELFHOSTED-TIMEOUT", out)
+
+    def test_selfhosted_step_level_timeout_spoof_fails(self):
+        wf = GATE_WORKFLOW + """  deploy-production:
+    runs-on: [self-hosted, aigent-deploy]
+    steps:
+      - run: echo deploy
+        with:
+          timeout-minutes: 5
+"""
+        d = make_bad_root({
+            ".github/workflows/security-policy.yml": wf,
+            "docker-compose.yml": "services:\\n  app:\\n    image: busybox:latest\\n",
+        })
+        rc, out = run_checker("check-workflows.py", d)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("WF-SELFHOSTED-TIMEOUT", out)
+
+    def test_selfhosted_out_of_range_timeout_fails(self):
+        for val in ("0", "999999"):
+            wf = GATE_WORKFLOW + f"""  deploy-production:
+    runs-on: [self-hosted, aigent-deploy]
+    timeout-minutes: {val}
+    steps:
+      - run: echo deploy
+"""
+            d = make_bad_root({
+                ".github/workflows/security-policy.yml": wf,
+                "docker-compose.yml": "services:\\n  app:\\n    image: busybox:latest\\n",
+            })
+            rc, out = run_checker("check-workflows.py", d)
+            self.assertEqual(rc, 1, out)
+            self.assertIn("WF-SELFHOSTED-TIMEOUT", out)
+
     def test_unscanned_override_is_discovered(self):
         # policy scan list names only docker-compose.yml; a privileged
         # override beside it must still be caught.

@@ -87,6 +87,9 @@ def check_file(path):
     job_indent = None
     job_has_timeout = False
     job_has_env = False
+    job_selfhosted = [False]
+    job_member_indent = [None]
+    runs_on_indent = [None]
     job_has_concurrency = False
     job_steps_has_install = False
     job_checkouts = []  # (line, has_persist_false)
@@ -97,6 +100,9 @@ def check_file(path):
             return
         if not job_has_timeout:
             add(path, job_line[0], "WF-TIMEOUT", "WARN", f"job '{job}' without timeout-minutes:")
+        if job_selfhosted[0] and not job_has_timeout:
+            add(path, job_line[0], "WF-SELFHOSTED-TIMEOUT", "FAIL",
+                f"self-hosted job '{job}' must set timeout-minutes (runaway protection)")
         if job_steps_has_install:
             for (ln, persist_ok) in job_checkouts:
                 if not persist_ok:
@@ -169,6 +175,9 @@ def check_file(path):
             job = m_job.group(1)
             job_line[0] = i
             job_has_timeout = False
+            job_selfhosted[0] = False
+            job_member_indent[0] = None
+            runs_on_indent[0] = None
             job_has_env = False
             job_has_concurrency = False
             job_steps_has_install = False
@@ -176,8 +185,25 @@ def check_file(path):
             continue
         if job is None:
             continue
+        if job_member_indent[0] is None and ind > job_indent and not stripped.startswith("- "):
+            job_member_indent[0] = ind
+        # runs-on の複数行リスト（block sequence）も自己ホスト判定の対象にする
+        if runs_on_indent[0] is not None:
+            if ind > runs_on_indent[0] and (stripped.startswith("- ") or stripped.startswith("-")):
+                low = stripped.lower()
+                if "self-hosted" in low or "aigent-deploy" in low:
+                    job_selfhosted[0] = True
+                    if (fname, job) not in SELFHOSTED_ALLOW:
+                        add(path, i, "WF-SELFHOSTED", "FAIL", f"self-hosted runner in job '{job}' (not allowlisted)")
+                continue
+            runs_on_indent[0] = None
         if stripped.startswith("timeout-minutes:"):
-            job_has_timeout = True
+            # ジョブ直下（メンバーと同じインデント）のみ有効。ステップ内 with: 等の偽装を数えない。
+            # 値は 1..360 の範囲のみ有効とする（0 や桁違いの値は存在しないものとして扱う）。
+            if job_member_indent[0] is not None and ind == job_member_indent[0]:
+                m_to = re.match(r"timeout-minutes:\s*(\d+)\s*$", stripped)
+                if m_to and 1 <= int(m_to.group(1)) <= 360:
+                    job_has_timeout = True
         if stripped.startswith("environment:"):
             job_has_env = True
             if "production" in stripped and fname != "deploy-controlled.yml":
@@ -186,7 +212,10 @@ def check_file(path):
                     "(it unlocks the production environment secrets)")
         if stripped.startswith("concurrency:"):
             job_has_concurrency = True
-        if stripped.startswith("runs-on:") and ("self-hosted" in stripped or "aigent-deploy" in stripped):
+        if stripped.startswith("runs-on:"):
+            runs_on_indent[0] = ind
+        if stripped.startswith("runs-on:") and ("self-hosted" in stripped.lower() or "aigent-deploy" in stripped.lower()):
+            job_selfhosted[0] = True
             if (fname, job) not in SELFHOSTED_ALLOW:
                 add(path, i, "WF-SELFHOSTED", "FAIL", f"self-hosted runner in job '{job}' (not allowlisted)")
             elif (fname, job) in SELFHOSTED_ALLOW:

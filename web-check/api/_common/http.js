@@ -109,23 +109,49 @@ const parseIPv4 = (host) => {
   return parts.every((n) => n <= 255) ? parts : null;
 };
 
+const isPrivateIPv4 = (v4) => {
+  const [a, b] = v4;
+  return (
+    a === 0 || a === 10 || a === 127 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 169 && b === 254) ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    a >= 224
+  );
+};
+
+// IPv6埋め込みIPv4（v4-mapped ::ffff:0:0/96、v4-translated ::ffff:0:0:0/96相当、
+// NAT64 64:ff9b::/96、6to4 2002::/16）から内包IPv4を取り出す。
+// これらを素通しすると 127.0.0.1 / 169.254.169.254 等への到達が可能になるため、
+// 内包IPv4にv4判定を適用する。
+const embeddedIPv4 = (host) => {
+  const dotted = parseIPv4(host.slice(host.lastIndexOf(':') + 1));
+  const hexPair = (s) => {
+    const m = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(s);
+    if (!m) return null;
+    const hi = parseInt(m[1], 16); const lo = parseInt(m[2], 16);
+    return [hi >> 8, hi & 255, lo >> 8, lo & 255];
+  };
+  let m;
+  if ((m = /^::ffff:(?:0:)?(.+)$/.exec(host))) return dotted || hexPair(m[1]);
+  if ((m = /^64:ff9b(?::1)?::(.+)$/.exec(host))) return dotted || hexPair(m[1]);
+  if ((m = /^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4}):/.exec(host))) {
+    const hi = parseInt(m[1], 16); const lo = parseInt(m[2], 16);
+    return [hi >> 8, hi & 255, lo >> 8, lo & 255];
+  }
+  return null;
+};
+
 export const isPrivateHost = (hostname) => {
   const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
   if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
   const v4 = parseIPv4(host);
-  if (v4) {
-    const [a, b] = v4;
-    return (
-      a === 0 || a === 10 || a === 127 ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 169 && b === 254) ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 198 && (b === 18 || b === 19)) ||
-      a >= 224
-    );
-  }
+  if (v4) return isPrivateIPv4(v4);
   if (host.includes(':')) {
+    const embedded = embeddedIPv4(host);
+    if (embedded && isPrivateIPv4(embedded)) return true;
     const first = host.split(':')[0];
     return host === '::1' || host === '::' || /^fe[89ab]/.test(first) || /^f[cd]/.test(first);
   }
@@ -237,8 +263,9 @@ const fetchWithGuards = async (method, url, init, opts) => {
   }
   let m = method;
   let body = init.body;
+  let headers = init.headers;
   for (let hop = 0; hop <= 5; hop++) {
-    const res = await pinnedRequest(m, current, { ...init, body }, addresses);
+    const res = await pinnedRequest(m, current, { ...init, headers, body }, addresses);
     if (![301, 302, 303, 307, 308].includes(res.status)) return res;
     const loc = res.headers.get('location');
     if (!loc || hop === 5) return res;
@@ -248,6 +275,14 @@ const fetchWithGuards = async (method, url, init, opts) => {
       body = undefined;
     }
     const next = new URL(loc, current.href);
+    // 認証情報は同一オリジン内でのみ維持する（fetch仕様）。
+    // クロスオリジン／https→httpダウングレードでは Authorization/Cookie を除去する。
+    const downgrade = current.protocol === 'https:' && next.protocol !== 'https:';
+    if (next.origin !== current.origin || downgrade) {
+      headers = Object.fromEntries(
+        Object.entries(headers || {}).filter(([k]) => !['authorization', 'cookie'].includes(k.toLowerCase())),
+      );
+    }
     ({ parsed: current, addresses } = await resolvePublicTarget(next.href));
   }
 };
