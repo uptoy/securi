@@ -46,12 +46,12 @@ const apiFiles = fs
   .filter((dirent) => dirent.isFile() && dirent.name.endsWith('.js'));
 process.env.WC_SERVER = 'true'; // Tells middleware to return in non-lambda mode
 
-// Enable CORS
-app.use(
-  cors({
-    origin: process.env.API_CORS_ORIGIN || '*',
-  }),
-);
+// CORS は既定で無効（同一オリジンのGUIのみ）。外部クライアントからの利用時のみ
+// API_CORS_ORIGIN を明示設定する。従来の '*' 既定は、悪意あるサイトのブラウザ経由で
+// loopback APIを駆動・読み取り可能にしていたため廃止した（F-11是正）。
+if (process.env.API_CORS_ORIGIN) {
+  app.use(cors({ origin: process.env.API_CORS_ORIGIN }));
+}
 
 // Sits above the GUI catch-all, so it still answers even when the app itself is broken
 app.get('/healthz', (req, res) => {

@@ -2,8 +2,13 @@ name: poc-checks
 on:
   push:
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: poc-checks-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   poc:
     runs-on: ubuntu-latest
@@ -12,8 +17,10 @@ jobs:
       run:
         working-directory: poc
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: poc/.nvmrc
       - run: npm ci
@@ -39,22 +46,38 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Secret gate on PR/push diff (R11-01)
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
+          GITHUB_BASE_REF: ${{ github.base_ref }}
         run: |
           set -eu
           base="${PR_BASE:-$PUSH_BEFORE}"
           if ! git rev-parse -q --verify "${base}^{commit}" >/dev/null 2>&1; then
-            if git rev-parse -q --verify HEAD~1 >/dev/null 2>&1; then
-              base="$(git rev-parse HEAD~1)"
-            else
-              echo "check-secrets: no base commit available; nothing to scan"
-              exit 0
-            fi
+            # New branch (before=0000...) or workflow_dispatch: diff against
+            # the merge-base with the default branch so ALL new commits are
+            # scanned (HEAD~1 would scan only the tip commit).
+            base=""
+            for ref in "origin/${GITHUB_BASE_REF:-}" "origin/main" "origin/master"; do
+              [ -n "$ref" ] && [ "$ref" != "origin/" ] || continue
+              if git rev-parse -q --verify "${ref}^{commit}" >/dev/null 2>&1; then
+                base="$(git merge-base HEAD "$ref" 2>/dev/null || true)"
+                [ -n "$base" ] && break
+              fi
+            done
           fi
-          scripts/check-secrets.sh "$base"
+          if [ -z "$base" ] || ! git rev-parse -q --verify "${base}^{commit}" >/dev/null 2>&1; then
+            echo "check-secrets: no diff base available; failing closed"
+            exit 1
+          fi
+          if [ "$base" = "$(git rev-parse HEAD)" ]; then
+            echo "check-secrets: no new commits vs default branch; diff scan empty (security-policy full-history gitleaks job covers history)"
+          else
+            echo "check-secrets: scanning additions since ${base}"
+            scripts/check-secrets.sh "$base"
+          fi

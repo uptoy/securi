@@ -1,0 +1,9 @@
+# gitleaks configuration (DevSecOps v1.0, 2026-12-22).
+# [extend] useDefault=true loads the builtin ruleset (top-level useDefault is ignored by gitleaks v8 — verified 2026-12-22). path allowlists are NOT
+# pre-registered here — false positives go through docs/security/EXCEPTIONS.md
+# (EXC-YYYY-NNN) and .gitleaksignore fingerprints linked to the register.
+# Diff-scanning gate remains scripts/check-secrets.sh (R11-01).
+title = "securi gitleaks config"
+
+[extend]
+useDefault = true

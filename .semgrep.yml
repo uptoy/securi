@@ -1,0 +1,29 @@
+# Committed Semgrep ruleset (DevSecOps v1.0, 2026-12-22).
+# Executed in CI (security-policy, poc/src + poc/bin). Local verification
+# 2026-12-22 (ALL FIX v3.0): semgrep 1.189.0 scan -> 0 findings. The local
+# semgrep binary remains broken (stale venv shebang); CI uses the container
+# image, whose digest pin is approval-pending.
+rules:
+  - id: securi-no-eval
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: eval() executes arbitrary code; never use with dynamic input.
+    pattern: eval(...)
+
+  - id: securi-no-new-function
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: new Function(...) is eval-equivalent; avoid dynamic code execution.
+    pattern: new Function(...)
+
+  - id: securi-no-innerhtml-assign
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: Assigning to innerHTML can introduce XSS; use textContent or a sanitizer.
+    pattern: $X.innerHTML = $Y
+
+  - id: securi-child-process-exec-sync
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: "execSync with a composed command risks OS command injection; prefer execFileSync/spawnSync with argv arrays and validated input. (A require-scoped exec() rule was removed 2026-12-22 because pattern-inside cannot span the require statement to later calls, so it never fired.)"
+    pattern: execSync(...)

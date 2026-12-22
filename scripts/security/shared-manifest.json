@@ -1,0 +1,14 @@
+{
+  "shared-version": "2026-12-22.6",
+  "canonical": "securi:scripts/security",
+  "files": {
+    "check-workflows.py": "a0feed06cb30f0f30a19ebb0ba34376f9323528101a855fa8385b417c2963a54",
+    "check-compose.py": "e7c8d9ee09c828f8c7d2169d749278c9aa908024cb07589d93a891727a5e5e53",
+    "check-exceptions.py": "14e3053caa00e45e8d1cd9e5fbc2c879b3e34f5503128da9ddb5795a59fd41ae",
+    "check-headers.sh": "8e1eaa6b86898b1d68a4a9177f08a0627c2fb772d006aac2af99123c8cb07778",
+    "prod-audit.sh": "0194b0858bd23dbbf614f01ace60d1c2ee6ba9b8604cc873303e74a67e2e352e",
+    "check-shared-manifest.py": "a6fd0001491c4d8f4c7a1deaac36cba5f91dcd97490651e64e7709c62769e1dc",
+    "history-scan.sh": "d7619d74c7674532234d14a7e09832bea0df0ded5a0f12eb0eb7c4a013998a57",
+    "tests/test_checkers.py": "756fdf22b1081c4e84e08371f14c50691278376ae19e40faff844c33a3588ba8"
+  }
+}

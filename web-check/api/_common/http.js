@@ -2,6 +2,11 @@
 // opts.headers, opts.auth, opts.timeout, opts.validateStatus; returns
 // { data, status, statusText, headers, url }; throws errors with response/code
 
+import dns from 'node:dns';
+import http from 'node:http';
+import https from 'node:https';
+import zlib from 'node:zlib';
+
 const DEFAULT_TIMEOUT = 60000;
 
 const buildAuth = (auth) => {
@@ -90,6 +95,163 @@ export const isBotCheck = ({ status, headers, data }) =>
 // The result for a check that only got a bot check back
 export const BOT_CHECK_ERROR = { error: "Site returned a bot check, so couldn't be checked" };
 
+// 内部ネットワークへのSSRFを防ぐ対象検証（F-11是正＋TOCTOU解消）。
+// リテラルIP・localhost・解決結果がprivateなホストを遮断し、解決した公開IPへ
+// 接続をピン留めする（Host/SNIは元のホスト名）。リダイレクトはホップごとに
+// 再解決・再検証・再ピン留めするため、DNSリバインディングで内部へ向け直せない。
+// ローカル開発でのみ WEB_CHECK_ALLOW_PRIVATE=1 で緩和可。
+const allowPrivate = () => process.env.WEB_CHECK_ALLOW_PRIVATE === '1';
+
+const parseIPv4 = (host) => {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return null;
+  const parts = m.slice(1).map(Number);
+  return parts.every((n) => n <= 255) ? parts : null;
+};
+
+export const isPrivateHost = (hostname) => {
+  const host = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
+  const v4 = parseIPv4(host);
+  if (v4) {
+    const [a, b] = v4;
+    return (
+      a === 0 || a === 10 || a === 127 ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 169 && b === 254) ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      a >= 224
+    );
+  }
+  if (host.includes(':')) {
+    const first = host.split(':')[0];
+    return host === '::1' || host === '::' || /^fe[89ab]/.test(first) || /^f[cd]/.test(first);
+  }
+  return false;
+};
+
+export const resolvePublicTarget = async (url) => {
+  let u;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new Error(`Invalid URL: ${url}`);
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    throw new Error(`Unsupported scheme: ${u.protocol}`);
+  }
+  if (allowPrivate()) return { parsed: u, addresses: null };
+  const host = u.hostname;
+  if (isPrivateHost(host)) throw new Error(`Blocked non-public target: ${host}`);
+  if (parseIPv4(host)) return { parsed: u, addresses: [{ address: host, family: 4 }] };
+  if (host.includes(':')) {
+    return { parsed: u, addresses: [{ address: host.replace(/^\[|\]$/g, ''), family: 6 }] };
+  }
+  let addrs;
+  try {
+    addrs = await dns.promises.lookup(host, { all: true });
+  } catch {
+    // DNS解決失敗: 検証済みアドレスなしでは接続しない（解決し直しての接続を許さない）
+    return { parsed: u, addresses: [] };
+  }
+  if (addrs.some((a) => isPrivateHost(a.address))) {
+    throw new Error(`Blocked non-public resolved target: ${host}`);
+  }
+  return { parsed: u, addresses: addrs };
+};
+
+export const assertPublicTarget = async (url) => {
+  await resolvePublicTarget(url);
+};
+
+const collectStream = (stream) => new Promise((resolve, reject) => {
+  const chunks = [];
+  stream.on('data', (c) => chunks.push(c));
+  stream.on('end', () => resolve(Buffer.concat(chunks)));
+  stream.on('error', reject);
+});
+
+// 検証済みIPへ接続し、Host/SNIは元のホスト名のままにする（poc側probeと同型）。
+// これにより「検証したIP」と「実際に接続するIP」が常に一致する。
+const pinnedRequest = async (method, urlObj, init, addresses) => {
+  if (addresses && addresses.length === 0) {
+    const e = new Error(`getaddrinfo ENOTFOUND ${urlObj.hostname}`);
+    e.code = 'ENOTFOUND';
+    throw e;
+  }
+  const isHttps = urlObj.protocol === 'https:';
+  const pinned = addresses?.[0];
+  const options = {
+    protocol: urlObj.protocol,
+    method,
+    hostname: pinned ? pinned.address : urlObj.hostname.replace(/^\[|\]$/g, ''),
+    port: urlObj.port ? Number(urlObj.port) : (isHttps ? 443 : 80),
+    path: urlObj.pathname + urlObj.search,
+    headers: { host: urlObj.host, ...init.headers },
+    agent: false,
+    maxHeaderSize: 16384,
+    signal: init.signal,
+    ...(isHttps ? { servername: urlObj.hostname.replace(/^\[|\]$/g, ''), rejectUnauthorized: true } : {}),
+    ...(pinned ? { family: pinned.family } : {}),
+  };
+  const transport = isHttps ? https : http;
+  const res = await new Promise((resolve, reject) => {
+    const req = transport.request(options, resolve);
+    req.on('error', reject);
+    if (init.body !== undefined && init.body !== null) req.write(init.body);
+    req.end();
+  });
+  const headers = new Headers();
+  for (let i = 0; i + 1 < res.rawHeaders.length; i += 2) {
+    try { headers.append(res.rawHeaders[i], res.rawHeaders[i + 1]); } catch { /* ignore invalid header */ }
+  }
+  return {
+    status: res.statusCode,
+    statusText: res.statusMessage || '',
+    headers,
+    url: urlObj.href,
+    cancel: () => res.destroy(),
+    arrayBuffer: async () => {
+      const enc = String(res.headers['content-encoding'] || '').toLowerCase();
+      let stream = res;
+      if (enc === 'gzip') stream = res.pipe(zlib.createGunzip());
+      else if (enc === 'deflate') stream = res.pipe(zlib.createInflate());
+      else if (enc === 'br') stream = res.pipe(zlib.createBrotliDecompress());
+      const buf = await collectStream(stream);
+      return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    },
+  };
+};
+
+const fetchWithGuards = async (method, url, init, opts) => {
+  let { parsed: current, addresses } = await resolvePublicTarget(url);
+  if (opts.redirect && opts.redirect !== 'follow') {
+    const res = await pinnedRequest(method, current, init, addresses);
+    if (opts.redirect === 'error' && [301, 302, 303, 307, 308].includes(res.status) && res.headers.get('location')) {
+      res.cancel();
+      throw new Error('Redirect mode is set to error');
+    }
+    return res;
+  }
+  let m = method;
+  let body = init.body;
+  for (let hop = 0; hop <= 5; hop++) {
+    const res = await pinnedRequest(m, current, { ...init, body }, addresses);
+    if (![301, 302, 303, 307, 308].includes(res.status)) return res;
+    const loc = res.headers.get('location');
+    if (!loc || hop === 5) return res;
+    res.cancel();
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && m === 'POST')) {
+      m = 'GET';
+      body = undefined;
+    }
+    const next = new URL(loc, current.href);
+    ({ parsed: current, addresses } = await resolvePublicTarget(next.href));
+  }
+};
+
 const send = async (method, url, body, opts = {}) => {
   const finalUrl = appendParams(url, opts.params);
   const headers = { 'user-agent': UA };
@@ -103,7 +265,6 @@ const send = async (method, url, body, opts = {}) => {
   const init = {
     method,
     headers,
-    redirect: opts.redirect || 'follow',
     signal: AbortSignal.timeout(opts.timeout || DEFAULT_TIMEOUT),
   };
 
@@ -118,7 +279,7 @@ const send = async (method, url, body, opts = {}) => {
 
   let response;
   try {
-    response = await fetch(finalUrl, init);
+    response = await fetchWithGuards(method, finalUrl, init, opts);
   } catch (error) {
     throw wrapNetworkError(error);
   }

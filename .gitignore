@@ -95,3 +95,13 @@ securi-oss-audit-v2/REMAINING-2026-12-13.md
 
 # Browser review tool output (screenshots/logs, not source)
 .playwright-cli/
+
+# --- DevSecOps hygiene (2026-12-22) ---
+.env.bak*
+*.env.bak
+*.pem.bak
+.trivy-cache/
+sbom.spdx.json
+*.sarif
+gitleaks-report.json
+.gitleaks-history-state.txt

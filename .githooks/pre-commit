@@ -1,2 +1,23 @@
 #!/usr/bin/env bash
-exec "$(git rev-parse --show-toplevel)/scripts/check-secrets.sh"
+# DevSecOps v1.0 (2026-12-22): local fast gate. CI (security-policy workflow)
+# runs the same checks fail-closed; local hooks only add early feedback.
+# SECSKIP=1 skips locally (CI still gates). Enable: git config core.hooksPath .githooks
+set -u
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+if [ -n "${SECSKIP:-}" ]; then
+  echo "SECSKIP set: skipping local security pre-commit (CI remains the gate)" >&2
+  exit 0
+fi
+
+# R11-01 inflow gate (existing, fail-closed)
+scripts/check-secrets.sh || exit 1
+
+# Gitleaks staged scan (warn-and-pass locally if binary missing; CI gates)
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks protect --staged --redact --config .gitleaks.toml \
+    || { echo "gitleaks: possible secrets in staged changes (values redacted above)" >&2; exit 1; }
+else
+  echo "warning: gitleaks not found locally; security-policy CI job is the gate" >&2
+fi
+exit 0

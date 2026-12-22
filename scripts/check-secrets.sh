@@ -54,11 +54,24 @@ if [ -n "$BASE" ]; then
 fi
 
 added_lines() { # $1=file -> added lines (secretscan:allow filtered) on stdout
+  # v3.0: git failures must propagate (exit 2), never masquerade as "no lines".
+  # Content lines starting with '+' are scanned too (strip exactly one '+');
+  # only the '+++ b/path' diff header is excluded.
+  local tmp rc
+  tmp=$(mktemp) || return 2
   if [ -n "$BASE" ]; then
-    git diff -U0 "${BASE}...HEAD" -- "$1"
+    git diff -U0 "${BASE}...HEAD" -- "$1" > "$tmp"
   else
-    git diff --cached -U0 -- "$1"
-  fi | grep -E '^\+[^+]' | sed 's/^+//' | grep -v 'secretscan:allow' || true
+    git diff --cached -U0 -- "$1" > "$tmp"
+  fi
+  rc=$?
+  if [ "$rc" -ne 0 ]; then rm -f "$tmp"; return 2; fi
+  grep -E '^\+' "$tmp" | grep -vE '^\+\+\+ ' | sed 's/^+//' | grep -v 'secretscan:allow'
+  rc=$?
+  rm -f "$tmp"
+  # grep exits 1 when no lines survive the filter; that is not an error here.
+  [ "$rc" -eq 1 ] && return 0
+  return "$rc"
 }
 
 fail=0
@@ -66,9 +79,18 @@ fail=0
 # checks only on hit lines. The previous per-line x per-pattern fork loop took
 # 10+ minutes on a 78-file staged set (fork overhead), making commits impractical.
 COMBINED=$(printf '%s\n' "${PATTERNS[@]}" | paste -sd '|' -)
+FILELIST=$(mktemp) || { echo "check-secrets: mktemp failed" >&2; exit 2; }
+trap 'rm -f "$FILELIST"' EXIT
+if [ -n "$BASE" ]; then
+  git diff --name-only --diff-filter=AM "${BASE}...HEAD" -- . "${EXCLUDE_PATHSPEC[@]}" > "$FILELIST" \
+    || { echo "check-secrets: failed to list changed files" >&2; exit 2; }
+else
+  git diff --cached --name-only --diff-filter=AM -- . "${EXCLUDE_PATHSPEC[@]}" > "$FILELIST" \
+    || { echo "check-secrets: failed to list staged files" >&2; exit 2; }
+fi
 while IFS= read -r file; do
   [ -z "$file" ] && continue
-  added=$(added_lines "$file")
+  added=$(added_lines "$file") || { echo "check-secrets: failed to read additions for $file" >&2; exit 2; }
   [ -z "$added" ] && continue
   hit_lines=$(printf '%s\n' "$added" | grep -E "$COMBINED" || true)
   [ -z "$hit_lines" ] && continue
@@ -76,7 +98,17 @@ while IFS= read -r file; do
     for p in "${PATTERNS[@]}"; do
       if printf '%s' "$line" | grep -qE "$p"; then
         hit=$(printf '%s' "$line" | grep -oE "$p" | head -1)
-        if [ "$p" = "$IP_PATTERN" ] && printf '%s' "$hit" | grep -qE "$IGNORE_IP"; then continue; fi
+        if [ "$p" = "$IP_PATTERN" ]; then
+          # v3.0: check every IP on the line, not only the first match.
+          _bad_ip=0
+          while IFS= read -r _ip; do
+            [ -z "$_ip" ] && continue
+            printf '%s' "$_ip" | grep -qE "$IGNORE_IP" || _bad_ip=1
+          done <<EOF2
+$(printf '%s' "$line" | grep -oE "$p")
+EOF2
+          [ "$_bad_ip" -eq 0 ] && continue
+        fi
         if [ "$p" = "$LOCAL_BARE_PATTERN" ]; then
           host=$(printf '%s' "$hit" | grep -oE '[A-Za-z0-9-]+\.local' | head -1 || true)
           [ "$host" = "Dockerfile.local" ] && continue
@@ -90,13 +122,8 @@ while IFS= read -r file; do
     [ "$fail" -ne 0 ] && break
   done <<< "$hit_lines"
   [ "$fail" -ne 0 ] && break
-done < <(
-  if [ -n "$BASE" ]; then
-    git diff --name-only --diff-filter=AM "${BASE}...HEAD" -- . "${EXCLUDE_PATHSPEC[@]}"
-  else
-    git diff --cached --name-only --diff-filter=AM -- . "${EXCLUDE_PATHSPEC[@]}"
-  fi
-)
+done < "$FILELIST"
+# (file list was materialized above with explicit git status checking)
 
 if [ "$fail" -ne 0 ]; then
   echo "Commit blocked by scripts/check-secrets.sh. Remove the value, or mark the line with 'secretscan:allow' if it is a test fixture."

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# DevSecOps v1.0 (2026-12-22): policy checkers before push.
+# Heavy gates (poc coverage suite) stay in CI. SECSKIP=1 skips locally.
+# Enable: git config core.hooksPath .githooks
+set -u
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+if [ -n "${SECSKIP:-}" ]; then
+  echo "SECSKIP set: skipping local security pre-push (CI remains the gate)" >&2
+  exit 0
+fi
+
+if command -v python3 >/dev/null 2>&1; then
+  python3 scripts/security/check-workflows.py . || exit 1
+  python3 scripts/security/check-compose.py . || exit 1
+  python3 scripts/security/check-exceptions.py . || exit 1
+  python3 scripts/security/check-shared-manifest.py . || exit 1
+else
+  echo "warning: python3 not found; policy checks deferred to CI security-policy job" >&2
+fi
+exit 0

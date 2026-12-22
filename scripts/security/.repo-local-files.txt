@@ -1,0 +1,3 @@
+# repo-specific files under scripts/security/ (not part of the shared set)
+compose-policy.json
+restore-drill.sh
