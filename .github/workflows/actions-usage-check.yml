@@ -1,0 +1,91 @@
+name: actions-usage-check
+
+# Weekly free-quota watchdog: sums GitHub-hosted job-minutes for this repo
+# over the last 30 days and opens/updates an issue when the run-rate would
+# exceed the shared free allowance. See docs/security/CI_COST_OPTIMIZATION.md.
+on:
+  schedule:
+    - cron: '0 9 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: actions-usage-check-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  usage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Measure Actions usage (last 30 days)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, sys, urllib.request, urllib.parse
+          from datetime import datetime, timedelta, timezone
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tok = os.environ["GH_TOKEN"]
+          def get(url):
+              req = urllib.request.Request(url, headers={
+                  "Authorization": f"Bearer {tok}",
+                  "Accept": "application/vnd.github+json"})
+              with urllib.request.urlopen(req, timeout=60) as r:
+                  return json.load(r)
+          cutoff = datetime.now(timezone.utc) - timedelta(days=30)
+          fmt = "%Y-%m-%dT%H:%M:%SZ"
+          total_min = 0.0
+          runs_seen = 0
+          for page in range(1, 11):
+              data = get(f"https://api.github.com/repos/{repo}/actions/runs?per_page=100&page={page}")
+              runs = data.get("workflow_runs") or []
+              if not runs:
+                  break
+              stop = False
+              for run in runs:
+                  created = datetime.strptime(run["created_at"], fmt).replace(tzinfo=timezone.utc)
+                  if created < cutoff:
+                      stop = True
+                      break
+                  runs_seen += 1
+                  jobs = get(f"https://api.github.com/repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100")
+                  for job in jobs.get("jobs") or []:
+                      if "self-hosted" in str(job.get("labels")):
+                          continue
+                      s, c = job.get("started_at"), job.get("completed_at")
+                      if s and c:
+                          total_min += (datetime.strptime(c, fmt) - datetime.strptime(s, fmt)).total_seconds() / 60
+              if stop:
+                  break
+          print(f"repo={repo} runs_30d={runs_seen} hosted_job_minutes_30d={total_min:.0f}")
+          # Free allowance is account-wide (2000 min/month across repos);
+          # warn when this repo alone runs hot enough to threaten it.
+          threshold = 1200
+          title = "[actions-usage] monthly minutes run-rate warning"
+          if total_min > threshold:
+              q = urllib.parse.urlencode({"state": "open", "per_page": 100})
+              issues = get(f"https://api.github.com/repos/{repo}/issues?{q}")
+              existing = [i for i in issues if i.get("title") == title]
+              body = (f"GitHub-hosted job-minutes (last 30d, this repo): {total_min:.0f} "
+                      f"(threshold {threshold}; free allowance is 2000/month account-wide). "
+                      f"See docs/security/CI_COST_OPTIMIZATION.md. Run: {os.environ.get('GITHUB_SERVER_URL')}/{repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID')}")
+              if existing:
+                  url = existing[0]["url"]
+                  req = urllib.request.Request(url, data=json.dumps({"body": body}).encode(),
+                      headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json", "Content-Type": "application/json"}, method="PATCH")
+                  urllib.request.urlopen(req, timeout=60).read()
+                  print("updated existing warning issue")
+              else:
+                  req = urllib.request.Request(f"https://api.github.com/repos/{repo}/issues",
+                      data=json.dumps({"title": title, "body": body}).encode(),
+                      headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.github+json", "Content-Type": "application/json"}, method="POST")
+                  urllib.request.urlopen(req, timeout=60).read()
+                  print("created warning issue")
+          else:
+              print("below threshold; no issue")
+          PYEOF

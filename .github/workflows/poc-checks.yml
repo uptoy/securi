@@ -1,6 +1,7 @@
 name: poc-checks
 on:
   push:
+    branches: [main, develop]
   pull_request:
   workflow_dispatch:
 permissions:

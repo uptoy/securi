@@ -3,7 +3,7 @@ on:
   schedule:
     # Nightly 03:00 JST (UTC+9). Scoped mutation run takes ~10-25 min
     # depending on runner cores; kept off PR CI (poc-checks.yml) by design.
-    - cron: '0 18 * * *'
+    - cron: '0 18 * * 1'
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,7 +14,7 @@ concurrency:
 jobs:
   mutation:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 35
     defaults:
       run:
         working-directory: poc

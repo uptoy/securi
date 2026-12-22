@@ -5,6 +5,7 @@ name: security-policy
 # byte-identical to the other repos; check-workflows.py enforces SHA pins.
 on:
   push:
+    branches: [main, develop]
   pull_request:
   workflow_dispatch:
 

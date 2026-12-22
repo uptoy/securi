@@ -26,7 +26,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 SEC_DIR = ROOT / "scripts" / "security"
 CANARY = "CANARYSECRETVALUE99"
-FAKE_TOKEN = "ghp_" + ("Ab1" * 14)  # constructed; literal trips secret scanners
+FAKE_TOKEN = "ghp_" + "Ab1Cd2Ef3Gh4Ij5Kl6Mn7Op8Qr9St0Uv1"  # constructed; literal trips secret scanners
 
 
 def run_checker(script, target, extra=()):
