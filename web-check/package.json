@@ -48,7 +48,7 @@
     "prop-types": "^15.8.1",
     "psl": "^1.15.0",
     "puppeteer": "24.43.1",
-    "puppeteer-core": "24.43.1",
+    "puppeteer-core": "26.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-is": "^19.3.1",
