@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template: replace __HOME__ with the Mac user's home, then install with
+     launchctl bootstrap gui/$(id -u) <file>. Remove with launchctl bootout. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.github.aigent.actions-usage</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/python3</string>
+    <string>__HOME__/Desktop/president/projects/securi/scripts/security/actions-usage-local.py</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Weekday</key>
+    <integer>2</integer>
+    <key>Hour</key>
+    <integer>9</integer>
+    <key>Minute</key>
+    <integer>17</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__HOME__/Library/Logs/aigent-actions-usage.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/Library/Logs/aigent-actions-usage.log</string>
+</dict>
+</plist>

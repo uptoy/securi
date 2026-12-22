@@ -27,7 +27,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 - <<'PYEOF'
-          import json, os, sys, urllib.request, urllib.parse
+          import json, math, os, sys, urllib.request, urllib.parse
           from datetime import datetime, timedelta, timezone
           repo = os.environ["GITHUB_REPOSITORY"]
           tok = os.environ["GH_TOKEN"]
@@ -59,7 +59,7 @@ jobs:
                           continue
                       s, c = job.get("started_at"), job.get("completed_at")
                       if s and c:
-                          total_min += (datetime.strptime(c, fmt) - datetime.strptime(s, fmt)).total_seconds() / 60
+                          total_min += max(1, math.ceil((datetime.strptime(c, fmt) - datetime.strptime(s, fmt)).total_seconds() / 60))
               if stop:
                   break
           print(f"repo={repo} runs_30d={runs_seen} hosted_job_minutes_30d={total_min:.0f}")

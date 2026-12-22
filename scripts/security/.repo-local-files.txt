@@ -1,3 +1,5 @@
 # repo-specific files under scripts/security/ (not part of the shared set)
 compose-policy.json
 restore-drill.sh
+actions-usage-local.py
+com.github.aigent.actions-usage.plist

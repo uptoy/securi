@@ -1,14 +1,14 @@
 {
-  "shared-version": "2026-12-22.9",
+  "shared-version": "2026-12-22.10",
   "canonical": "securi:scripts/security",
   "files": {
-    "check-workflows.py": "a0feed06cb30f0f30a19ebb0ba34376f9323528101a855fa8385b417c2963a54",
+    "check-workflows.py": "d75c52f8cc771b308dfe7e946dcabf5aea91b44ea1a98edc871bff32e0992202",
     "check-compose.py": "e7c8d9ee09c828f8c7d2169d749278c9aa908024cb07589d93a891727a5e5e53",
     "check-exceptions.py": "14e3053caa00e45e8d1cd9e5fbc2c879b3e34f5503128da9ddb5795a59fd41ae",
     "check-headers.sh": "8e1eaa6b86898b1d68a4a9177f08a0627c2fb772d006aac2af99123c8cb07778",
     "prod-audit.sh": "0194b0858bd23dbbf614f01ace60d1c2ee6ba9b8604cc873303e74a67e2e352e",
     "check-shared-manifest.py": "a6fd0001491c4d8f4c7a1deaac36cba5f91dcd97490651e64e7709c62769e1dc",
     "history-scan.sh": "d7619d74c7674532234d14a7e09832bea0df0ded5a0f12eb0eb7c4a013998a57",
-    "tests/test_checkers.py": "1b12647990017c8462136256f5d13b1f43abfebc77f77994c1e5696c4e4491d0"
+    "tests/test_checkers.py": "da1392f7113b1b5ce1fc54c1279274dc5d091d7bbd3c99bcee7684e9bd20e9b5"
   }
 }

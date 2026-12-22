@@ -616,6 +616,22 @@ class RequiredGateTest(unittest.TestCase):
         rc, out = run_checker("check-compose.py", d)
         self.assertEqual(rc, 1, out)
 
+    def test_selfhosted_without_timeout_fails(self):
+        wf = GATE_WORKFLOW + """  deploy-production:
+    runs-on: [self-hosted, aigent-deploy]
+    steps:
+      - run: echo deploy
+"""
+        # deploy-production is allowlisted only in deploy-controlled.yml;
+        # here it sits in security-policy.yml without timeout-minutes.
+        d = make_bad_root({
+            ".github/workflows/security-policy.yml": wf,
+            "docker-compose.yml": "services:\n  app:\n    image: busybox:latest\n",
+        })
+        rc, out = run_checker("check-workflows.py", d)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("WF-SELFHOSTED-TIMEOUT", out)
+
     def test_unscanned_override_is_discovered(self):
         # policy scan list names only docker-compose.yml; a privileged
         # override beside it must still be caught.
