@@ -30,7 +30,7 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/core": "10.2.0",
     "@types/node": "22.20.8",
     "dependency-cruiser": "18.9.1",
     "eslint": "10.17.0",
