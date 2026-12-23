@@ -316,14 +316,23 @@ function assertDnsSignal(signal: AbortSignal | null | undefined): void {
   }
 }
 
+/**
+ * 外部 signal の abort を action へ一度だけつなぐ名前付きリスナーを登録し、
+ * 正常終了時の removeEventListener 用にハンドラ参照を返す。
+ */
+function addExternalAbortListener(signal: AbortSignal | null | undefined, action: () => void): () => void {
+  const onExternalAbort = (): void => { action(); };
+  signal?.addEventListener('abort', onExternalAbort, { once: true });
+  return onExternalAbort;
+}
+
 async function inspectDnssec(name: string, validateDnssec: ValidateDnssecFn | undefined, timeoutMs: number, signal?: AbortSignal | null): Promise<DnsCheck> {
   if (typeof validateDnssec !== 'function') return row(DNSSEC, name, dnssecResult());
   // 中断後に検証を始めない (R09-05)。未確認の行で返し、完了したとは言わない。
   if (isSignalAborted(signal)) return row(DNSSEC, name, dnssecResult());
 
   const controller = new AbortController();
-  const onExternalAbort = (): void => { controller.abort(signal?.reason); };
-  signal?.addEventListener('abort', onExternalAbort, { once: true });
+  const onExternalAbort = addExternalAbortListener(signal, () => { controller.abort(signal?.reason); });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<string>((resolve) => {
     timer = setTimeout(() => {
@@ -331,8 +340,9 @@ async function inspectDnssec(name: string, validateDnssec: ValidateDnssecFn | un
       controller.abort();
     }, timeoutMs);
   });
+  let onAborted: (() => void) | undefined;
   const aborted = new Promise<string>((resolve) => {
-    signal?.addEventListener('abort', () => { resolve('error'); }, { once: true });
+    onAborted = addExternalAbortListener(signal, () => { resolve('error'); });
   });
   try {
     const result: unknown = await Promise.race([
@@ -346,6 +356,7 @@ async function inspectDnssec(name: string, validateDnssec: ValidateDnssecFn | un
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onExternalAbort);
+    if (onAborted !== undefined) signal?.removeEventListener('abort', onAborted);
   }
 }
 
@@ -403,8 +414,7 @@ export async function inspectPublicDns(host: string, { makeResolver = () => new 
   const cancelResolver = (): void => {
     try { resolver.cancel?.(); } catch { /* 中断・期限切れは未確認として扱う */ }
   };
-  const onExternalAbort = (): void => { cancelResolver(); };
-  signal?.addEventListener('abort', onExternalAbort, { once: true });
+  const onExternalAbort = addExternalAbortListener(signal, () => { cancelResolver(); });
   if (aborted()) onExternalAbort();
 
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -414,8 +424,9 @@ export async function inspectPublicDns(host: string, { makeResolver = () => new 
       cancelResolver();
     }, timeoutMs);
   });
+  let onAbortOutcome: (() => void) | undefined;
   const abortOutcome = new Promise<LookupOutcome>((resolve) => {
-    signal?.addEventListener('abort', () => { resolve(FAILED); }, { once: true });
+    onAbortOutcome = addExternalAbortListener(signal, () => { resolve(FAILED); });
   });
   const lookup: LookupFn = (method, queryName) => {
     // 中断後に新規照会を開始しない (R09-05/R16-02)。CAA 遡上もここで止まる。
@@ -447,5 +458,6 @@ export async function inspectPublicDns(host: string, { makeResolver = () => new 
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', onExternalAbort);
+    if (onAbortOutcome !== undefined) signal?.removeEventListener('abort', onAbortOutcome);
   }
 }

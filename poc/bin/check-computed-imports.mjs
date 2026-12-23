@@ -9,43 +9,48 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
 const root = fileURLToPath(new URL('..', import.meta.url));
 const ALLOW = new Set(['bin/portfolio.mjs']);
 const violations = [];
-
 function* walk(dir) {
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) yield* walk(path);
-    else if (path.endsWith('.mjs')) yield path;
-  }
+    for (const name of readdirSync(dir)) {
+        const path = join(dir, name);
+        if (statSync(path).isDirectory())
+            yield* walk(path);
+        else if (path.endsWith('.mjs'))
+            yield path;
+    }
 }
-
 for (const base of ['src', 'bin']) {
-  for (const file of walk(join(root, base))) {
-    const rel = relative(root, file);
-    const text = readFileSync(file, 'utf8');
-    const constStrings = new Set();
-    for (const m of text.matchAll(/const\s+([A-Za-z_$][\w$]*)\s*(?::\s*string\s*)?=\s*(['"`])[^'"`\n]*\2/g)) {
-      constStrings.add(m[1]);
+    for (const file of walk(join(root, base))) {
+        const rel = relative(root, file);
+        const text = readFileSync(file, 'utf8');
+        const constStrings = new Set();
+        for (const m of text.matchAll(/const\s+([A-Za-z_$][\w$]*)\s*(?::\s*string\s*)?=\s*(['"`])[^'"`\n]*\2/g)) {
+            const captured = m[1];
+            if (captured !== undefined)
+                constStrings.add(captured);
+        }
+        if (rel === 'bin/check-computed-imports.mjs')
+            continue;
+        for (const m of text.matchAll(/\b(?:await|return)\s+import\s*\(/g)) {
+            const rest = text.slice(m.index + m[0].length).trimStart();
+            const line = text.slice(0, m.index).split('\n').length;
+            if (rest.startsWith("'") || rest.startsWith('"') || rest.startsWith('`'))
+                continue;
+            const ident = /^[A-Za-z_$][\w$]*/.exec(rest)?.[0];
+            if (ident !== undefined && constStrings.has(ident))
+                continue;
+            if (ALLOW.has(rel))
+                continue;
+            violations.push(`${rel}:${String(line)}: computed import() specifier is not a literal or const-string identifier`);
+        }
     }
-    if (rel === 'bin/check-computed-imports.mjs') continue;
-    for (const m of text.matchAll(/\b(?:await|return)\s+import\s*\(/g)) {
-      const rest = text.slice(m.index + m[0].length).trimStart();
-      const line = text.slice(0, m.index).split('\n').length;
-      if (rest.startsWith("'") || rest.startsWith('"') || rest.startsWith('`')) continue;
-      const ident = /^[A-Za-z_$][\w$]*/.exec(rest)?.[0];
-      if (ident && constStrings.has(ident)) continue;
-      if (ALLOW.has(rel)) continue;
-      violations.push(`${rel}:${line}: computed import() specifier is not a literal or const-string identifier`);
-    }
-  }
 }
-
-if (violations.length) {
-  console.error('computed-import gate FAILED:');
-  for (const v of violations) console.error(`  ${v}`);
-  process.exit(1);
+if (violations.length > 0) {
+    console.error('computed-import gate FAILED:');
+    for (const v of violations)
+        console.error(`  ${v}`);
+    process.exit(1);
 }
 console.log('computed-import gate OK (allowlisted: bin/portfolio.mjs)');

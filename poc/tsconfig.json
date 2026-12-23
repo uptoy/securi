@@ -35,6 +35,12 @@
     "noFallthroughCasesInSwitch": true
   },
   "include": [
-    "src/**/*.mts"
+    "src/**/*.mts",
+    "bin/**/*.mts",
+    "tools/**/*.mts",
+    "deploy/**/*.mts",
+    "test/**/*.mts",
+    "eslint.config.mts",
+    ".dependency-cruiser.mts"
   ]
 }

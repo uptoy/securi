@@ -5,6 +5,18 @@
 - **対象（検証の範囲）**：自社サイトと、ローカルの検証環境（Juice Shop など）だけ。第三者のサイトは、同意を得てから対象にします。
 - **外部の有料APIは使いません。** 能動的な検査（ZAP、ポートスキャン）は検証環境だけで実行します。
 
+## 課題と対象ユーザー
+
+- 自社サイトの公開設定を、外部の有料サービスに頼らずローカルで確認し、結果を比較・検証できるようにします。製品目標仕様の位置付けは [REQUIREMENTS](docs/specifications/REQUIREMENTS.md) を参照してください（目標仕様であり現行実装そのものではありません）。現行の診断範囲と運用は [poc/README.md](poc/README.md) を正とします。
+
+## 差別化
+
+- 独自の診断エンジンを新規に作るのではなく、既存OSSを現地で実行し結果を統合・比較します。各OSSの接続状態の正本は [OSS-INTEGRATION](docs/specifications/OSS-INTEGRATION.md) です（存在と実行は区別します）。
+
+## アーキテクチャ概要
+
+- 入口と診断フロー、依存方向の要約は [OVERVIEW](docs/architecture/OVERVIEW.md)、モジュール対応は [CODE-MAP](docs/architecture/CODE-MAP.md) を参照してください。本書には構成の要点だけを置き、詳細は正本へ委ねます。
+
 ## サイトURL
 
 | 用途 | URL |
@@ -21,7 +33,7 @@
 | [`poc/`](poc/README.md) | 独自の診断エンジン（CLIの simple / tls / detail / internal の4モード。Web診断の入口は simple / detailed などで別経路）、HTML・PDF 生成、ローカル閲覧アプリ。設計は [DESIGN.md](poc/DESIGN.md) |
 | [`securi-oss-audit-v2/`](securi-oss-audit-v2/) | OSS の調査メモ（ツールごとの評価、ライセンス確認、承認記録、テスト計画） |
 | `results/` | 実行結果の保存先（日付ごと）。生データを含むため、公開しない前提で扱う |
-| `REPORT_DESIGN.md` | 判定ルールの設計と、交差検証の暫定決定 |
+| [REPORT_DESIGN](docs/history/REPORT_DESIGN.md) | 履歴（初期の設計草案）。現行の報告書仕様の正本は [REPORT-SPEC](docs/specifications/REPORT-SPEC.md) |
 | `REMAINING-2026-12-13.md` / `RESUME.md` | 作業の進捗と未決定事項の記録 |
 | `web-check/`、`WhatWeb/`、`retire.js/`、`http-observatory/` | 各OSSの作業ツリー（上流のクローン。`.git` は含みません。後述） |
 | `tools/` | 取得スクリプトと検証用の補助（`lab/`）。上流のコピーは含みません |
@@ -37,11 +49,13 @@
 | testssl.sh | `tools/testssl.sh`（vendored） | 3.3dev | 導入済み。自社ホストの TLS 詳細診断を1回実行。loopback lab の安定化コピーは `poc/out/lab-evidence-20261213/testssl-loopback.json`（[BENCHMARK.md §23](securi-oss-audit-v2/BENCHMARK.md)） |
 | webappanalyzer | 未導入 | — | 対象外 |
 
-環境（2026-12-14 時点の開発環境例）：Mac（arm64）、Node 26.9.0、Ruby 3.3.5、Python 3.11.6、git 2.47.0、Docker Desktop 4.102.0。
+環境（2026-12-14 時点の開発環境例）：Mac（arm64）、Node 22（必須。`poc/.nvmrc`、リポジトリ直下の `.nvmrc` を参照）、Ruby 3.3.5、Python 3.11.6、git 2.47.0、Docker Desktop 4.102.0。
 
 ## 導入と取得
 
 上流のクローンと vendored ツールは `.gitignore` で除外しています。再取得には次を使います。
+
+`poc/` の初回セットアップ（Node 22、`npm ci`、テスト実行）と必須コマンドは [SETUP](docs/development/SETUP.md) と [COMMANDS](docs/development/COMMANDS.md) を参照してください。テストの実行に vendored 実ツールの取得は不要です（実スキャンを行う場合だけ取得します）。
 
 ```bash
 DRY_RUN=1 tools/fetch-vendored.sh   # 実行せず、コマンドだけ表示
@@ -103,7 +117,7 @@ docker run --rm aigent-httpobs-local --format json [自社ドメイン] > result
 ```
 
 - 結果（2026-12-12）：grade A+、score 100、テスト 10 件中 9 件合格（SRI のみ不合格、-5）。
-- Observatory はアーカイブ済みで、MDN 版への移行が推奨されています。評価は参考値で、等級判定の根拠にはしません。差分と暫定決定は `REPORT_DESIGN.md` §9 に記録しています（見直し可能）。
+- Observatory はアーカイブ済みで、MDN 版への移行が推奨されています。評価は参考値で、等級判定の根拠にはしません。差分の履歴記録は [REPORT_DESIGN](docs/history/REPORT_DESIGN.md) §9（見直し可能で、現行仕様ではありません）。現行の判定規則は [DIAGNOSTIC-RULES](docs/specifications/DIAGNOSTIC-RULES.md)、報告書の仕様は [REPORT-SPEC](docs/specifications/REPORT-SPEC.md) を正とします。
 
 ### PoC 診断エンジン（`poc/`）
 
@@ -116,6 +130,19 @@ npm run typecheck # tsc --noEmit
 - ローカルの診断は `node bin/diagnose-shared.mjs <新しい出力ディレクトリ>` で実行します（出力先は新規のディレクトリを指定）。
 - 限定閲覧用の見本は `node bin/build-portfolio-demo.mjs <出力ディレクトリ>` で生成します（架空データ）。
 - 本番の配置（Caddy と Basic 認証）と Cloud Run の手順は [deploy/](poc/deploy/) を参照してください。
+
+## デモ
+
+- 架空データの見本（HTML・PDF）は `node bin/build-portfolio-demo.mjs <出力ディレクトリ>` で生成します（[poc/README.md](poc/README.md) の「限定閲覧ポートフォリオ」を参照）。報告書の形式の正本は [REPORT-SPEC](docs/specifications/REPORT-SPEC.md) です。
+
+## 診断精度の方法論とベンチ
+
+- 判定の正本は各チェックの criterion と [DIAGNOSTIC-RULES](docs/specifications/DIAGNOSTIC-RULES.md)、項目一覧は [DIAGNOSTIC-CATALOG](docs/specifications/DIAGNOSTIC-CATALOG.md) です。判定不能を「安全」や「設定なし」に書き換えません。
+- 合成サイトで検知を測る土台は [bench-synth](poc/tools/bench-synth/README.md)、実測の記録と解釈は [BENCHMARK](securi-oss-audit-v2/BENCHMARK.md) を参照してください。本書には数値を転記しません。ベンチの適合率等は埋め込んだ問題への検出指標であり、実サイトの安全性を測るものではありません。
+
+## 安全制約の要点
+
+- 公開診断の接続先の固定方法の正本は [NETWORK-SAFETY](docs/security/NETWORK-SAFETY.md)、全体方針は [SECURITY-POLICY](docs/security/SECURITY-POLICY.md) です。承認の有無の正本は [APPROVAL-REGISTRY](docs/operations/APPROVAL-REGISTRY.md) で、沈黙は承認ではありません。本番反映・能動診断・外部送信は承認が必要です。要点だけを次節に残し、詳細は正本を参照してください。
 
 ## 実行範囲のルール（`poc/` が強制する方針）
 
@@ -142,7 +169,7 @@ Securi が開発したコードはプロプライエタリです（[LICENSE](LIC
 
 ## 未確認・未決定
 
-- 判定ルールと HTTP Observatory の差分の最終判断（暫定は `REPORT_DESIGN.md` §9）。
+- 判定ルールと HTTP Observatory の差分の最終判断（履歴記録は [REPORT_DESIGN](docs/history/REPORT_DESIGN.md) §9。現行の正本は [DIAGNOSTIC-RULES](docs/specifications/DIAGNOSTIC-RULES.md) と [REPORT-SPEC](docs/specifications/REPORT-SPEC.md)）。
 - 情報源（NVD・KEV・endoflife.date）の公式全文の確認。
 - ARM64 での各ツールの動作。実行を確認したのは、Web-Check の API、WhatWeb、Retire.js、HTTP Observatory（Docker）です。
 - Docker Desktop の商用ライセンスの適用、Homebrew の cask 記録（`sudo` が必要）。

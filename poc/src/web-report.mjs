@@ -10,6 +10,7 @@ import { MODE_COMPARISON_NOTE, MODE_COMPARISON_ROWS, PUBLIC_MODE_COMPARISON_NOTE
 import { WEB_SCORE_METHOD, buildAuditReportModel, describeSummary } from './web-score.mjs';
 import { checkDisplayLabel, isRecord } from './web-types.mjs';
 import { maskSecrets } from './web-assets.mjs';
+import { decodeParamComponentRepeated, findEncodedSecretParamEqIndex } from './html.mjs';
 function isBufferBytes(value) {
     return value instanceof Uint8Array
         && typeof Reflect.get(value, 'swap16') === 'function'
@@ -236,7 +237,17 @@ export const AUDIT_SUMMARY_CSS = `
   }
 `;
 function link(href, label) {
-    return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`;
+    // 多層防御: 呼び出し側の検証（固定定数・検証済み ID から生成）に加え、https: 以外はリンクにしない。
+    let allowed = false;
+    try {
+        allowed = new URL(href).protocol === 'https:';
+    }
+    catch {
+        allowed = false;
+    }
+    return allowed
+        ? `<a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`
+        : escapeHtml(label);
 }
 function sourceMarkup(sources) {
     return sources.map((source) => (source.href !== null && source.href !== '' ? link(source.href, source.label) : escapeHtml(source.text))).join(' ／ ');
@@ -247,9 +258,12 @@ function anchorLink(anchor, label) {
 function definitionList(rows, className = 'rpt-details') {
     return `<dl class="${className}">${rows.map(([label, value]) => `<dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd>`).join('')}</dl>`;
 }
+function trustedHtmlCell(html) {
+    return { html };
+}
 function table(headers, rows) {
     return `<table class="rpt-table"><thead><tr>${headers.map((header) => `<th scope="col">${escapeHtml(header)}</th>`).join('')}</tr></thead>
-  <tbody>${rows.map((cells) => `<tr>${cells.map((cell, index) => `<td data-label="${escapeHtml(headers[index])}">${cell}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+  <tbody>${rows.map((cells) => `<tr>${cells.map((cell, index) => `<td data-label="${escapeHtml(headers[index])}">${typeof cell === 'string' ? escapeHtml(cell) : cell.html}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
 // 簡易モードの内部検査数の内訳（web-audit の modeProjection）。無い報告では何も足さない。
 // ここで示す非表示件数は表示の振り分け（実行した内部検査のうち簡易表示から伏せた数）であり、
@@ -435,8 +449,8 @@ function itemScoresSection(model, collapsible = false) {
 function productsSection(model, collapsible = false) {
     const inner = `<p>公開 HTML から読み取った手がかりです。稼働中の構成と版は管理側で確認してください。</p>
   ${model.products.length ? table(['種別', '名称', '版', '確度', '根拠', '証跡'], model.products.map((row) => [
-        escapeHtml(row.kind), escapeHtml(row.name), escapeHtml(row.version), escapeHtml(row.confidence), escapeHtml(row.basis),
-        anchorLink(row.anchor, row.id),
+        row.kind, row.name, row.version, row.confidence, row.basis,
+        trustedHtmlCell(anchorLink(row.anchor, row.id)),
     ])) : '<p>製品・版の手がかりは確認できませんでした（製品が無いことを確認したものではありません）。</p>'}`;
     return foldSection('rpt-products', '検出した製品・版', inner, collapsible);
 }
@@ -448,12 +462,12 @@ function advisoriesSection(model, collapsible = false) {
   ${definitionList(summaries.map((row) => [`${row.title}（${row.status}）`, row.value]))}
   <h3>CVE 候補（${String(rows.length)}件）</h3>
   ${rows.length ? table(headers, rows.map((row) => [
-        escapeHtml(row.component), escapeHtml(row.version), link(row.href, row.cve), ...(internal ? [escapeHtml(row.kev)] : []),
+        row.component, row.version, trustedHtmlCell(link(row.href, row.cve)), ...(internal ? [row.kev ?? ''] : []),
     ])) : '<p>照合で一致した CVE 候補はありません（照合できなかった製品・版は未確認です）。</p>'}
   ${truncated ? '<p>CVE 候補の一部だけを表示しています。全件は照合元のデータで確認してください。</p>' : ''}
   <h3>サポート終了（EOL）の照合（${String(eol.length)}件）</h3>
   ${eol.length ? table(['製品', '版', 'サポートの状態'], eol.map((row) => [
-        escapeHtml(row.product), escapeHtml(row.version), escapeHtml(row.state),
+        row.product, row.version, row.state,
     ])) : '<p>照合できた製品・版はありません（未確認）。</p>'}`;
     return foldSection('rpt-advisories', '既知の脆弱性情報・サポート終了の照合', inner, collapsible);
 }
@@ -747,20 +761,7 @@ const PDF_ANNOT_USERINFO_ENCODED = /(:\/\/[^/\s@:?#]+:)[^\s/]*?(?:%252540|%2540|
 const PDF_ANNOT_BEARER_TOKEN = /\b(Bearer|Basic)(\s+|%252520|%2520|%20|\+)[A-Za-z0-9\-._~+]+={0,2}/gi;
 const PDF_ANNOT_JWT_TOKEN = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
 const PDF_ANNOT_KNOWN_TOKEN = /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b|\bsk-[A-Za-z0-9_-]{16,}\b|\b(?:AKIA[0-9A-Z]{15,17}|ASIA[0-9A-Z]{16})\b|\bAIza[0-9A-Za-z_-]{35}\b|\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g;
-function decodePdfParamComponent(value) {
-    return value.replace(/%([0-9A-Fa-f]{2})/g, (_match, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
-}
-// 二重・三重符号化 (%2574oken / %252574oken) も判定できるよう最大3回まで繰り返す。
-function decodePdfParamComponentRepeated(value) {
-    let decoded = value;
-    for (let round = 0; round < 3; round += 1) {
-        const next = decodePdfParamComponent(decoded);
-        if (next === decoded)
-            break;
-        decoded = next;
-    }
-    return decoded;
-}
+// パーセントデコードは html.mjs の decodeParamComponentRepeated を共用する。
 function isSecretPdfParamName(decodedName) {
     if (PDF_ANNOT_PARAM_NAME.test(decodedName))
         return true;
@@ -778,56 +779,13 @@ function maskPdfAnnotationParam(prefix, name, eq, value) {
         return `${prefix}${name}${eq}[MASKED]`;
     if (value.startsWith("[MASKED"))
         return `${prefix}${name}${eq}${value}`;
-    if (isSecretPdfParamName(decodePdfParamComponentRepeated(name))) {
+    if (isSecretPdfParamName(decodeParamComponentRepeated(name))) {
         return `${prefix}${name}${eq}[MASKED]`;
     }
-    const lowered = value.toLowerCase();
-    const ampNeedles = [
-        ["%26", 3],
-        ["%2526", 5],
-        ["%252526", 7],
-    ];
-    const eqNeedles = [
-        ["%3d", 3],
-        ["%253d", 5],
-        ["%25253d", 7],
-    ];
-    let from = 0;
-    for (;;) {
-        let ampIndex = -1;
-        let ampLength = 0;
-        for (const [needle, length] of ampNeedles) {
-            const index = lowered.indexOf(needle, from);
-            if (index !== -1 && (ampIndex === -1 || index < ampIndex)) {
-                ampIndex = index;
-                ampLength = length;
-            }
-        }
-        if (ampIndex === -1)
-            break;
-        const restStart = ampIndex + ampLength;
-        let eqIndex = -1;
-        let eqLength = 0;
-        for (const [needle, length] of eqNeedles) {
-            const index = lowered.indexOf(needle, restStart);
-            if (index !== -1 && (eqIndex === -1 || index < eqIndex)) {
-                eqIndex = index;
-                eqLength = length;
-            }
-        }
-        if (eqIndex === -1)
-            break;
-        const encodedName = value.slice(restStart, eqIndex);
-        const encodedLower = encodedName.toLowerCase();
-        if (!encodedLower.includes("%26") &&
-            !encodedLower.includes("%2526") &&
-            !encodedLower.includes("%252526") &&
-            isSecretPdfParamName(decodePdfParamComponentRepeated(encodedName))) {
-            return `${prefix}${name}${eq}${value.slice(0, eqIndex)}[MASKED]`;
-        }
-        from = eqIndex + eqLength;
-    }
-    return `${prefix}${name}${eq}${value}`;
+    const eqIndex = findEncodedSecretParamEqIndex(value, isSecretPdfParamName);
+    if (eqIndex === -1)
+        return `${prefix}${name}${eq}${value}`;
+    return `${prefix}${name}${eq}${value.slice(0, eqIndex)}[MASKED]`;
 }
 function maskPdfAnnotationUrl(url) {
     const withoutUserinfo = url

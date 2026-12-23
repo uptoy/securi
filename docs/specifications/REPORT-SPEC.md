@@ -2,7 +2,7 @@
 
 - Web画面/HTML/PDFは同一モデル buildAuditReportModel を共有 (R19で整合確認済みの骨格)。面ごとの差分はR19/D15原簿。
 - 禁止語 (正本は policy.mts BANNED_PHRASES。語数は転記しない) + 営業向け追加語。検査対象面と非対象面はD14-04参照。
-- 免責文の正本はコード `REPORT_DISCLAIMER` (`poc/src/web-score.mts`)。草案 (REPORT_DESIGN.md §6) の末尾文言はコードと食い違うため正本にしない。面ごとの変形はD14-05。
+- 免責文の正本はコード `REPORT_DISCLAIMER` (`poc/src/web-score.mts`)。草案 ([REPORT_DESIGN](../history/REPORT_DESIGN.md) §6) の末尾文言はコードと食い違うため正本にしない。面ごとの変形はD14-05。
 - PDFは手書きエンジン (web-report.mts内。R06-07 で肥大指摘。行数は docs/generated/MODULE-MAP.json を参照し転記しない)。フォントは data/fonts NOTO subset。マスキングはSECRET-HANDLING.md。
 
 ## PDF 生成の二経路 (D15-03)

@@ -10,8 +10,8 @@ BLOCKED / ACCEPTED_RISK。「ローカル修正済み」と「本番修正済み
 
 | ID | 重大度 | 修正内容（ローカル） | ローカル検証 | 本番適用 | 本番検証 | 残存リスク |
 |---|---|---|---|---|---|---|
-| F-01 MediaOS認可 | High→Medium | REST登録を既定OFF化（定数/フィルタで明示有効化）。承認決定の0更新行を409化。manual-confirmに公開状態ガード（PUBLISHED/UNKNOWNの確定を409で拒否）を追加し、PublisherGateの期限・予定の空欄すり抜けをfail-closed化 | MediaOSRestPermissionTest 4件＋MediaOsDomainTest（ゲート含む）通過 | 未適用 | 未検証 | 本番での名前空間登録有無・テーブル実在は未確認（承認待ち読み取り） |
-| F-02 履歴内認証情報 | High（潜在Critical） | 分割履歴スキャン `history-scan.sh` を実装（月次窓・再開可能・META指紋でstate偽装を検知）。設定の[extend]修正はv1.0で完了 | theme全13窓の走査完了（exit 1、LEAK 5窓: 2025-12/2026-01/02/04/09、18分45秒）。META指紋が現行設定と一致し再走査は実施済みだったことをv6.0で確認（旧記述を是正）。分類完了: raw 21件→重複排除11件・7コミット。確認済み真陽性1件（Firebase AdminSDK秘密鍵 9951a489）、強い真陽性2件（opcache_reset.php/deploy.sh共有シークレット 696f4d0a）、未検証8件（example/import_sourceサンプル3+3、APIモック生成AI.php、IndexNowテスト22d9bf14はブランチのみ存在）。残: 走査後追加10コミットの上乗せ、securi/demo履歴の初回走査（A15） | 未適用 | 未検証 | **旧鍵の失効・ローテーション証明なし（承認待ち）**。証明されるまで解決扱いしない |
+| F-01 MediaOS認可 | High→Medium | REST登録を既定OFF化（定数/フィルタで明示有効化）。承認決定の0更新行を409化。manual-confirmに公開状態ガード（PUBLISHED/UNKNOWNの確定を409で拒否）を追加し、PublisherGateの期限・予定の空欄すり抜けをfail-closed化 | MediaOSRestPermissionTest 4件＋MediaOsDomainTest（ゲート含む）通過 | 未適用 | 未検証 | 本番での名前空間登録有無・テーブル実在は未確認（承認待ち読み取り）。v7.0: contentActionにrevision+status条件付きCAS、manual-confirmに状態条件付きCASを追加して競合時409化（MediaOS関連24件通過）。PLAN承認のsubject_hashは外部platform依存のため未検証のまま明記（有効化はseo-platformと一体判断） |
+| F-02 履歴内認証情報 | High（潜在Critical） | 分割履歴スキャン `history-scan.sh` を実装（月次窓・再開可能・META指紋でstate偽装を検知）。設定の[extend]修正はv1.0で完了 | theme全13窓の走査完了（exit 1、LEAK 5窓: 2025-12/2026-01/02/04/09、18分45秒）。META指紋が現行設定と一致し再走査は実施済みだったことをv6.0で確認（旧記述を是正）。分類完了: raw 21件→重複排除11件・7コミット。確認済み真陽性1件（Firebase AdminSDK秘密鍵 9951a489）、強い真陽性2件（opcache_reset.php/deploy.sh共有シークレット 696f4d0a）、未検証8件（example/import_sourceサンプル3+3、APIモック生成AI.php、IndexNowテスト22d9bf14はブランチのみ存在）。v7.0で残走査も完了: theme再走査（1,222コミット、LEAK窓は同一5窓、2026-12はclean）、demo初回走査（52コミットclean）、securi初回走査（392コミット、2026-12窓に82件検出も全件が poc/test フィクスチャ59件＋vendored WhatWeb/retire.jsフィクスチャ等で運用ファイルなし＝FALSE_POSITIVEと分類）。demo作業ツリーの .env と raw/ 報告はgitignore済みローカル物で履歴には含まれない | 未適用 | 未検証 | **旧鍵の失効・ローテーション証明なし（承認待ち）**。証明されるまで解決扱いしない |
 | F-03 Docker過剰マウント | Medium→Low | demo/securi Composeは既に硬化済みを確認。themeローカルComposeにメモリ/PID制限を追加し（v3.0）、v4.0で根本是正: テーマbindを読み取り専用化し、`.git`/`node_modules`をtmpfsで隠蔽、`.env`を/dev/nullで覆う（未マッピングの鍵がコンテナ内PHPから読めない）。書き込みはwp_dataボリューム側に分離 | check-compose 0 FAIL＋`docker compose config`検証通過（themeはEXC-2026-002でローカル専用例外。例外範囲は「読み取り専用bind＋メタデータ隠蔽済み」へ縮小） | 未適用（ローカル専用） | 対象外 | whole-tree bind自体はライブ編集の都合で存続（読み取り専用＋隠蔽で影響を局所化） |
 | F-04 HSTS欠落 | Medium→Low | check-headers.shで検知可能化（スタブ検証済み） | フィクスチャ PASS/FAIL 両ケース検証済み | **未適用（Caddyfile変更は承認待ち）** | 未検証 | ライブCaddyにHSTS未付与のまま |
 | F-05 CDN・SRI | Medium→Low | Swiperを浮動@11から11.2.10固定＋SRI（sha384）適用。実バイト同一を確認してから固定 | SRIハッシュ計算・突合済み。UI回帰は未実施（同一バイトのため低リスク） | 未適用 | 未検証 | 他CDN参照の棚卸しは継続課題 |
@@ -21,7 +21,7 @@ BLOCKED / ACCEPTED_RISK。「ローカル修正済み」と「本番修正済み
 | F-09 self-hostedランナー | High | persist-credentials無効化を全checkoutに展開。ランナー分離自体は未実施 | check-workflowsで自己ホスト検出可能（deploy-controlledが対象） | 未適用 | 未検証 | **themeデプロイが開発Mac上のself-hosted（本番SSH鍵保持）に依存（承認待ちで移行判断）**。v3.0: デプロイ側CI検証ゲートを実装（ローカル）。分離自体は未実施。v2.0(残存修正): 緊急ゲートv3＝自己申告廃止・ランナーでの固定版再検証・台帳主導の一回限り消費・成果物ハッシュ記録（push済み・模擬検証済み）。self-hosted timeout必須ルール追加。専用ユーザー移行は手順書のみ（実施は承認待ち）。v6.0独立レビュー: timeout規則が3リポとも未コミットだった問題を是正（複数行runs-on・大小文字・ステップ内偽装・範囲外値を検出。回帰40件。カスタムラベルのみ指定は検出不能な残存として明記）。緊急ゲートの取得レイアウト不備（ピン版テストが必須スクリプト欠落で常時失敗）を是正しpin模擬で40件通過を確認。詳細はFINAL_SECURITY_AUDIT.md |
 | F-10 Actions権限 | Medium→Low | 全Actions SHA固定・permissions値検証・persist無効化をFAILゲート化 | フィクスチャ＋実リポジトリ0 FAIL | 未適用 | 未検証 | **ブランチ保護・必須チェック・陳腐化FTPシークレット削除は承認待ち**。v3.0: 無料＋プライベートでは保護不可をAPI確認。WF-REQUIRED-GATE強化・Compose全域発見・FTP未使用（main）を実証。削除は承認待ち。v2.0: FTP_*×8削除済み（DEPLOY_PATHは現役参照のため存続）。E2E差分フィルタv4化＋PR権限修正。利用量監視（ローカルlaunchd登録済み・ハートビート検証済み securi 1244分/30d）。v6.0: deploy-controlled.ymlの重複入力キー是正・台帳ページング(5頁)・gitleaks設定のピン版使用・バイナリキャッシュ不信頼化。チェッカー40件・マニフェストv2026-12-22.11（3リポ同期済み・pushはA20承認待ち）。全3リポ合算の初回計測が完了（2026-12-22T11:26:29Z、計7,740分/30日: securi 1,250・demo 1,950・theme 4,540、failures=[]、ハートビート更新確認）。クラウド再検証は枠回復後に実施（未実施・PASS主張なし。2026-12-22 11:23Z時点も全リポでジョブ未割当即時失敗を確認） |
 | F-11 web-check SSRF | Medium（単独公開時High）→Medium | web-check API取得経路にSSRFガードを追加（リテラルprivate/localhost/解決結果の遮断＋リダイレクト毎ホップ再検証）。CORSの `*` 既定を廃止（env明示時のみ）。bindはコード既定loopback、コンテナ内0.0.0.0はポート公開に必要でホスト側公開は127.0.0.1:3000既定。v4.0でTOCTOUを解消: 検証済みIPへ接続をピン留め（Host/SNIは元のホスト名、poc側probeと同型）し、リダイレクトもホップ毎に再解決・再検証。実取得はpoc側nonpublicガード＋回帰テスト（既存） | http-guard.test.mjs 12/12通過（v6.0でIPv6埋め込みIPv4迂回＋クロスオリジンリダイレクト時Authorization除去の回帰3件を追加） | 未適用 | 未検証 | fly.tomlの実利用は未確認。本番デプロイ後に再検証が必要 |
-| F-12 AI課金経路 | Medium | demo Goはreserve/settle＋緊急停止を回帰テストで固定。レビュー指摘を是正: 送信後失敗（unknown）の決済で予約円を消費計上、緊急停止を `AI_EMERGENCY_STOP=1` で再起動不要のlive確認に。theme DemoProxyは多層制限を確認。**未制御だったGemini埋め込みに長さ上限＋日次予算ガードを追加**し、OpenAI再試行は試行ごとに予約するよう是正 | Goセキュリティテスト（新規2件含む）・PHP埋め込み2件通過（モックのみ・実課金なし） | 未適用 | 未検証 | **プロバイダー側ハードキャップは承認待ち**（アラート≠ハードキャップ）。v6.0レビューでJPY予算は試行毎に予約されていない構造的欠落を確認（回数バケットのみ試行毎。実課金への影響は未検証）。残存としてA18前に要是正 |
+| F-12 AI課金経路 | Medium | demo Goはreserve/settle＋緊急停止を回帰テストで固定。レビュー指摘を是正: 送信後失敗（unknown）の決済で予約円を消費計上、緊急停止を `AI_EMERGENCY_STOP=1` で再起動不要のlive確認に。theme DemoProxyは多層制限を確認。**未制御だったGemini埋め込みに長さ上限＋日次予算ガードを追加**し、OpenAI再試行は試行ごとに予約するよう是正 | Goセキュリティテスト（新規2件含む）・PHP埋め込み2件通過（モックのみ・実課金なし） | 未適用 | 未検証 | **プロバイダー側ハードキャップは承認待ち**（アラート≠ハードキャップ）。v6.0レビューでJPY予算は試行毎に予約されていない構造的欠落を確認。v7.0で是正: プロバイダ最大2試行の最悪ケースでJPY予約を2倍し決済時に差額を戻す方式へ変更、無効入力時の予約漏れ（解放なし）も是正（DemoBudgetLimitTest 14件通過・モックのみ） |
 | F-13 バックアップ・復旧 | Medium | securi同意台帳SQLiteのバックアップ→削除→復元drillを `scripts/security/restore-drill.sh` として永続化（pocツールで複製、sha256一致＋integrity_check＋3行復旧を検証）。合成データのみ | restore-drill PASS（2026-12-22実測） | 未適用 | 未検証 | **オフサイト保存・世代・WP/demo復元は承認待ち** |
 | F-14 VPS権限 | Medium | prod-audit.sh sshd節を実装（root実行時のみ実効設定判定、非rootはSKIP明示）。レビューで発見した沈黙通過分岐（prohibit-password等で無言）を常時1行emitに是正 | ローカルでSKIP意味論を検証 | 未適用 | 未検証 | **rootスナップショット（sshd -T/iptables/sudo/docker群）は承認待ち** |
 | F-15 vendored SCA | Low | demoはTrivy既存。securiのvendoredチェックアウトは第一方SCA対象外として明記。ベースイメージdigestは未固定のままWARN | check-composeで浮動タグをWARN検出 | 未適用 | 未検証 | digest固定は承認待ち（取得自体は可能だが適用判断が要る） |
@@ -51,6 +51,10 @@ BLOCKED / ACCEPTED_RISK。「ローカル修正済み」と「本番修正済み
 | D-16 | F-11にIPv6埋め込みIPv4（v4-mapped/NAT64/6to4）迂回とリダイレクト時Authorization転送が残存（v6.0独立レビューで実行確認） | 埋め込みIPv4へのv4判定適用＋クロスオリジン/ダウングレード時にAuthorization・Cookie除去。回帰3件追加し12/12通過 | VERIFIED_LOCAL（本番未適用） |
 | D-17 | self-hosted timeout規則が3リポとも未コミットでクラウド未強制。複数行runs-on・大小文字・ステップ内timeout偽装・範囲外値(0/999999)を素通り | ジョブ直下インデント＋1..360範囲のみ有効化、複数行・大小文字対応。回帰40件・3リポ同期・マニフェスト.11。カスタムラベルのみは検出不能な残存 | VERIFIED_LOCAL（pushはA20承認待ち） |
 | D-18 | 緊急ゲートのピン取得レイアウトに必須スクリプト欠落し常時拒否化。emergency_reason重複キー、台帳が先頭100件のみ、gitleaks設定が対象依存、バイナリキャッシュを信頼 | 取得対象にcheck-headers/prod-audit/history-scan/.gitleaks.toml追加、キー重複除去、5頁ページング、ピン版設定使用、毎回ハッシュ検証付き再取得。pinレイアウト模擬で40件通過 | VERIFIED_LOCAL（pushはA20承認待ち） |
+| D-19 | F-12: DemoProxyのJPY予算が試行毎に予約されておらず再試行課金が上限外になり得た。無効入力時は予約が解放されず消費扱い | 最大2試行の最悪ケースで予約を2倍し決済で差額返却。無効入力時は日次・月次予約を解放。DemoBudgetLimitTest 14件通過 | VERIFIED_LOCAL（push承認待ち） |
+| D-20 | F-01残存: MediaOSの状態遷移とmanual-confirmに競合条件がなく同時実行で上書きし得た | revision+status条件付きCASと状態条件付きCASを追加し0行更新時は409。MediaOS関連24件通過。PLAN subject_hashは外部依存で未検証と明記 | VERIFIED_LOCAL（push承認待ち） |
+| D-21 | themeのPHPStan/textlintが既存作業ツリー起因で失敗しSECSKIPなしではpushできない状態だった | PHPStan: RestApiのmixedキャスト2件をscalarガード化しベースライン件数を整合、ThemeSetupのSRI属性2件をphpstan-baselineへ明示予算化。全解析0エラー。textlint: docs/security配下の自前文書の間隔表記70+件を修正しlint:text通過、check:all通過、PHPUnit 420件通過 | VERIFIED_LOCAL（未コミット・pushは承認待ち） |
+| D-22 | F-02残走査（theme上乗せ・demo/securi初回）が未実施 | theme 1,222コミット再走査（LEAK同一5窓・2026-12 clean）、demo 52コミットclean、securi 392コミットで82件検出も全件テスト/ベンダフィクスチャ＝FALSE_POSITIVE。指紋一覧 F02_FINGERPRINT_INVENTORY.md | VERIFIED_LOCAL（失効自体はA1承認待ち） |
 
 ## WARN再評価（Phase 7）
 
@@ -108,3 +112,20 @@ BLOCKED / ACCEPTED_RISK。「ローカル修正済み」と「本番修正済み
 - 毎日〜週次: VPS上prod-audit（承認後結線）＋check-headers手動/定期
 - 月次: EXCEPTIONS再評価（期限2027-03-22前に更新判断）、gitleaks分割履歴の残窓完了確認、依存更新確認
 - ジョブ停止検知: CIスケジュールジョブ自体の最終成功時刻を監視対象にする（結線はA5と併せて判断）
+
+## v7.0 進捗管理（2026-12-22開始）
+
+状態区分: NOT_STARTED / IN_PROGRESS / VERIFIED_LOCAL / APPROVAL_REQUIRED / BLOCKED / VERIFIED_PRODUCTION / DONE
+
+| Task | 対象 | 状態 | 検証証拠 | 残課題 |
+|---|---|---|---|---|
+| 01 | AI開発環境（制限付きセッション移行） | BLOCKED | 現セッションは起動時フラグでYOLO（承認バイパス・sandbox無効・workspace信頼固定）。settings.json（~/.config/muse/settings.json）に承認/sandboxの上書きはなく既定はON。YOLOは保存設定ではなく起動フラグのためファイル編集では無効化できない | ユーザーが制限付きで再起動（`muse resume 01a29cc7-493f-7e22-8d20-0d7d7cc9aa38` か `muse`）。再起動後にダミーデータで実効性検証 |
+| 02 | 認証情報失効（F-02） | APPROVAL_REQUIRED | 分類確定（11件・3区分）。ランブック作成済み。全リポ履歴走査完了（theme同一5窓・demo clean・securi全件フィクスチャでFALSE_POSITIVE）。指紋一覧作成済み | コンソールでの失効・再発行（ユーザー操作）。発行者照合8件 |
+| 03 | GitHub無料枠正常化 | BLOCKED | 停止原因を確定: Run注釈「recent account payments have failed or your spending limit needs to be increased」（ジョブ未開始）。Billing APIはuser権限不足で直接確認不可。利用量実測は完了（7,740分/30日） | Billing & plansでの支払い方法修復または上限見直し（アカウント側操作・有料化はしない）。回復条件確定までBLOCKED |
+| 04 | 本番読み取り監査（A4/A8） | APPROVAL_REQUIRED | 承認取得済み（v6.0で「制限付きセッションで実施」を承認） | 制限付きセッションでのみ実施可能。Task 01完了後に着手 |
+| 05 | 本番修正 | IN_PROGRESS | ローカル是正分は完了（F-12 JPY最悪ケース予約、F-01 CAS2箇所。テスト通過） | 本番適用はTask 04実測＋Task 06前提＋操作別承認が先行 |
+| 06 | 監視・バックアップ・復元 | IN_PROGRESS | ローカル利用量監視の実測完了。合成DB復元drillを再実行しPASS（sha256一致・integrity ok・3行） | 本番監視結線・外部バックアップ・本番データ復元・RTO/RPO実測 |
+| 07 | クラウドCI再検証・マージ | BLOCKED | ローカルはSECSKIPなしで通過可能な状態まで是正（PHPStan全解析0エラー・check:all通過・PHPUnit 420件・チェッカー40件・SSRF12件）。push済み（securi main a5a2e4ea、demo 063a939、theme 21f1382e作業ブランチ） | 枠回復後のクラウド正常系・異常系、mainマージ承認。v7.0ローカル是正分（DemoProxy/RestApi/ThemeSetup/ベースライン/文書）のpushも未実施 |
+| 08 | 独立最終監査 | NOT_STARTED | v6.0で3観点の独立レビュー実施済み | 全作業の実効性確認後 |
+
+完了済みTask: 0/8（進捗率0%。文書作成のみでは完了に数えない）

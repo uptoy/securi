@@ -20,28 +20,36 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const LOWER = 'lower-better';
 const HIGHER = 'higher-better';
 const INFO = 'info';
-
-class MeasurementError extends Error {}
-
+class MeasurementError extends Error {
+}
 function fail(message) {
-  throw new MeasurementError(message);
+    throw new MeasurementError(message);
 }
-
+function isRecord(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function isUnknownArray(value) {
+    return Array.isArray(value);
+}
+function errorMessage(error) {
+    return error instanceof Error ? error.message : String(error);
+}
 function parseArgs(argv) {
-  const opts = { withTests: false, help: false };
-  for (const arg of argv) {
-    if (arg === '--with-tests') opts.withTests = true;
-    else if (arg === '-h' || arg === '--help') opts.help = true;
-    else fail(`unknown argument: ${arg}`);
-  }
-  return opts;
+    const opts = { withTests: false, help: false };
+    for (const arg of argv) {
+        if (arg === '--with-tests')
+            opts.withTests = true;
+        else if (arg === '-h' || arg === '--help')
+            opts.help = true;
+        else
+            fail(`unknown argument: ${arg}`);
+    }
+    return opts;
 }
-
 const USAGE = `Usage: node tools/quality-metrics.mjs [--with-tests]
 
 Prints {"measuredAt": ..., "metrics": [{"name","value","direction","measuredAt"}...]} as JSON.
@@ -50,187 +58,213 @@ error count, ts-drift pairs/diffs/orphans, depcruise violations,
 unsafe-operation proxy counts (src+bin+tools), per-area LOC.
 --with-tests also runs npm test and adds test.tests/pass/fail/skipped.
 Exit: 0 measured, 2 measurement failure.`;
-
 // --- shared helpers -------------------------------------------------------
-
 function runProcess(command, args, what) {
-  const result = spawnSync(command, args, {
-    cwd: root,
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  if (result.error) fail(`${what}: failed to spawn (${result.error.message})`);
-  return result;
+    const result = spawnSync(command, args, {
+        cwd: root,
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+    });
+    if (result.error !== undefined)
+        fail(`${what}: failed to spawn (${result.error.message})`);
+    return result;
 }
-
 function runNodeScript(scriptAbsPath, args, what) {
-  if (!existsSync(scriptAbsPath)) fail(`${what}: tool not found at ${scriptAbsPath}`);
-  return runProcess(process.execPath, [scriptAbsPath, ...args], what);
+    if (!existsSync(scriptAbsPath))
+        fail(`${what}: tool not found at ${scriptAbsPath}`);
+    return runProcess(process.execPath, [scriptAbsPath, ...args], what);
 }
-
 function countMatches(regex, text) {
-  return [...text.matchAll(regex)].length;
+    return [...text.matchAll(regex)].length;
 }
-
 function listFiles(dirAbs, extensions) {
-  const found = [];
-  const walk = (dir) => {
-    let entries;
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-      if (entry.name === 'node_modules' || entry.name === '.git') continue;
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && extensions.some((ext) => entry.name.endsWith(ext))) found.push(full);
-    }
-  };
-  walk(dirAbs);
-  return found.sort();
+    const found = [];
+    const walk = (dir) => {
+        let entries;
+        try {
+            entries = readdirSync(dir, { withFileTypes: true });
+        }
+        catch {
+            return;
+        }
+        entries.sort((a, b) => a.name.localeCompare(b.name));
+        for (const entry of entries) {
+            if (entry.name === 'node_modules' || entry.name === '.git')
+                continue;
+            const full = join(dir, entry.name);
+            if (entry.isDirectory())
+                walk(full);
+            else if (entry.isFile() && extensions.some((ext) => entry.name.endsWith(ext)))
+                found.push(full);
+        }
+    };
+    walk(dirAbs);
+    return found.sort();
 }
-
 function countLines(text) {
-  if (text.length === 0) return 0;
-  const parts = text.split('\n');
-  return parts[parts.length - 1] === '' ? parts.length - 1 : parts.length;
+    if (text.length === 0)
+        return 0;
+    const parts = text.split('\n');
+    const last = parts[parts.length - 1];
+    return last === '' ? parts.length - 1 : parts.length;
 }
-
 function toPosix(rel) {
-  return rel.split(sep).join('/');
+    return rel.split(sep).join('/');
 }
-
 // --- ESLint (one run, partitioned by scope) --------------------------------
 // Same globs as the `lint` npm script. ESLint exits 1 when problems are
 // found; parseable JSON is a successful measurement either way. Only an
 // unparseable report (fatal run, exit 2 class) is a measurement failure.
-
 const ESLINT_GLOBS = [
-  'src/**/*.mts',
-  'bin/**/*.mjs',
-  'tools/**/*.mjs',
-  'test/**/*.mjs',
-  'deploy/**/*.mjs',
-  'eslint.config.mjs',
-  '.dependency-cruiser.mjs',
+    'src/**/*.mts',
+    'bin/**/*.mts',
+    'tools/**/*.mts',
+    'test/**/*.mts',
+    'deploy/**/*.mts',
+    'eslint.config.mts',
+    'eslint.config.mjs',
+    '.dependency-cruiser.mts',
+    '.dependency-cruiser.mjs',
 ];
-
+const ESLINT_BUCKETS = ['src', 'binTools', 'test', 'deploy'];
 function eslintBucket(relPosix) {
-  if (relPosix.startsWith('src/')) return 'src';
-  if (relPosix.startsWith('bin/') || relPosix.startsWith('tools/')) return 'binTools';
-  if (relPosix.startsWith('test/')) return 'test';
-  if (relPosix.startsWith('deploy/')) return 'deploy';
-  // Root config files are linted with the bin/tools JS block.
-  if (relPosix === 'eslint.config.mjs' || relPosix === '.dependency-cruiser.mjs') return 'binTools';
-  return null;
+    if (relPosix.startsWith('src/'))
+        return 'src';
+    if (relPosix.startsWith('bin/') || relPosix.startsWith('tools/'))
+        return 'binTools';
+    if (relPosix.startsWith('test/'))
+        return 'test';
+    if (relPosix.startsWith('deploy/'))
+        return 'deploy';
+    // Root config files are linted with the bin/tools JS block.
+    if (relPosix === 'eslint.config.mjs' || relPosix === 'eslint.config.mts'
+        || relPosix === '.dependency-cruiser.mjs' || relPosix === '.dependency-cruiser.mts')
+        return 'binTools';
+    return null;
 }
-
+function bucketState(buckets, bucket) {
+    switch (bucket) {
+        case 'src': return buckets.src;
+        case 'binTools': return buckets.binTools;
+        case 'test': return buckets.test;
+        case 'deploy': return buckets.deploy;
+    }
+}
+function eslintCount(value, field) {
+    if (value === undefined)
+        return 0;
+    if (typeof value !== 'number' || !Number.isFinite(value))
+        fail(`eslint: ${field} is not numeric`);
+    return value;
+}
 function measureEslint(add) {
-  const eslintBin = join(root, 'node_modules/eslint/bin/eslint.js');
-  if (!existsSync(eslintBin)) fail(`eslint: tool not found at ${eslintBin}`);
-  // Node 22 では src/web-consent.mts の構文解析が既定スタックであふれることがあるため広げる。
-  const result = runProcess(process.execPath, ['--stack-size=4000', eslintBin, ...ESLINT_GLOBS, '--format', 'json'], 'eslint');
-  let report;
-  try {
-    report = JSON.parse(result.stdout);
-  } catch {
-    fail(`eslint: could not parse JSON report (exit ${result.status}): ${String(result.stderr).slice(0, 500)}`);
-  }
-  if (!Array.isArray(report)) fail('eslint: JSON report is not an array');
-  const buckets = {
-    src: { errors: 0, warnings: 0 },
-    binTools: { errors: 0, warnings: 0 },
-    test: { errors: 0, warnings: 0 },
-    deploy: { errors: 0, warnings: 0 },
-  };
-  for (const file of report) {
-    const rel = toPosix(relative(root, file.filePath));
-    const bucket = eslintBucket(rel);
-    if (!bucket) fail(`eslint: unexpected file outside known scopes: ${rel}`);
-    buckets[bucket].errors += file.errorCount ?? 0;
-    buckets[bucket].warnings += file.warningCount ?? 0;
-  }
-  for (const [bucket, counts] of Object.entries(buckets)) {
-    add(`eslint.${bucket}.errors`, counts.errors, LOWER);
-    add(`eslint.${bucket}.warnings`, counts.warnings, LOWER);
-  }
+    const eslintBin = join(root, 'node_modules/eslint/bin/eslint.js');
+    if (!existsSync(eslintBin))
+        fail(`eslint: tool not found at ${eslintBin}`);
+    // Node 22 では src/web-consent.mts の構文解析が既定スタックであふれることがあるため広げる。
+    const result = runProcess(process.execPath, ['--stack-size=4000', eslintBin, ...ESLINT_GLOBS, '--format', 'json'], 'eslint');
+    let report;
+    try {
+        report = JSON.parse(result.stdout);
+    }
+    catch {
+        fail(`eslint: could not parse JSON report (exit ${String(result.status)}): ${result.stderr.slice(0, 500)}`);
+    }
+    if (!isUnknownArray(report))
+        fail('eslint: JSON report is not an array');
+    const buckets = {
+        src: { errors: 0, warnings: 0 },
+        binTools: { errors: 0, warnings: 0 },
+        test: { errors: 0, warnings: 0 },
+        deploy: { errors: 0, warnings: 0 },
+    };
+    for (const file of report) {
+        if (!isRecord(file))
+            fail('eslint: JSON report entry is not an object');
+        const filePath = file['filePath'];
+        if (typeof filePath !== 'string')
+            fail('eslint: JSON report entry has no filePath string');
+        const rel = toPosix(relative(root, filePath));
+        const bucket = eslintBucket(rel);
+        if (bucket === null)
+            fail(`eslint: unexpected file outside known scopes: ${rel}`);
+        const counts = bucketState(buckets, bucket);
+        counts.errors += eslintCount(file['errorCount'], 'errorCount');
+        counts.warnings += eslintCount(file['warningCount'], 'warningCount');
+    }
+    for (const bucket of ESLINT_BUCKETS) {
+        const counts = bucketState(buckets, bucket);
+        add(`eslint.${bucket}.errors`, counts.errors, LOWER);
+        add(`eslint.${bucket}.warnings`, counts.warnings, LOWER);
+    }
 }
-
 // --- typecheck ---------------------------------------------------------------
-
 function measureTypecheck(add) {
-  const tscBin = join(root, 'node_modules/typescript/bin/tsc');
-  const result = runNodeScript(
-    tscBin,
-    ['--noEmit', '-p', 'tsconfig.json', '--pretty', 'false'],
-    'typecheck',
-  );
-  const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
-  const errors = countMatches(/error TS\d+/g, output);
-  if (result.status !== 0 && errors === 0) {
-    fail(`typecheck: tsc exited ${result.status} with no "error TS" lines: ${output.slice(0, 500)}`);
-  }
-  add('typecheck.errors', errors, LOWER);
+    const tscBin = join(root, 'node_modules/typescript/bin/tsc');
+    const result = runNodeScript(tscBin, ['--noEmit', '-p', 'tsconfig.json', '--pretty', 'false'], 'typecheck');
+    const output = `${result.stdout}\n${result.stderr}`;
+    const errors = countMatches(/error TS\d+/g, output);
+    if (result.status !== 0 && errors === 0) {
+        fail(`typecheck: tsc exited ${String(result.status)} with no "error TS" lines: ${output.slice(0, 500)}`);
+    }
+    add('typecheck.errors', errors, LOWER);
 }
-
 // --- ts-drift -----------------------------------------------------------------
 // Invokes bin/check-ts-drift.mjs and parses its summary line:
 //   ts-drift: checked N pair(s), D diff(s), O orphan(s)
 // Exit 1 (drift found) is still a measurement — the counts carry it.
 // Exit 2 (build failed) means nothing was compared: measurement failure.
-
 function measureDrift(add) {
-  const driftScript = join(root, 'bin/check-ts-drift.mjs');
-  const result = runNodeScript(driftScript, [], 'ts-drift');
-  const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
-  if (result.status === 2) {
-    fail(`ts-drift: build failed, comparison skipped (exit 2): ${output.slice(0, 500)}`);
-  }
-  const match = /ts-drift: checked (\d+) pair\(s\), (\d+) diff\(s\), (\d+) orphan\(s\)/.exec(output);
-  if (!match) {
-    fail(`ts-drift: could not parse summary line (exit ${result.status}): ${output.slice(0, 500)}`);
-  }
-  add('drift.pairs', Number.parseInt(match[1], 10), HIGHER);
-  add('drift.diffs', Number.parseInt(match[2], 10), LOWER);
-  add('drift.orphans', Number.parseInt(match[3], 10), LOWER);
+    const driftScript = join(root, 'bin/check-ts-drift.mjs');
+    const result = runNodeScript(driftScript, [], 'ts-drift');
+    const output = `${result.stdout}\n${result.stderr}`;
+    if (result.status === 2) {
+        fail(`ts-drift: build failed, comparison skipped (exit 2): ${output.slice(0, 500)}`);
+    }
+    const match = /ts-drift: checked (\d+) pair\(s\), (\d+) diff\(s\), (\d+) orphan\(s\)/.exec(output);
+    if (match === null) {
+        fail(`ts-drift: could not parse summary line (exit ${String(result.status)}): ${output.slice(0, 500)}`);
+    }
+    const pairs = match[1];
+    const diffs = match[2];
+    const orphans = match[3];
+    if (pairs === undefined || diffs === undefined || orphans === undefined) {
+        fail(`ts-drift: could not parse summary line (exit ${String(result.status)}): ${output.slice(0, 500)}`);
+    }
+    add('drift.pairs', Number.parseInt(pairs, 10), HIGHER);
+    add('drift.diffs', Number.parseInt(diffs, 10), LOWER);
+    add('drift.orphans', Number.parseInt(orphans, 10), LOWER);
 }
-
 // --- depcruise ------------------------------------------------------------------
 // Invokes depcruise with the JSON reporter and reads summary counts.
 // Exit code is nonzero when error-severity violations exist, but the
 // JSON report is still complete — parseable JSON with a numeric summary
 // is a successful measurement; anything else fails closed (exit 2).
-
 function measureDepcruise(add) {
-  const depcruiseBin = join(root, 'node_modules/dependency-cruiser/bin/dependency-cruiser.mjs');
-  const result = runNodeScript(
-    depcruiseBin,
-    ['--config', '.dependency-cruiser.mjs', '--output-type', 'json', 'src', 'bin'],
-    'depcruise',
-  );
-  let report;
-  try {
-    report = JSON.parse(result.stdout);
-  } catch {
-    fail(`depcruise: could not parse JSON report (exit ${result.status}): ${String(result.stderr).slice(0, 500)}`);
-  }
-  const summary = report?.summary;
-  if (!summary || typeof summary !== 'object') fail('depcruise: JSON report has no summary object');
-  const listed = Array.isArray(summary.violations) ? summary.violations.length : null;
-  const errors = summary.error;
-  const warnings = summary.warn;
-  if (!Number.isFinite(errors) || !Number.isFinite(warnings)) {
-    fail('depcruise: summary error/warn counts are not numeric');
-  }
-  const total = listed ?? errors + warnings;
-  add('depcruise.violations', total, LOWER);
-  add('depcruise.errors', errors, LOWER);
-  add('depcruise.warnings', warnings, LOWER);
+    const depcruiseBin = join(root, 'node_modules/dependency-cruiser/bin/dependency-cruiser.mjs');
+    const result = runNodeScript(depcruiseBin, ['--config', '.dependency-cruiser.mjs', '--output-type', 'json', 'src', 'bin'], 'depcruise');
+    let report;
+    try {
+        report = JSON.parse(result.stdout);
+    }
+    catch {
+        fail(`depcruise: could not parse JSON report (exit ${String(result.status)}): ${result.stderr.slice(0, 500)}`);
+    }
+    const summaryValue = isRecord(report) ? report['summary'] : undefined;
+    if (!isRecord(summaryValue))
+        fail('depcruise: JSON report has no summary object');
+    const violationsValue = summaryValue['violations'];
+    const listed = isUnknownArray(violationsValue) ? violationsValue.length : null;
+    const errors = summaryValue['error'];
+    const warnings = summaryValue['warn'];
+    if (typeof errors !== 'number' || !Number.isFinite(errors) || typeof warnings !== 'number' || !Number.isFinite(warnings)) {
+        fail('depcruise: summary error/warn counts are not numeric');
+    }
+    const total = listed ?? errors + warnings;
+    add('depcruise.violations', total, LOWER);
+    add('depcruise.errors', errors, LOWER);
+    add('depcruise.warnings', warnings, LOWER);
 }
-
 // --- unsafe-operation proxy ------------------------------------------------------
 // Grep-style scan of src+bin+tools (.mts/.mjs) for escape-hatch patterns:
 // `as any`, `: any`, `@ts-ignore`, `@ts-nocheck`, `eslint-disable`.
@@ -245,161 +279,219 @@ function measureDepcruise(add) {
 // is outside the scanned areas by design). Template-literal ${}
 // interiors and regex literals are treated as opaque text, so this is a
 // proxy ratchet that complements (never replaces) typed lint.
-
 function splitCodeAndComments(text) {
-  let code = '';
-  let comments = '';
-  let state = 'code';
-  let i = 0;
-  while (i < text.length) {
-    const ch = text[i];
-    const next = text[i + 1] ?? '';
-    if (state === 'code') {
-      if (ch === '/' && next === '/') { state = 'lineComment'; comments += '//'; code += ' '; i += 2; continue; }
-      if (ch === '/' && next === '*') { state = 'blockComment'; comments += '/*'; code += ' '; i += 2; continue; }
-      if (ch === "'") { state = 'single'; code += ' '; i += 1; continue; }
-      if (ch === '"') { state = 'double'; code += ' '; i += 1; continue; }
-      if (ch === '`') { state = 'template'; code += ' '; i += 1; continue; }
-      code += ch;
-      i += 1;
-      continue;
+    let code = '';
+    let comments = '';
+    let state = 'code';
+    let i = 0;
+    while (i < text.length) {
+        const ch = text[i] ?? '';
+        const next = text[i + 1] ?? '';
+        if (state === 'code') {
+            if (ch === '/' && next === '/') {
+                state = 'lineComment';
+                comments += '//';
+                code += ' ';
+                i += 2;
+                continue;
+            }
+            if (ch === '/' && next === '*') {
+                state = 'blockComment';
+                comments += '/*';
+                code += ' ';
+                i += 2;
+                continue;
+            }
+            if (ch === "'") {
+                state = 'single';
+                code += ' ';
+                i += 1;
+                continue;
+            }
+            if (ch === '"') {
+                state = 'double';
+                code += ' ';
+                i += 1;
+                continue;
+            }
+            if (ch === '`') {
+                state = 'template';
+                code += ' ';
+                i += 1;
+                continue;
+            }
+            code += ch;
+            i += 1;
+            continue;
+        }
+        if (state === 'lineComment') {
+            if (ch === '\n') {
+                state = 'code';
+                comments += '\n';
+                code += '\n';
+                i += 1;
+                continue;
+            }
+            comments += ch;
+            i += 1;
+            continue;
+        }
+        if (state === 'blockComment') {
+            if (ch === '*' && next === '/') {
+                state = 'code';
+                comments += '*/';
+                code += ' ';
+                i += 2;
+                continue;
+            }
+            comments += ch;
+            if (ch === '\n')
+                code += '\n';
+            i += 1;
+            continue;
+        }
+        // String states: single / double / template. Backslash escapes the
+        // next char; a raw newline ends single/double (unterminated literal).
+        const quote = state === 'single' ? "'" : state === 'double' ? '"' : '`';
+        if (ch === '\\') {
+            i += 2;
+            continue;
+        }
+        if (ch === quote) {
+            state = 'code';
+            code += ' ';
+            i += 1;
+            continue;
+        }
+        if (ch === '\n' && state !== 'template') {
+            state = 'code';
+            code += '\n';
+            i += 1;
+            continue;
+        }
+        if (ch === '\n')
+            code += '\n';
+        i += 1;
     }
-    if (state === 'lineComment') {
-      if (ch === '\n') { state = 'code'; comments += '\n'; code += '\n'; i += 1; continue; }
-      comments += ch;
-      i += 1;
-      continue;
-    }
-    if (state === 'blockComment') {
-      if (ch === '*' && next === '/') { state = 'code'; comments += '*/'; code += ' '; i += 2; continue; }
-      comments += ch;
-      if (ch === '\n') code += '\n';
-      i += 1;
-      continue;
-    }
-    // String states: single / double / template. Backslash escapes the
-    // next char; a raw newline ends single/double (unterminated literal).
-    const quote = state === 'single' ? "'" : state === 'double' ? '"' : '`';
-    if (ch === '\\') { i += 2; continue; }
-    if (ch === quote) { state = 'code'; code += ' '; i += 1; continue; }
-    if (ch === '\n' && state !== 'template') { state = 'code'; code += '\n'; i += 1; continue; }
-    if (ch === '\n') code += '\n';
-    i += 1;
-  }
-  return { code, comments };
+    return { code, comments };
 }
-
 function measureUnsafe(add) {
-  const patterns = {
-    'unsafe.asAny': /\bas\s+any\b/g,
-    'unsafe.colonAny': /:\s*any\b/g,
-  };
-  const directivePatterns = {
-    'unsafe.tsIgnore': /^\s*(?:\/\/|\/\*+|\*)\s*@ts-ignore\b/gm,
-    'unsafe.tsNocheck': /^\s*(?:\/\/|\/\*+|\*)\s*@ts-nocheck\b/gm,
-    'unsafe.eslintDisable': /^\s*(?:\/\/|\/\*+|\*)\s*eslint-disable\b/gm,
-  };
-  const counts = {};
-  for (const name of [...Object.keys(patterns), ...Object.keys(directivePatterns)]) counts[name] = 0;
-  for (const area of ['src', 'bin', 'tools']) {
-    for (const file of listFiles(join(root, area), ['.mts', '.mjs'])) {
-      const text = readFileSync(file, 'utf8');
-      const { code, comments } = splitCodeAndComments(text);
-      for (const [name, regex] of Object.entries(patterns)) counts[name] += countMatches(regex, code);
-      for (const [name, regex] of Object.entries(directivePatterns)) counts[name] += countMatches(regex, comments);
+    const patterns = {
+        'unsafe.asAny': /\bas\s+any\b/g,
+        'unsafe.colonAny': /:\s*any\b/g,
+    };
+    const directivePatterns = {
+        'unsafe.tsIgnore': /^\s*(?:\/\/|\/\*+|\*)\s*@ts-ignore\b/gm,
+        'unsafe.tsNocheck': /^\s*(?:\/\/|\/\*+|\*)\s*@ts-nocheck\b/gm,
+        'unsafe.eslintDisable': /^\s*(?:\/\/|\/\*+|\*)\s*eslint-disable\b/gm,
+    };
+    const counts = new Map();
+    for (const name of [...Object.keys(patterns), ...Object.keys(directivePatterns)])
+        counts.set(name, 0);
+    for (const area of ['src', 'bin', 'tools']) {
+        for (const file of listFiles(join(root, area), ['.mts', '.mjs'])) {
+            const text = readFileSync(file, 'utf8');
+            const { code, comments } = splitCodeAndComments(text);
+            for (const [name, regex] of Object.entries(patterns))
+                counts.set(name, (counts.get(name) ?? 0) + countMatches(regex, code));
+            for (const [name, regex] of Object.entries(directivePatterns))
+                counts.set(name, (counts.get(name) ?? 0) + countMatches(regex, comments));
+        }
     }
-  }
-  let total = 0;
-  for (const [name, value] of Object.entries(counts)) {
-    add(name, value, LOWER);
-    total += value;
-  }
-  add('unsafe.total', total, LOWER);
+    let total = 0;
+    for (const [name, value] of counts) {
+        add(name, value, LOWER);
+        total += value;
+    }
+    add('unsafe.total', total, LOWER);
 }
-
 // --- codebase size (info only) -----------------------------------------------------
-
 function measureLoc(add) {
-  for (const area of ['src', 'bin', 'tools', 'test', 'deploy']) {
-    let lines = 0;
-    for (const file of listFiles(join(root, area), ['.mts', '.mjs'])) {
-      lines += countLines(readFileSync(file, 'utf8'));
+    for (const area of ['src', 'bin', 'tools', 'test', 'deploy']) {
+        let lines = 0;
+        for (const file of listFiles(join(root, area), ['.mts', '.mjs'])) {
+            lines += countLines(readFileSync(file, 'utf8'));
+        }
+        add(`loc.${area}`, lines, INFO);
     }
-    add(`loc.${area}`, lines, INFO);
-  }
 }
-
 // --- test totals (opt-in, slow) -------------------------------------------------------
-
 function lastTapInt(label, text) {
-  // node --test footers: TAP uses "# tests N", the default spec reporter
-  // uses "ℹ tests N". Accept both; take the last occurrence.
-  const matches = [...text.matchAll(new RegExp(`^(?:#|ℹ)\\s+${label} (\\d+)\\s*$`, 'gm'))];
-  if (matches.length === 0) return null;
-  return Number.parseInt(matches[matches.length - 1][1], 10);
+    // node --test footers: TAP uses "# tests N", the default spec reporter
+    // uses "ℹ tests N". Accept both; take the last occurrence.
+    const matches = [...text.matchAll(new RegExp(`^(?:#|ℹ)\\s+${label} (\\d+)\\s*$`, 'gm'))];
+    if (matches.length === 0)
+        return null;
+    const last = matches[matches.length - 1];
+    if (last === undefined)
+        return null;
+    const captured = last[1];
+    if (captured === undefined)
+        return null;
+    return Number.parseInt(captured, 10);
 }
-
 function measureTests(add) {
-  const result = runProcess('npm', ['test'], 'npm test');
-  const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
-  const tests = lastTapInt('tests', output);
-  const pass = lastTapInt('pass', output);
-  const failed = lastTapInt('fail', output);
-  const skipped = lastTapInt('skipped', output);
-  if (tests === null || pass === null || failed === null || skipped === null) {
-    fail(`npm test: could not parse TAP totals (exit ${result.status}): ${output.slice(-500)}`);
-  }
-  // A nonzero npm exit with parseable TAP is a measurement: test.fail
-  // carries the regression for the ratchet to flag.
-  add('test.tests', tests, HIGHER);
-  add('test.pass', pass, HIGHER);
-  add('test.fail', failed, LOWER);
-  add('test.skipped', skipped, LOWER);
+    const result = runProcess('npm', ['test'], 'npm test');
+    const output = `${result.stdout}\n${result.stderr}`;
+    const tests = lastTapInt('tests', output);
+    const pass = lastTapInt('pass', output);
+    const failed = lastTapInt('fail', output);
+    const skipped = lastTapInt('skipped', output);
+    if (tests === null || pass === null || failed === null || skipped === null) {
+        fail(`npm test: could not parse TAP totals (exit ${String(result.status)}): ${output.slice(-500)}`);
+    }
+    // A nonzero npm exit with parseable TAP is a measurement: test.fail
+    // carries the regression for the ratchet to flag.
+    add('test.tests', tests, HIGHER);
+    add('test.pass', pass, HIGHER);
+    add('test.fail', failed, LOWER);
+    add('test.skipped', skipped, LOWER);
 }
-
 // --- main -------------------------------------------------------------------------
-
 export function collectMetrics(withTests) {
-  const measuredAt = new Date().toISOString();
-  const metrics = [];
-  const add = (name, value, direction) => {
-    if (!Number.isFinite(value)) fail(`metric ${name} measured a non-finite value: ${value}`);
-    metrics.push({ name, value, direction, measuredAt });
-  };
-  measureEslint(add);
-  measureTypecheck(add);
-  measureDrift(add);
-  measureDepcruise(add);
-  measureUnsafe(add);
-  measureLoc(add);
-  if (withTests) measureTests(add);
-  return { measuredAt, metrics };
+    const measuredAt = new Date().toISOString();
+    const metrics = [];
+    const add = (name, value, direction) => {
+        if (!Number.isFinite(value))
+            fail(`metric ${name} measured a non-finite value: ${String(value)}`);
+        metrics.push({ name, value, direction, measuredAt });
+    };
+    measureEslint(add);
+    measureTypecheck(add);
+    measureDrift(add);
+    measureDepcruise(add);
+    measureUnsafe(add);
+    measureLoc(add);
+    if (withTests)
+        measureTests(add);
+    return { measuredAt, metrics };
 }
-
 function main(argv) {
-  let opts;
-  try {
-    opts = parseArgs(argv);
-  } catch (error) {
-    console.error(`quality-metrics: ${error.message}\n\n${USAGE}`);
-    return 2;
-  }
-  if (opts.help) {
-    console.log(USAGE);
-    return 0;
-  }
-  try {
-    const report = collectMetrics(opts.withTests);
-    console.log(JSON.stringify(report, null, 2));
-    return 0;
-  } catch (error) {
-    console.error(`quality-metrics: measurement failed: ${error.message}`);
-    return 2;
-  }
+    let opts;
+    try {
+        opts = parseArgs(argv);
+    }
+    catch (error) {
+        console.error(`quality-metrics: ${errorMessage(error)}\n\n${USAGE}`);
+        return 2;
+    }
+    if (opts.help) {
+        console.log(USAGE);
+        return 0;
+    }
+    try {
+        const report = collectMetrics(opts.withTests);
+        console.log(JSON.stringify(report, null, 2));
+        return 0;
+    }
+    catch (error) {
+        console.error(`quality-metrics: measurement failed: ${errorMessage(error)}`);
+        return 2;
+    }
 }
-
-const invokedAsScript = process.argv[1]
-  && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const entryPoint = process.argv[1];
+const invokedAsScript = entryPoint !== undefined
+    && resolve(entryPoint) === fileURLToPath(import.meta.url);
 if (invokedAsScript) {
-  process.exitCode = main(process.argv.slice(2));
+    process.exitCode = main(process.argv.slice(2));
 }

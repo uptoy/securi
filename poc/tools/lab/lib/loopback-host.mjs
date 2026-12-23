@@ -8,24 +8,23 @@
 // pass, after lower-casing, bracket stripping, and one trailing-dot strip.
 // Wildcards, credential-bearing strings, host:port forms, and lookalikes
 // (sub.localhost, localhost.evil.example) never match.
-
 export const LOOPBACK_HOSTS = Object.freeze(['127.0.0.1', 'localhost', '::1']);
-
 const LOOPBACK_SET = new Set(LOOPBACK_HOSTS);
-
 /** Normalize a hostname for loopback comparison. Non-strings become ''. */
 export function normalizeLoopbackHost(host) {
-  if (typeof host !== 'string') return '';
-  let h = host.trim().toLowerCase();
-  if (h.startsWith('[') && h.endsWith(']')) h = h.slice(1, -1);
-  if (h.endsWith('.')) h = h.slice(0, -1);
-  return h;
+    if (typeof host !== 'string')
+        return '';
+    let h = host.trim().toLowerCase();
+    if (h.startsWith('[') && h.endsWith(']'))
+        h = h.slice(1, -1);
+    if (h.endsWith('.'))
+        h = h.slice(0, -1);
+    return h;
 }
-
 /**
  * True only for 127.0.0.1 / localhost / ::1 (after normalization).
  * Input must be a parsed hostname, not a URL or host:port authority.
  */
 export function isLoopbackHost(host) {
-  return LOOPBACK_SET.has(normalizeLoopbackHost(host));
+    return LOOPBACK_SET.has(normalizeLoopbackHost(host));
 }

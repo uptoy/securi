@@ -140,58 +140,65 @@ import { fileURLToPath } from 'node:url';
 import { inspectPublicHtml } from '../../src/web-signals.mjs';
 import { projectForMode } from '../../src/web-mode-projection.mjs';
 import { computeBenchmarkMetrics } from '../../src/web-bench-metrics.mjs';
-
 const HERE = dirname(fileURLToPath(import.meta.url));
-
 const BENCH_SEVERITY = 3;
-
 // Production component name -> vulnerable-below bound [major, minor, patch].
 // Only names inspectLibraries can emit (web-signals.mjs NAMES) appear here.
 const VULN_BOUNDS = new Map([
-  ['jQuery', [3, 0, 0]],
-  ['Bootstrap', [4, 0, 0]], // 3.x only in practice: no 1.x/2.x Bootstrap JS exists
-  ['Lodash', [4, 17, 16]],
-  ['AngularJS', [1, 6, 0]],
+    ['jQuery', [3, 0, 0]],
+    ['Bootstrap', [4, 0, 0]], // 3.x only in practice: no 1.x/2.x Bootstrap JS exists
+    ['Lodash', [4, 17, 16]],
+    ['AngularJS', [1, 6, 0]],
 ]);
-
 function parseVersion(text) {
-  const parts = String(text).split('.').map((p) => Number.parseInt(p, 10));
-  return parts.length === 3 && parts.every((n) => Number.isInteger(n) && n >= 0) ? parts : null;
+    const parts = String(text).split('.').map((p) => Number.parseInt(p, 10));
+    if (parts.length !== 3)
+        return null;
+    const major = parts[0];
+    const minor = parts[1];
+    const patch = parts[2];
+    if (major === undefined || minor === undefined || patch === undefined)
+        return null;
+    return Number.isInteger(major) && major >= 0 && Number.isInteger(minor) && minor >= 0 && Number.isInteger(patch) && patch >= 0
+        ? [major, minor, patch]
+        : null;
 }
-
 function isBelow(version, bound) {
-  for (let i = 0; i < 3; i += 1) {
-    if (version[i] !== bound[i]) return version[i] < bound[i];
-  }
-  return false;
+    for (let i = 0; i < 3; i += 1) {
+        const versionPart = version[i];
+        const boundPart = bound[i];
+        if (versionPart === undefined || boundPart === undefined)
+            return false;
+        if (versionPart !== boundPart)
+            return versionPart < boundPart;
+    }
+    return false;
 }
-
 // Frozen page-attribute mapping, copied from run-loopback.mjs
 // predictIds: [production check id, ground-truth ID, predicting status].
 // The status is per-check (review for presence-count checks, missing
 // for declaration checks); observed / not-applicable / unverified
 // never predict, per the juice-adapter v2 discipline in the header.
 const PAGE_ATTRIBUTE_CHECKS = Object.freeze([
-  ['inline-event-handlers', 'INLINE_EVENT_HANDLER', 'review'],
-  ['inline-scripts', 'INLINE_SCRIPT', 'review'],
-  ['target-blank-noopener', 'TARGET_BLANK_NOOPENER', 'review'],
-  ['img-alt', 'IMG_ALT_MISSING', 'review'],
-  ['img-size', 'IMG_SIZE_MISSING', 'review'],
-  ['password-autocomplete', 'PASSWORD_AUTOCOMPLETE_MISSING', 'review'],
-  ['meta-description', 'META_DESCRIPTION_MISSING', 'missing'],
-  ['meta-viewport', 'VIEWPORT_MISSING', 'missing'],
-  ['html-lang', 'LANG_MISSING', 'missing'],
-  ['document-charset', 'CHARSET_MISSING', 'missing'],
+    ['inline-event-handlers', 'INLINE_EVENT_HANDLER', 'review'],
+    ['inline-scripts', 'INLINE_SCRIPT', 'review'],
+    ['target-blank-noopener', 'TARGET_BLANK_NOOPENER', 'review'],
+    ['img-alt', 'IMG_ALT_MISSING', 'review'],
+    ['img-size', 'IMG_SIZE_MISSING', 'review'],
+    ['password-autocomplete', 'PASSWORD_AUTOCOMPLETE_MISSING', 'review'],
+    ['meta-description', 'META_DESCRIPTION_MISSING', 'missing'],
+    ['meta-viewport', 'VIEWPORT_MISSING', 'missing'],
+    ['html-lang', 'LANG_MISSING', 'missing'],
+    ['document-charset', 'CHARSET_MISSING', 'missing'],
 ]);
-
 function firstById(checks) {
-  const byId = new Map();
-  for (const check of checks) {
-    if (!byId.has(check.id)) byId.set(check.id, check);
-  }
-  return byId;
+    const byId = new Map();
+    for (const check of checks) {
+        if (!byId.has(check.id))
+            byId.set(check.id, check);
+    }
+    return byId;
 }
-
 /**
  * Predicted ground-truth IDs for one page. mixed-content and
  * js-inventory read the simple-mode displayed checks (unchanged);
@@ -200,176 +207,222 @@ function firstById(checks) {
  * predicts from).
  */
 function predictIds(displayedChecks, allChecks = displayedChecks) {
-  const predicted = new Set();
-  const evidence = [];
-  for (const check of displayedChecks) {
-    if (check.id === 'mixed-content' && check.status === 'review') {
-      predicted.add('MIXED_CONTENT');
-      evidence.push(`mixed-content review: ${check.observedValue}`);
-    }
-    if (check.id === 'js-inventory') {
-      for (const component of check.components ?? []) {
-        const bound = VULN_BOUNDS.get(component.name);
-        const version = parseVersion(component.version);
-        if (bound && version && isBelow(version, bound)) {
-          predicted.add('VULN_LIB_VERSION');
-          evidence.push(`js-inventory: ${component.name} ${component.version} below bench bound ${bound.join('.')}`);
+    const predicted = new Set();
+    const evidence = [];
+    for (const check of displayedChecks) {
+        if (check.id === 'mixed-content' && check.status === 'review') {
+            predicted.add('MIXED_CONTENT');
+            evidence.push(`mixed-content review: ${String(check.observedValue)}`);
         }
-      }
+        if (check.id === 'js-inventory') {
+            for (const component of check.components ?? []) {
+                const bound = VULN_BOUNDS.get(component.name);
+                const version = parseVersion(component.version);
+                if (bound !== undefined && version !== null && isBelow(version, bound)) {
+                    predicted.add('VULN_LIB_VERSION');
+                    evidence.push(`js-inventory: ${component.name} ${component.version} below bench bound ${bound.join('.')}`);
+                }
+            }
+        }
     }
-  }
-  const byId = firstById(allChecks);
-  for (const [checkId, gtId, status] of PAGE_ATTRIBUTE_CHECKS) {
-    const check = byId.get(checkId);
-    if (check?.status === status && check.evidenceLevel !== 'unknown') {
-      predicted.add(gtId);
-      evidence.push(`${checkId} ${status}: ${check.observedValue}`);
+    const byId = firstById(allChecks);
+    for (const [checkId, gtId, status] of PAGE_ATTRIBUTE_CHECKS) {
+        const check = byId.get(checkId);
+        if (check !== undefined && check.status === status && check.evidenceLevel !== 'unknown') {
+            predicted.add(gtId);
+            evidence.push(`${checkId} ${status}: ${String(check.observedValue)}`);
+        }
     }
-  }
-  return { predicted, evidence };
+    return { predicted, evidence };
 }
-
 function fmt(value) {
-  return value === null ? 'null' : value.toFixed(3);
+    return value === null ? 'null' : value.toFixed(3);
 }
-
 function printMetrics(label, metrics) {
-  const c = metrics.counts;
-  console.log(`  ${label}: TP=${c.tpMain} FP=${c.fpMain} FN=${c.fnMain} ` +
-    `(positives=${c.positiveTotal} negatives=${c.negativeTotal} predictions=${c.predictionsTotal})`);
-  console.log(`  ${label} micro: precision=${fmt(metrics.micro.precision)} recall=${fmt(metrics.micro.recall)} F1=${fmt(metrics.micro.f1)}`);
-  console.log(`  ${label} macro: precision=${fmt(metrics.macro.precision)} recall=${fmt(metrics.macro.recall)} F1=${fmt(metrics.macro.f1)} (categories=${metrics.macro.categoryCount})`);
-  console.log(`  ${label} negative: falseAlarmItems=${metrics.negative.falseAlarmItems}/${metrics.negative.totalItems} falsePositiveRate=${fmt(metrics.negative.falsePositiveRate)}`);
+    const c = metrics.counts;
+    console.log(`  ${label}: TP=${String(c.tpMain)} FP=${String(c.fpMain)} FN=${String(c.fnMain)} ` +
+        `(positives=${String(c.positiveTotal)} negatives=${String(c.negativeTotal)} predictions=${String(c.predictionsTotal)})`);
+    console.log(`  ${label} micro: precision=${fmt(metrics.micro.precision)} recall=${fmt(metrics.micro.recall)} F1=${fmt(metrics.micro.f1)}`);
+    console.log(`  ${label} macro: precision=${fmt(metrics.macro.precision)} recall=${fmt(metrics.macro.recall)} F1=${fmt(metrics.macro.f1)} (categories=${String(metrics.macro.categoryCount)})`);
+    console.log(`  ${label} negative: falseAlarmItems=${String(metrics.negative.falseAlarmItems)}/${String(metrics.negative.totalItems)} falsePositiveRate=${fmt(metrics.negative.falsePositiveRate)}`);
 }
-
-async function main() {
-  const gt = JSON.parse(readFileSync(join(HERE, 'ground-truth.json'), 'utf8'));
-
-  console.log('[bench-production] analyzer: poc/src/web-signals.mjs inspectPublicHtml + projectForMode(simple)');
-  console.log('[bench-production] target: https://bench.example/<page> (https required for production mixed-content classification)');
-
-  const entries = []; // {site, page, id, expect}
-  const pageResults = new Map(); // `${site}/${page}` -> {predicted:Set, evidence, checks}
-  for (const [site, pages] of Object.entries(gt.sites)) {
-    for (const [page, pageEntries] of Object.entries(pages)) {
-      const html = readFileSync(join(HERE, site, page), 'utf8');
-      const target = `https://bench.example/${page}`;
-      const checks = inspectPublicHtml(html, { target });
-      const projection = projectForMode(checks, 'simple');
-      const { predicted, evidence } = predictIds(projection.displayed, checks);
-      // Ground-truth scoping (loopback convention): only ID x page
-      // pairs with an entry are scored; the rest are unscored extras.
-      const gtIds = new Set(pageEntries.map((e) => e.id));
-      const scored = new Set([...predicted].filter((id) => gtIds.has(id)));
-      const unscored = [...predicted].filter((id) => !gtIds.has(id));
-      pageResults.set(`${site}/${page}`, { predicted, scored, unscored, evidence, checks, projection });
-      for (const entry of pageEntries) entries.push({ site, page, id: entry.id, expect: entry.expect });
-    }
-  }
-
-  console.log('\n[bench-production] production checks per page (displayed/total after simple-mode projection)');
-  for (const [key, r] of pageResults) {
-    console.log(`  ${key} displayed=${r.projection.displayed.length}/${r.projection.total} withheld=${JSON.stringify(r.projection.withheldCounts)}`);
-    for (const check of r.checks) {
-      const extra = check.components?.length ? ` components=${JSON.stringify(check.components)}` : '';
-      console.log(`    ${check.id.padEnd(18)} ${String(check.status).padEnd(12)} ${(check.observedValue ?? '').slice(0, 90)}${extra}`);
-    }
-    console.log(`    -> scored predictions: ${[...r.scored].join(', ') || '(none)'} (simple-mode displayed=${r.projection.displayed.length}/${r.projection.total}; page-attribute checks are detailed-surface, withheld in simple)`);
-    if (r.unscored.length) {
-      console.log(`    -> unscored predictions (no ground-truth entry on this page; excluded from scorer): ${r.unscored.join(', ')}`);
-    }
-    for (const line of r.evidence) console.log(`       evidence: ${line}`);
-  }
-
-  // Entry-level scoring in the same shape as run.mjs.
-  let tp = 0; let fp = 0; let fn = 0; let tn = 0;
-  const mappableIds = new Set([
-    'MIXED_CONTENT', 'VULN_LIB_VERSION',
-    ...PAGE_ATTRIBUTE_CHECKS.map(([, gtId]) => gtId),
-  ]);
-  const notApplicableIds = new Set();
-  const rows = [];
-  for (const entry of entries) {
-    const detected = pageResults.get(`${entry.site}/${entry.page}`).scored.has(entry.id);
-    const expectedPresent = entry.expect === 'present';
-    let bucket;
-    if (expectedPresent && detected) bucket = 'tp';
-    else if (!expectedPresent && detected) bucket = 'fp';
-    else if (expectedPresent && !detected) bucket = 'fn';
-    else bucket = 'tn';
-    if (bucket === 'tp') tp += 1;
-    else if (bucket === 'fp') fp += 1;
-    else if (bucket === 'fn') fn += 1;
-    else tn += 1;
-    if (!mappableIds.has(entry.id)) notApplicableIds.add(entry.id);
-    rows.push({ ...entry, detected, bucket });
-  }
-
-  console.log('\n[bench-production] per-entry results (production predictions vs ground-truth.json)');
-  for (const r of rows) {
-    const mark = r.bucket === 'tp' || r.bucket === 'tn' ? 'PASS' : 'FAIL';
-    const na = mappableIds.has(r.id) ? '' : ' NOT_APPLICABLE(no production check)';
-    console.log(`  [${mark}] ${r.site}/${r.page} ${r.id.padEnd(32)} expect=${r.expect.padEnd(6)} detected=${r.detected ? 'present' : 'absent'}${na}`);
-  }
-
-  // Scorer projection.
-  const groundTruth = entries.map((e) => (e.expect === 'present'
-    ? {
-      itemId: `${e.site}/${e.page}#${e.id}`,
-      target: `${e.site}/${e.page}`,
-      expectedCategory: e.id,
-      expectedSeverity: BENCH_SEVERITY,
-    }
-    : {
-      itemId: `${e.site}/${e.page}#${e.id}`,
-      target: `${e.site}/${e.page}`,
-      expectedCategory: null,
-      expectedSeverity: null,
-    }));
-  const predictions = [];
-  for (const [key, r] of pageResults) {
-    for (const id of r.scored) {
-      predictions.push({
-        itemId: `pred:${key}#${id}`,
-        target: key,
-        category: id,
-        confidence: 'confirmed',
-        severity: BENCH_SEVERITY,
-      });
-    }
-  }
-  const metrics = computeBenchmarkMetrics(groundTruth, predictions);
-
-  // Mappable-subset series: only the IDs inspectPublicHtml can express.
-  const subsetGt = groundTruth.filter((g) => mappableIds.has(g.itemId.split('#')[1]));
-  const subsetPred = predictions.filter((p) => mappableIds.has(p.category));
-  const subsetMetrics = computeBenchmarkMetrics(subsetGt, subsetPred);
-
-  console.log('\n[bench-production] scores (web-bench-metrics, main series)');
-  console.log(`  denominators: entries=${entries.length} positives=${metrics.counts.positiveTotal} negatives=${metrics.counts.negativeTotal} predictions(scored)=${metrics.counts.predictionsTotal}`);
-  printMetrics(`OVERALL(n=${entries.length})`, metrics);
-  console.log('  precision denominator: confirmed scored predictions judged; recall denominator: positive ground-truth items');
-  console.log('  per-category (mappable IDs):');
-  for (const id of [...mappableIds].sort()) {
-    const c = metrics.byCategory[id] ?? { tp: 0, fp: 0, fn: 0, precision: null, recall: null, f1: null };
-    console.log(`    ${id.padEnd(32)} TP=${c.tp} FP=${c.fp} FN=${c.fn} precision=${fmt(c.precision)} recall=${fmt(c.recall)} F1=${fmt(c.f1)}`);
-  }
-  console.log(`  categories with no production check: precision=null recall=0.000 (never predicted; counted in FN when present)`);
-  printMetrics(`SUBSET(mappable-only, entries=${subsetGt.length} positives=${subsetMetrics.counts.positiveTotal} negatives=${subsetMetrics.counts.negativeTotal})`, subsetMetrics);
-  console.log(`  entry-level (run.mjs shape): TP=${tp} FP=${fp} FN=${fn} TN=${tn} (n=${entries.length})`);
-  const unscoredAll = [...pageResults.values()].flatMap((r) => r.unscored);
-  console.log(`  unscored production predictions (no ground-truth entry for that ID x page; excluded from scorer): ${unscoredAll.length} (${unscoredAll.join(', ') || 'none'})`);
-  const charsetPages = [...pageResults.entries()]
-    .filter(([, r]) => r.predicted.has('CHARSET_MISSING'))
-    .map(([key]) => key);
-  if (charsetPages.length > 0) {
-    console.log(`  charset headerless-dump divergence: CHARSET_MISSING predicted on ${charsetPages.join(', ')} (this static path passes no Content-Type header; loopback passes live headers, so vulnerable/about.html reads observed there and ground truth is absent here via the serve.mjs header — TP/FP outcome per page is in the per-entry results above)`);
-  }
-  console.log(`  NOT_APPLICABLE IDs (${notApplicableIds.size}): ${[...notApplicableIds].sort().join(', ')}`);
-  console.log('[bench-production] done. Misses above are production-coverage results, not runner failures.');
+function isRecord(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
-
-main().catch((err) => {
-  console.error('[bench-production] fatal:', err);
-  process.exit(2);
-});
+function parseGroundTruth(value) {
+    if (!isRecord(value))
+        throw new Error('ground-truth.json: top-level object missing');
+    const sitesValue = value['sites'];
+    if (!isRecord(sitesValue))
+        throw new Error('ground-truth.json: sites object missing');
+    const sites = {};
+    for (const [site, pages] of Object.entries(sitesValue)) {
+        if (!isRecord(pages))
+            throw new Error(`ground-truth.json: site ${site} is not an object`);
+        const sitePages = {};
+        for (const [page, pageEntries] of Object.entries(pages)) {
+            if (!Array.isArray(pageEntries))
+                throw new Error(`ground-truth.json: ${site}/${page} is not an array`);
+            const parsed = [];
+            for (const entry of pageEntries) {
+                if (!isRecord(entry))
+                    throw new Error(`ground-truth.json: ${site}/${page} entry is not an object`);
+                const id = entry['id'];
+                const expect = entry['expect'];
+                if (typeof id !== 'string' || typeof expect !== 'string') {
+                    throw new Error(`ground-truth.json: ${site}/${page} entry lacks string id/expect`);
+                }
+                parsed.push({ id, expect });
+            }
+            sitePages[page] = parsed;
+        }
+        sites[site] = sitePages;
+    }
+    return sites;
+}
+function main() {
+    const gtRaw = JSON.parse(readFileSync(join(HERE, 'ground-truth.json'), 'utf8'));
+    const gt = parseGroundTruth(gtRaw);
+    console.log('[bench-production] analyzer: poc/src/web-signals.mjs inspectPublicHtml + projectForMode(simple)');
+    console.log('[bench-production] target: https://bench.example/<page> (https required for production mixed-content classification)');
+    const entries = [];
+    const pageResults = new Map();
+    for (const [site, pages] of Object.entries(gt)) {
+        for (const [page, pageEntries] of Object.entries(pages)) {
+            const html = readFileSync(join(HERE, site, page), 'utf8');
+            const target = `https://bench.example/${page}`;
+            const checks = inspectPublicHtml(html, { target });
+            const projection = projectForMode(checks, 'simple');
+            const { predicted, evidence } = predictIds(projection.displayed, checks);
+            // Ground-truth scoping (loopback convention): only ID x page
+            // pairs with an entry are scored; the rest are unscored extras.
+            const gtIds = new Set(pageEntries.map((e) => e.id));
+            const scored = new Set([...predicted].filter((id) => gtIds.has(id)));
+            const unscored = [...predicted].filter((id) => !gtIds.has(id));
+            pageResults.set(`${site}/${page}`, { predicted, scored, unscored, evidence, checks, projection });
+            for (const entry of pageEntries)
+                entries.push({ site, page, id: entry.id, expect: entry.expect });
+        }
+    }
+    console.log('\n[bench-production] production checks per page (displayed/total after simple-mode projection)');
+    for (const [key, r] of pageResults) {
+        console.log(`  ${key} displayed=${String(r.projection.displayed.length)}/${String(r.projection.total)} withheld=${JSON.stringify(r.projection.withheldCounts)}`);
+        for (const check of r.checks) {
+            const extra = check.components !== undefined && check.components.length > 0 ? ` components=${JSON.stringify(check.components)}` : '';
+            console.log(`    ${check.id.padEnd(18)} ${String(check.status).padEnd(12)} ${(check.observedValue ?? '').slice(0, 90)}${extra}`);
+        }
+        console.log(`    -> scored predictions: ${[...r.scored].join(', ') || '(none)'} (simple-mode displayed=${String(r.projection.displayed.length)}/${String(r.projection.total)}; page-attribute checks are detailed-surface, withheld in simple)`);
+        if (r.unscored.length > 0) {
+            console.log(`    -> unscored predictions (no ground-truth entry on this page; excluded from scorer): ${r.unscored.join(', ')}`);
+        }
+        for (const line of r.evidence)
+            console.log(`       evidence: ${line}`);
+    }
+    // Entry-level scoring in the same shape as run.mjs.
+    let tp = 0;
+    let fp = 0;
+    let fn = 0;
+    let tn = 0;
+    const mappableIds = new Set([
+        'MIXED_CONTENT', 'VULN_LIB_VERSION',
+        ...PAGE_ATTRIBUTE_CHECKS.map(([, gtId]) => gtId),
+    ]);
+    const notApplicableIds = new Set();
+    const rows = [];
+    for (const entry of entries) {
+        const pageResult = pageResults.get(`${entry.site}/${entry.page}`);
+        if (pageResult === undefined)
+            throw new Error(`page result missing for ${entry.site}/${entry.page}`);
+        const detected = pageResult.scored.has(entry.id);
+        const expectedPresent = entry.expect === 'present';
+        let bucket;
+        if (expectedPresent && detected)
+            bucket = 'tp';
+        else if (!expectedPresent && detected)
+            bucket = 'fp';
+        else if (expectedPresent && !detected)
+            bucket = 'fn';
+        else
+            bucket = 'tn';
+        if (bucket === 'tp')
+            tp += 1;
+        else if (bucket === 'fp')
+            fp += 1;
+        else if (bucket === 'fn')
+            fn += 1;
+        else
+            tn += 1;
+        if (!mappableIds.has(entry.id))
+            notApplicableIds.add(entry.id);
+        rows.push({ ...entry, detected, bucket });
+    }
+    console.log('\n[bench-production] per-entry results (production predictions vs ground-truth.json)');
+    for (const r of rows) {
+        const mark = r.bucket === 'tp' || r.bucket === 'tn' ? 'PASS' : 'FAIL';
+        const na = mappableIds.has(r.id) ? '' : ' NOT_APPLICABLE(no production check)';
+        console.log(`  [${mark}] ${r.site}/${r.page} ${r.id.padEnd(32)} expect=${r.expect.padEnd(6)} detected=${r.detected ? 'present' : 'absent'}${na}`);
+    }
+    // Scorer projection.
+    const groundTruth = entries.map((e) => (e.expect === 'present'
+        ? {
+            itemId: `${e.site}/${e.page}#${e.id}`,
+            target: `${e.site}/${e.page}`,
+            expectedCategory: e.id,
+            expectedSeverity: BENCH_SEVERITY,
+        }
+        : {
+            itemId: `${e.site}/${e.page}#${e.id}`,
+            target: `${e.site}/${e.page}`,
+            expectedCategory: null,
+            expectedSeverity: null,
+        }));
+    const predictions = [];
+    for (const [key, r] of pageResults) {
+        for (const id of r.scored) {
+            predictions.push({
+                itemId: `pred:${key}#${id}`,
+                target: key,
+                category: id,
+                confidence: 'confirmed',
+                severity: BENCH_SEVERITY,
+            });
+        }
+    }
+    const metrics = computeBenchmarkMetrics(groundTruth, predictions);
+    // Mappable-subset series: only the IDs inspectPublicHtml can express.
+    const subsetGt = groundTruth.filter((g) => {
+        const gtId = g.itemId.split('#')[1];
+        return gtId !== undefined && mappableIds.has(gtId);
+    });
+    const subsetPred = predictions.filter((p) => mappableIds.has(p.category));
+    const subsetMetrics = computeBenchmarkMetrics(subsetGt, subsetPred);
+    console.log('\n[bench-production] scores (web-bench-metrics, main series)');
+    console.log(`  denominators: entries=${String(entries.length)} positives=${String(metrics.counts.positiveTotal)} negatives=${String(metrics.counts.negativeTotal)} predictions(scored)=${String(metrics.counts.predictionsTotal)}`);
+    printMetrics(`OVERALL(n=${String(entries.length)})`, metrics);
+    console.log('  precision denominator: confirmed scored predictions judged; recall denominator: positive ground-truth items');
+    console.log('  per-category (mappable IDs):');
+    for (const id of [...mappableIds].sort()) {
+        const c = metrics.byCategory[id] ?? { tp: 0, fp: 0, fn: 0, precision: null, recall: null, f1: null };
+        console.log(`    ${id.padEnd(32)} TP=${String(c.tp)} FP=${String(c.fp)} FN=${String(c.fn)} precision=${fmt(c.precision)} recall=${fmt(c.recall)} F1=${fmt(c.f1)}`);
+    }
+    console.log(`  categories with no production check: precision=null recall=0.000 (never predicted; counted in FN when present)`);
+    printMetrics(`SUBSET(mappable-only, entries=${String(subsetGt.length)} positives=${String(subsetMetrics.counts.positiveTotal)} negatives=${String(subsetMetrics.counts.negativeTotal)})`, subsetMetrics);
+    console.log(`  entry-level (run.mjs shape): TP=${String(tp)} FP=${String(fp)} FN=${String(fn)} TN=${String(tn)} (n=${String(entries.length)})`);
+    const unscoredAll = [...pageResults.values()].flatMap((r) => r.unscored);
+    console.log(`  unscored production predictions (no ground-truth entry for that ID x page; excluded from scorer): ${String(unscoredAll.length)} (${unscoredAll.join(', ') || 'none'})`);
+    const charsetPages = [...pageResults.entries()]
+        .filter(([, r]) => r.predicted.has('CHARSET_MISSING'))
+        .map(([key]) => key);
+    if (charsetPages.length > 0) {
+        console.log(`  charset headerless-dump divergence: CHARSET_MISSING predicted on ${charsetPages.join(', ')} (this static path passes no Content-Type header; loopback passes live headers, so vulnerable/about.html reads observed there and ground truth is absent here via the serve.mjs header — TP/FP outcome per page is in the per-entry results above)`);
+    }
+    console.log(`  NOT_APPLICABLE IDs (${String(notApplicableIds.size)}): ${[...notApplicableIds].sort().join(', ')}`);
+    console.log('[bench-production] done. Misses above are production-coverage results, not runner failures.');
+}
+try {
+    main();
+}
+catch (err) {
+    console.error('[bench-production] fatal:', err);
+    process.exit(2);
+}

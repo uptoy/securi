@@ -90,10 +90,10 @@ Juice Shop（git clone、MIT）を 127.0.0.1 だけで待ち受けさせます�
 
 ```sh
 cd securi/tools/juice-shop
-node --require ../lab/loopback-only.cjs build/app
+node --import ../lab/loopback-only.mjs build/app
 ```
 
-- `securi/tools/lab/loopback-only.cjs` は、listen で host を省略したサーバーを 127.0.0.1 に限定する。OSS 本体は変更しない。
+- `securi/tools/lab/loopback-only.mjs`（正本は `loopback-only.mts`）は、listen で host を省略したサーバーを 127.0.0.1 に限定する。OSS 本体は変更しない。
 - 前提：sqlite3 のネイティブモジュールを、この環境の Node で再ビルドする（`npm rebuild sqlite3`）。Node を変えたら、同じ再ビルドが必要。実行時の Node は v26.9.0（2026-12-12 に確認）。
 - 確認：`lsof -nP -iTCP:3000 -sTCP:LISTEN` の結果が 127.0.0.1:3000 だけであること。版は `curl http://127.0.0.1:3000/rest/admin/application-version` で 20.5.0。
 - 検証が終わったら停止する（待ち受けが無くなったことを確かめる）。

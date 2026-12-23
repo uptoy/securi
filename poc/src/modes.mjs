@@ -14,7 +14,7 @@ import { readNucleiFindings } from './normalize/nuclei.mjs';
 import { classifyTarget, assertModeAllowed, redactUrl } from './policy.mjs';
 import { scanHtml } from './html.mjs';
 import { classifyRetireResults } from './web-advisories.mjs';
-import { evaluateTestsslTls, tlsDetailChecks } from './web-tls.mjs';
+import { evaluateTestsslTls, testsslArgs, tlsDetailChecks } from './web-tls.mjs';
 import { ConsentWatchError, createConsentWatch } from './web-consent-watch.mjs';
 import { findConsentRecordForDiagnosis } from './web-consent-store.mjs';
 import { verifyCrlRevocation } from './web-revocation.mjs';
@@ -480,7 +480,7 @@ async function readHoReference() {
         const testsEntries = (isRecord(testsRaw) || Array.isArray(testsRaw)) ? Object.entries(testsRaw) : [];
         const tests = testsEntries.map(([name, t]) => {
             const tRecord = isRecord(t) ? t : null;
-            return { name, pass: Boolean(tRecord?.['pass']), result: tRecord?.['result'] ?? '' };
+            return { name, pass: tRecord?.['pass'] === true, result: tRecord?.['result'] ?? '' };
         });
         const scanRaw = rawRecord['scan'];
         const scanRecord = isRecord(scanRaw) ? scanRaw : null;
@@ -1009,7 +1009,7 @@ export async function runTls({ target, runDir, offlineRevocation, consentStore, 
         const run = await runTool({
             label: 'testssl',
             command: TOOLS.bash5,
-            args: [TOOLS.testssl, '--quiet', '--color', '0', '--warnings', 'batch', '--openssl', TOOLS.openssl3, '--jsonfile', outputFile, `${targetInfo.host}:443`],
+            args: testsslArgs({ script: TOOLS.testssl, openssl: TOOLS.openssl3, outputFile, host: targetInfo.host }),
             cwd: join(SECURI_ROOT, 'tools/testssl.sh'),
             timeoutMs: 1800000,
             stdoutFile: join(runDir, 'tool-logs/testssl.stdout'),

@@ -14,6 +14,8 @@
  */
 
 import { findPrivateKeyBlockSpans, hasWholeSegmentKeyword, scanSecretAssignments } from "./normalize/common.mjs";
+import type { PrivateKeyBlockSpan } from "./normalize/common.mjs";
+import { decodeParamComponentRepeated, findEncodedSecretParamEqIndex } from "./html.mjs";
 
 export const MAX_SCRIPT_COUNT = 10;
 export const MAX_STYLESHEET_COUNT = 10;
@@ -135,9 +137,13 @@ export interface MaskSecretsResult {
 
 /**
  * BEGIN..END ブロックをマスクする。END がなければ BEGIN から終端までを
- * マスクする (fail-closed)。
+ * マスクする (fail-closed)。置換文字列は placeholderForSpan で面ごとに選ぶ
+ * （既定は [MASKED]。web-js-analysis は長さ付きの ********[len=N] を渡す）。
  */
-function maskPrivateKeyBlocks(text: string): MaskSecretsResult {
+export function maskPrivateKeyBlocks(
+  text: string,
+  placeholderForSpan: (span: PrivateKeyBlockSpan) => string = (): string => MASK_PLACEHOLDER,
+): MaskSecretsResult {
   const spans = findPrivateKeyBlockSpans(text);
   if (spans.length === 0) {
     return { maskedText: text, maskedCount: 0 };
@@ -145,7 +151,7 @@ function maskPrivateKeyBlocks(text: string): MaskSecretsResult {
   let maskedText = "";
   let copiedUpTo = 0;
   for (const span of spans) {
-    maskedText += text.slice(copiedUpTo, span.index) + MASK_PLACEHOLDER;
+    maskedText += text.slice(copiedUpTo, span.index) + placeholderForSpan(span);
     copiedUpTo = span.end;
   }
   maskedText += text.slice(copiedUpTo);
@@ -203,23 +209,7 @@ const BARE_URL_PARAM =
 const URL_USERINFO = /(:\/\/[^/\s@:?#]+:)[^\s/]*@/g;
 const URL_USERINFO_ENCODED = /(:\/\/[^/\s@:?#]+:)[^\s/]*?(?:%252540|%2540|%40)/gi;
 
-function decodeParamComponent(value: string): string {
-  return value.replace(
-    /%([0-9A-Fa-f]{2})/g,
-    (_match: string, hex: string): string => String.fromCharCode(Number.parseInt(hex, 16)),
-  );
-}
-
-// 二重符号化 (%2574oken) も判定できるよう最大3回まで繰り返しデコードする。
-function decodeParamComponentRepeated(value: string): string {
-  let decoded = value;
-  for (let round = 0; round < 3; round += 1) {
-    const next = decodeParamComponent(decoded);
-    if (next === decoded) break;
-    decoded = next;
-  }
-  return decoded;
-}
+// パーセントデコードは html.mjs の decodeParamComponentRepeated を共用する。
 
 function isSecretParamName(decodedName: string): boolean {
   if (URL_PARAM_NAME.test(decodedName)) return true;
@@ -248,54 +238,9 @@ function maskUrlParamMatch(prefix: string, name: string, eq: string, value: stri
   if (isSecretParamName(decodeParamComponentRepeated(name))) {
     return `${prefix}${name}${eq}${MASK_PLACEHOLDER}`;
   }
-  const lowered = value.toLowerCase();
-  // Separator/eq needles cover single, double, and triple encoding (AK263).
-  const ampNeedles: readonly (readonly [string, number])[] = [
-    ["%26", 3],
-    ["%2526", 5],
-    ["%252526", 7],
-  ];
-  const eqNeedles: readonly (readonly [string, number])[] = [
-    ["%3d", 3],
-    ["%253d", 5],
-    ["%25253d", 7],
-  ];
-  let from = 0;
-  for (;;) {
-    let ampIndex = -1;
-    let ampLength = 0;
-    for (const [needle, length] of ampNeedles) {
-      const index = lowered.indexOf(needle, from);
-      if (index !== -1 && (ampIndex === -1 || index < ampIndex)) {
-        ampIndex = index;
-        ampLength = length;
-      }
-    }
-    if (ampIndex === -1) break;
-    const restStart = ampIndex + ampLength;
-    let eqIndex = -1;
-    let eqLength = 0;
-    for (const [needle, length] of eqNeedles) {
-      const index = lowered.indexOf(needle, restStart);
-      if (index !== -1 && (eqIndex === -1 || index < eqIndex)) {
-        eqIndex = index;
-        eqLength = length;
-      }
-    }
-    if (eqIndex === -1) break;
-    const encodedName = value.slice(restStart, eqIndex);
-    const encodedLower = encodedName.toLowerCase();
-    if (
-      !encodedLower.includes("%26") &&
-      !encodedLower.includes("%2526") &&
-      !encodedLower.includes("%252526") &&
-      isSecretParamName(decodeParamComponentRepeated(encodedName))
-    ) {
-      return `${prefix}${name}${eq}${value.slice(0, eqIndex)}${MASK_PLACEHOLDER}`;
-    }
-    from = eqIndex + eqLength;
-  }
-  return `${prefix}${name}${eq}${value}`;
+  const eqIndex = findEncodedSecretParamEqIndex(value, isSecretParamName);
+  if (eqIndex === -1) return `${prefix}${name}${eq}${value}`;
+  return `${prefix}${name}${eq}${value.slice(0, eqIndex)}${MASK_PLACEHOLDER}`;
 }
 
 /**

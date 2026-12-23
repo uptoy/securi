@@ -6,47 +6,43 @@ import { fileURLToPath } from 'node:url';
 import { esc } from '../src/render.mjs';
 import { describeSummary, summarizeWebAudit } from '../src/web-score.mjs';
 import { renderAuditHtml, renderAuditPdf } from '../src/web-report.mjs';
-
 // Product renderers fail closed without SECURI_OWN_HOST (src/own-host.mjs,
 // resolved lazily). This synthetic demo targets portfolio.example, so
 // default to the test own-host, as AK261-gen and the package test script do.
-if (!process.env.SECURI_OWN_HOST?.trim()) process.env.SECURI_OWN_HOST = 'example.test';
-
+const ownHostEnv = process.env['SECURI_OWN_HOST'];
+if (ownHostEnv === undefined || ownHostEnv.trim() === '')
+    process.env['SECURI_OWN_HOST'] = 'example.test';
 const observedAt = '2026-12-12 10:00 JST（見本の日時）';
 const observations = [
-  ['DEMO-01', '優先1', '確認済み', '読み込み元の許可範囲', '見本の応答でスクリプトの許可範囲が広い。', '必要な配信元を棚卸しし、許可範囲の縮小を検証する。'],
-  ['DEMO-02', '優先2', '確認済み', '暗号化通信への転送', '見本の応答で HTTPS への転送を確認。', '設定を維持し、変更時に転送を再確認する。'],
-  ['DEMO-03', '確認待ち', '未確認', '管理画面の設定', '認証が必要なページは確認対象外。', '確認の要否を管理者と判断する。'],
+    ['DEMO-01', '優先1', '確認済み', '読み込み元の許可範囲', '見本の応答でスクリプトの許可範囲が広い。', '必要な配信元を棚卸しし、許可範囲の縮小を検証する。'],
+    ['DEMO-02', '優先2', '確認済み', '暗号化通信への転送', '見本の応答で HTTPS への転送を確認。', '設定を維持し、変更時に転送を再確認する。'],
+    ['DEMO-03', '確認待ち', '未確認', '管理画面の設定', '認証が必要なページは確認対象外。', '確認の要否を管理者と判断する。'],
 ];
-
-const demoChecks = [
-  ['tls-certificate', 'tls', 'observed'],
-  ['https-redirect', 'https', 'observed'],
-  ['hsts', 'headers', 'observed'],
-  ['csp', 'headers', 'review'],
-  ['nosniff', 'headers', 'observed'],
-  ['referrer', 'headers', 'observed'],
-  ['frame', 'headers', 'observed'],
-  ['spf', 'mail', 'unconfirmed'],
-  ['mixed-content', 'mixed', 'unconfirmed'],
-].map(([id, category, status]) => ({ id, category, status }));
-
-// Product-path demo report (AK261-gen): same 9 checks and target, rendered
-// by renderAuditHtml + renderAuditPdf from src/web-report.mjs.
+const demoCheckSeeds = [
+    ['tls-certificate', 'tls', 'observed'],
+    ['https-redirect', 'https', 'observed'],
+    ['hsts', 'headers', 'observed'],
+    ['csp', 'headers', 'review'],
+    ['nosniff', 'headers', 'observed'],
+    ['referrer', 'headers', 'observed'],
+    ['frame', 'headers', 'observed'],
+    ['spf', 'mail', 'unconfirmed'],
+    ['mixed-content', 'mixed', 'unconfirmed'],
+];
+const demoChecks = demoCheckSeeds.map(([id, category, status]) => ({ id, category, status }));
 export const demoReport = {
-  target: 'https://portfolio.example/',
-  observedAt: '2026-12-12T01:00:00.000Z',
-  httpStatus: 200,
-  checks: demoChecks,
+    target: 'https://portfolio.example/',
+    observedAt: '2026-12-12T01:00:00.000Z',
+    httpStatus: 200,
+    checks: demoChecks,
 };
-
 export function renderPortfolioDemo({ pdf = true } = {}) {
-  const evaluation = describeSummary(summarizeWebAudit({ checks: demoChecks }));
-  const rows = observations.map((row) => {
-    const [id, priority, status, title, evidence, action] = row.map(esc);
-    return `<tr><th scope="row">${id}<span>${priority}</span></th><td data-label="項目と状態">${title}<span>${status}</span></td><td data-label="観測の根拠">${evidence}</td><td data-label="次の対応">${action}</td></tr>`;
-  }).join('\n');
-  return `<!doctype html>
+    const evaluation = describeSummary(summarizeWebAudit({ checks: demoChecks }));
+    const rows = observations.map((row) => {
+        const [id = '', priority = '', status = '', title = '', evidence = '', action = ''] = row.map(esc);
+        return `<tr><th scope="row">${id}<span>${priority}</span></th><td data-label="項目と状態">${title}<span>${status}</span></td><td data-label="観測の根拠">${evidence}</td><td data-label="次の対応">${action}</td></tr>`;
+    }).join('\n');
+    return `<!doctype html>
 <html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
@@ -105,55 +101,57 @@ ${pdf ? '<p class="pdf-link"><a href="./report.pdf" download>レポートを PDF
 <p>見本は、観測から対応方針までを追うためのものです。表には改善の説明に使う所見を抜粋しています。</p>
 </main></body></html>`;
 }
-
 function renderDemoPdf() {
-  const pdf = renderAuditPdf(demoReport);
-  if (pdf.length < 100 || pdf.subarray(0, 8).toString() !== '%PDF-1.7') {
-    throw new Error('PDF 出力が確認できませんでした。');
-  }
-  return pdf;
+    const pdf = renderAuditPdf(demoReport);
+    if (pdf.length < 100 || pdf.subarray(0, 8).toString() !== '%PDF-1.7') {
+        throw new Error('PDF 出力が確認できませんでした。');
+    }
+    return pdf;
 }
-
 async function main(args) {
-  const [destination, option] = args;
-  if (!destination || destination.startsWith('-') || args.length > 2 || (option && option !== '--html-only')) {
-    throw new Error('使い方: node bin/build-portfolio-demo.mjs <新規の出力ディレクトリ> [--html-only]');
-  }
-  const output = resolve(destination);
-  await mkdir(output, { mode: 0o700 });
-  if (option) {
-    // --html-only keeps the legacy portfolio sample HTML path unchanged.
-    const html = renderPortfolioDemo({ pdf: false });
+    const [destination, option] = args;
+    if (destination === undefined || destination === '' || destination.startsWith('-') || args.length > 2
+        || (option !== undefined && option !== '' && option !== '--html-only')) {
+        throw new Error('使い方: node bin/build-portfolio-demo.mjs <新規の出力ディレクトリ> [--html-only]');
+    }
+    const output = resolve(destination);
+    await mkdir(output, { mode: 0o700 });
+    if (option !== undefined && option !== '') {
+        // --html-only keeps the legacy portfolio sample HTML path unchanged.
+        const html = renderPortfolioDemo({ pdf: false });
+        await writeFile(join(output, 'report.html'), html, { flag: 'wx', mode: 0o600 });
+        return;
+    }
+    const html = renderAuditHtml(demoReport);
+    const pdf = renderDemoPdf();
     await writeFile(join(output, 'report.html'), html, { flag: 'wx', mode: 0o600 });
-    return;
-  }
-  const html = renderAuditHtml(demoReport);
-  const pdf = renderDemoPdf();
-  await writeFile(join(output, 'report.html'), html, { flag: 'wx', mode: 0o600 });
-  await writeFile(join(output, 'report.pdf'), pdf, { flag: 'wx', mode: 0o600 });
+    await writeFile(join(output, 'report.pdf'), pdf, { flag: 'wx', mode: 0o600 });
 }
-
 function isMainModule() {
-  if (!process.argv[1]) return false;
-  let entryPath;
-  try {
-    entryPath = realpathSync(process.argv[1]);
-  } catch {
-    entryPath = resolve(process.argv[1]);
-  }
-  const modulePath = fileURLToPath(import.meta.url);
-  let realModulePath = modulePath;
-  try {
-    realModulePath = realpathSync(modulePath);
-  } catch {
-    // Fall back to the unresolved module path when it cannot be read.
-  }
-  return entryPath === realModulePath;
+    const entry = process.argv[1];
+    if (entry === undefined || entry === '')
+        return false;
+    let entryPath;
+    try {
+        entryPath = realpathSync(entry);
+    }
+    catch {
+        entryPath = resolve(entry);
+    }
+    const modulePath = fileURLToPath(import.meta.url);
+    let realModulePath = modulePath;
+    try {
+        realModulePath = realpathSync(modulePath);
+    }
+    catch {
+        // Fall back to the unresolved module path when it cannot be read.
+    }
+    return entryPath === realModulePath;
 }
-
 if (isMainModule()) {
-  main(process.argv.slice(2)).catch((error) => {
-    console.error(error.message.split('\n')[0]);
-    process.exitCode = 1;
-  });
+    main(process.argv.slice(2)).catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error(message.split('\n')[0]);
+        process.exitCode = 1;
+    });
 }

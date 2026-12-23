@@ -452,8 +452,10 @@ export async function inspectMailDns(host, { selectors = [], makeResolver = () =
             cancelResolver();
         }, timeoutMs);
     });
+    let onAbortOutcome;
     const abortOutcome = new Promise((resolve) => {
-        signal?.addEventListener('abort', () => { resolve(null); }, { once: true });
+        onAbortOutcome = () => { resolve(null); };
+        signal?.addEventListener('abort', onAbortOutcome, { once: true });
     });
     const query = (name) => {
         // 中断後に新規照会を開始しない (R09-05/R16-02)。DMARC 遡上もここで止まる。
@@ -476,6 +478,8 @@ export async function inspectMailDns(host, { selectors = [], makeResolver = () =
     finally {
         clearTimeout(timer);
         signal?.removeEventListener('abort', onExternalAbort);
+        if (onAbortOutcome !== undefined)
+            signal?.removeEventListener('abort', onAbortOutcome);
     }
     const { policy, field: dmarcField, ...dmarc } = reportDmarc(walk, host);
     const checks = [

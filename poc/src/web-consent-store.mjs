@@ -662,14 +662,32 @@ async function acquireConsentLedgerLock(lockPath, dirPath) {
             throw new ConsentStoreError("invalid-ledger", `同意台帳ロック "${lockPath}" は通常ファイルでなければなりません`);
         }
         if (Date.now() - existing.mtimeMs > LEDGER_LOCK_STALE_MS) {
+            // stale 判定後に解放・再作成された新しい保持者のロックを誤って消さないよう、
+            // unlink 直前に判定時と同じ lstat で dev/ino/mtime の同一性を再確認する
+            // (解放側 releaseConsentLedgerLock と同型)。不一致または消失時は奪い直しを
+            // 諦め、通常の待機とタイムアウト判定に落とす。
+            let current;
             try {
-                await fsUnlink(lockPath);
+                current = await fsLstat(lockPath);
             }
             catch (err) {
                 if (thrownErrorCode(err) !== "ENOENT")
                     throw err;
             }
-            continue;
+            if (current !== undefined &&
+                current.isFile() &&
+                current.dev === existing.dev &&
+                current.ino === existing.ino &&
+                current.mtimeMs === existing.mtimeMs) {
+                try {
+                    await fsUnlink(lockPath);
+                }
+                catch (err) {
+                    if (thrownErrorCode(err) !== "ENOENT")
+                        throw err;
+                }
+                continue;
+            }
         }
         if (Date.now() >= deadlineMs) {
             throw new ConsentStoreError("invalid-ledger", "同意台帳のロックを取得できませんでした (タイムアウト)。台帳は変更していません");

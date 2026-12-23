@@ -11,75 +11,84 @@
 //  - a revoke is reflected iff it fulfilled.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-
 import { createConsentRecord } from '../src/web-consent.mjs';
 import { createConsentStore, parseConsentLedgerText } from '../src/web-consent-store.mjs';
-
+/** 未定義のはずのない値を表明付きで取り出す。 */
+function requireDefined(value, label) {
+    if (value === undefined)
+        assert.fail(`${label} must be defined`);
+    return value;
+}
 function validRecord(overrides = {}) {
-  return createConsentRecord({
-    id: 'consent-001',
-    targetHosts: [{ host: 'example.com', includeSubdomains: false }],
-    excludedHosts: [],
-    consentedAt: '2026-01-01T00:00:00.000Z',
-    expiresAt: '2026-07-01T00:00:00.000Z',
-    consenterKind: 'site-owner',
-    consenterId: 'owner-1',
-    ownershipVerificationMethod: 'dns-txt',
-    allowedDiagnosisKinds: ['passive-check', 'header-check'],
-    ...overrides,
-  });
+    return createConsentRecord({
+        id: 'consent-001',
+        targetHosts: [{ host: 'example.com', includeSubdomains: false }],
+        excludedHosts: [],
+        consentedAt: '2026-01-01T00:00:00.000Z',
+        expiresAt: '2026-07-01T00:00:00.000Z',
+        consenterKind: 'site-owner',
+        consenterId: 'owner-1',
+        ownershipVerificationMethod: 'dns-txt',
+        allowedDiagnosisKinds: ['passive-check', 'header-check'],
+        ...overrides,
+    });
 }
-
 function faultyMemory() {
-  let ledgerText = null;
-  let attempts = 0;
-  let faultsOn = true;
-  const deps = {
-    ledger: {
-      async read() { return ledgerText; },
-      async write(text) {
-        attempts++;
-        if (faultsOn && attempts % 3 === 2) throw new Error('EIO (injected)');
-        ledgerText = text;
-      },
-    },
-  };
-  return { deps, text: () => ledgerText, stopFaults: () => { faultsOn = false; }, attempts: () => attempts };
+    let ledgerText = null;
+    let attempts = 0;
+    let faultsOn = true;
+    const deps = {
+        ledger: {
+            read() { return Promise.resolve(ledgerText); },
+            write(text) {
+                attempts++;
+                if (faultsOn && attempts % 3 === 2)
+                    return Promise.reject(new Error('EIO (injected)'));
+                ledgerText = text;
+                return Promise.resolve();
+            },
+        },
+    };
+    return { deps, text: () => ledgerText, stopFaults: () => { faultsOn = false; }, attempts: () => attempts };
 }
-
 test('concurrent adds under deterministic write faults lose nothing fulfilled', async () => {
-  const mem = faultyMemory();
-  const store = createConsentStore(mem.deps);
-  const ids = Array.from({ length: 12 }, (_, i) => `fault-${i}`);
-  const settled = await Promise.allSettled(ids.map((id) => store.add(validRecord({ id }))));
-  const fulfilled = ids.filter((_, i) => settled[i].status === 'fulfilled');
-  const rejected = ids.filter((_, i) => settled[i].status === 'rejected');
-  assert.ok(mem.attempts() >= 12, 'fault injection must actually engage');
-  const records = await store.listAll();
-  const present = records.map((r) => r.id);
-  assert.equal(new Set(present).size, present.length, 'duplicate ids in ledger');
-  for (const id of fulfilled) assert.ok(present.includes(id), `fulfilled add ${id} lost`);
-  for (const id of rejected) assert.ok(!present.includes(id), `rejected add ${id} landed anyway`);
-  assert.deepEqual(parseConsentLedgerText(mem.text()), records);
-  // Queue recovery: with faults off, the next add succeeds and persists.
-  mem.stopFaults();
-  await store.add(validRecord({ id: 'fault-recovery' }));
-  assert.ok((await store.listAll()).some((r) => r.id === 'fault-recovery'));
+    const mem = faultyMemory();
+    const store = createConsentStore(mem.deps);
+    const ids = Array.from({ length: 12 }, (_, i) => `fault-${String(i)}`);
+    const settled = await Promise.allSettled(ids.map((id) => store.add(validRecord({ id }))));
+    const fulfilled = ids.filter((_, i) => requireDefined(settled[i], `settled ${String(i)}`).status === 'fulfilled');
+    const rejected = ids.filter((_, i) => requireDefined(settled[i], `settled ${String(i)}`).status === 'rejected');
+    assert.ok(mem.attempts() >= 12, 'fault injection must actually engage');
+    const records = await store.listAll();
+    const present = records.map((r) => r.id);
+    assert.equal(new Set(present).size, present.length, 'duplicate ids in ledger');
+    for (const id of fulfilled)
+        assert.ok(present.includes(id), `fulfilled add ${id} lost`);
+    for (const id of rejected)
+        assert.ok(!present.includes(id), `rejected add ${id} landed anyway`);
+    assert.deepEqual(parseConsentLedgerText(mem.text()), records);
+    // Queue recovery: with faults off, the next add succeeds and persists.
+    mem.stopFaults();
+    await store.add(validRecord({ id: 'fault-recovery' }));
+    assert.ok((await store.listAll()).some((r) => r.id === 'fault-recovery'));
 });
-
 test('concurrent add+revoke under write faults: revoke reflected iff fulfilled', async () => {
-  const fresh = faultyMemory();
-  const s = createConsentStore(fresh.deps);
-  await s.add(validRecord({ id: 'victim' }));
-  const [addRes, revokeRes] = await Promise.allSettled([
-    s.add(validRecord({ id: 'newcomer' })),
-    s.revoke('victim', { revokedAt: '2026-02-01T00:00:00.000Z' }),
-  ]);
-  const records = await s.listAll();
-  const byId = Object.fromEntries(records.map((r) => [r.id, r]));
-  if (revokeRes.status === 'fulfilled') assert.equal(byId.victim?.status, 'revoked');
-  else assert.equal(byId.victim?.status, 'active');
-  if (addRes.status === 'fulfilled') assert.ok(byId.newcomer, 'fulfilled add lost');
-  else assert.ok(!byId.newcomer, 'rejected add landed');
-  assert.deepEqual(parseConsentLedgerText(fresh.text()), records);
+    const fresh = faultyMemory();
+    const s = createConsentStore(fresh.deps);
+    await s.add(validRecord({ id: 'victim' }));
+    const [addRes, revokeRes] = await Promise.allSettled([
+        s.add(validRecord({ id: 'newcomer' })),
+        s.revoke('victim', { revokedAt: '2026-02-01T00:00:00.000Z' }),
+    ]);
+    const records = await s.listAll();
+    const byId = Object.fromEntries(records.map((r) => [r.id, r]));
+    if (revokeRes.status === 'fulfilled')
+        assert.equal(byId['victim']?.status, 'revoked');
+    else
+        assert.equal(byId['victim']?.status, 'active');
+    if (addRes.status === 'fulfilled')
+        assert.ok(byId['newcomer'], 'fulfilled add lost');
+    else
+        assert.ok(!byId['newcomer'], 'rejected add landed');
+    assert.deepEqual(parseConsentLedgerText(fresh.text()), records);
 });

@@ -14,117 +14,101 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-
 const POC = join(dirname(fileURLToPath(import.meta.url)), '..');
 const CONFIG = join(POC, '.dependency-cruiser.mjs');
 const DEPCRUISE = join(POC, 'node_modules/dependency-cruiser/bin/dependency-cruiser.mjs');
 const FIXTURES = join(POC, 'test/fixtures/fitness');
-
 // Stub targets must exist as files: depcruise drops edges to unresolved
 // specifiers before rule matching (measured: a probe importing a
 // nonexistent type-tests/*.mjs passed clean).
 const STUBS = [
-  'bin/portfolio.mjs',
-  'bin/diagnose.mjs',
-  'bin/revocation-process.mjs',
-  'src/web-audit-routes.mjs',
-  'src/web-consent-store.mjs',
-  'src/normalize/common.mjs',
-  'tools/__fitness_stub__.mjs',
-  'type-tests/__fitness_stub__.mjs',
+    'bin/portfolio.mjs',
+    'bin/diagnose.mjs',
+    'bin/revocation-process.mjs',
+    'src/web-audit-routes.mjs',
+    'src/web-consent-store.mjs',
+    'src/normalize/common.mjs',
+    'tools/__fitness_stub__.mjs',
+    'type-tests/__fitness_stub__.mjs',
 ];
-
 const CASES = [
-  { fixture: 'normalize-to-bin.mjs', staged: 'src/normalize/__fitness_probe__.mjs', rule: 'normalize-never-to-wiring' },
-  { fixture: 'normalize-to-web-audit-routes.mjs', staged: 'src/normalize/__fitness_probe__.mjs', rule: 'normalize-never-to-wiring' },
-  { fixture: 'src-to-type-tests.mjs', staged: 'src/__fitness_probe__.mjs', rule: 'src-never-to-type-tests' },
-  { fixture: 'src-to-tools.mjs', staged: 'src/__fitness_probe__.mjs', rule: 'src-never-to-tools-or-test' },
-  { fixture: 'web-types-to-bin.mjs', staged: 'src/web-types.mjs', rule: 'web-types-is-leaf' },
-  { fixture: 'web-ui-to-bin.mjs', staged: 'src/web-ui.mjs', rule: 'web-ui-never-to-wiring' },
-  { fixture: 'web-ui-to-consent-store.mjs', staged: 'src/web-ui.mjs', rule: 'web-ui-never-to-wiring' },
-  { fixture: 'src-to-bin.mjs', staged: 'src/__fitness_probe__.mjs', rule: 'src-never-to-bin-except-ex-a1' },
-  { fixture: 'modes-to-other-bin.mjs', staged: 'src/modes.mjs', rule: 'modes-never-to-other-bin' },
-  { fixture: 'bin-to-normalize-internals.mjs', staged: 'bin/__fitness_probe__.mjs', rule: 'bin-never-to-normalize-internals' },
+    { fixture: 'normalize-to-bin.mjs', staged: 'src/normalize/__fitness_probe__.mjs', rule: 'normalize-never-to-wiring' },
+    { fixture: 'normalize-to-web-audit-routes.mjs', staged: 'src/normalize/__fitness_probe__.mjs', rule: 'normalize-never-to-wiring' },
+    { fixture: 'src-to-type-tests.mjs', staged: 'src/__fitness_probe__.mjs', rule: 'src-never-to-type-tests' },
+    { fixture: 'src-to-tools.mjs', staged: 'src/__fitness_probe__.mjs', rule: 'src-never-to-tools-or-test' },
+    { fixture: 'web-types-to-bin.mjs', staged: 'src/web-types.mjs', rule: 'web-types-is-leaf' },
+    { fixture: 'web-ui-to-bin.mjs', staged: 'src/web-ui.mjs', rule: 'web-ui-never-to-wiring' },
+    { fixture: 'web-ui-to-consent-store.mjs', staged: 'src/web-ui.mjs', rule: 'web-ui-never-to-wiring' },
+    { fixture: 'src-to-bin.mjs', staged: 'src/__fitness_probe__.mjs', rule: 'src-never-to-bin-except-ex-a1' },
+    { fixture: 'modes-to-other-bin.mjs', staged: 'src/modes.mjs', rule: 'modes-never-to-other-bin' },
+    { fixture: 'bin-to-normalize-internals.mjs', staged: 'bin/__fitness_probe__.mjs', rule: 'bin-never-to-normalize-internals' },
 ];
-
 const EX_A1_CONTROL = {
-  fixture: 'modes-to-revocation-process.mjs',
-  staged: 'src/modes.mjs',
+    fixture: 'modes-to-revocation-process.mjs',
+    staged: 'src/modes.mjs',
 };
-
 function escapeRegExp(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
-
 function runDepcruise(cwd, ...targets) {
-  const result = spawnSync(process.execPath, [DEPCRUISE, '--config', CONFIG, ...targets], {
-    cwd,
-    encoding: 'utf8',
-  });
-  return { status: result.status, out: `${result.stdout ?? ''}\n${result.stderr ?? ''}` };
+    const result = spawnSync(process.execPath, [DEPCRUISE, '--config', CONFIG, ...targets], {
+        cwd,
+        encoding: 'utf8',
+    });
+    return { status: result.status, out: `${result.stdout}\n${result.stderr}` };
 }
-
 function makeMirror(t) {
-  const root = mkdtempSync(join(tmpdir(), 'fitness-fixture-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  // Minimal tsconfig so depcruise TS handling finds inputs (TS18003
-  // otherwise): one dummy .mts under src/, mirroring poc/tsconfig.json
-  // include shape without copying its compilerOptions wholesale.
-  mkdirSync(join(root, 'src'), { recursive: true });
-  writeFileSync(
-    join(root, 'tsconfig.json'),
-    `${JSON.stringify({
-      compilerOptions: { target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext' },
-      include: ['src/**/*.mts'],
-    }, null, 2)}\n`,
-    'utf8',
-  );
-  writeFileSync(join(root, 'src/__fitness_input__.mts'), 'export const __fitness_input__: number = 1;\n', 'utf8');
-  for (const stub of STUBS) {
-    const abs = join(root, stub);
-    mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, 'export const __fitness_stub__ = 1;\n', 'utf8');
-  }
-  return root;
-}
-
-test('dependency gate passes on the real src+bin graph', () => {
-  const result = runDepcruise(POC, 'src', 'bin');
-  assert.equal(result.status, 0, `expected exit 0, got ${result.status}\n${result.out}`);
-  assert.match(result.out, /no dependency violations found/);
-});
-
-test('fitness rules reject each planted fixture violation', (t) => {
-  const root = makeMirror(t);
-  for (const entry of CASES) {
-    const stagedAbs = join(root, entry.staged);
-    mkdirSync(dirname(stagedAbs), { recursive: true });
-    writeFileSync(stagedAbs, readFileSync(join(FIXTURES, entry.fixture), 'utf8'), 'utf8');
-    try {
-      const result = runDepcruise(root, entry.staged);
-      assert.notEqual(result.status, 0, `${entry.fixture} (${entry.staged}) expected failure\n${result.out}`);
-      assert.match(
-        result.out,
-        new RegExp(`${escapeRegExp(entry.rule)}:`),
-        `${entry.fixture} expected rule ${entry.rule}\n${result.out}`,
-      );
-    } finally {
-      rmSync(stagedAbs, { force: true });
+    const root = mkdtempSync(join(tmpdir(), 'fitness-fixture-'));
+    t.after(() => { rmSync(root, { recursive: true, force: true }); });
+    // Minimal tsconfig so depcruise TS handling finds inputs (TS18003
+    // otherwise): one dummy .mts under src/, mirroring poc/tsconfig.json
+    // include shape without copying its compilerOptions wholesale.
+    mkdirSync(join(root, 'src'), { recursive: true });
+    writeFileSync(join(root, 'tsconfig.json'), `${JSON.stringify({
+        compilerOptions: { target: 'ES2022', module: 'NodeNext', moduleResolution: 'NodeNext' },
+        include: ['src/**/*.mts'],
+    }, null, 2)}\n`, 'utf8');
+    writeFileSync(join(root, 'src/__fitness_input__.mts'), 'export const __fitness_input__: number = 1;\n', 'utf8');
+    for (const stub of STUBS) {
+        const abs = join(root, stub);
+        mkdirSync(dirname(abs), { recursive: true });
+        writeFileSync(abs, 'export const __fitness_stub__ = 1;\n', 'utf8');
     }
-  }
+    return root;
+}
+test('dependency gate passes on the real src+bin graph', () => {
+    const result = runDepcruise(POC, 'src', 'bin');
+    assert.equal(result.status, 0, `expected exit 0, got ${String(result.status)}\n${result.out}`);
+    assert.match(result.out, /no dependency violations found/);
 });
-
+test('fitness rules reject each planted fixture violation', (t) => {
+    const root = makeMirror(t);
+    for (const entry of CASES) {
+        const stagedAbs = join(root, entry.staged);
+        mkdirSync(dirname(stagedAbs), { recursive: true });
+        writeFileSync(stagedAbs, readFileSync(join(FIXTURES, entry.fixture), 'utf8'), 'utf8');
+        try {
+            const result = runDepcruise(root, entry.staged);
+            assert.notEqual(result.status, 0, `${entry.fixture} (${entry.staged}) expected failure\n${result.out}`);
+            assert.match(result.out, new RegExp(`${escapeRegExp(entry.rule)}:`), `${entry.fixture} expected rule ${entry.rule}\n${result.out}`);
+        }
+        finally {
+            rmSync(stagedAbs, { force: true });
+        }
+    }
+});
 test('EX-A1 control: modes -> bin/revocation-process trips only the warn tracker', (t) => {
-  const root = makeMirror(t);
-  const stagedAbs = join(root, EX_A1_CONTROL.staged);
-  writeFileSync(stagedAbs, readFileSync(join(FIXTURES, EX_A1_CONTROL.fixture), 'utf8'), 'utf8');
-  try {
-    const result = runDepcruise(root, EX_A1_CONTROL.staged);
-    assert.equal(result.status, 0, `EX-A1 edge must pass the error gate\n${result.out}`);
-    assert.match(result.out, /warn src-never-to-bin:/);
-    assert.doesNotMatch(result.out, /src-never-to-bin-except-ex-a1:/);
-    assert.doesNotMatch(result.out, /modes-never-to-other-bin:/);
-  } finally {
-    rmSync(stagedAbs, { force: true });
-  }
+    const root = makeMirror(t);
+    const stagedAbs = join(root, EX_A1_CONTROL.staged);
+    writeFileSync(stagedAbs, readFileSync(join(FIXTURES, EX_A1_CONTROL.fixture), 'utf8'), 'utf8');
+    try {
+        const result = runDepcruise(root, EX_A1_CONTROL.staged);
+        assert.equal(result.status, 0, `EX-A1 edge must pass the error gate\n${result.out}`);
+        assert.match(result.out, /warn src-never-to-bin:/);
+        assert.doesNotMatch(result.out, /src-never-to-bin-except-ex-a1:/);
+        assert.doesNotMatch(result.out, /modes-never-to-other-bin:/);
+    }
+    finally {
+        rmSync(stagedAbs, { force: true });
+    }
 });

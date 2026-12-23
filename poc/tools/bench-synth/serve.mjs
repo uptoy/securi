@@ -56,39 +56,37 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-
+function isBenchSite(value) {
+    return value === 'vulnerable' || value === 'healthy';
+}
 const HERE = dirname(fileURLToPath(import.meta.url)); // poc/tools/bench-synth
-
 const BENCH_SITES = Object.freeze(['vulnerable', 'healthy']);
-
+const HEALTHY_CSP = "default-src 'self'; script-src 'self' https://cdn.example.com; " +
+    "style-src 'self' https://cdn.example.com; img-src 'self' https:; " +
+    "frame-ancestors 'none'; upgrade-insecure-requests";
 // Real response headers per site. `vulnerable` intentionally sends none of
 // the security headers; `healthy` sends the full set the fixture's meta
 // tags simulate. Values mirror healthy/index.html's meta equivalents.
 export const SITE_HEADERS = Object.freeze({
-  vulnerable: Object.freeze({}),
-  healthy: Object.freeze({
-    'content-security-policy':
-      "default-src 'self'; script-src 'self' https://cdn.example.com; " +
-      "style-src 'self' https://cdn.example.com; img-src 'self' https:; " +
-      "frame-ancestors 'none'; upgrade-insecure-requests",
-    'strict-transport-security': 'max-age=31536000; includeSubDomains',
-    'x-content-type-options': 'nosniff',
-    'x-frame-options': 'DENY',
-    'referrer-policy': 'strict-origin-when-cross-origin',
-    'permissions-policy': 'camera=(), microphone=(), geolocation=()',
-    'cross-origin-opener-policy': 'same-origin',
-  }),
+    vulnerable: Object.freeze({}),
+    healthy: Object.freeze({
+        'content-security-policy': HEALTHY_CSP,
+        'strict-transport-security': 'max-age=31536000; includeSubDomains',
+        'x-content-type-options': 'nosniff',
+        'x-frame-options': 'DENY',
+        'referrer-policy': 'strict-origin-when-cross-origin',
+        'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+        'cross-origin-opener-policy': 'same-origin',
+    }),
 });
-
 const CONTENT_TYPES = new Map([
-  ['.html', 'text/html; charset=utf-8'],
-  ['.js', 'text/javascript; charset=utf-8'],
-  ['.css', 'text/css; charset=utf-8'],
-  ['.svg', 'image/svg+xml'],
-  ['.jpg', 'image/jpeg'],
-  ['.png', 'image/png'],
+    ['.html', 'text/html; charset=utf-8'],
+    ['.js', 'text/javascript; charset=utf-8'],
+    ['.css', 'text/css; charset=utf-8'],
+    ['.svg', 'image/svg+xml'],
+    ['.jpg', 'image/jpeg'],
+    ['.png', 'image/png'],
 ]);
-
 // Per-page Content-Type overrides, keyed `<site>/<relative path>`.
 // vulnerable/charset.html deliberately omits the charset parameter: with
 // no meta charset in the file either, it is the one bench page where a
@@ -100,109 +98,139 @@ const CONTENT_TYPES = new Map([
 // declaration — the highest-priority source in the WHATWG encoding
 // determination, credited by production document-charset (W4-70).
 const PAGE_CONTENT_TYPE_OVERRIDES = Object.freeze({
-  'vulnerable/charset.html': 'text/html',
-  'vulnerable/bom.html': 'text/html',
+    'vulnerable/charset.html': 'text/html',
+    'vulnerable/bom.html': 'text/html',
 });
-
+// Per-page response-header overrides for the Z5 adversarial negatives:
+// each fixed-* page carries exactly one header fix and keeps every other
+// body defect, so the added header must not smuggle in sibling fixes
+// (fixed-csp.html omits frame-ancestors; fixed-frame-csp.html adds no
+// X-Frame-Options). Values mirror the healthy site's headers.
+const PAGE_HEADER_OVERRIDES = Object.freeze({
+    'vulnerable/fixed-csp.html': Object.freeze({
+        'content-security-policy': "default-src 'self'; script-src 'self' https://cdn.example.com; " +
+            "style-src 'self' https://cdn.example.com; img-src 'self' https:; upgrade-insecure-requests",
+    }),
+    'vulnerable/fixed-frame-csp.html': Object.freeze({
+        'content-security-policy': HEALTHY_CSP,
+    }),
+    'vulnerable/fixed-frame-xfo.html': Object.freeze({
+        'x-frame-options': 'DENY',
+    }),
+    'vulnerable/fixed-nosniff.html': Object.freeze({
+        'x-content-type-options': 'nosniff',
+    }),
+    'vulnerable/fixed-referrer.html': Object.freeze({
+        'referrer-policy': 'strict-origin-when-cross-origin',
+    }),
+});
 /** Content-Type this server sends for one fixture page. */
 function benchContentType(site, relPath) {
-  return PAGE_CONTENT_TYPE_OVERRIDES[`${site}/${relPath}`]
-    ?? CONTENT_TYPES.get(extname(relPath).toLowerCase())
-    ?? 'application/octet-stream';
+    return PAGE_CONTENT_TYPE_OVERRIDES[`${site}/${relPath}`]
+        ?? CONTENT_TYPES.get(extname(relPath).toLowerCase())
+        ?? 'application/octet-stream';
 }
-
 /** True when this server's Content-Type carries a charset parameter. */
 export function headerDeclaresCharset(site, relPath) {
-  return /charset\s*=/i.test(benchContentType(site, relPath));
+    return /charset\s*=/i.test(benchContentType(site, relPath));
 }
-
 // /<site>/<relative-path> — site allowlist, no dot segments, no backslash.
 const ROUTE = /^\/(vulnerable|healthy)\/((?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+\.[A-Za-z0-9]+)$/;
-
 async function handleRequest(req, res) {
-  const siteHeaders = (pathnameSite) => SITE_HEADERS[pathnameSite] ?? {};
-  let pathname;
-  try {
-    pathname = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
-  } catch {
-    res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
-    res.end('bad request\n');
-    return;
-  }
-  const match = ROUTE.exec(pathname);
-  if (!match || (req.method !== 'GET' && req.method !== 'HEAD')) {
-    const site = pathname.split('/')[1];
-    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', ...siteHeaders(site) });
-    res.end('not found\n');
-    return;
-  }
-  const [, site, relPath] = match;
-  const siteDir = resolve(join(HERE, site));
-  const filePath = resolve(join(siteDir, normalize(relPath)));
-  if (filePath !== siteDir && !filePath.startsWith(siteDir + sep)) {
-    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', ...siteHeaders(site) });
-    res.end('not found\n');
-    return;
-  }
-  let body;
-  try {
-    body = await readFile(filePath);
-  } catch {
-    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', ...siteHeaders(site) });
-    res.end('not found\n');
-    return;
-  }
-  const headers = {
-    'content-type': benchContentType(site, relPath),
-    'content-length': String(body.length),
-    ...siteHeaders(site),
-  };
-  res.writeHead(200, headers);
-  res.end(req.method === 'HEAD' ? undefined : body);
+    const siteHeaders = (pathnameSite) => (isBenchSite(pathnameSite) ? SITE_HEADERS[pathnameSite] : {});
+    let pathname;
+    try {
+        pathname = decodeURIComponent(new URL(req.url ?? '', 'http://127.0.0.1').pathname);
+    }
+    catch {
+        res.writeHead(400, { 'content-type': 'text/plain; charset=utf-8' });
+        res.end('bad request\n');
+        return;
+    }
+    const match = ROUTE.exec(pathname);
+    if (!match || (req.method !== 'GET' && req.method !== 'HEAD')) {
+        const site = pathname.split('/')[1];
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', ...siteHeaders(site) });
+        res.end('not found\n');
+        return;
+    }
+    const [, site, relPath] = match;
+    if (!isBenchSite(site) || relPath === undefined) {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', ...siteHeaders(site) });
+        res.end('not found\n');
+        return;
+    }
+    const siteDir = resolve(join(HERE, site));
+    const filePath = resolve(join(siteDir, normalize(relPath)));
+    if (filePath !== siteDir && !filePath.startsWith(siteDir + sep)) {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', ...siteHeaders(site) });
+        res.end('not found\n');
+        return;
+    }
+    let body;
+    try {
+        body = await readFile(filePath);
+    }
+    catch {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', ...siteHeaders(site) });
+        res.end('not found\n');
+        return;
+    }
+    const headers = {
+        'content-type': benchContentType(site, relPath),
+        'content-length': String(body.length),
+        ...siteHeaders(site),
+        ...(PAGE_HEADER_OVERRIDES[`${site}/${relPath}`] ?? {}),
+    };
+    res.writeHead(200, headers);
+    res.end(req.method === 'HEAD' ? undefined : body);
 }
-
 /**
  * Start the bench server on 127.0.0.1. Port 0 (default) asks the OS for
  * an ephemeral port. Returns { origin, host, port, close }.
  */
 export async function startBenchServer({ host = '127.0.0.1', port = 0 } = {}) {
-  if (host !== '127.0.0.1') {
-    throw new Error(`bench server binds loopback only (got ${host})`);
-  }
-  const server = createServer((req, res) => {
-    handleRequest(req, res).catch(() => {
-      if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
-      res.end('bench server error\n');
+    if (host !== '127.0.0.1') {
+        throw new Error(`bench server binds loopback only (got ${host})`);
+    }
+    const server = createServer((req, res) => {
+        handleRequest(req, res).catch(() => {
+            if (!res.headersSent)
+                res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
+            res.end('bench server error\n');
+        });
     });
-  });
-  await new Promise((resolveListen, rejectListen) => {
-    server.once('error', rejectListen);
-    server.listen(port, host, resolveListen);
-  });
-  const address = server.address();
-  return {
-    host,
-    port: address.port,
-    origin: `http://${host}:${address.port}`,
-    close: () => new Promise((resolveClose) => {
-      server.closeAllConnections?.();
-      server.close(() => resolveClose());
-    }),
-  };
+    await new Promise((resolveListen, rejectListen) => {
+        server.once('error', rejectListen);
+        server.listen(port, host, () => { resolveListen(); });
+    });
+    const address = server.address();
+    if (address === null || typeof address === 'string') {
+        throw new Error('bench server has no TCP address');
+    }
+    return {
+        host,
+        port: address.port,
+        origin: `http://${host}:${String(address.port)}`,
+        close: () => new Promise((resolveClose) => {
+            server.closeAllConnections();
+            server.close(() => { resolveClose(); });
+        }),
+    };
 }
-
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+const argv1 = process.argv[1];
+const isMain = argv1 !== undefined && import.meta.url === pathToFileURL(argv1).href;
 if (isMain) {
-  const bench = await startBenchServer();
-  console.log(`[bench-serve] loopback origin: ${bench.origin}`);
-  for (const site of BENCH_SITES) {
-    console.log(`[bench-serve]   ${bench.origin}/${site}/index.html`);
-    console.log(`[bench-serve]   ${bench.origin}/${site}/about.html`);
-  }
-  console.log(`[bench-serve]   ${bench.origin}/vulnerable/charset.html  (Content-Type without charset, per-page override)`);
-  console.log(`[bench-serve]   ${bench.origin}/vulnerable/bom.html  (Content-Type without charset, per-page override; leading UTF-8 BOM declares)`);
-  console.log('[bench-serve] serving until Ctrl-C (loopback only, no external network)');
-  const stop = async () => { await bench.close(); process.exit(0); };
-  process.on('SIGINT', stop);
-  process.on('SIGTERM', stop);
+    const bench = await startBenchServer();
+    console.log(`[bench-serve] loopback origin: ${bench.origin}`);
+    for (const site of BENCH_SITES) {
+        console.log(`[bench-serve]   ${bench.origin}/${site}/index.html`);
+        console.log(`[bench-serve]   ${bench.origin}/${site}/about.html`);
+    }
+    console.log(`[bench-serve]   ${bench.origin}/vulnerable/charset.html  (Content-Type without charset, per-page override)`);
+    console.log(`[bench-serve]   ${bench.origin}/vulnerable/bom.html  (Content-Type without charset, per-page override; leading UTF-8 BOM declares)`);
+    console.log('[bench-serve] serving until Ctrl-C (loopback only, no external network)');
+    const stop = async () => { await bench.close(); process.exit(0); };
+    process.on('SIGINT', () => { stop().catch(() => { process.exit(1); }); });
+    process.on('SIGTERM', () => { stop().catch(() => { process.exit(1); }); });
 }

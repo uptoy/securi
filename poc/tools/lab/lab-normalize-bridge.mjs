@@ -18,7 +18,6 @@
 // This bridge only produces Finding[]. The web-lab-result envelope
 // (src/web-lab-result.mjs normalizeLabResult) is a separate layer and is
 // deliberately not applied here.
-
 import { normalizeTestssl } from '../../src/normalize/testssl.mjs';
 import { normalizeTrivy } from '../../src/normalize/trivy.mjs';
 import { normalizeWapiti } from '../../src/normalize/wapiti.mjs';
@@ -26,233 +25,341 @@ import { normalizeZap } from '../../src/normalize/zap.mjs';
 import { readNucleiFindings } from '../../src/normalize/nuclei.mjs';
 import { normalizeRetire } from '../../src/normalize/retire.mjs';
 import { normalizeSemgrep } from '../../src/normalize/semgrep.mjs';
-
 function isRecord(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
-
+function asUnknownArray(value) {
+    if (!Array.isArray(value))
+        return null;
+    const entries = value;
+    return entries;
+}
 function errorText(err) {
-  return String(err?.message ?? err).slice(0, 500);
+    const message = isRecord(err) ? err['message'] : undefined;
+    return String(message ?? err).slice(0, 500);
 }
-
 function metaOf(meta) {
-  const m = isRecord(meta) ? meta : {};
-  return { mode: m.mode, version: m.version, target: m.target, urlByFile: m.urlByFile };
+    const m = isRecord(meta) ? meta : {};
+    return { mode: m['mode'], version: m['version'], target: m['target'], urlByFile: m['urlByFile'] };
 }
-
+// Scalar values become text; anything else (objects, arrays, nullish) is ''.
+function textOrEmpty(value) {
+    return typeof value === 'string'
+        || typeof value === 'number'
+        || typeof value === 'boolean'
+        || typeof value === 'bigint'
+        ? String(value)
+        : '';
+}
+function stringOrUndefined(value) {
+    return typeof value === 'string' ? value : undefined;
+}
+function stringRecordOrUndefined(value) {
+    if (!isRecord(value))
+        return undefined;
+    const out = {};
+    for (const [key, entry] of Object.entries(value)) {
+        if (typeof entry === 'string')
+            out[key] = entry;
+    }
+    return out;
+}
+function testsslMeta(parts) {
+    const mode = stringOrUndefined(parts.mode);
+    const target = stringOrUndefined(parts.target);
+    return {
+        ...(mode !== undefined ? { mode } : {}),
+        version: parts.version,
+        ...(target !== undefined ? { target } : {}),
+    };
+}
+function trivyMeta(parts) {
+    const mode = stringOrUndefined(parts.mode);
+    return {
+        ...(mode !== undefined ? { mode } : {}),
+        version: parts.version,
+    };
+}
+// Wapiti / Zap / Nuclei metas require string mode/version; the bridge
+// contract passes possibly-undefined values, so scalars are textified
+// and anything else becomes '' (the normalizers treat '' like missing).
+// WapitiMeta / ZapMeta / NucleiMeta share this exact shape.
+function diagnosticMeta(parts) {
+    const target = stringOrUndefined(parts.target);
+    return {
+        mode: textOrEmpty(parts.mode),
+        version: textOrEmpty(parts.version),
+        ...(target !== undefined ? { target } : {}),
+    };
+}
+function retireMeta(parts) {
+    const mode = stringOrUndefined(parts.mode);
+    const target = stringOrUndefined(parts.target);
+    const urlByFile = stringRecordOrUndefined(parts.urlByFile);
+    return {
+        ...(mode !== undefined ? { mode } : {}),
+        version: parts.version,
+        ...(target !== undefined ? { target } : {}),
+        ...(urlByFile !== undefined ? { urlByFile } : {}),
+    };
+}
+function semgrepMeta(parts) {
+    const mode = stringOrUndefined(parts.mode);
+    const target = stringOrUndefined(parts.target);
+    return {
+        ...(mode !== undefined ? { mode } : {}),
+        version: parts.version,
+        ...(target !== undefined ? { target } : {}),
+    };
+}
 function ok(findings, rejected = 0) {
-  return { findings, rejected, normalizeError: null };
+    return { findings, rejected, normalizeError: null };
 }
-
 function fail(err) {
-  return { findings: [], rejected: 0, normalizeError: errorText(err) };
+    return { findings: [], rejected: 0, normalizeError: errorText(err) };
 }
-
 function empty() {
-  return ok([]);
+    return ok([]);
 }
-
 // Returns the testssl records array, or null for a status-only runner result.
 function testsslEntries(input) {
-  if (Array.isArray(input)) return input;
-  if (typeof input === 'string') {
-    const parsed = JSON.parse(input);
-    if (!Array.isArray(parsed)) throw new TypeError('testssl input must be a JSON array of records');
-    return parsed;
-  }
-  if (isRecord(input)) {
-    if (Array.isArray(input.records)) return input.records;
-    if (typeof input.raw === 'string' && input.raw.trim() !== '') {
-      const parsed = JSON.parse(input.raw);
-      if (!Array.isArray(parsed)) throw new TypeError('testssl raw output must be a JSON array of records');
-      return parsed;
+    const direct = asUnknownArray(input);
+    if (direct !== null)
+        return direct;
+    if (typeof input === 'string') {
+        const parsed = JSON.parse(input);
+        const entries = asUnknownArray(parsed);
+        if (entries === null)
+            throw new TypeError('testssl input must be a JSON array of records');
+        return entries;
     }
-    if ('status' in input) return null;
-  }
-  throw new TypeError('testssl input must be a records array or a runner result');
+    if (isRecord(input)) {
+        const records = asUnknownArray(input['records']);
+        if (records !== null)
+            return records;
+        const raw = input['raw'];
+        if (typeof raw === 'string' && raw.trim() !== '') {
+            const parsed = JSON.parse(raw);
+            const entries = asUnknownArray(parsed);
+            if (entries === null)
+                throw new TypeError('testssl raw output must be a JSON array of records');
+            return entries;
+        }
+        if ('status' in input)
+            return null;
+    }
+    throw new TypeError('testssl input must be a records array or a runner result');
 }
-
 export function normalizeTestsslResult(input, meta = {}) {
-  try {
-    const entries = testsslEntries(input);
-    if (entries === null) return empty();
-    return ok(normalizeTestssl(entries, metaOf(meta)));
-  } catch (err) {
-    return fail(err);
-  }
+    try {
+        const entries = testsslEntries(input);
+        if (entries === null)
+            return empty();
+        return ok(normalizeTestssl(entries, testsslMeta(metaOf(meta))));
+    }
+    catch (err) {
+        return fail(err);
+    }
 }
-
 // Returns the trivy report object, or null when no scan payload is present.
 function trivyReport(input) {
-  if (input === null || input === undefined) return null;
-  if (isRecord(input)) {
-    if ('trivyJson' in input) return input.trivyJson ?? null;
-    if ('Results' in input) return input;
-    if ('status' in input) return null;
-  }
-  return input;
+    if (input === null || input === undefined)
+        return null;
+    if (isRecord(input)) {
+        if ('trivyJson' in input)
+            return input['trivyJson'] ?? null;
+        if ('Results' in input)
+            return input;
+        if ('status' in input)
+            return null;
+    }
+    return input;
 }
-
 export function normalizeTrivyResult(input, meta = {}) {
-  try {
-    const report = trivyReport(input);
-    if (report === null || report === undefined) return empty();
-    return ok(normalizeTrivy(report, metaOf(meta)));
-  } catch (err) {
-    return fail(err);
-  }
+    try {
+        const report = trivyReport(input);
+        if (report === null || report === undefined)
+            return empty();
+        return ok(normalizeTrivy(report, trivyMeta(metaOf(meta))));
+    }
+    catch (err) {
+        return fail(err);
+    }
 }
-
 // Returns the wapiti report object, or null when no scan payload is present.
 function wapitiReport(input) {
-  if (isRecord(input) && 'data' in input) return input.data ?? null;
-  return input ?? null;
+    if (isRecord(input) && 'data' in input)
+        return input['data'] ?? null;
+    return input ?? null;
 }
-
 export function normalizeWapitiResult(input, meta = {}) {
-  try {
-    const report = wapitiReport(input);
-    if (report === null || report === undefined) return empty();
-    return ok(normalizeWapiti(report, metaOf(meta)));
-  } catch (err) {
-    return fail(err);
-  }
+    try {
+        const report = wapitiReport(input);
+        if (report === null || report === undefined)
+            return empty();
+        return ok(normalizeWapiti(report, diagnosticMeta(metaOf(meta))));
+    }
+    catch (err) {
+        return fail(err);
+    }
 }
-
 // Returns the zap report object, or null when no scan payload is present.
 function zapReport(input) {
-  if (input === null || input === undefined) return null;
-  if (isRecord(input)) {
-    if ('report' in input) return input.report ?? null;
-    if ('site' in input) return input;
-    if ('status' in input) return null;
-  }
-  return input;
+    if (input === null || input === undefined)
+        return null;
+    if (isRecord(input)) {
+        if ('report' in input)
+            return input['report'] ?? null;
+        if ('site' in input)
+            return input;
+        if ('status' in input)
+            return null;
+    }
+    return input;
 }
-
 export function normalizeZapResult(input, meta = {}) {
-  try {
-    const report = zapReport(input);
-    if (report === null || report === undefined) return empty();
-    return ok(normalizeZap(report, metaOf(meta)));
-  } catch (err) {
-    return fail(err);
-  }
-}
-
-function recordsToJsonl(records) {
-  const lines = [];
-  let rejected = 0;
-  for (const record of records) {
-    let line;
     try {
-      line = JSON.stringify(record);
-    } catch {
-      rejected += 1;
-      continue;
+        const report = zapReport(input);
+        if (report === null || report === undefined)
+            return empty();
+        return ok(normalizeZap(report, diagnosticMeta(metaOf(meta))));
     }
-    if (typeof line !== 'string') {
-      rejected += 1;
-      continue;
+    catch (err) {
+        return fail(err);
     }
-    lines.push(line);
-  }
-  return { text: lines.join('\n'), rejected };
 }
-
+function recordsToJsonl(records) {
+    const lines = [];
+    let rejected = 0;
+    for (const record of records) {
+        let line;
+        try {
+            const serialized = JSON.stringify(record);
+            if (typeof serialized !== 'string') {
+                rejected += 1;
+                continue;
+            }
+            line = serialized;
+        }
+        catch {
+            rejected += 1;
+            continue;
+        }
+        lines.push(line);
+    }
+    return { text: lines.join('\n'), rejected };
+}
 // Nuclei input: JSONL text, a records array, or a runner result carrying
 // records/results. Records are always re-serialized to JSONL text so the
 // normalizer consumes text via readNucleiFindings, never an array.
 function nucleiText(input) {
-  if (typeof input === 'string') return { text: input, rejected: 0 };
-  if (Array.isArray(input)) return recordsToJsonl(input);
-  if (isRecord(input)) {
-    if (typeof input.jsonl === 'string') return { text: input.jsonl, rejected: 0 };
-    if (Array.isArray(input.results)) {
-      const records = [];
-      let rejected = 0;
-      for (const item of input.results) {
-        if (!isRecord(item)) continue;
-        if (Array.isArray(item.errors)) rejected += item.errors.length;
-        if (Array.isArray(item.records)) records.push(...item.records);
-      }
-      const converted = recordsToJsonl(records);
-      return { text: converted.text, rejected: rejected + converted.rejected };
+    if (typeof input === 'string')
+        return { text: input, rejected: 0 };
+    const direct = asUnknownArray(input);
+    if (direct !== null)
+        return recordsToJsonl(direct);
+    if (isRecord(input)) {
+        const jsonl = input['jsonl'];
+        if (typeof jsonl === 'string')
+            return { text: jsonl, rejected: 0 };
+        const results = asUnknownArray(input['results']);
+        if (results !== null) {
+            const records = [];
+            let rejected = 0;
+            for (const item of results) {
+                if (!isRecord(item))
+                    continue;
+                const errors = asUnknownArray(item['errors']);
+                if (errors !== null)
+                    rejected += errors.length;
+                const itemRecords = asUnknownArray(item['records']);
+                if (itemRecords !== null)
+                    records.push(...itemRecords);
+            }
+            const converted = recordsToJsonl(records);
+            return { text: converted.text, rejected: rejected + converted.rejected };
+        }
+        const recordsField = asUnknownArray(input['records']);
+        if (recordsField !== null)
+            return recordsToJsonl(recordsField);
+        const text = input['text'];
+        if (typeof text === 'string')
+            return { text, rejected: 0 };
+        return null;
     }
-    if (Array.isArray(input.records)) return recordsToJsonl(input.records);
-    if (typeof input.text === 'string') return { text: input.text, rejected: 0 };
-    return null;
-  }
-  if (input === null || input === undefined) return null;
-  throw new TypeError('nuclei input must be JSONL text or a runner result');
+    if (input === null || input === undefined)
+        return null;
+    throw new TypeError('nuclei input must be JSONL text or a runner result');
 }
-
 export function normalizeNucleiResult(input, meta = {}) {
-  try {
-    const converted = nucleiText(input);
-    if (converted === null) return empty();
-    const { findings, rejected } = readNucleiFindings(converted.text, metaOf(meta));
-    return ok(findings, converted.rejected + rejected);
-  } catch (err) {
-    return fail(err);
-  }
+    try {
+        const converted = nucleiText(input);
+        if (converted === null)
+            return empty();
+        const { findings, rejected } = readNucleiFindings(converted.text, diagnosticMeta(metaOf(meta)));
+        return ok(findings, converted.rejected + rejected);
+    }
+    catch (err) {
+        return fail(err);
+    }
 }
-
 export function normalizeRetireResult(input, meta = {}) {
-  try {
-    const report = isRecord(input) && 'report' in input ? input.report : input;
-    if (report === null || report === undefined) return empty();
-    return ok(normalizeRetire(report, metaOf(meta)));
-  } catch (err) {
-    return fail(err);
-  }
+    try {
+        const report = isRecord(input) && 'report' in input ? input['report'] : input;
+        if (report === null || report === undefined)
+            return empty();
+        return ok(normalizeRetire(report, retireMeta(metaOf(meta))));
+    }
+    catch (err) {
+        return fail(err);
+    }
 }
-
 // Returns the semgrep report object, or null when no scan payload is present.
 // The runner's ok result carries the scan JSON in `scan`; its own `findings`
 // field holds the raw semgrep results, not common findings, so it is the
 // `scan` payload (never `findings`) that gets normalized.
 function semgrepReport(input) {
-  if (input === null || input === undefined) return null;
-  if (isRecord(input)) {
-    if ('scan' in input) return input.scan ?? null;
-    if ('results' in input) return input;
-    if ('status' in input) return null;
-  }
-  return input;
+    if (input === null || input === undefined)
+        return null;
+    if (isRecord(input)) {
+        if ('scan' in input)
+            return input['scan'] ?? null;
+        if ('results' in input)
+            return input;
+        if ('status' in input)
+            return null;
+    }
+    return input;
 }
-
 export function normalizeSemgrepResult(input, meta = {}) {
-  try {
-    const report = semgrepReport(input);
-    if (report === null || report === undefined) return empty();
-    return ok(normalizeSemgrep(report, metaOf(meta)));
-  } catch (err) {
-    return fail(err);
-  }
+    try {
+        const report = semgrepReport(input);
+        if (report === null || report === undefined)
+            return empty();
+        return ok(normalizeSemgrep(report, semgrepMeta(metaOf(meta))));
+    }
+    catch (err) {
+        return fail(err);
+    }
 }
-
 export const LAB_NORMALIZE_ADAPTERS = Object.freeze({
-  testssl: normalizeTestsslResult,
-  trivy: normalizeTrivyResult,
-  nuclei: normalizeNucleiResult,
-  wapiti: normalizeWapitiResult,
-  zap: normalizeZapResult,
-  retire: normalizeRetireResult,
-  semgrep: normalizeSemgrepResult,
+    testssl: normalizeTestsslResult,
+    trivy: normalizeTrivyResult,
+    nuclei: normalizeNucleiResult,
+    wapiti: normalizeWapitiResult,
+    zap: normalizeZapResult,
+    retire: normalizeRetireResult,
+    semgrep: normalizeSemgrepResult,
 });
-
 /** Dispatch to the per-tool adapter. Throws RangeError for unknown tools. */
 export function normalizeToolResult(tool, input, meta = {}) {
-  const adapter = LAB_NORMALIZE_ADAPTERS[tool];
-  if (typeof adapter !== 'function') {
-    const err = new RangeError(`unknown lab tool: ${String(tool)}`);
-    err.code = 'UNKNOWN_TOOL';
-    throw err;
-  }
-  return adapter(input, meta);
+    const adapter = LAB_NORMALIZE_ADAPTERS[tool];
+    if (typeof adapter !== 'function') {
+        const err = Object.assign(new RangeError(`unknown lab tool: ${tool}`), { code: 'UNKNOWN_TOOL' });
+        throw err;
+    }
+    return adapter(input, meta);
 }
-
 /**
  * Return a copy of a runner result with bridge findings attached as
  * { findings, rejected, normalizeError }. Results for tools without an
@@ -261,9 +368,11 @@ export function normalizeToolResult(tool, input, meta = {}) {
  * instead of throwing, so runner status and raw fields are preserved.
  */
 export function attachFindings(tool, result, meta = {}) {
-  const adapter = LAB_NORMALIZE_ADAPTERS[tool];
-  if (typeof adapter !== 'function') return result;
-  if (!isRecord(result)) return result;
-  const { findings, rejected, normalizeError } = adapter(result, meta);
-  return { ...result, findings, rejected, normalizeError };
+    const adapter = LAB_NORMALIZE_ADAPTERS[tool];
+    if (typeof adapter !== 'function')
+        return result;
+    if (!isRecord(result))
+        return result;
+    const { findings, rejected, normalizeError } = adapter(result, meta);
+    return { ...result, findings, rejected, normalizeError };
 }

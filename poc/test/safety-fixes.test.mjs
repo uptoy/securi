@@ -9,63 +9,62 @@ import { evaluateDmarc, evaluateSpf, evaluateDkim, evaluateSite, UNCONFIRMED } f
 import { lintProspectText } from '../src/policy.mjs';
 import { runDetailLab } from '../src/modes.mjs';
 import { renderFindingsReport } from '../src/render.mjs';
-
+function required(value, message) {
+    if (value === undefined || value === null)
+        throw new Error(message);
+    return value;
+}
 test('DNS の失敗（null）は、DMARC・SPF・DKIM で「未確認」になる（記録なしの C とは別）', () => {
-  assert.equal(evaluateDmarc(null).grade, UNCONFIRMED);
-  assert.equal(evaluateDmarc([]).grade, 'C', '記録なし（[]）は C のまま');
-  assert.equal(evaluateSpf(null, { dmarcPolicy: null }).grade, UNCONFIRMED);
-  assert.equal(evaluateSpf([], { dmarcPolicy: null }).grade, 'C', '記録なし（[]）は C のまま');
-  assert.equal(evaluateDkim({ selector: 'sel1', records: null }).grade, UNCONFIRMED);
-  assert.equal(evaluateDkim({ selector: 'sel1', records: [] }).grade, 'C');
+    assert.equal(evaluateDmarc(null).grade, UNCONFIRMED);
+    assert.equal(evaluateDmarc([]).grade, 'C', '記録なし（[]）は C のまま');
+    assert.equal(evaluateSpf(null, { dmarcPolicy: null }).grade, UNCONFIRMED);
+    assert.equal(evaluateSpf([], { dmarcPolicy: null }).grade, 'C', '記録なし（[]）は C のまま');
+    assert.equal(evaluateDkim({ selector: 'sel1', records: null }).grade, UNCONFIRMED);
+    assert.equal(evaluateDkim({ selector: 'sel1', records: [] }).grade, 'C');
 });
-
 test('~all は DMARC を確認できないとき、A か B を決めず未確認にする', () => {
-  const soft = 'v=spf1 include:_spf.example.invalid ~all';
-  assert.equal(evaluateSpf([soft], { dmarcPolicy: null, dmarcUnconfirmed: true }).grade, UNCONFIRMED);
-  assert.equal(evaluateSpf([soft], { dmarcPolicy: 'reject', dmarcUnconfirmed: false }).grade, 'A');
-  assert.equal(evaluateSpf([soft], { dmarcPolicy: null, dmarcUnconfirmed: false }).grade, 'B');
+    const soft = 'v=spf1 include:_spf.example.invalid ~all';
+    assert.equal(evaluateSpf([soft], { dmarcPolicy: null, dmarcUnconfirmed: true }).grade, UNCONFIRMED);
+    assert.equal(evaluateSpf([soft], { dmarcPolicy: 'reject', dmarcUnconfirmed: false }).grade, 'A');
+    assert.equal(evaluateSpf([soft], { dmarcPolicy: null, dmarcUnconfirmed: false }).grade, 'B');
 });
-
 test('サイト全体の評価で、DNS が確認できなければ CAA は「確認できず」と表示し、総合は未確認にならず A 以下になる', () => {
-  const result = evaluateSite({
-    now: new Date('2026-12-12T00:00:00Z'),
-    isHttps: true,
-    headers: { 'strict-transport-security': 'max-age=31536000', 'content-security-policy': "default-src 'self'" },
-    setCookies: [],
-    httpRedirect: { status: 301, location: getOwnTarget() },
-    cert: { validTo: new Date('2027-06-01T00:00:00Z'), authorized: true, error: null },
-    html: { externalScripts: [], sameOriginScripts: [], mixedContent: [] },
-    dns: { spf: null, dmarc: null, mx: [], caa: null, dkim: [] },
-    retire: { data: [] },
-    jsFetched: 0,
-  });
-  const spf = result.items.find((i) => i.id === 'spf');
-  assert.equal(spf.grade, UNCONFIRMED);
-  const caa = result.references.find((r) => r.label === 'CAA');
-  assert.match(caa.value, /確認できず/);
-  assert.notEqual(result.overall, 'S');
+    const result = evaluateSite({
+        now: new Date('2026-12-12T00:00:00Z'),
+        isHttps: true,
+        headers: { 'strict-transport-security': 'max-age=31536000', 'content-security-policy': "default-src 'self'" },
+        setCookies: [],
+        httpRedirect: { status: 301, location: getOwnTarget() },
+        cert: { validTo: new Date('2027-06-01T00:00:00Z'), authorized: true, error: null },
+        html: { externalScripts: [], sameOriginScripts: [], mixedContent: [] },
+        dns: { spf: null, dmarc: null, caa: null, dkim: [] },
+        retire: { data: [] },
+        jsFetched: 0,
+    });
+    const spf = required(result.items.find((i) => i.id === 'spf'), 'spf 項目がありません');
+    assert.equal(spf.grade, UNCONFIRMED);
+    const caa = required(result.references.find((r) => r.label === 'CAA'), 'CAA 参照項目がありません');
+    const caaValue = caa.value;
+    if (typeof caaValue !== 'string')
+        throw new Error('CAA 参照値が文字列ではありません');
+    assert.match(caaValue, /確認できず/);
+    assert.notEqual(result.overall, 'S');
 });
-
 test('禁止語「放置すると」は見込み向けの文章で検出される', () => {
-  const issues = lintProspectText('この状態を放置すると問題になります。');
-  assert.ok(issues.includes('禁止語: 放置すると'), `検出されるべき: ${issues.join(', ')}`);
-  assert.deepEqual(lintProspectText('対策の優先順位を示します。'), []);
+    const issues = lintProspectText('この状態を放置すると問題になります。');
+    assert.ok(issues.includes('禁止語: 放置すると'), `検出されるべき: ${issues.join(', ')}`);
+    assert.deepEqual(lintProspectText('対策の優先順位を示します。'), []);
 });
-
 test('未知のツール名は、どのツールも実行する前に拒否する', async () => {
-  await assert.rejects(
-    runDetailLab({ target: 'http://127.0.0.1:3000/', runDir: '/nonexistent-run-dir', tools: ['nuclei', 'bogus'] }),
-    /未知のツールです: bogus/,
-  );
+    await assert.rejects(runDetailLab({ target: 'http://127.0.0.1:3000/', runDir: '/nonexistent-run-dir', tools: ['nuclei', 'bogus'] }), /未知のツールです: bogus/);
 });
-
 test('通信の表：0 件は「観測なし」と書き、外部宛ては「観測された外部宛て」と書く', () => {
-  const none = renderFindingsReport({ title: 't', target: 'x', runId: 'r', findings: [], runs: [{ label: 'nuclei', egress: [] }] });
-  assert.match(none, /観測なし/);
-  assert.doesNotMatch(none, /通信なし/);
-  const external = renderFindingsReport({
-    title: 't', target: 'x', runId: 'r', findings: [],
-    runs: [{ label: 'nuclei', egress: [{ remote: '203.0.113.5:443', samples: 2, loopback: false }] }],
-  });
-  assert.match(external, /観測された外部宛て/);
+    const none = renderFindingsReport({ title: 't', target: 'x', runId: 'r', findings: [], runs: [{ label: 'nuclei', egress: [] }] });
+    assert.match(none, /観測なし/);
+    assert.doesNotMatch(none, /通信なし/);
+    const external = renderFindingsReport({
+        title: 't', target: 'x', runId: 'r', findings: [],
+        runs: [{ label: 'nuclei', egress: [{ remote: '203.0.113.5:443', samples: 2, loopback: false }] }],
+    });
+    assert.match(external, /観測された外部宛て/);
 });

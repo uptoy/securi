@@ -423,7 +423,8 @@ export function evaluateCookies(setCookies) {
 //   （web-mail analyzeSpf と同じ）。
 // - DKIM: 途中で切れた短い RSA 鍵（0x30 始まりのみ確認）・RSA 512/1024 ビットを S とする
 //   （review は鍵を解析してビット数を見て review）。
-// DNS レコード一覧の境界。null・undefined は空として読む。配列でない値は移行前の
+// DNS レコード一覧の境界。null・undefined は空として読む。undefined は各評価関数が
+// 未確認（未照会）として先に返すため、通常はここに届かない。配列でない値は移行前の
 // TypeError（`(records ?? []).filter/map is not a function`）をそのまま再現する
 // （ts-skiplist-equivalence の string-not-array-throws が固定する契約）。
 function recordsArray(records, method) {
@@ -433,10 +434,13 @@ function recordsArray(records, method) {
         return records;
     throw new TypeError(`(records ?? []).${method} is not a function`);
 }
-// records が null は「DNS の一時的な失敗で確認できなかった」（未確認）。[] は「レコードなし」（C）。
+// records が null は「DNS の一時的な失敗で確認できなかった」、undefined は未照会で、いずれも未確認。
+// [] は「レコードなし」（C）。未照会をレコードなしに潰さない。
 export function evaluateDmarc(records) {
     if (records === null)
         return { grade: UNCONFIRMED, status: '確認できず（DNS の一時的な失敗）', policy: null };
+    if (records === undefined)
+        return { grade: UNCONFIRMED, status: '確認できず（DNS を照会していない）', policy: null };
     // バージョンは完全一致で読む（v=DMARC10 を DMARC1 と取り違えない。R5-12）。
     // 値は大文字小文字を区別し、= の周りの空白は許す（web-mail の DMARC フィルタと同じ）。
     const matches = recordsArray(records, 'filter').filter((r) => typeof r === 'string' && /^\s*[Vv]\s*=\s*DMARC1\s*(?:;|$)/.test(r));
@@ -509,6 +513,8 @@ const SPF_MECHANISMS = new Set(['all', 'include', 'a', 'mx', 'ptr', 'ip4', 'ip6'
 export function evaluateSpf(records, { dmarcPolicy, dmarcUnconfirmed = false }) {
     if (records === null)
         return { grade: UNCONFIRMED, status: '確認できず（DNS の一時的な失敗）' };
+    if (records === undefined)
+        return { grade: UNCONFIRMED, status: '確認できず（DNS を照会していない）' };
     // バージョンは完全一致で読む（v=spf10 を SPF と取り違えない。R5-13）。
     // 先頭の空白も認めず、版の直後は空白か末尾だけ（web-mail の SPF フィルタと同じ）。
     const matches = recordsArray(records, 'filter').filter((r) => typeof r === 'string' && /^v=spf1(?: |$)/i.test(r));
@@ -604,6 +610,8 @@ export function evaluateDkim({ selector, records }) {
     const selectorText = displayText(selector);
     if (records === null)
         return { grade: UNCONFIRMED, status: `セレクタ ${selectorText}：確認できず（DNS の一時的な失敗）` };
+    if (records === undefined)
+        return { grade: UNCONFIRMED, status: `セレクタ ${selectorText}：確認できず（DNS を照会していない）` };
     // タグの読み方は web-mail dkimTags と同じ（名前は大文字小文字を区別し、重複タグと "=" の無い断片を構文エラーとする）。
     // 空白で折り畳まれた鍵も読む。
     const parsed = recordsArray(records, 'map').map((record) => {
@@ -917,7 +925,7 @@ export function evaluateSite(input) {
     const csp = evaluateCsp(headers['content-security-policy']);
     const dmarc = evaluateDmarc(input.dns?.dmarc);
     const spf = evaluateSpf(input.dns?.spf, { dmarcPolicy: dmarc.policy, dmarcUnconfirmed: dmarc.grade === UNCONFIRMED });
-    // 未指定（undefined）は記録なしとして扱い、null（確認できず）はそのまま渡す（?? [] で潰さない）。
+    // 未指定（undefined・未照会）と null（確認できず）は、いずれも未確認としてそのまま渡す（?? [] で潰さない）。
     const dkim = evaluateDkim({ selector: input.dkimSelector, records: input.dns?.dkim });
     const scripts = input.html?.externalScripts ?? [];
     const items = [

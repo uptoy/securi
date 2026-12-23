@@ -42,7 +42,7 @@
 
 | ID | 重大度 | 状態 | ローカル検証 | 本番適用/検証 | 残存リスク |
 |---|---|---|---|---|---|
-| F-01 MediaOS認可 | High→Med | FIXED_LOCAL（残存OPEN） | 既存テスト通過 | 未適用/未検証 | subject_hash照合・CAS欠落（レビュー確認）。有効化時の前提条件 |
+| F-01 MediaOS認可 | High→Med | FIXED_LOCAL（残存OPEN） | MediaOS関連24件通過 | 未適用/未検証 | CASはv7.0で是正済み。PLAN subject_hashは外部platform依存で未検証。有効化時の前提条件 |
 | F-02 履歴内認証情報 | High（潜在Critical） | **OPEN / APPROVAL_REQUIRED** | theme全窓走査＋分類完了 | 未適用/未検証 | 旧鍵の失効証明なし（本判定のNO-GO理由） |
 | F-03 Dockerマウント | Med→Low | VERIFIED_LOCAL（ローカル専用） | checker 0 FAIL | 対象外 | whole-tree bind存続（ro＋隠蔽で局所化） |
 | F-04 HSTS欠落 | Med→Low | APPROVAL_REQUIRED | 検知器検証済み | 未適用 | ライブCaddyにHSTS未付与 |
@@ -53,7 +53,7 @@
 | F-09 self-hosted | High | IN_PROGRESS / APPROVAL_REQUIRED | timeout規則是正・40件通過（未push） | 未適用 | 開発Mac＋本番鍵集中は未解消（A7） |
 | F-10 Actions権限 | Med→Low | IN_PROGRESS / BLOCKED | 0 FAIL・マニフェスト.11 | 未適用 | マージ強制なし。クラウド再検証は枠失敗でBLOCKED（A10） |
 | F-11 web-check SSRF | Med | **VERIFIED_LOCAL**（v6.0是正） | 12/12通過 | 未適用 | 本番デプロイ後に再検証が必要 |
-| F-12 AI課金経路 | Med | FIXED_LOCAL（残存OPEN） | モックテスト通過 | 未適用 | JPY予算の試行毎予約未完・プロバイダー上限なし（A9） |
+| F-12 AI課金経路 | Med | FIXED_LOCAL（残存OPEN） | DemoBudgetLimitTest 14件通過（モックのみ） | 未適用 | JPY予算はv7.0で最悪ケース（2試行分）予約へ是正。プロバイダー上限なし（A9）は残存 |
 | F-13 バックアップ | Med | IN_PROGRESS / APPROVAL_REQUIRED | 合成DB復元drill PASS | 未適用 | オフサイト化・本番復元なし（A6） |
 | F-14 VPS権限 | Med | APPROVAL_REQUIRED | SKIP意味論検証 | 未検証 | rootスナップショット未取得（A4） |
 | F-15 vendored SCA | Low | OPEN | WARN検出 | 未適用 | digest固定未実施（A16） |
@@ -71,7 +71,7 @@ gitleaks全履歴走査（theme、全13窓・1,211コミット、META指紋一�
 | 強い真陽性 | 2 | `opcache_reset.php` と `scripts/deploy.sh` の同一コミット（696f4d0a）のgeneric-api-key。コミット題名自体が共有シークレット追加を述べる運用ファイル |
 | 未検証 | 8 | example/import_source の生成サンプル内の curl認証ヘッダ（3ファイル）とgenericキー（3ファイル）、`APIモック生成AI.php`、IndexNowテスト（22d9bf14 は `fix-sitemap-indexing-issue` ブランチのみに存在しHEADにない） |
 
-注記: 区分はファイル種別・コミット文脈からの判定であり、漏洩値の再生・照合は行っていない。真贋の最終確定は発行者側の鍵在庫（鍵ID・作成日）との指紋照合が必要（A1）。また走査後に10コミット追加されており、2026-12窓への上乗せ走査が残る。
+注記: 区分はファイル種別・コミット文脈からの判定であり、漏洩値の再生・照合は行っていない。真贋の最終確定は発行者側の鍵在庫（鍵ID・作成日）との指紋照合が必要（A1）。v7.0で残走査も完了: theme再走査（1,222コミット、LEAK窓は同一5窓、2026-12 clean）、demo初回走査（52コミット clean）、securi初回走査（392コミット、2026-12窓82件は全件が poc/test フィクスチャと vendored WhatWeb/retire.js フィクスチャで運用ファイルなし＝FALSE_POSITIVEと分類）。指紋一覧は [F02_FINGERPRINT_INVENTORY.md](F02_FINGERPRINT_INVENTORY.md)。
 
 ## アーキテクチャと信頼境界（確認済み範囲）
 

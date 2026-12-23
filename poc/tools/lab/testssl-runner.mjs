@@ -28,17 +28,13 @@
 // (isAllowedHost / assertAllowedHost / checkHostAllowed), runTestssl consults
 // it in addition to the local gate. The local pure gate always applies, so
 // this module also works standalone (e.g. in an isolated worktree).
-
 import { spawn } from 'node:child_process';
 import { accessSync, constants as fsConstants, readFileSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { pathToFileURL } from 'node:url';
-
 import { validateBoundedInt } from './lib/validate-bounded-int.mjs';
 import { isAbortError, throwIfAborted } from '../../src/web-abort.mjs';
-
 export { validateBoundedInt } from './lib/validate-bounded-int.mjs';
-
 export const DEFAULT_TIMEOUT_MS = 300_000;
 export const MIN_TIMEOUT_MS = 1;
 export const MAX_TIMEOUT_MS = 1_800_000;
@@ -48,217 +44,285 @@ export const MAX_MAX_BUFFER_BYTES = 64 * 1024 * 1024;
 export const DEFAULT_PORT = 443;
 export const MIN_PORT = 1;
 export const MAX_PORT = 65535;
-
 // ---------------------------------------------------------------------------
 // Pure helpers (no side effects; unit-tested directly)
 // ---------------------------------------------------------------------------
-
-const HOSTNAME_RE =
-  /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
-
+const HOSTNAME_RE = /^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i;
 export function normalizeHost(host) {
-  if (typeof host !== 'string') return '';
-  let h = host.trim().toLowerCase();
-  if (h.startsWith('[') && h.endsWith(']')) h = h.slice(1, -1);
-  if (h.endsWith('.')) h = h.slice(0, -1);
-  return h;
+    if (typeof host !== 'string')
+        return '';
+    let h = host.trim().toLowerCase();
+    if (h.startsWith('[') && h.endsWith(']'))
+        h = h.slice(1, -1);
+    if (h.endsWith('.'))
+        h = h.slice(0, -1);
+    return h;
 }
-
 /** True only for a plain hostname or IP literal. Rejects URLs, wildcards,
  *  whitespace, shell/argument metacharacters, and option-like values. */
 export function isValidHost(host) {
-  const h = normalizeHost(host);
-  if (!h || h.startsWith('-') || h.includes('*')) return false;
-  if (isIP(h)) return 6 === isIP(h) || 4 === isIP(h);
-  return HOSTNAME_RE.test(h);
+    const h = normalizeHost(host);
+    if (h === '' || h.startsWith('-') || h.includes('*'))
+        return false;
+    const ipVersion = isIP(h);
+    if (ipVersion !== 0)
+        return ipVersion === 6 || ipVersion === 4;
+    return HOSTNAME_RE.test(h);
 }
-
+function isUnknownArray(value) {
+    return Array.isArray(value);
+}
+function isRecord(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function errorMessage(err) {
+    return err instanceof Error ? err.message : String(err);
+}
 /**
  * Pure allow-list gate. Allowed only when the (normalized) target host is
  * present verbatim in the allow-list AND the host itself is valid.
  * Wildcard entries never match. Returns { allowed, reason }.
  */
 export function evaluateGate(host, allowedHosts) {
-  const target = normalizeHost(host);
-  if (!isValidHost(target)) {
-    return { allowed: false, reason: `invalid host: ${JSON.stringify(host)}` };
-  }
-  const list = Array.isArray(allowedHosts) ? allowedHosts.map(normalizeHost) : [];
-  if (list.length === 0) {
-    return { allowed: false, reason: 'allow-list is empty; refusing to run' };
-  }
-  if (list.includes(target)) return { allowed: true, reason: 'host is allow-listed' };
-  return { allowed: false, reason: `host not in allow-list: ${target}` };
+    const target = normalizeHost(host);
+    if (!isValidHost(target)) {
+        return { allowed: false, reason: `invalid host: ${JSON.stringify(host)}` };
+    }
+    const list = isUnknownArray(allowedHosts) ? allowedHosts.map(normalizeHost) : [];
+    if (list.length === 0) {
+        return { allowed: false, reason: 'allow-list is empty; refusing to run' };
+    }
+    if (list.includes(target))
+        return { allowed: true, reason: 'host is allow-listed' };
+    return { allowed: false, reason: `host not in allow-list: ${target}` };
 }
-
 /** Build the testssl.sh argv array (no shell string is ever constructed). */
-export function buildTestsslArgs({ host, port = DEFAULT_PORT, jsonOut }) {
-  validateBoundedInt(port, {
-    label: 'port', min: MIN_PORT, max: MAX_PORT,
-    code: 'INVALID_PORT', reason: 'invalid-port',
-  });
-  const target = normalizeHost(host);
-  const authority = isIP(target) === 6 ? `[${target}]:${port}` : `${target}:${port}`;
-  const args = [];
-  if (jsonOut) args.push('--jsonfile', jsonOut);
-  args.push('--quiet', authority);
-  return args;
+export function buildTestsslArgs(options) {
+    const { host, port = DEFAULT_PORT, jsonOut } = options;
+    validateBoundedInt(port, {
+        label: 'port', min: MIN_PORT, max: MAX_PORT,
+        code: 'INVALID_PORT', reason: 'invalid-port',
+    });
+    const target = normalizeHost(host);
+    const authority = isIP(target) === 6 ? `[${target}]:${String(port)}` : `${target}:${String(port)}`;
+    const args = [];
+    if (jsonOut !== undefined && jsonOut !== null && jsonOut !== '')
+        args.push('--jsonfile', jsonOut);
+    args.push('--quiet', authority);
+    return args;
 }
-
+function isTestsslRecord(value) {
+    if (value === null || typeof value !== 'object' || Array.isArray(value))
+        return false;
+    if (!('id' in value) || !('finding' in value))
+        return false;
+    return typeof value.id === 'string' && value.id !== '' && typeof value.finding === 'string';
+}
 /**
  * Validate parsed testssl JSON against the shape normalize/testssl.mjs
  * consumes: an array of finding records with string id/finding fields.
  * Pure; returns { ok, errors, records } (records is the input when ok).
  */
 export function validateTestsslOutput(value) {
-  const errors = [];
-  if (!Array.isArray(value)) {
-    return { ok: false, errors: ['output is not a JSON array'], records: null };
-  }
-  value.forEach((rec, i) => {
-    if (rec === null || typeof rec !== 'object' || Array.isArray(rec)) {
-      errors.push(`record ${i}: not an object`);
-      return;
+    const errors = [];
+    if (!isUnknownArray(value)) {
+        return { ok: false, errors: ['output is not a JSON array'], records: null };
     }
-    if (typeof rec.id !== 'string' || rec.id === '') errors.push(`record ${i}: missing string id`);
-    if (typeof rec.finding !== 'string') errors.push(`record ${i}: missing string finding`);
-  });
-  return errors.length === 0
-    ? { ok: true, errors, records: value }
-    : { ok: false, errors, records: null };
+    const records = [];
+    value.forEach((rec, i) => {
+        if (rec === null || typeof rec !== 'object' || Array.isArray(rec)) {
+            errors.push(`record ${String(i)}: not an object`);
+            return;
+        }
+        const idValue = 'id' in rec ? rec.id : undefined;
+        const findingValue = 'finding' in rec ? rec.finding : undefined;
+        if (typeof idValue !== 'string' || idValue === '')
+            errors.push(`record ${String(i)}: missing string id`);
+        if (typeof findingValue !== 'string')
+            errors.push(`record ${String(i)}: missing string finding`);
+        if (isTestsslRecord(rec))
+            records.push(rec);
+    });
+    return errors.length === 0
+        ? { ok: true, errors, records }
+        : { ok: false, errors, records: null };
 }
-
 /** Parse CLI argv (after `node`). --allow may repeat or be comma-separated. */
 export function parseArgs(argv) {
-  const opts = {
-    host: null,
-    port: DEFAULT_PORT,
-    allowedHosts: [],
-    timeoutMs: DEFAULT_TIMEOUT_MS,
-    maxBufferBytes: DEFAULT_MAX_BUFFER_BYTES,
-    binaryPath: null,
-    jsonOut: null,
-  };
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    const next = () => {
-      if (i + 1 >= argv.length) throw new Error(`missing value for ${arg}`);
-      i += 1;
-      return argv[i];
+    const opts = {
+        host: null,
+        port: DEFAULT_PORT,
+        allowedHosts: [],
+        timeoutMs: DEFAULT_TIMEOUT_MS,
+        maxBufferBytes: DEFAULT_MAX_BUFFER_BYTES,
+        binaryPath: null,
+        jsonOut: null,
     };
-    if (arg === '--host') opts.host = next();
-    else if (arg === '--allow') opts.allowedHosts.push(...next().split(',').map((s) => s.trim()).filter(Boolean));
-    else if (arg === '--port') opts.port = Number(next());
-    else if (arg === '--timeout-ms') opts.timeoutMs = Number(next());
-    else if (arg === '--max-buffer-bytes') opts.maxBufferBytes = Number(next());
-    else if (arg === '--binary') opts.binaryPath = next();
-    else if (arg === '--json-out') opts.jsonOut = next();
-    else if (arg === '--help' || arg === '-h') opts.help = true;
-    else throw new Error(`unknown argument: ${arg}`);
-  }
-  if (!opts.help && !opts.host) throw new Error('--host is required');
-  validateBoundedInt(opts.port, {
-    label: '--port', min: MIN_PORT, max: MAX_PORT,
-    code: 'INVALID_PORT', reason: 'invalid-port',
-  });
-  validateBoundedInt(opts.timeoutMs, {
-    label: '--timeout-ms', min: MIN_TIMEOUT_MS, max: MAX_TIMEOUT_MS,
-    code: 'INVALID_TIMEOUT', reason: 'invalid-timeout',
-  });
-  validateBoundedInt(opts.maxBufferBytes, {
-    label: '--max-buffer-bytes', min: MIN_MAX_BUFFER_BYTES, max: MAX_MAX_BUFFER_BYTES,
-    code: 'INVALID_MAX_BUFFER_BYTES', reason: 'invalid-max-buffer-bytes',
-  });
-  return opts;
+    for (let i = 0; i < argv.length; i += 1) {
+        const arg = argv[i];
+        if (arg === undefined)
+            continue;
+        const next = () => {
+            if (i + 1 >= argv.length)
+                throw new Error(`missing value for ${arg}`);
+            i += 1;
+            const value = argv[i];
+            if (value === undefined)
+                throw new Error(`missing value for ${arg}`);
+            return value;
+        };
+        if (arg === '--host')
+            opts.host = next();
+        else if (arg === '--allow')
+            opts.allowedHosts.push(...next().split(',').map((s) => s.trim()).filter(Boolean));
+        else if (arg === '--port')
+            opts.port = Number(next());
+        else if (arg === '--timeout-ms')
+            opts.timeoutMs = Number(next());
+        else if (arg === '--max-buffer-bytes')
+            opts.maxBufferBytes = Number(next());
+        else if (arg === '--binary')
+            opts.binaryPath = next();
+        else if (arg === '--json-out')
+            opts.jsonOut = next();
+        else if (arg === '--help' || arg === '-h')
+            opts.help = true;
+        else
+            throw new Error(`unknown argument: ${arg}`);
+    }
+    if (opts.help !== true && (opts.host === null || opts.host === ''))
+        throw new Error('--host is required');
+    validateBoundedInt(opts.port, {
+        label: '--port', min: MIN_PORT, max: MAX_PORT,
+        code: 'INVALID_PORT', reason: 'invalid-port',
+    });
+    validateBoundedInt(opts.timeoutMs, {
+        label: '--timeout-ms', min: MIN_TIMEOUT_MS, max: MAX_TIMEOUT_MS,
+        code: 'INVALID_TIMEOUT', reason: 'invalid-timeout',
+    });
+    validateBoundedInt(opts.maxBufferBytes, {
+        label: '--max-buffer-bytes', min: MIN_MAX_BUFFER_BYTES, max: MAX_MAX_BUFFER_BYTES,
+        code: 'INVALID_MAX_BUFFER_BYTES', reason: 'invalid-max-buffer-bytes',
+    });
+    return opts;
 }
-
 // ---------------------------------------------------------------------------
 // Thin process layer (the only side-effecting parts)
 // ---------------------------------------------------------------------------
-
 function isExecutableFile(path) {
-  try {
-    accessSync(path, fsConstants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
+    try {
+        accessSync(path, fsConstants.X_OK);
+        return true;
+    }
+    catch {
+        return false;
+    }
 }
-
 /** Locate testssl.sh: explicit path, $TESTSSL_BIN, then PATH entries. */
 export function locateBinary(explicitPath) {
-  const candidates = [];
-  if (explicitPath) candidates.push(explicitPath);
-  if (process.env.TESTSSL_BIN) candidates.push(process.env.TESTSSL_BIN);
-  for (const dir of (process.env.PATH ?? '').split(':')) {
-    if (dir) candidates.push(`${dir}/testssl.sh`);
-  }
-  for (const c of candidates) {
-    if (c.includes('/') && isExecutableFile(c)) return c;
-  }
-  return null;
+    const candidates = [];
+    if (explicitPath !== undefined && explicitPath !== null && explicitPath !== '')
+        candidates.push(explicitPath);
+    const envBin = process.env['TESTSSL_BIN'];
+    if (envBin !== undefined && envBin !== '')
+        candidates.push(envBin);
+    for (const dir of (process.env['PATH'] ?? '').split(':')) {
+        if (dir !== '')
+            candidates.push(`${dir}/testssl.sh`);
+    }
+    for (const c of candidates) {
+        if (c.includes('/') && isExecutableFile(c))
+            return c;
+    }
+    return null;
 }
-
 function assertSignalLike(signal) {
-  if (signal == null) return;
-  if (typeof signal !== 'object' || typeof signal.aborted !== 'boolean'
-    || typeof signal.addEventListener !== 'function' || typeof signal.removeEventListener !== 'function') {
-    throw new TypeError('signal は AbortSignal を指定してください');
-  }
+    if (signal === null || signal === undefined)
+        return;
+    if (typeof signal !== 'object') {
+        throw new TypeError('signal は AbortSignal を指定してください');
+    }
+    if (!('aborted' in signal) || typeof signal.aborted !== 'boolean') {
+        throw new TypeError('signal は AbortSignal を指定してください');
+    }
+    if (!('addEventListener' in signal) || typeof signal.addEventListener !== 'function') {
+        throw new TypeError('signal は AbortSignal を指定してください');
+    }
+    if (!('removeEventListener' in signal) || typeof signal.removeEventListener !== 'function') {
+        throw new TypeError('signal は AbortSignal を指定してください');
+    }
 }
-
 /** Spawn without a shell; enforce timeout and output cap.
  * When `signal` is already aborted the child is never spawned and the
  * result resolves with aborted:true. Aborting mid-run kills the child. */
-export function spawnTestssl({ command, args, timeoutMs, maxBufferBytes, signal }) {
-  assertSignalLike(signal);
-  if (signal?.aborted) {
-    return Promise.resolve({ exitCode: null, stdout: '', stderr: '', timedOut: false, overflow: false, aborted: true });
-  }
-  return new Promise((resolve) => {
-    const child = spawn(command, args, { shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
-    let stdout = '';
-    let stderr = '';
-    let overflow = false;
-    let aborted = false;
-    const kill = () => { try { child.kill('SIGKILL'); } catch { /* already gone */ } };
-    const onAbort = () => { aborted = true; kill(); };
-    signal?.addEventListener('abort', onAbort, { once: true });
-    const timer = setTimeout(() => { kill(); }, timeoutMs);
-    const onData = (sink) => (chunk) => {
-      const text = chunk.toString();
-      if (sink === 'stdout') stdout += text; else stderr += text;
-      if (stdout.length + stderr.length > maxBufferBytes) { overflow = true; kill(); }
-    };
-    child.stdout.on('data', onData('stdout'));
-    child.stderr.on('data', onData('stderr'));
-    child.on('error', (err) => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-      resolve({ exitCode: null, stdout, stderr: `${stderr}${err.message}`, timedOut: false, overflow, aborted });
+export function spawnTestssl(options) {
+    const { command, args, timeoutMs, maxBufferBytes, signal } = options;
+    const sig = signal ?? null;
+    assertSignalLike(sig);
+    if (sig?.aborted === true) {
+        return Promise.resolve({ exitCode: null, stdout: '', stderr: '', timedOut: false, overflow: false, aborted: true });
+    }
+    return new Promise((resolve) => {
+        const child = spawn(command, args, { shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+        let stdout = '';
+        let stderr = '';
+        let overflow = false;
+        let aborted = false;
+        const kill = () => { try {
+            child.kill('SIGKILL');
+        }
+        catch { /* already gone */ } };
+        const onAbort = () => { aborted = true; kill(); };
+        sig?.addEventListener('abort', onAbort, { once: true });
+        const timer = setTimeout(() => { kill(); }, timeoutMs);
+        const onData = (sink) => (chunk) => {
+            const text = chunk.toString();
+            if (sink === 'stdout')
+                stdout += text;
+            else
+                stderr += text;
+            if (stdout.length + stderr.length > maxBufferBytes) {
+                overflow = true;
+                kill();
+            }
+        };
+        child.stdout.on('data', onData('stdout'));
+        child.stderr.on('data', onData('stderr'));
+        child.on('error', (err) => {
+            clearTimeout(timer);
+            sig?.removeEventListener('abort', onAbort);
+            resolve({ exitCode: null, stdout, stderr: `${stderr}${err.message}`, timedOut: false, overflow, aborted });
+        });
+        child.on('close', (code, exitSignal) => {
+            clearTimeout(timer);
+            sig?.removeEventListener('abort', onAbort);
+            resolve({ exitCode: code, stdout, stderr, timedOut: exitSignal === 'SIGKILL' && !aborted, overflow, aborted });
+        });
     });
-    child.on('close', (code, exitSignal) => {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-      resolve({ exitCode: code, stdout, stderr, timedOut: exitSignal === 'SIGKILL' && !aborted, overflow, aborted });
-    });
-  });
 }
-
+function isSharedPolicyFn(value) {
+    return typeof value === 'function';
+}
 async function consultSharedPolicy(host, allowedHosts) {
-  try {
-    const mod = await import(new URL('../../src/policy.mjs', import.meta.url).href);
-    const fn = mod.isAllowedHost ?? mod.checkHostAllowed ?? mod.assertAllowedHost;
-    if (typeof fn !== 'function') return null;
-    const r = fn(host, allowedHosts);
-    if (r === false) return false;
-    if (r && typeof r === 'object' && 'allowed' in r) return Boolean(r.allowed);
-    return true;
-  } catch {
-    return null; // shared policy absent in this context; local gate still applies
-  }
+    try {
+        const specifier = new URL('../../src/policy.mjs', import.meta.url).href;
+        const mod = await import(specifier);
+        if (!isRecord(mod))
+            return null;
+        const fn = mod['isAllowedHost'] ?? mod['checkHostAllowed'] ?? mod['assertAllowedHost'];
+        if (!isSharedPolicyFn(fn))
+            return null;
+        const r = fn(host, allowedHosts);
+        if (r === false)
+            return false;
+        if (typeof r === 'object' && r !== null && 'allowed' in r)
+            return Boolean(r.allowed);
+        return true;
+    }
+    catch {
+        return null; // shared policy absent in this context; local gate still applies
+    }
 }
-
 /**
  * Run testssl.sh for one host behind the allow-list gate.
  * Returns one of:
@@ -270,129 +334,134 @@ async function consultSharedPolicy(host, allowedHosts) {
  * execImpl/locateImpl are injectable for tests.
  */
 export async function runTestssl(options) {
-  const {
-    host,
-    port = DEFAULT_PORT,
-    allowedHosts = [],
-    binaryPath = null,
-    jsonOut = null,
-    timeoutMs = DEFAULT_TIMEOUT_MS,
-    maxBufferBytes = DEFAULT_MAX_BUFFER_BYTES,
-    execImpl = spawnTestssl,
-    locateImpl = locateBinary,
-    signal = null,
-  } = options;
-
-  try {
-    assertSignalLike(signal);
-    validateBoundedInt(timeoutMs, {
-      label: 'timeoutMs', min: MIN_TIMEOUT_MS, max: MAX_TIMEOUT_MS,
-      code: 'INVALID_TIMEOUT', reason: 'invalid-timeout',
-    });
-    validateBoundedInt(maxBufferBytes, {
-      label: 'maxBufferBytes', min: MIN_MAX_BUFFER_BYTES, max: MAX_MAX_BUFFER_BYTES,
-      code: 'INVALID_MAX_BUFFER_BYTES', reason: 'invalid-max-buffer-bytes',
-    });
-    validateBoundedInt(port, {
-      label: 'port', min: MIN_PORT, max: MAX_PORT,
-      code: 'INVALID_PORT', reason: 'invalid-port',
-    });
-  } catch (err) {
-    return { status: 'rejected', host: normalizeHost(host), reason: err.message };
-  }
-
-  const gate = evaluateGate(host, allowedHosts);
-  if (!gate.allowed) return { status: 'rejected', host: normalizeHost(host), reason: gate.reason };
-
-  const shared = await consultSharedPolicy(normalizeHost(host), allowedHosts);
-  if (shared === false) {
-    return { status: 'rejected', host: normalizeHost(host), reason: 'shared policy denied host' };
-  }
-
-  try {
-    throwIfAborted(signal);
-  } catch {
-    return { status: 'aborted', host: normalizeHost(host), reason: 'aborted' };
-  }
-
-  const command = await locateImpl(binaryPath);
-  if (!command) return { status: 'not-installed', host: normalizeHost(host) };
-
-  const args = buildTestsslArgs({ host, port, jsonOut });
-  let run;
-  try {
-    run = await execImpl({ command, args, timeoutMs, maxBufferBytes, ...(signal != null ? { signal } : {}) });
-  } catch (err) {
-    if (isAbortError(err) || signal?.aborted) {
-      return { status: 'aborted', host: normalizeHost(host), reason: 'aborted' };
+    const { host, port = DEFAULT_PORT, allowedHosts = [], binaryPath = null, jsonOut = null, timeoutMs = DEFAULT_TIMEOUT_MS, maxBufferBytes = DEFAULT_MAX_BUFFER_BYTES, execImpl = spawnTestssl, locateImpl = locateBinary, signal = null, } = options;
+    try {
+        assertSignalLike(signal);
+        validateBoundedInt(timeoutMs, {
+            label: 'timeoutMs', min: MIN_TIMEOUT_MS, max: MAX_TIMEOUT_MS,
+            code: 'INVALID_TIMEOUT', reason: 'invalid-timeout',
+        });
+        validateBoundedInt(maxBufferBytes, {
+            label: 'maxBufferBytes', min: MIN_MAX_BUFFER_BYTES, max: MAX_MAX_BUFFER_BYTES,
+            code: 'INVALID_MAX_BUFFER_BYTES', reason: 'invalid-max-buffer-bytes',
+        });
+        validateBoundedInt(port, {
+            label: 'port', min: MIN_PORT, max: MAX_PORT,
+            code: 'INVALID_PORT', reason: 'invalid-port',
+        });
     }
-    throw err;
-  }
-  if (run?.aborted === true) return { status: 'aborted', host: normalizeHost(host), reason: 'aborted' };
-  if (run.timedOut) return { status: 'failed', host: normalizeHost(host), reason: `timed out after ${timeoutMs} ms` };
-  if (run.overflow) return { status: 'failed', host: normalizeHost(host), reason: 'output exceeded maxBufferBytes' };
-  if (run.exitCode === null) {
-    return { status: 'failed', host: normalizeHost(host), reason: `spawn failed: ${run.stderr}` };
-  }
-
-  let raw;
-  if (jsonOut) {
-    try { raw = readFileSync(jsonOut, 'utf8'); }
-    catch (err) { return { status: 'failed', host: normalizeHost(host), reason: `cannot read JSON output: ${err.message}` }; }
-  } else {
-    raw = run.stdout ?? '';
-  }
-
-  let parsed;
-  try { parsed = JSON.parse(raw); }
-  catch { return { status: 'failed', host: normalizeHost(host), reason: 'testssl output is not valid JSON' }; }
-
-  const check = validateTestsslOutput(parsed);
-  if (!check.ok) {
-    return { status: 'failed', host: normalizeHost(host), reason: `invalid testssl output: ${check.errors.join('; ')}` };
-  }
-  return { status: 'ok', host: normalizeHost(host), records: check.records, raw };
+    catch (err) {
+        return { status: 'rejected', host: normalizeHost(host), reason: errorMessage(err) };
+    }
+    const gate = evaluateGate(host, allowedHosts);
+    if (!gate.allowed)
+        return { status: 'rejected', host: normalizeHost(host), reason: gate.reason };
+    const shared = await consultSharedPolicy(normalizeHost(host), allowedHosts);
+    if (shared === false) {
+        return { status: 'rejected', host: normalizeHost(host), reason: 'shared policy denied host' };
+    }
+    try {
+        throwIfAborted(signal);
+    }
+    catch {
+        return { status: 'aborted', host: normalizeHost(host), reason: 'aborted' };
+    }
+    const command = await locateImpl(binaryPath);
+    if (command === null)
+        return { status: 'not-installed', host: normalizeHost(host) };
+    const args = buildTestsslArgs({ host, port, jsonOut });
+    let run;
+    try {
+        const request = {
+            command, args, timeoutMs, maxBufferBytes,
+            ...(signal !== null ? { signal } : {}),
+        };
+        run = await execImpl(request);
+    }
+    catch (err) {
+        if (isAbortError(err) || signal?.aborted === true) {
+            return { status: 'aborted', host: normalizeHost(host), reason: 'aborted' };
+        }
+        throw err;
+    }
+    if (run.aborted)
+        return { status: 'aborted', host: normalizeHost(host), reason: 'aborted' };
+    if (run.timedOut)
+        return { status: 'failed', host: normalizeHost(host), reason: `timed out after ${String(timeoutMs)} ms` };
+    if (run.overflow)
+        return { status: 'failed', host: normalizeHost(host), reason: 'output exceeded maxBufferBytes' };
+    if (run.exitCode === null) {
+        return { status: 'failed', host: normalizeHost(host), reason: `spawn failed: ${run.stderr}` };
+    }
+    let raw;
+    if (typeof jsonOut === 'string' && jsonOut !== '') {
+        try {
+            raw = readFileSync(jsonOut, 'utf8');
+        }
+        catch (err) {
+            return { status: 'failed', host: normalizeHost(host), reason: `cannot read JSON output: ${errorMessage(err)}` };
+        }
+    }
+    else {
+        raw = run.stdout;
+    }
+    let parsed;
+    try {
+        parsed = JSON.parse(raw);
+    }
+    catch {
+        return { status: 'failed', host: normalizeHost(host), reason: 'testssl output is not valid JSON' };
+    }
+    const check = validateTestsslOutput(parsed);
+    if (!check.ok) {
+        return { status: 'failed', host: normalizeHost(host), reason: `invalid testssl output: ${check.errors.join('; ')}` };
+    }
+    return { status: 'ok', host: normalizeHost(host), records: check.records, raw };
 }
-
 /** Process targets strictly one at a time (serial), preserving input order. */
 export async function runSerial(targets, sharedOptions = {}) {
-  const results = [];
-  for (const t of targets) {
-    const per = typeof t === 'string' ? { host: t } : t;
-    results.push(await runTestssl({ ...sharedOptions, ...per, allowedHosts: per.allowedHosts ?? sharedOptions.allowedHosts ?? [] }));
-  }
-  return results;
+    const results = [];
+    for (const t of targets) {
+        const per = typeof t === 'string' ? { host: t } : t;
+        const request = {
+            ...sharedOptions, ...per,
+            allowedHosts: per.allowedHosts ?? sharedOptions.allowedHosts ?? [],
+        };
+        results.push(await runTestssl(request));
+    }
+    return results;
 }
-
 // ---------------------------------------------------------------------------
 // CLI
 // ---------------------------------------------------------------------------
-
 const USAGE = `Usage: node testssl-runner.mjs --host <host> --allow <host>[,<host>...] [options]
-  --port <n>                default ${DEFAULT_PORT}
-  --timeout-ms <n>          default ${DEFAULT_TIMEOUT_MS}
-  --max-buffer-bytes <n>    default ${DEFAULT_MAX_BUFFER_BYTES}
+  --port <n>                default ${String(DEFAULT_PORT)}
+  --timeout-ms <n>          default ${String(DEFAULT_TIMEOUT_MS)}
+  --max-buffer-bytes <n>    default ${String(DEFAULT_MAX_BUFFER_BYTES)}
   --binary <path>           explicit testssl.sh path (else $TESTSSL_BIN / PATH)
   --json-out <path>         where testssl.sh writes its JSON file
 Exit codes: 0 ok or not-installed, 2 gate rejected, 1 failed/error.`;
-
 async function main() {
-  let opts;
-  try {
-    opts = parseArgs(process.argv.slice(2));
-  } catch (err) {
-    console.error(`${err.message}\n${USAGE}`);
-    process.exitCode = 1;
-    return;
-  }
-  if (opts.help) { console.log(USAGE); return; }
-  const result = await runTestssl(opts);
-  console.log(JSON.stringify(result, null, 2));
-  process.exitCode = result.status === 'ok' || result.status === 'not-installed'
-    ? 0
-    : result.status === 'rejected' ? 2 : 1;
+    let opts;
+    try {
+        opts = parseArgs(process.argv.slice(2));
+    }
+    catch (err) {
+        console.error(`${errorMessage(err)}\n${USAGE}`);
+        process.exitCode = 1;
+        return;
+    }
+    if (opts.help === true) {
+        console.log(USAGE);
+        return;
+    }
+    const result = await runTestssl(opts);
+    console.log(JSON.stringify(result, null, 2));
+    process.exitCode = result.status === 'ok' || result.status === 'not-installed'
+        ? 0
+        : result.status === 'rejected' ? 2 : 1;
 }
-
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await main();
+const entryPoint = process.argv[1];
+if (entryPoint !== undefined && entryPoint !== '' && import.meta.url === pathToFileURL(entryPoint).href) {
+    await main();
 }

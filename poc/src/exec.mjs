@@ -308,13 +308,24 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
         // 出力ファイルを先に開く。開けずに例外になったとき、子を起動してしまわないため（R2-1）。
         const outStream = createWriteStream(stdoutFile);
         const errStream = createWriteStream(stderrFile);
-        const child = spawn(command, args, {
-            cwd,
-            env: { ...inherited, ...env },
-            stdio: ['ignore', 'pipe', 'pipe'],
-            // 子を新しいプロセスグループの先頭にする。孫や孤児を、グループ単位で止めるため。
-            detached: true,
-        });
+        let child;
+        try {
+            child = spawn(command, args, {
+                cwd,
+                env: { ...inherited, ...env },
+                stdio: ['ignore', 'pipe', 'pipe'],
+                // 子を新しいプロセスグループの先頭にする。孫や孤児を、グループ単位で止めるため。
+                detached: true,
+            });
+        }
+        catch (error) {
+            // spawn の同期例外では、開いただけの出力ストリームを残さない（子は起動していない）。
+            outStream.on('error', () => undefined);
+            errStream.on('error', () => undefined);
+            outStream.destroy();
+            errStream.destroy();
+            throw error;
+        }
         const pgid = child.pid;
         if (pgid !== undefined && Number.isInteger(pgid)) {
             liveGroups.add(pgid);
@@ -337,8 +348,6 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
             state.streamError = error.message;
             beginStop();
         };
-        outStream.on('error', onStreamError);
-        errStream.on('error', onStreamError);
         let remainingBytes = maxOutputBytes;
         const capOutput = () => new Transform({
             transform(chunk, _encoding, done) {
@@ -353,18 +362,50 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
         });
         const outCap = capOutput();
         const errCap = capOutput();
+        // stdout / stderr が取れないまま例外になったときの後始末。起動済みの子と開いたストリームを残さない。
+        // 停止は通常の作法どおり、グループへ SIGTERM を送り、猶予のあと SIGKILL を送る。
+        const cleanupFailedStart = () => {
+            if (child.stdout !== null)
+                child.stdout.destroy();
+            if (child.stderr !== null)
+                child.stderr.destroy();
+            outCap.destroy();
+            errCap.destroy();
+            outStream.destroy();
+            errStream.destroy();
+            // 拒否した実行の子の 'error' はここで握る（リスナーが無いとプロセス全体へ伝播する）。
+            child.on('error', () => undefined);
+            if (pgid !== undefined && Number.isInteger(pgid)) {
+                const livePgid = pgid;
+                signalGroup(livePgid, 'SIGTERM');
+                const killTimer = setTimeout(() => {
+                    signalGroup(livePgid, 'SIGKILL');
+                    liveGroups.delete(livePgid);
+                }, graceMs);
+                child.on('close', () => {
+                    clearTimeout(killTimer);
+                    liveGroups.delete(livePgid);
+                });
+            }
+        };
         const stdoutCandidate = child.stdout;
         if (stdoutCandidate === null) {
+            cleanupFailedStart();
             throw new TypeError('子プロセスの stdout を取得できませんでした');
         }
         const childStdout = stdoutCandidate;
         childStdout.pipe(outCap).pipe(outStream);
         const stderrCandidate = child.stderr;
         if (stderrCandidate === null) {
+            cleanupFailedStart();
             throw new TypeError('子プロセスの stderr を取得できませんでした');
         }
         const childStderr = stderrCandidate;
         childStderr.pipe(errCap).pipe(errStream);
+        // ストリームの失敗通知は配管が済んでから付ける（同じ同期実行内なので取りこぼさない）。
+        // 起動失敗の後始末でストリームを destroy するときに、未初期化の停止手順へ触れないため。
+        outStream.on('error', onStreamError);
+        errStream.on('error', onStreamError);
         const seen = new Map();
         const sampling = { attempts: 0, failed: 0, lastError: null };
         let pendingSample = null;
@@ -444,7 +485,14 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
                     errCap.end();
             }
             const durationMs = Math.round(performance.now() - started);
-            Promise.allSettled([finished(outStream), finished(errStream), pendingSample]).then(() => {
+            Promise.allSettled([finished(outStream), finished(errStream), pendingSample]).then((results) => {
+                // finished の拒否は握り潰さず streamError に立てる。allSettled 自体は拒否されないため、
+                // 拒否ハンドラでは伝播できず、ログ未完了のまま正常解決してしまう。
+                for (const result of results.slice(0, 2)) {
+                    if (result.status === 'rejected' && state.streamError === null) {
+                        state.streamError = errorMessage(result.reason);
+                    }
+                }
                 resolve({
                     label,
                     command,
@@ -462,7 +510,7 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
                     streamError: state.streamError,
                     outputTruncated: state.outputTruncated,
                 });
-            }, (error) => {
+            }).catch((error) => {
                 reject(error instanceof Error ? error : new Error(errorMessage(error)));
             });
         };

@@ -9,23 +9,53 @@
 // failure leaves the existing catalog untouched (fail closed). With the
 // default output path, data/kev/SOURCE.json is updated in the same run;
 // with an explicit output path no other file is touched.
+// 実行時動作は従来の fetch-kev.mjs と同一に保つ。
 import { randomUUID } from 'node:crypto';
 import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { refreshKev } from '../src/kev.mjs';
-
-async function writeFileAtomic(path, data) {
-  const tmp = `${path}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(tmp, data, { flag: 'wx', mode: 0o600 });
-    await rename(tmp, path);
-  } catch (error) {
-    await rm(tmp, { force: true });
-    throw error;
-  }
+import { isRecord } from '../src/web-types.mjs';
+function isRequestRedirect(value) {
+    return value === 'follow' || value === 'error' || value === 'manual';
 }
-
+/** 既定の fetch。呼び出し時に global fetch を解決し、テストの差し替えに追従する。 */
+const defaultFetch = async (url, init) => {
+    if (!isRequestRedirect(init.redirect)) {
+        throw new TypeError('KEV fetch redirect must be follow, error, or manual.');
+    }
+    const response = await globalThis.fetch(url, { redirect: init.redirect, signal: init.signal, headers: init.headers });
+    const body = response.body;
+    return {
+        ok: response.ok,
+        status: response.status,
+        text: () => response.text(),
+        body: body === null ? null : {
+            getReader: () => {
+                const reader = body.getReader();
+                return {
+                    read: async () => {
+                        const result = await reader.read();
+                        return result.done ? { done: true } : { done: false, value: result.value };
+                    },
+                    cancel: () => reader.cancel(),
+                    releaseLock: () => { reader.releaseLock(); },
+                };
+            },
+        },
+    };
+};
+async function writeFileAtomic(path, data) {
+    const tmp = `${path}.${randomUUID()}.tmp`;
+    try {
+        await writeFile(tmp, data, { flag: 'wx', mode: 0o600 });
+        await rename(tmp, path);
+    }
+    catch (error) {
+        await rm(tmp, { force: true });
+        throw error;
+    }
+}
 // After a default-path refresh, record the fetched catalog in
 // data/kev/SOURCE.json (retrieval date, digest, size, and catalog version
 // fields). Fields owned by human verification (verified, license, mirror
@@ -33,49 +63,54 @@ async function writeFileAtomic(path, data) {
 // written; a malformed SOURCE.json fails the run instead of silently
 // desynchronising the two files.
 export async function syncKevSource({ result, sourcePath }) {
-  const source = JSON.parse(await readFile(sourcePath, 'utf8'));
-  if (!source || typeof source !== 'object' || Array.isArray(source)) {
-    throw new Error(`KEV SOURCE.json is not an object: ${sourcePath}`);
-  }
-  const catalogText = await readFile(result.path, 'utf8');
-  const day = result.fetchedAt.slice(0, 10);
-  source.retrievedOn = day;
-  source.retrievedOnBasis = `bin/fetch-kev.mjs refresh ${result.fetchedAt}: fetched the pinned official CISA KEV URL via refreshKev; catalogVersion ${result.catalogVersion ?? 'unknown'} / sha256 ${result.sha256}, count ${result.count}.`;
-  source.sha256 = result.sha256;
-  source.bytes = Buffer.byteLength(catalogText);
-  source.catalogVersion = result.catalogVersion;
-  source.dateReleased = result.dateReleased;
-  source.count = result.count;
-  await writeFileAtomic(sourcePath, `${JSON.stringify(source, null, 2)}\n`);
-  return Object.freeze({ sourcePath, retrievedOn: day });
-}
-
-export async function main(argv = process.argv.slice(2), { fetchImpl = fetch, now } = {}) {
-  try {
-    if (argv.length > 1) throw new Error('Usage: node bin/fetch-kev.mjs [output-path]');
-    const path = argv[0]
-      ? resolve(argv[0])
-      : resolve(dirname(fileURLToPath(import.meta.url)), '../data/kev/known_exploited_vulnerabilities.json');
-    const result = await refreshKev({ fetchImpl, path, ...(now ? { now } : {}) });
-    if (!argv[0]) {
-      const sourcePath = resolve(dirname(fileURLToPath(import.meta.url)), '../data/kev/SOURCE.json');
-      const synced = await syncKevSource({ result, sourcePath });
-      console.log(`Synced: ${synced.sourcePath} (retrievedOn ${synced.retrievedOn})`);
+    const parsed = JSON.parse(await readFile(sourcePath, 'utf8'));
+    if (!isRecord(parsed)) {
+        throw new Error(`KEV SOURCE.json is not an object: ${sourcePath}`);
     }
-    console.log(`Fetched CISA KEV catalog: ${result.count} vulnerabilities.`);
-    console.log(`Catalog version: ${result.catalogVersion ?? 'unknown'}`);
-    console.log(`Date released: ${result.dateReleased ?? 'unknown'}`);
-    console.log(`Fetched: ${result.fetchedAt}`);
-    console.log(`SHA-256: ${result.sha256}`);
-    console.log(`Wrote: ${result.path}`);
-    return result;
-  } catch (error) {
-    console.error(error?.message ?? String(error));
-    process.exitCode = 1;
-    return null;
-  }
+    const source = parsed;
+    const catalogText = await readFile(result.path, 'utf8');
+    const day = result.fetchedAt.slice(0, 10);
+    source['retrievedOn'] = day;
+    source['retrievedOnBasis'] = `bin/fetch-kev.mjs refresh ${result.fetchedAt}: fetched the pinned official CISA KEV URL via refreshKev; catalogVersion ${result.catalogVersion ?? 'unknown'} / sha256 ${result.sha256}, count ${String(result.count)}.`;
+    source['sha256'] = result.sha256;
+    source['bytes'] = Buffer.byteLength(catalogText);
+    source['catalogVersion'] = result.catalogVersion;
+    source['dateReleased'] = result.dateReleased;
+    source['count'] = result.count;
+    await writeFileAtomic(sourcePath, `${JSON.stringify(source, null, 2)}\n`);
+    return Object.freeze({ sourcePath, retrievedOn: day });
 }
-
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await main();
+export async function main(argv = process.argv.slice(2), { fetchImpl = defaultFetch, now } = {}) {
+    try {
+        if (argv.length > 1)
+            throw new Error('Usage: node bin/fetch-kev.mjs [output-path]');
+        const pathArg = argv[0];
+        const path = pathArg !== undefined && pathArg !== ''
+            ? resolve(pathArg)
+            : resolve(dirname(fileURLToPath(import.meta.url)), '../data/kev/known_exploited_vulnerabilities.json');
+        const refreshOptions = now !== undefined ? { fetchImpl, path, now } : { fetchImpl, path };
+        const result = await refreshKev(refreshOptions);
+        if (pathArg === undefined || pathArg === '') {
+            const sourcePath = resolve(dirname(fileURLToPath(import.meta.url)), '../data/kev/SOURCE.json');
+            const synced = await syncKevSource({ result, sourcePath });
+            console.log(`Synced: ${synced.sourcePath} (retrievedOn ${synced.retrievedOn})`);
+        }
+        console.log(`Fetched CISA KEV catalog: ${String(result.count)} vulnerabilities.`);
+        console.log(`Catalog version: ${result.catalogVersion ?? 'unknown'}`);
+        console.log(`Date released: ${result.dateReleased ?? 'unknown'}`);
+        console.log(`Fetched: ${result.fetchedAt}`);
+        console.log(`SHA-256: ${result.sha256}`);
+        console.log(`Wrote: ${result.path}`);
+        return result;
+    }
+    catch (error) {
+        const messageValue = isRecord(error) ? error['message'] : undefined;
+        console.error(messageValue ?? String(error));
+        process.exitCode = 1;
+        return null;
+    }
+}
+const entryPath = process.argv[1];
+if (entryPath !== undefined && resolve(entryPath) === fileURLToPath(import.meta.url)) {
+    await main();
 }

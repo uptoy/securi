@@ -12,7 +12,8 @@
  * - 機密らしき文字列: 平文を出力に含めず、マスクした値だけを返す。
  * - CSS 本体: url(...) と @import の外部参照を抽出する。
  */
-import { maskSecrets } from "./web-assets.mjs";
+import { maskPrivateKeyBlocks, maskSecrets } from "./web-assets.mjs";
+import { decodeParamComponentRepeated, findEncodedSecretParamEqIndex } from "./html.mjs";
 import { findPrivateKeyBlockSpans, hasWholeSegmentKeyword, scanSecretAssignments as scanSecretAssignmentMatches, secretKeySegments, } from "./normalize/common.mjs";
 const VERSION_SOURCE = "\\d+\\.\\d+\\.\\d+(?:[-+][0-9A-Za-z.-]+)?";
 const LIBRARY_ALIASES = new Map([
@@ -148,21 +149,8 @@ const KNOWN_SECRET_PATTERNS = [
 function findPrivateKeyBlocks(text) {
     return findPrivateKeyBlockSpans(text);
 }
-function maskPrivateKeyBlocks(text) {
-    const spans = findPrivateKeyBlocks(text);
-    if (spans.length === 0)
-        return text;
-    let maskedText = "";
-    let copiedUpTo = 0;
-    for (const span of spans) {
-        maskedText +=
-            text.slice(copiedUpTo, span.index) +
-                `********[len=${String(span.end - span.index)}]`;
-        copiedUpTo = span.end;
-    }
-    maskedText += text.slice(copiedUpTo);
-    return maskedText;
-}
+// PEM ブロックのマスク本体は web-assets.mjs の maskPrivateKeyBlocks を共用する
+// （置換文字列は本ファイルだけ ********[len=N] 形式を渡す）。
 function isPlaceholderSecret(value) {
     const lowered = value.toLowerCase();
     if (/^(?:your|example|placeholder|xxxx|\*+|redact|change|todo|dummy)/.test(lowered)) {
@@ -184,7 +172,7 @@ function maskKnownSecretValue(kind, value) {
 /** 機密らしき値をマスクして返す。平文が残らないようにする。 */
 export function maskSecretValues(text) {
     // PEM は見出しでなく本文までマスクする (END がなければ終端まで)。
-    let masked = maskPrivateKeyBlocks(text);
+    let masked = maskPrivateKeyBlocks(text, (span) => `********[len=${String(span.end - span.index)}]`).maskedText;
     for (const pattern of KNOWN_SECRET_PATTERNS) {
         masked = masked.replace(pattern.maskRegex ?? pattern.regex, (matched) => maskKnownSecretValue(pattern.kind, matched));
     }
@@ -211,20 +199,7 @@ const URL_PARAM_JS = /([?&#;]|%26)((?:[A-Za-z0-9_.\-]|%[0-9A-Fa-f]{2})+)(=|%2525
 const BARE_URL_PARAM_JS = /(^|[\s"'`()<>\[\]{},;:=/])((?:[A-Za-z0-9_.\-]|%[0-9A-Fa-f]{2})+)(=|%25253[dD]|%253[dD]|%3[dD])([^\s"'`)\]&;]*)/gi;
 const URL_USERINFO_JS = /(:\/\/[^/\s@:?#]+:)[^\s/]*@/g;
 const URL_USERINFO_ENCODED_JS = /(:\/\/[^/\s@:?#]+:)[^\s/]*?(?:%252540|%2540|%40)/gi;
-function decodeUrlParamComponent(value) {
-    return value.replace(/%([0-9A-Fa-f]{2})/g, (_match, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
-}
-// 二重符号化 (%2574oken) も判定できるよう最大3回まで繰り返しデコードする。
-function decodeUrlParamComponentRepeated(value) {
-    let decoded = value;
-    for (let round = 0; round < 3; round += 1) {
-        const next = decodeUrlParamComponent(decoded);
-        if (next === decoded)
-            break;
-        decoded = next;
-    }
-    return decoded;
-}
+// パーセントデコードは html.mjs の decodeParamComponentRepeated を共用する。
 function isSecretUrlParamName(decodedName) {
     if (URL_PARAM_NAME_JS.test(decodedName))
         return true;
@@ -241,57 +216,13 @@ function maskUrlParamMatchJs(prefix, name, eq, value) {
     if (value.startsWith("[MASKED") || value.startsWith("********")) {
         return `${prefix}${name}${eq}${value}`;
     }
-    if (isSecretUrlParamName(decodeUrlParamComponentRepeated(name))) {
+    if (isSecretUrlParamName(decodeParamComponentRepeated(name))) {
         return `${prefix}${name}${eq}********`;
     }
-    const lowered = value.toLowerCase();
-    // Separator/eq needles cover single, double, and triple encoding (AK263).
-    const ampNeedles = [
-        ["%26", 3],
-        ["%2526", 5],
-        ["%252526", 7],
-    ];
-    const eqNeedles = [
-        ["%3d", 3],
-        ["%253d", 5],
-        ["%25253d", 7],
-    ];
-    let from = 0;
-    for (;;) {
-        let ampIndex = -1;
-        let ampLength = 0;
-        for (const [needle, length] of ampNeedles) {
-            const index = lowered.indexOf(needle, from);
-            if (index !== -1 && (ampIndex === -1 || index < ampIndex)) {
-                ampIndex = index;
-                ampLength = length;
-            }
-        }
-        if (ampIndex === -1)
-            break;
-        const restStart = ampIndex + ampLength;
-        let eqIndex = -1;
-        let eqLength = 0;
-        for (const [needle, length] of eqNeedles) {
-            const index = lowered.indexOf(needle, restStart);
-            if (index !== -1 && (eqIndex === -1 || index < eqIndex)) {
-                eqIndex = index;
-                eqLength = length;
-            }
-        }
-        if (eqIndex === -1)
-            break;
-        const encodedName = value.slice(restStart, eqIndex);
-        const encodedLower = encodedName.toLowerCase();
-        if (!encodedLower.includes("%26") &&
-            !encodedLower.includes("%2526") &&
-            !encodedLower.includes("%252526") &&
-            isSecretUrlParamName(decodeUrlParamComponentRepeated(encodedName))) {
-            return `${prefix}${name}${eq}${value.slice(0, eqIndex)}********`;
-        }
-        from = eqIndex + eqLength;
-    }
-    return `${prefix}${name}${eq}${value}`;
+    const eqIndex = findEncodedSecretParamEqIndex(value, isSecretUrlParamName);
+    if (eqIndex === -1)
+        return `${prefix}${name}${eq}${value}`;
+    return `${prefix}${name}${eq}${value.slice(0, eqIndex)}********`;
 }
 function maskUrlSecretParams(url) {
     const withoutUserinfo = url

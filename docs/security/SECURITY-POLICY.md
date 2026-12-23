@@ -73,7 +73,7 @@
 - 禁止語は `poc/src/policy.mts` の `BANNED_PHRASES` が正本である（「脆弱性がある」「危険」「攻撃されやすい」「法令に適合」「安全を保証」「放置すると」）。
 - CLI の報告書生成は生成物に禁止語が含まれれば例外で止まる（`poc/bin/diagnose.mjs` の `assertNoBannedPhrases`）。営業向け文面は `poc/src/sales.mjs` で `BANNED_PHRASES` に営業向け追加語 (`SALES_EXTRA_BANNED`) を加えて検査する。
 - 見込み向け文章の検査 (`lintProspectText`) は、全角半角の正規化と空白・ゼロ幅文字を取り除いた形の両方で禁止語を見て、等級の記号・点数や CVSS の数値・KEV への言及も問題として返す。対象は見込み向け文章の面であり、全画面への一般規則ではない。
-- 免責文の正本は `REPORT_DESIGN.md` の必須文であり、面ごとの変形は `docs/specifications/REPORT-SPEC.md` を参照する。本書は免責文の本文を複製しない。
+- 免責文の正本は [REPORT_DESIGN](../history/REPORT_DESIGN.md) の必須文であり、面ごとの変形は `docs/specifications/REPORT-SPEC.md` を参照する。本書は免責文の本文を複製しない。
 
 ## 4. 秘密の扱い
 

@@ -19,6 +19,7 @@
 | TypeScript の方針 | [TYPESCRIPT](development/TYPESCRIPT.md)。段階と実測値は [TYPE-SAFETY](development/TYPE-SAFETY.md) |
 | 件数（テスト数、移行数、行数） | 実測コマンド、または `generated/*.json`（[COMMANDS](development/COMMANDS.md) の再生成手順） |
 | 実装の振る舞い | `poc/src/*.mts`（生成物 `.mjs` は手で直さない） |
+| 第三者コンポーネントの来歴・版・ライセンス・同梱形態 | [THIRD-PARTY-COMPONENTS](../THIRD-PARTY-COMPONENTS.md) |
 
 履歴（時点記録）は現行の主張として引用しない。`securi-oss-audit-v2/` の各文書の先頭には、履歴であることを示すバナーがある。このうち置換済みの草案（`REMAINING-DELTA.md`、`REMAINING-ROUND4-DRAFT.md`、`REMAINING-ROUND5-DRAFT.md`、`TS-NEXT.md`、`TS-REMAINING25-TRIAGE.md`）には「使用禁止・履歴」のバナーを付けた。`RESUME.md`、`REMAINING-*.md`、`poc/research/`、`poc/DESIGN.md`、`poc/TYPESCRIPT.md` も履歴であり、それぞれ先頭か本文に正本へのポインタがある。
 
@@ -116,7 +117,7 @@
 - [FINAL-RELEASE-REVIEW](../FINAL-RELEASE-REVIEW.md)
 - [PERFORMANCE-REVIEW](../PERFORMANCE-REVIEW.md)
 - [REFACTORING-PLAN](../REFACTORING-PLAN.md)
-- [REPORT_DESIGN](../REPORT_DESIGN.md) — 設計草案 (初期コミット `9991ef29`。上の監査系列とは別)
+- [REPORT_DESIGN](history/REPORT_DESIGN.md) — 設計草案 (初期コミット `9991ef29`。上の監査系列とは別)
 - [SECURITY-REVIEW](../SECURITY-REVIEW.md)
 - [TECHNICAL-DEBT](../TECHNICAL-DEBT.md)
 - [TEST-QUALITY-REVIEW](../TEST-QUALITY-REVIEW.md)

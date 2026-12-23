@@ -275,6 +275,28 @@ function guard(url: string, allowKinds: readonly string[]): ClassifiedTarget {
   return target;
 }
 
+// ホスト名を URL へ補間する前に文字種だけを確認する（スラッシュ・アットマーク・
+// コロン・括弧等の注入を、分類（guard）の前に止める）。分類自体は guard が正本。
+function assertHostChars(host: string): void {
+  if (typeof host !== 'string' || !HOST_CHARS.test(host)) {
+    throw new Error('拒否: ホスト名が不正です');
+  }
+}
+
+function assertTimeoutInRange(timeoutMs: number, maxMs: number, message: string): void {
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maxMs) {
+    throw new Error(message);
+  }
+}
+
+function assertDnsTimeoutMs(timeoutMs: number): void {
+  assertTimeoutInRange(timeoutMs, MAX_DNS_TIMEOUT_MS, 'DNS の期限が不正です。');
+}
+
+function assertRequestTimeoutMs(timeoutMs: number): void {
+  assertTimeoutInRange(timeoutMs, MAX_REQUEST_TIMEOUT_MS, 'timeoutMs が不正です');
+}
+
 // 非公開・特殊用途帯域の正本は nonpublic.mjs（NONPUBLIC_CIDRS）。
 // 自社ホストの A 記録に 1 つでも含まれれば、接続先として使わない（DNS リバインディング対策）。
 const NONPUBLIC: BlockListLike = new BlockList();
@@ -284,6 +306,11 @@ for (const [address, mask] of NONPUBLIC_CIDRS) {
 const LOOPBACK: BlockListLike = new BlockList();
 LOOPBACK.addSubnet('127.0.0.0', 8, 'ipv4');
 const DNS_PIN_TIMEOUT_MS: number = 2500;
+// 期限の範囲は web-dns.mts（DNS）・web-assets.mts／web-asset-reader.mts（要求）と同型にそろえる。
+const MAX_DNS_TIMEOUT_MS: number = 5_000;
+const MAX_REQUEST_TIMEOUT_MS: number = 120_000;
+const OWN_DEFAULT_PORT_MESSAGE: string = '拒否: 自社は既定のポート（http:80、https:443）だけを扱います';
+const HOST_CHARS: RegExp = /^[a-z0-9.-]+$/i;
 
 /** 欄を読む記録として扱える値（null でないオブジェクト・関数。配列も含む）か。 */
 function isObjectLikeRecord(value: unknown): value is Record<string, unknown> {
@@ -384,7 +411,7 @@ export function logEntry(
 
 // 名前を 1 回だけ解決し、接続先アドレスを固定する（解決と接続の間の TOCTOU をなくす）。
 // 自社ホストは全アドレスが公開 IPv4 の場合だけ、検証環境は全アドレスが loopback の場合だけ許可する。
-// IP リテラルは解決せずそのまま固定する（検証環境の 127.0.0.1。方針の分類は guard で済んでいる）。
+// IP リテラルは解決せず固定するが、分類と同じ条件（own は公開 IPv4、lab は loopback）で検証する。IPv6 リテラルは許可しない。
 interface ResolvePinnedOptions {
   readonly log: LogEntry[];
   readonly resolver?: DnsResolverLike | undefined;
@@ -398,7 +425,18 @@ async function resolvePinnedAddress(
   { log, resolver, dnsTimeoutMs = DNS_PIN_TIMEOUT_MS, signal }: ResolvePinnedOptions,
 ): Promise<string> {
   throwIfAborted(signal);
-  if (isIP(hostname)) return hostname;
+  assertDnsTimeoutMs(dnsTimeoutMs);
+  const own: boolean = kind === 'own';
+  const rejectMessage: string = own
+    ? `拒否: ${hostname} の接続先アドレスが公開 IPv4 の条件を満たしません`
+    : `拒否: ${hostname} の接続先アドレスが loopback の条件を満たしません`;
+  if (isIP(hostname) !== 0 || hostname.startsWith('[')) {
+    // IP リテラルも素通ししない。IPv6 リテラル（括弧付き含む）は IPv4 として検証できないため拒否する。
+    if (!isIPv4(hostname) || (own ? NONPUBLIC.check(hostname, 'ipv4') : !LOOPBACK.check(hostname, 'ipv4'))) {
+      throw new Error(rejectMessage);
+    }
+    return hostname;
+  }
   const active: DnsResolverLike = resolver ?? new Resolver();
   const started: number = performance.now();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -444,10 +482,6 @@ async function resolvePinnedAddress(
     log.push(logEntry('dns', 'resolve4', hostname, 'aborted', addressList.length, started));
     throw signal.reason ?? new DOMException('This operation was aborted', 'AbortError');
   }
-  const own: boolean = kind === 'own';
-  const rejectMessage: string = own
-    ? `拒否: ${hostname} の接続先アドレスが公開 IPv4 の条件を満たしません`
-    : `拒否: ${hostname} の接続先アドレスが loopback の条件を満たしません`;
   const rejected: boolean = addressList.length === 0
     || addressList.some((address: unknown): boolean => typeof address !== 'string' || !isIPv4(address)
       || (own ? NONPUBLIC.check(address, 'ipv4') : !LOOPBACK.check(address, 'ipv4')));
@@ -501,6 +535,7 @@ function requestSignal(signal: AbortSignal | undefined, timeoutMs: number): Abor
 // hostname には固定 IPv4 を入れ、名前は Host ヘッダーと TLS の servername・証明書検証にだけ残す。
 // 名前解決はここでは行わない（呼び出し側が resolvePinnedAddress で固定済み）。
 interface PinnedRequestOptions {
+  readonly kind: string;
   readonly timeoutMs: number;
   readonly headers?: Readonly<Record<string, string>>;
   readonly httpRequest: HttpRequestFn;
@@ -511,19 +546,24 @@ interface PinnedRequestOptions {
 function pinnedRequestOnce(
   url: string | URL,
   pinnedAddress: string,
-  { timeoutMs, headers = {}, httpRequest, httpsRequest, signal }: PinnedRequestOptions,
+  { kind, timeoutMs, headers = {}, httpRequest, httpsRequest, signal }: PinnedRequestOptions,
 ): Promise<HttpResponseLike> {
   throwIfAborted(signal);
   const target: URL = url instanceof URL ? url : new URL(url);
   const hostname: string = target.hostname;
   const secure: boolean = target.protocol === 'https:';
+  const effectivePort: number = target.port ? Number(target.port) : secure ? 443 : 80;
+  // 多層防御: guard を通過した要求でも、自社は既定ポートだけへ接続する。
+  if (kind === 'own' && effectivePort !== (secure ? 443 : 80)) {
+    throw new Error(OWN_DEFAULT_PORT_MESSAGE);
+  }
   const ipLiteral: boolean = isIP(hostname) !== 0;
   return new Promise<HttpResponseLike>((resolve, reject) => {
     let req: HttpRequestLike;
     try {
       req = (secure ? httpsRequest : httpRequest)({
         hostname: pinnedAddress,
-        port: target.port ? Number(target.port) : secure ? 443 : 80,
+        port: effectivePort,
         path: target.pathname + target.search,
         method: 'GET',
         headers: { host: target.host, connection: 'close', ...headers },
@@ -578,6 +618,7 @@ export async function fetchPage(
   { log, allowKinds = ['own'], timeoutMs = 15000, maxRedirects = 2, maxBytes = 2_000_000, resolver, dnsTimeoutMs, httpRequest = httpRequestDefault, httpsRequest = httpsRequestDefault, signal }: FetchPageOptions,
 ): Promise<FetchPageResult> {
   throwIfAborted(signal);
+  assertRequestTimeoutMs(timeoutMs);
   const startHost: string = new URL(url).host;
   const startTarget: ClassifiedTarget = guard(url, allowKinds);
   // 同じホストへの転送だけを追うため、解決と検証は対象ごとに 1 回で済む。
@@ -585,13 +626,14 @@ export async function fetchPage(
   let current: string = url;
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
     throwIfAborted(signal);
-    guard(current, allowKinds);
+    const hopTarget: ClassifiedTarget = guard(current, allowKinds);
     const currentHost: string = new URL(current).host;
     if (currentHost !== startHost) {
       throw new Error(`別のホストへの転送は拒否します（${startHost} → ${currentHost}）`);
     }
     const started: number = performance.now();
     const response: HttpResponseLike = await pinnedRequestOnce(current, pinnedAddress, {
+      kind: hopTarget.kind,
       timeoutMs,
       headers: { 'user-agent': USER_AGENT, accept: 'text/html;q=0.9,*/*;q=0.5' },
       httpRequest,
@@ -642,10 +684,12 @@ export async function probeHttpRedirect(
   { log, allowKinds = ['own'], timeoutMs = 10000, resolver, dnsTimeoutMs, httpRequest = httpRequestDefault, httpsRequest = httpsRequestDefault, signal }: ProbeHttpRedirectOptions,
 ): Promise<ProbeHttpRedirectResult> {
   throwIfAborted(signal);
+  assertRequestTimeoutMs(timeoutMs);
   const target: ClassifiedTarget = guard(url, allowKinds);
   const pinnedAddress: string = await resolvePinnedAddress(target.host, target.kind, { log, resolver, dnsTimeoutMs, signal });
   const started: number = performance.now();
   const response: HttpResponseLike = await pinnedRequestOnce(url, pinnedAddress, {
+    kind: target.kind,
     timeoutMs,
     headers: { 'user-agent': USER_AGENT },
     httpRequest,
@@ -684,7 +728,12 @@ export async function probeCert(
   { log, timeoutMs = 10000, port = 443, allowKinds = ['own'], resolver, dnsTimeoutMs, tlsConnect = tlsConnectDefault, signal }: ProbeCertOptions,
 ): Promise<ProbeCertResult> {
   throwIfAborted(signal);
+  assertHostChars(host);
+  assertRequestTimeoutMs(timeoutMs);
   const target: ClassifiedTarget = guard(`https://${host}/`, allowKinds);
+  if (target.kind === 'own' && port !== 443) {
+    throw new Error(OWN_DEFAULT_PORT_MESSAGE);
+  }
   const pinnedAddress: string = await resolvePinnedAddress(target.host, target.kind, { log, resolver, dnsTimeoutMs, signal });
   // 解決の直後・接続の前に再確認する（解決中に中断され、解決側がアドレスを返しても接続しない）。
   throwIfAborted(signal);
@@ -854,6 +903,8 @@ export async function probeDns(
   { log, dkimSelector, allowKinds = ['own'], timeoutMs = 2500, resolver = new Resolver(), signal }: ProbeDnsOptions,
 ): Promise<ProbeDnsResult> {
   throwIfAborted(signal);
+  assertHostChars(domain);
+  assertDnsTimeoutMs(timeoutMs);
   guard(`https://${domain}/`, allowKinds);
   if (typeof dkimSelector === 'string' && dkimSelector !== '' && !DKIM_SELECTOR.test(dkimSelector)) {
     throw new Error('DKIM のセレクタは英数字・ハイフン・アンダースコアの 63 文字以内で指定します');
@@ -895,6 +946,7 @@ export async function probeDns(
 }
 
 interface FetchScriptOnceOptions {
+  readonly kind: string;
   readonly maxBytes: number;
   readonly timeoutMs: number;
   readonly httpRequest: HttpRequestFn;
@@ -910,9 +962,10 @@ interface FetchedScript {
 async function fetchScriptOnce(
   url: string,
   pinnedAddress: string,
-  { maxBytes, timeoutMs, httpRequest, httpsRequest, signal }: FetchScriptOnceOptions,
+  { kind, maxBytes, timeoutMs, httpRequest, httpsRequest, signal }: FetchScriptOnceOptions,
 ): Promise<FetchedScript> {
   const response: HttpResponseLike = await pinnedRequestOnce(url, pinnedAddress, {
+    kind,
     timeoutMs,
     headers: { 'user-agent': USER_AGENT },
     httpRequest,
@@ -960,6 +1013,7 @@ export async function fetchScripts(
   if (assertConsent !== undefined && typeof assertConsent !== 'function') {
     throw new TypeError('assertConsent は関数を指定してください');
   }
+  assertRequestTimeoutMs(timeoutMs);
   await mkdir(outDir, { recursive: true });
   const saved: SavedScript[] = [];
   // ホストごとに 1 回だけ解決・検証し、固定アドレスを使い回す。検証に落ちた対象は要求せずに止める。
@@ -977,7 +1031,7 @@ export async function fetchScripts(
     const started: number = performance.now();
     let fetched: FetchedScript;
     try {
-      fetched = await fetchScriptOnce(url, pinnedAddress, { maxBytes, timeoutMs, httpRequest, httpsRequest, signal });
+      fetched = await fetchScriptOnce(url, pinnedAddress, { kind: target.kind, maxBytes, timeoutMs, httpRequest, httpsRequest, signal });
     } catch (error) {
       // 外部信号による中断は個別の通信失敗として扱わず、残りを止める。局所タイムアウトは従来どおり次へ進む。
       if (signal !== undefined && signal.aborted) throwIfAborted(signal);

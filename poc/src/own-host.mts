@@ -22,13 +22,33 @@ function readOwnHostEnv(): string | undefined {
   return typeof raw === 'string' ? raw : undefined;
 }
 
+const OWN_HOST_LABEL: RegExp = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+// SECURI_OWN_HOST にはホスト名だけを受け付ける。IP リテラル（IPv4・IPv6 の
+// 括弧付き／コロン付き表記を含む）や構文として不正な値は、遅延解決の契約どおり
+// 最初の解決時に fail-closed で止める（import 時には投げない）。
+function isValidOwnHost(host: string): boolean {
+  if (host.length === 0 || host.length > 253) return false;
+  if (host.includes(':') || host.includes('[') || host.includes(']')) return false;
+  const labels: string[] = host.split('.');
+  if (labels.length < 2) return false;
+  if (!labels.every((label: string): boolean => OWN_HOST_LABEL.test(label))) return false;
+  const lastLabel: string = labels[labels.length - 1] ?? '';
+  // 末尾ラベルに英字が無い数値表記（IPv4 リテラル等）はホスト名として扱わない。
+  return /[a-z]/.test(lastLabel);
+}
+
 export function getOwnHost(): string {
   if (cachedOwnHost === undefined) {
     const raw: string | undefined = readOwnHostEnv();
     if (raw === undefined || raw.trim() === '') {
       throw new Error('SECURI_OWN_HOST is not set. Set it in the host-local environment (for example /etc/securi/egress.env).');
     }
-    cachedOwnHost = raw.trim().toLowerCase();
+    const normalized: string = raw.trim().toLowerCase();
+    if (!isValidOwnHost(normalized)) {
+      throw new Error('SECURI_OWN_HOST is invalid. Set a valid hostname in the host-local environment (for example /etc/securi/egress.env).');
+    }
+    cachedOwnHost = normalized;
   }
   return cachedOwnHost;
 }

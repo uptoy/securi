@@ -21,6 +21,8 @@ const writeFile = async (path, data, options) => { await nodeWriteFile(path, dat
 const dirname = (path) => nodeDirname(path);
 export const KEV_FEED_URL = 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json';
 const KEV_MAX_AGE_DAYS = MAX_DATA_AGE_DAYS;
+// 現在のフィードは約1.9MiB（約1800件）。件数の増加に余裕を持たせる上限として16MiBを置く。
+const KEV_MAX_BYTES = 16 * 1024 * 1024;
 const CVE_PATTERN = /^CVE-\d{4}-\d{4,}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 // 一覧の JSON を検査して、CVE の集合と版の情報を返す。形式が不正なら例外（途中で切れた取得を通さないため）。
@@ -97,6 +99,44 @@ export function kevCatalogStatus(meta, { now = new Date(), maxAgeDays = KEV_MAX_
     }
     return Object.freeze({ fresh: true, catalogVersion, reason: null });
 }
+/** 応答本文を上限つきで文字列にする。body があればストリーミングで数えて超えたら打ち切り、無ければ text() の結果を同じ上限で検査する。 */
+async function readKevResponseText(res) {
+    const tooLarge = () => new Error(`KEV の応答が大きすぎます（上限 ${String(KEV_MAX_BYTES)} バイト）`);
+    const body = res.body;
+    if (body !== null && body !== undefined) {
+        const reader = body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        const parts = [];
+        let total = 0;
+        try {
+            for (;;) {
+                const { done, value } = await reader.read();
+                if (done)
+                    break;
+                total += value.byteLength;
+                if (total > KEV_MAX_BYTES)
+                    throw tooLarge();
+                parts.push(decoder.decode(value, { stream: true }));
+            }
+            parts.push(decoder.decode());
+        }
+        finally {
+            try {
+                await reader.cancel();
+            }
+            catch { /* 打ち切りや解放の失敗で元の成否を上書きしない */ }
+            try {
+                reader.releaseLock();
+            }
+            catch { /* 打ち切りや解放の失敗で元の成否を上書きしない */ }
+        }
+        return parts.join('');
+    }
+    const text = await res.text();
+    if (new TextEncoder().encode(text).byteLength > KEV_MAX_BYTES)
+        throw tooLarge();
+    return text;
+}
 // 取得して path に保存する。fetchImpl は必須（既定の fetch は使わない）。
 // 検査に通った内容だけを、一時ファイル経由で置き換える。失敗したときは既存の一覧を壊さない。
 export async function refreshKev({ fetchImpl, path, url = KEV_FEED_URL, timeoutMs = 30000, now = () => new Date() } = {}) {
@@ -114,8 +154,15 @@ export async function refreshKev({ fetchImpl, path, url = KEV_FEED_URL, timeoutM
         const statusText = res === null || res === undefined ? '不明' : String(res.status);
         throw new Error(`KEV の取得に失敗しました（HTTP ${statusText}）`);
     }
-    const text = await res.text();
-    const parsed = parseKev(JSON.parse(text));
+    const text = await readKevResponseText(res);
+    let json;
+    try {
+        json = JSON.parse(text);
+    }
+    catch {
+        throw new Error('KEV の取得内容を JSON として読めません');
+    }
+    const parsed = parseKev(json);
     const sha256 = createHash('sha256').update(text).digest('hex');
     const tmp = `${path}.${randomUUID()}.tmp`;
     await mkdir(dirname(path), { recursive: true });
@@ -124,7 +171,10 @@ export async function refreshKev({ fetchImpl, path, url = KEV_FEED_URL, timeoutM
         await rename(tmp, path);
     }
     catch (error) {
-        await rm(tmp, { force: true });
+        try {
+            await rm(tmp, { force: true });
+        }
+        catch { /* 削除の失敗で元の失敗を上書きしない */ }
         throw error;
     }
     return Object.freeze({

@@ -42,6 +42,8 @@ const dirname: DirnameFn = (path: string): string => nodeDirname(path);
 
 export const KEV_FEED_URL = 'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json';
 const KEV_MAX_AGE_DAYS = MAX_DATA_AGE_DAYS;
+// 現在のフィードは約1.9MiB（約1800件）。件数の増加に余裕を持たせる上限として16MiBを置く。
+const KEV_MAX_BYTES = 16 * 1024 * 1024;
 
 const CVE_PATTERN = /^CVE-\d{4}-\d{4,}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -152,11 +154,29 @@ export function kevCatalogStatus(meta: { readonly catalogVersion?: string | null
   return Object.freeze({ fresh: true, catalogVersion, reason: null });
 }
 
-/** refreshKev が fetchImpl から受ける応答の最小形。 */
+/** refreshKev のストリーミング読み取りに使う reader の最小形。 */
+export interface KevFetchReaderLike {
+  // 実ストリームの BYOB reader では引数が必須のオーバーロードがあるため、引数は任意として受ける（呼び出しは無引数）。
+  read(view?: Uint8Array): Promise<
+    | { readonly done: true; readonly value?: undefined }
+    | { readonly done: false; readonly value: Uint8Array }
+  >;
+  cancel(): Promise<unknown>;
+  releaseLock(): void;
+}
+
+/** refreshKev のストリーミング取得に使う body の最小形。 */
+export interface KevFetchBodyLike {
+  // 実 fetch の ReadableStream.getReader（オーバーロード群）を受け付けるため引数は任意の形で受ける。
+  getReader(options?: unknown): KevFetchReaderLike;
+}
+
+/** refreshKev が fetchImpl から受ける応答の最小形。body が無ければ text() へ倒れる（既存の差し替え互換）。 */
 export interface KevFetchResponseLike {
   readonly ok: boolean;
   readonly status: number;
   text(): Promise<string>;
+  readonly body?: KevFetchBodyLike | null;
 }
 
 export interface KevFetchInitLike {
@@ -186,6 +206,35 @@ export interface KevRefreshResult {
   readonly sha256: string;
 }
 
+/** 応答本文を上限つきで文字列にする。body があればストリーミングで数えて超えたら打ち切り、無ければ text() の結果を同じ上限で検査する。 */
+async function readKevResponseText(res: KevFetchResponseLike): Promise<string> {
+  const tooLarge = (): Error => new Error(`KEV の応答が大きすぎます（上限 ${String(KEV_MAX_BYTES)} バイト）`);
+  const body: KevFetchBodyLike | null | undefined = res.body;
+  if (body !== null && body !== undefined) {
+    const reader: KevFetchReaderLike = body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    const parts: string[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > KEV_MAX_BYTES) throw tooLarge();
+        parts.push(decoder.decode(value, { stream: true }));
+      }
+      parts.push(decoder.decode());
+    } finally {
+      try { await reader.cancel(); } catch { /* 打ち切りや解放の失敗で元の成否を上書きしない */ }
+      try { reader.releaseLock(); } catch { /* 打ち切りや解放の失敗で元の成否を上書きしない */ }
+    }
+    return parts.join('');
+  }
+  const text = await res.text();
+  if (new TextEncoder().encode(text).byteLength > KEV_MAX_BYTES) throw tooLarge();
+  return text;
+}
+
 // 取得して path に保存する。fetchImpl は必須（既定の fetch は使わない）。
 // 検査に通った内容だけを、一時ファイル経由で置き換える。失敗したときは既存の一覧を壊さない。
 export async function refreshKev({ fetchImpl, path, url = KEV_FEED_URL, timeoutMs = 30000, now = () => new Date() }: RefreshKevOptions = {}): Promise<KevRefreshResult> {
@@ -203,8 +252,14 @@ export async function refreshKev({ fetchImpl, path, url = KEV_FEED_URL, timeoutM
     const statusText: string = res === null || res === undefined ? '不明' : String(res.status);
     throw new Error(`KEV の取得に失敗しました（HTTP ${statusText}）`);
   }
-  const text = await res.text();
-  const parsed = parseKev(JSON.parse(text));
+  const text = await readKevResponseText(res);
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error('KEV の取得内容を JSON として読めません');
+  }
+  const parsed = parseKev(json);
   const sha256 = createHash('sha256').update(text).digest('hex');
   const tmp = `${path}.${randomUUID()}.tmp`;
   await mkdir(dirname(path), { recursive: true });
@@ -212,7 +267,7 @@ export async function refreshKev({ fetchImpl, path, url = KEV_FEED_URL, timeoutM
     await writeFile(tmp, text, { flag: 'wx', mode: 0o600 });
     await rename(tmp, path);
   } catch (error) {
-    await rm(tmp, { force: true });
+    try { await rm(tmp, { force: true }); } catch { /* 削除の失敗で元の失敗を上書きしない */ }
     throw error;
   }
   return Object.freeze({

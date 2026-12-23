@@ -46,14 +46,14 @@
 //    that re-reads the current consent store row on every recheck, so a
 //    revocation recorded mid-run is seen. Do not pass a verdict cached at
 //    run start.
-
-import { checkConsent, checkConsentForDiagnosis } from '../../src/web-consent.mjs';
-import { validateBoundedInt } from './lib/validate-bounded-int.mjs';
-
+import { checkConsent, checkConsentForDiagnosis, } from "../../src/web-consent.mjs";
+import { validateBoundedInt } from "./lib/validate-bounded-int.mjs";
+/** 再検証間隔の下限 (ms)。 */
 export const MIN_RECHECK_INTERVAL_MS = 10;
+/** 再検証間隔の上限 (ms)。 */
 export const MAX_RECHECK_INTERVAL_MS = 600_000;
+/** 再検証間隔の既定値 (ms)。 */
 export const DEFAULT_RECHECK_INTERVAL_MS = 30_000;
-
 /**
  * Error type for consent-watch failures. `code` is one of CONSENT_LOST
  * (check denied consent), CONSENT_CHECK_FAILED (check threw / returned
@@ -62,18 +62,25 @@ export const DEFAULT_RECHECK_INTERVAL_MS = 30_000;
  * consent reason (e.g. "revoked", "expired", "check-error") when known.
  */
 export class ConsentWatchError extends Error {
-  constructor(message, { code = 'CONSENT_LOST', reason = null, cause } = {}) {
-    super(message, cause !== undefined ? { cause } : undefined);
-    this.name = 'ConsentWatchError';
-    this.code = code;
-    this.reason = reason;
-  }
+    code;
+    reason;
+    constructor(message, opts = {}) {
+        super(message, opts.cause !== undefined ? { cause: opts.cause } : undefined);
+        this.name = "ConsentWatchError";
+        this.code = opts.code ?? "CONSENT_LOST";
+        this.reason = opts.reason ?? null;
+    }
 }
-
 function lossCodeForReason(reason) {
-  return reason === 'check-error' ? 'CONSENT_CHECK_FAILED' : 'CONSENT_LOST';
+    return reason === "check-error" ? "CONSENT_CHECK_FAILED" : "CONSENT_LOST";
 }
-
+function isOkObject(raw) {
+    return raw !== null
+        && typeof raw === "object"
+        && !Array.isArray(raw)
+        && "ok" in raw
+        && typeof raw.ok === "boolean";
+}
 /**
  * Normalise one injected-check return value (pure). `true` and
  * `{ ok: true, ... }` pass; `false` and `{ ok: false, reason }` deny
@@ -81,34 +88,44 @@ function lossCodeForReason(reason) {
  * Returns a frozen `{ ok, reason }`.
  */
 export function normalizeConsentCheckResult(raw) {
-  if (raw === true) return Object.freeze({ ok: true, reason: 'valid' });
-  if (raw === false) return Object.freeze({ ok: false, reason: 'denied' });
-  if (
-    raw !== null
-    && typeof raw === 'object'
-    && !Array.isArray(raw)
-    && typeof raw.ok === 'boolean'
-  ) {
-    const reason = typeof raw.reason === 'string' && raw.reason !== ''
-      ? raw.reason
-      : (raw.ok ? 'valid' : 'denied');
-    return Object.freeze({ ok: raw.ok, reason });
-  }
-  return Object.freeze({ ok: false, reason: 'check-error' });
+    if (raw === true)
+        return Object.freeze({ ok: true, reason: "valid" });
+    if (raw === false)
+        return Object.freeze({ ok: false, reason: "denied" });
+    if (isOkObject(raw)) {
+        const reasonValue = raw.reason;
+        const reason = typeof reasonValue === "string" && reasonValue !== ""
+            ? reasonValue
+            : raw.ok
+                ? "valid"
+                : "denied";
+        return Object.freeze({ ok: raw.ok, reason });
+    }
+    return Object.freeze({ ok: false, reason: "check-error" });
 }
-
+function isRecognisableRaw(raw) {
+    return raw === true || raw === false || isOkObject(raw);
+}
 function assertSignalLike(value, label) {
-  if (
-    value === null
-    || typeof value !== 'object'
-    || typeof value.aborted !== 'boolean'
-    || typeof value.addEventListener !== 'function'
-    || typeof value.removeEventListener !== 'function'
-  ) {
-    throw new TypeError(`${label} must be an AbortSignal-like object`);
-  }
+    if (value === null || typeof value !== "object") {
+        throw new TypeError(`${label} must be an AbortSignal-like object`);
+    }
+    if (!("aborted" in value) || typeof value.aborted !== "boolean") {
+        throw new TypeError(`${label} must be an AbortSignal-like object`);
+    }
+    if (!("addEventListener" in value) || typeof value.addEventListener !== "function") {
+        throw new TypeError(`${label} must be an AbortSignal-like object`);
+    }
+    if (!("removeEventListener" in value) || typeof value.removeEventListener !== "function") {
+        throw new TypeError(`${label} must be an AbortSignal-like object`);
+    }
 }
-
+function isNodeTimeoutHandle(value) {
+    return value !== null
+        && typeof value === "object"
+        && "refresh" in value
+        && typeof value.refresh === "function";
+}
 /**
  * Create a consent watch. Options:
  * - checkConsent (required): `({ nowMs, attempt, host }) => result | Promise<result>`.
@@ -134,295 +151,327 @@ function assertSignalLike(value, label) {
  * Results are frozen `{ ok, reason, attempt, checkedAtMs, cause? }`.
  */
 export function createConsentWatch(options = {}) {
-  if (options === null || typeof options !== 'object' || Array.isArray(options)) {
-    throw new TypeError('createConsentWatch options must be an object');
-  }
-  const {
-    checkConsent,
-    intervalMs = DEFAULT_RECHECK_INTERVAL_MS,
-    nowFn = Date.now,
-    setTimeoutFn = setTimeout,
-    clearTimeoutFn = clearTimeout,
-    controller = null,
-    signal: externalSignal = null,
-    onConsentLost = null,
-    host = undefined,
-  } = options;
-  if (typeof checkConsent !== 'function') {
-    throw new TypeError('checkConsent must be a function');
-  }
-  validateBoundedInt(intervalMs, {
-    label: 'intervalMs',
-    min: MIN_RECHECK_INTERVAL_MS,
-    max: MAX_RECHECK_INTERVAL_MS,
-    code: 'INVALID_INTERVAL',
-  });
-  if (typeof nowFn !== 'function') throw new TypeError('nowFn must be a function');
-  if (typeof setTimeoutFn !== 'function') throw new TypeError('setTimeoutFn must be a function');
-  if (typeof clearTimeoutFn !== 'function') throw new TypeError('clearTimeoutFn must be a function');
-  if (controller !== null && (typeof controller !== 'object' || typeof controller.abort !== 'function')) {
-    throw new TypeError('controller must be an AbortController-like object with abort()');
-  }
-  if (externalSignal !== null) assertSignalLike(externalSignal, 'signal');
-  if (onConsentLost !== null && typeof onConsentLost !== 'function') {
-    throw new TypeError('onConsentLost must be a function when provided');
-  }
-  if (host !== undefined && typeof host !== 'string') {
-    throw new TypeError('host must be a string when provided');
-  }
-
-  const internal = new AbortController();
-  let state = 'idle'; // idle -> running -> stopped (terminal)
-  let attempt = 0;
-  let lastResult = null;
-  let timerHandle = null;
-  let inFlight = null;
-  let resolveFinished;
-  const finished = new Promise((resolve) => { resolveFinished = resolve; });
-
-  function readNowMs() {
-    let value;
-    try {
-      value = nowFn();
-    } catch {
-      return null;
+    if (options === null || typeof options !== "object" || Array.isArray(options)) {
+        throw new TypeError("createConsentWatch options must be an object");
     }
-    if (value instanceof Date) {
-      const ms = value.getTime();
-      return Number.isFinite(ms) ? ms : null;
+    const { checkConsent, intervalMs = DEFAULT_RECHECK_INTERVAL_MS, nowFn = Date.now, setTimeoutFn = (handler, ms) => setTimeout(handler, ms), clearTimeoutFn = (handle) => {
+        if (typeof handle === "number" || typeof handle === "string") {
+            clearTimeout(handle);
+        }
+        else if (isNodeTimeoutHandle(handle)) {
+            clearTimeout(handle);
+        }
+    }, controller = null, signal: externalSignal = null, onConsentLost = null, host, } = options;
+    if (typeof checkConsent !== "function") {
+        throw new TypeError("checkConsent must be a function");
     }
-    return typeof value === 'number' && Number.isFinite(value) ? value : null;
-  }
-
-  function clearTimer() {
-    if (timerHandle !== null) {
-      clearTimeoutFn(timerHandle);
-      timerHandle = null;
+    const effectiveCheck = checkConsent;
+    validateBoundedInt(intervalMs, {
+        label: "intervalMs",
+        min: MIN_RECHECK_INTERVAL_MS,
+        max: MAX_RECHECK_INTERVAL_MS,
+        code: "INVALID_INTERVAL",
+    });
+    if (typeof nowFn !== "function")
+        throw new TypeError("nowFn must be a function");
+    if (typeof setTimeoutFn !== "function")
+        throw new TypeError("setTimeoutFn must be a function");
+    if (typeof clearTimeoutFn !== "function")
+        throw new TypeError("clearTimeoutFn must be a function");
+    if (controller !== null && (typeof controller !== "object" || typeof controller.abort !== "function")) {
+        throw new TypeError("controller must be an AbortController-like object with abort()");
     }
-  }
-
-  function detachExternal() {
-    if (externalSignal !== null) {
-      externalSignal.removeEventListener('abort', onExternalAbort);
+    if (externalSignal !== null)
+        assertSignalLike(externalSignal, "signal");
+    if (onConsentLost !== null && typeof onConsentLost !== "function") {
+        throw new TypeError("onConsentLost must be a function when provided");
     }
-  }
-
-  function finish(reason, result) {
-    resolveFinished(Object.freeze({ state, reason, result }));
-  }
-
-  // Consent lost (denied or check-error): abort first, notify after.
-  function handleLoss(result) {
-    if (state === 'stopped') return; // first terminal event already won
-    state = 'stopped';
-    clearTimer();
-    detachExternal();
-    const err = new ConsentWatchError(
-      `consent lost (reason=${result.reason}, attempt=${result.attempt})`,
-      { code: lossCodeForReason(result.reason), reason: result.reason, cause: result.cause },
-    );
-    if (!internal.signal.aborted) internal.abort(err);
-    if (controller !== null) {
-      try { controller.abort(err); } catch { /* abort() on a live controller does not throw */ }
+    if (host !== undefined && typeof host !== "string") {
+        throw new TypeError("host must be a string when provided");
     }
-    finish(result.reason, result);
-    if (onConsentLost !== null) {
-      try { onConsentLost(result); } catch { /* abort already delivered; see header */ }
+    const internal = new AbortController();
+    let state = "idle"; // idle -> running -> stopped (terminal)
+    let attempt = 0;
+    let lastResult = null;
+    let timerHandle = null;
+    let inFlight = null;
+    let resolveFinished = null;
+    const finished = new Promise((resolve) => {
+        resolveFinished = resolve;
+    });
+    function isRunning() {
+        return state === "running";
     }
-  }
-
-  function onExternalAbort() {
-    if (state === 'stopped') return;
-    state = 'stopped';
-    clearTimer();
-    detachExternal();
-    finish('external-abort', lastResult);
-  }
-
-  // One check. Never throws: every failure becomes a losing result.
-  async function performCheck() {
-    attempt += 1;
-    const currentAttempt = attempt;
-    const nowMs = readNowMs();
-    let result;
-    if (nowMs === null) {
-      result = Object.freeze({
-        ok: false,
-        reason: 'check-error',
-        attempt: currentAttempt,
-        checkedAtMs: null,
-        cause: new ConsentWatchError('clock returned a non-finite reading', { code: 'CONSENT_CHECK_FAILED', reason: 'check-error' }),
-      });
-    } else {
-      try {
-        const raw = await checkConsent({ nowMs, attempt: currentAttempt, host });
-        const normalized = normalizeConsentCheckResult(raw);
-        const recognisable = raw === true || raw === false
-          || (raw !== null && typeof raw === 'object' && !Array.isArray(raw) && typeof raw.ok === 'boolean');
-        const extra = recognisable
-          ? {}
-          : { cause: new TypeError(`checkConsent returned an unrecognisable result: ${String(raw)}`) };
-        result = Object.freeze({
-          ok: normalized.ok,
-          reason: normalized.reason,
-          attempt: currentAttempt,
-          checkedAtMs: nowMs,
-          ...extra,
-        });
-      } catch (err) {
-        result = Object.freeze({
-          ok: false,
-          reason: 'check-error',
-          attempt: currentAttempt,
-          checkedAtMs: nowMs,
-          cause: err,
-        });
-      }
+    function readNowMs() {
+        let value;
+        try {
+            value = nowFn();
+        }
+        catch {
+            return null;
+        }
+        if (value instanceof Date) {
+            const ms = value.getTime();
+            return Number.isFinite(ms) ? ms : null;
+        }
+        return typeof value === "number" && Number.isFinite(value) ? value : null;
     }
-    lastResult = result;
-    if (!result.ok) handleLoss(result);
-    return result;
-  }
-
-  function runCheck() {
-    if (inFlight !== null) return inFlight;
-    inFlight = (async () => {
-      try {
-        return await performCheck();
-      } finally {
-        inFlight = null;
-      }
-    })();
-    return inFlight;
-  }
-
-  function scheduleNext() {
-    if (state !== 'running') return;
-    clearTimer();
-    timerHandle = setTimeoutFn(() => runScheduled(), intervalMs);
-  }
-
-  // Returns its promise so injected fake timers can await completion;
-  // real setTimeout simply ignores the return value.
-  async function runScheduled() {
-    timerHandle = null;
-    if (state !== 'running') return lastResult;
-    const result = await runCheck();
-    if (state === 'running') scheduleNext();
-    return result;
-  }
-
-  async function start() {
-    if (state === 'running') {
-      return lastResult !== null ? lastResult : runCheck();
+    function clearTimer() {
+        if (timerHandle !== null) {
+            clearTimeoutFn(timerHandle);
+            timerHandle = null;
+        }
     }
-    if (state === 'stopped') {
-      throw new ConsentWatchError('consent watch has stopped and cannot be restarted', {
-        code: 'INVALID_STATE',
-        reason: 'watch-stopped',
-      });
+    function detachExternal() {
+        if (externalSignal !== null) {
+            externalSignal.removeEventListener("abort", onExternalAbort);
+        }
     }
-    if (externalSignal !== null && externalSignal.aborted) {
-      state = 'stopped';
-      finish('external-abort', null);
-      return null;
+    function finish(reason, result) {
+        if (resolveFinished !== null) {
+            resolveFinished(Object.freeze({ state, reason, result }));
+        }
     }
-    state = 'running';
-    if (externalSignal !== null) {
-      externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+    // Consent lost (denied or check-error): abort first, notify after.
+    function handleLoss(result) {
+        if (state === "stopped")
+            return; // first terminal event already won
+        state = "stopped";
+        clearTimer();
+        detachExternal();
+        const err = new ConsentWatchError(`consent lost (reason=${result.reason}, attempt=${String(result.attempt)})`, { code: lossCodeForReason(result.reason), reason: result.reason, cause: result.cause });
+        if (!internal.signal.aborted)
+            internal.abort(err);
+        if (controller !== null) {
+            try {
+                controller.abort(err);
+            }
+            catch {
+                // abort() on a live controller does not throw
+            }
+        }
+        finish(result.reason, result);
+        if (onConsentLost !== null) {
+            try {
+                onConsentLost(result);
+            }
+            catch {
+                // abort already delivered; see header
+            }
+        }
     }
-    const result = await runCheck();
-    if (state === 'running') scheduleNext();
-    return result;
-  }
-
-  function stop() {
-    if (state === 'stopped') return;
-    state = 'stopped';
-    clearTimer();
-    detachExternal();
-    finish('watch-stopped', lastResult);
-  }
-
-  async function checkNow() {
-    if (state === 'stopped') {
-      return Object.freeze({
-        ok: false,
-        reason: 'watch-stopped',
-        attempt,
-        checkedAtMs: readNowMs(),
-      });
+    function onExternalAbort() {
+        if (state === "stopped")
+            return;
+        state = "stopped";
+        clearTimer();
+        detachExternal();
+        finish("external-abort", lastResult);
     }
-    if (state === 'idle') return start();
-    const result = await runCheck();
-    if (state === 'running') scheduleNext();
-    return result;
-  }
-
-  /**
-   * Gate for tool boundaries: return the last (frozen) successful result,
-   * or throw ConsentWatchError. Throws WATCH_STOPPED once stopped,
-   * CONSENT_NOT_CHECKED before any check, CONSENT_LOST /
-   * CONSENT_CHECK_FAILED when the last check failed, and CONSENT_STALE
-   * when the last successful check is older than intervalMs (or the
-   * clock moved backwards / became unreadable).
-   */
-  function assertValid() {
-    if (state === 'stopped') {
-      throw new ConsentWatchError('consent watch is stopped', {
-        code: 'WATCH_STOPPED',
-        reason: lastResult?.reason ?? 'watch-stopped',
-        cause: lastResult?.cause,
-      });
+    // One check. Never throws: every failure becomes a losing result.
+    async function performCheck() {
+        attempt += 1;
+        const currentAttempt = attempt;
+        const nowMs = readNowMs();
+        let result;
+        if (nowMs === null) {
+            result = Object.freeze({
+                ok: false,
+                reason: "check-error",
+                attempt: currentAttempt,
+                checkedAtMs: null,
+                cause: new ConsentWatchError("clock returned a non-finite reading", {
+                    code: "CONSENT_CHECK_FAILED",
+                    reason: "check-error",
+                }),
+            });
+        }
+        else {
+            try {
+                const raw = await effectiveCheck({ nowMs, attempt: currentAttempt, host });
+                const normalized = normalizeConsentCheckResult(raw);
+                const recognisable = isRecognisableRaw(raw);
+                result = Object.freeze({
+                    ok: normalized.ok,
+                    reason: normalized.reason,
+                    attempt: currentAttempt,
+                    checkedAtMs: nowMs,
+                    ...(recognisable
+                        ? {}
+                        : {
+                            cause: new TypeError(`checkConsent returned an unrecognisable result: ${String(raw)}`),
+                        }),
+                });
+            }
+            catch (err) {
+                result = Object.freeze({
+                    ok: false,
+                    reason: "check-error",
+                    attempt: currentAttempt,
+                    checkedAtMs: nowMs,
+                    cause: err,
+                });
+            }
+        }
+        lastResult = result;
+        if (!result.ok)
+            handleLoss(result);
+        return result;
     }
-    if (lastResult === null) {
-      throw new ConsentWatchError('consent has not been checked yet', {
-        code: 'CONSENT_NOT_CHECKED',
-        reason: 'not-checked',
-      });
+    function runCheck() {
+        if (inFlight !== null)
+            return inFlight;
+        inFlight = (async () => {
+            try {
+                return await performCheck();
+            }
+            finally {
+                inFlight = null;
+            }
+        })();
+        return inFlight;
     }
-    if (!lastResult.ok) {
-      throw new ConsentWatchError(
-        `consent is not valid (reason=${lastResult.reason})`,
-        { code: lossCodeForReason(lastResult.reason), reason: lastResult.reason, cause: lastResult.cause },
-      );
+    function scheduleNext() {
+        if (state !== "running")
+            return;
+        clearTimer();
+        timerHandle = setTimeoutFn(() => runScheduled(), intervalMs);
     }
-    const nowMs = readNowMs();
-    const ageMs = nowMs === null || lastResult.checkedAtMs === null
-      ? null
-      : nowMs - lastResult.checkedAtMs;
-    if (ageMs === null || ageMs < 0 || ageMs > intervalMs) {
-      throw new ConsentWatchError('last consent check is stale', {
-        code: 'CONSENT_STALE',
-        reason: 'stale',
-      });
+    // Returns its promise so injected fake timers can await completion;
+    // real setTimeout simply ignores the return value.
+    async function runScheduled() {
+        timerHandle = null;
+        if (state !== "running")
+            return lastResult;
+        const result = await runCheck();
+        if (isRunning())
+            scheduleNext();
+        return result;
     }
-    return lastResult;
-  }
-
-  function isValid() {
-    try {
-      assertValid();
-      return true;
-    } catch {
-      return false;
+    async function start() {
+        if (state === "running") {
+            return lastResult !== null ? lastResult : runCheck();
+        }
+        if (state === "stopped") {
+            throw new ConsentWatchError("consent watch has stopped and cannot be restarted", {
+                code: "INVALID_STATE",
+                reason: "watch-stopped",
+            });
+        }
+        if (externalSignal !== null && externalSignal.aborted) {
+            state = "stopped";
+            finish("external-abort", null);
+            return null;
+        }
+        state = "running";
+        if (externalSignal !== null) {
+            externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+        }
+        const result = await runCheck();
+        if (isRunning())
+            scheduleNext();
+        return result;
     }
-  }
-
-  return Object.freeze({
-    start,
-    stop,
-    checkNow,
-    assertValid,
-    isValid,
-    finished,
-    intervalMs,
-    get signal() { return internal.signal; },
-    get state() { return state; },
-    get lastResult() { return lastResult; },
-  });
+    function stop() {
+        if (state === "stopped")
+            return;
+        state = "stopped";
+        clearTimer();
+        detachExternal();
+        finish("watch-stopped", lastResult);
+    }
+    async function checkNow() {
+        if (state === "stopped") {
+            return Object.freeze({
+                ok: false,
+                reason: "watch-stopped",
+                attempt,
+                checkedAtMs: readNowMs(),
+            });
+        }
+        if (state === "idle")
+            return start();
+        const result = await runCheck();
+        if (isRunning())
+            scheduleNext();
+        return result;
+    }
+    /**
+     * Gate for tool boundaries: return the last (frozen) successful result,
+     * or throw ConsentWatchError. Throws WATCH_STOPPED once stopped,
+     * CONSENT_NOT_CHECKED before any check, CONSENT_LOST /
+     * CONSENT_CHECK_FAILED when the last check failed, and CONSENT_STALE
+     * when the last successful check is older than intervalMs (or the
+     * clock moved backwards / became unreadable).
+     */
+    function assertValid() {
+        if (state === "stopped") {
+            throw new ConsentWatchError("consent watch is stopped", {
+                code: "WATCH_STOPPED",
+                reason: lastResult?.reason ?? "watch-stopped",
+                cause: lastResult?.cause,
+            });
+        }
+        if (lastResult === null) {
+            throw new ConsentWatchError("consent has not been checked yet", {
+                code: "CONSENT_NOT_CHECKED",
+                reason: "not-checked",
+            });
+        }
+        if (!lastResult.ok) {
+            throw new ConsentWatchError(`consent is not valid (reason=${lastResult.reason})`, { code: lossCodeForReason(lastResult.reason), reason: lastResult.reason, cause: lastResult.cause });
+        }
+        const nowMs = readNowMs();
+        const ageMs = nowMs === null || lastResult.checkedAtMs === null
+            ? null
+            : nowMs - lastResult.checkedAtMs;
+        if (ageMs === null || ageMs < 0 || ageMs > intervalMs) {
+            throw new ConsentWatchError("last consent check is stale", {
+                code: "CONSENT_STALE",
+                reason: "stale",
+            });
+        }
+        return lastResult;
+    }
+    function isValid() {
+        try {
+            assertValid();
+            return true;
+        }
+        catch {
+            return false;
+        }
+    }
+    const watcher = {
+        start,
+        stop,
+        checkNow,
+        assertValid,
+        isValid,
+        finished,
+        intervalMs,
+        get signal() {
+            return internal.signal;
+        },
+        get state() {
+            return state;
+        },
+        get lastResult() {
+            return lastResult;
+        },
+    };
+    return Object.freeze(watcher);
 }
-
+function assertNonEmptyHost(value) {
+    if (typeof value !== "string" || value === "") {
+        throw new TypeError("host must be a non-empty string");
+    }
+}
+function assertDiagnosisKindOption(value) {
+    if (value !== undefined && typeof value !== "string") {
+        throw new TypeError("diagnosisKind must be a string when provided");
+    }
+}
 /**
  * Build an injected checkConsent backed by poc/src/web-consent.mjs.
  * `record` may be a consent record or a getter returning the current
@@ -431,17 +480,17 @@ export function createConsentWatch(options = {}) {
  * checkConsentForDiagnosis instead of checkConsent. Any throw from the
  * getter propagates to the watcher, which fails closed as check-error.
  */
-export function createRecordConsentCheck({ record, host, diagnosisKind } = {}) {
-  if (typeof host !== 'string' || host === '') {
-    throw new TypeError('host must be a non-empty string');
-  }
-  if (diagnosisKind !== undefined && typeof diagnosisKind !== 'string') {
-    throw new TypeError('diagnosisKind must be a string when provided');
-  }
-  return ({ nowMs } = {}) => {
-    const current = typeof record === 'function' ? record() : record;
-    return diagnosisKind === undefined
-      ? checkConsent(current, host, nowMs)
-      : checkConsentForDiagnosis(current, host, diagnosisKind, nowMs);
-  };
+export function createRecordConsentCheck(opts) {
+    if (opts === null || opts === undefined) {
+        throw new TypeError("host must be a non-empty string");
+    }
+    const { record, host, diagnosisKind } = opts;
+    assertNonEmptyHost(host);
+    assertDiagnosisKindOption(diagnosisKind);
+    return ({ nowMs }) => {
+        const current = typeof record === "function" ? record() : record;
+        return diagnosisKind === undefined
+            ? checkConsent(current, host, nowMs)
+            : checkConsentForDiagnosis(current, host, diagnosisKind, nowMs);
+    };
 }

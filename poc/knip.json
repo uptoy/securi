@@ -22,6 +22,10 @@
   "ignoreFiles": [
     ".stryker-tmp/**",
     "src/**/*.mts",
+    "bin/**/*.mts",
+    "tools/**/*.mts",
+    "test/**/*.mts",
+    "deploy/**/*.mts",
     "tools/semgrep-venv/**",
     "tools/bench-synth/healthy/**",
     "tools/bench-synth/healthy-assets/**",

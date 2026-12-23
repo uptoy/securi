@@ -10,7 +10,7 @@
 //   行単位で保存し、読み出し時に同一テキストへ復元する。台帳の検証・
 //   署名・ロックの意味論は web-consent-store 側が従来どおり担う。
 import { createHash, randomUUID } from 'node:crypto';
-import { statSync } from 'node:fs';
+import { chmodSync, existsSync, statSync } from 'node:fs';
 const AUDIT_DB_SCHEMA_VERSION = 2;
 /** ジョブ所有者の照合用ハッシュ。生の所有者文字列は DB に保存しない。 */
 export function hashAuditOwner(owner) {
@@ -332,15 +332,14 @@ class SqliteAuditDatabase {
     }
     appendConsentDenialText(line) {
         const payload = line.replace(/\n$/u, '');
-        let parsed = {};
-        try {
-            const value = JSON.parse(payload);
-            if (isRecord(value))
-                parsed = value;
+        // JSON不正・非オブジェクトを空レコードで挿入すると denied_at が空の
+        // 異常行になり、purgeConsentDenialsBefore で永遠に消えない。挿入せず
+        // 例外で通知する (台帳テキストの検証と同じ扱い)。
+        const value = JSON.parse(payload);
+        if (!isRecord(value)) {
+            throw new TypeError('Consent denial line must be a JSON object.');
         }
-        catch {
-            parsed = {};
-        }
+        const parsed = value;
         this.#db.prepare('INSERT INTO consent_denials (id, denied_at, target_host, reason, operator_hash, payload) VALUES (?, ?, ?, ?, ?, ?)').run(textField(parsed, 'id'), textField(parsed, 'deniedAt'), textField(parsed, 'targetHost'), textField(parsed, 'reason'), hashAuditOwner(textField(parsed, 'operator')), payload);
     }
     readConsentDenialTexts() {
@@ -536,9 +535,28 @@ class SqliteAuditDatabase {
     }
 }
 /**
+ * 新規作成した DB の権限を 0600 に寄せる best-effort (本体と WAL/SHM)。
+ * Node 22 の DatabaseSync コンストラクタにはファイル権限のオプションが
+ * 無く、未知のオプションは無視されるため、作成後に chmodSync で揃える。
+ * 失敗 (存在しない・chmod不可) は無視する。既存ファイルには呼ばない。
+ */
+function tightenNewDatabaseFilePermissions(path) {
+    for (const candidate of [path, `${path}-wal`, `${path}-shm`]) {
+        try {
+            chmodSync(candidate, 0o600);
+        }
+        catch {
+            // best-effort: 作成されていない/権限変更できない場合は無視する。
+        }
+    }
+}
+/**
  * DB を開く。node:sqlite が使えない環境では null を返す (フォールバック用)。
+ * ファイルの破損・初期化失敗も null を返すが、その場合は初期化途中の
+ * 接続を閉じ、使えない環境とは区別してエラーをログする。
  * パスにはファイルパス、またはテスト用の ':memory:' を渡せる。
  * ':memory:' では WAL プラグマは無視されるためそのまま適用する。
+ * 新規作成の場合のみ、DB ファイルの権限を 0600 に寄せる (best-effort)。
  */
 export async function openAuditDatabaseIfAvailable(path) {
     let moduleShape = null;
@@ -549,12 +567,15 @@ export async function openAuditDatabaseIfAvailable(path) {
         }
     }
     catch {
-        return null;
+        moduleShape = null;
     }
     if (moduleShape === null)
         return null;
+    const isMemoryPath = path === ':memory:';
+    const existedBeforeOpen = isMemoryPath || existsSync(path);
+    let db = null;
     try {
-        const db = new moduleShape.DatabaseSync(path);
+        db = new moduleShape.DatabaseSync(path);
         db.exec('PRAGMA journal_mode = WAL');
         db.exec('PRAGMA busy_timeout = 5000');
         db.exec('PRAGMA foreign_keys = ON');
@@ -566,9 +587,23 @@ export async function openAuditDatabaseIfAvailable(path) {
         if (!hasFinishedAt)
             db.exec('ALTER TABLE scan_jobs ADD COLUMN finished_at INTEGER');
         db.prepare('INSERT INTO audit_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run('schema_version', String(AUDIT_DB_SCHEMA_VERSION));
+        if (!existedBeforeOpen)
+            tightenNewDatabaseFilePermissions(path);
         return new SqliteAuditDatabase(db, path);
     }
-    catch {
+    catch (error) {
+        // 初期化途中で失敗した接続を閉じて fd リークを防ぐ。
+        if (db !== null) {
+            try {
+                db.close();
+            }
+            catch {
+                // 二重クローズ等は無視する。
+            }
+        }
+        if (!existedBeforeOpen)
+            tightenNewDatabaseFilePermissions(path);
+        console.error(`[securi] audit database initialization failed for ${path}: ${error instanceof Error ? error.message : String(error)}`);
         return null;
     }
 }

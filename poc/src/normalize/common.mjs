@@ -1,6 +1,6 @@
 // 共通の正規化部品：指摘の作成、分類、重複の統合、並び順、要約。
 // 確度：決定的に読めた値（ヘッダの値、TLS の設定値、版の文字列）は「確認済み」。
-// スキャナの警告や DB の照合は「推定」。確認していない項目は「未確認」（この関数では作らない）。
+// スキャナの警告や DB の照合は「推定」。未知の確度ラベルが渡されたときは「未確認」に寄せる。
 // 所有：A5（診断精度）。ツール別の変換は src/normalize/<tool>.mjs。
 // 型（Finding / FindingInput など）は ../web-types.mts の共通型を使う。実行時動作は従来の common.mjs と同一に保つ。
 import { createHash } from 'node:crypto';
@@ -10,7 +10,7 @@ export const CONFIDENCE = Object.freeze({
     estimated: '推定',
     unverified: '未確認',
 });
-/** 入力の確度が CONFIDENCE のラベルか。未知値は makeFinding が推定へ寄せる（fail-closed）。 */
+/** 入力の確度が CONFIDENCE のラベルか。未知値は makeFinding が未確認へ寄せる（fail-closed）。 */
 function isConfidenceLabel(value) {
     return value === CONFIDENCE.confirmed || value === CONFIDENCE.estimated || value === CONFIDENCE.unverified;
 }
@@ -650,7 +650,7 @@ export function makeFinding(input) {
         evidence: input.evidence ?? '',
     });
     const requestedConfidence = input.confidence ?? CONFIDENCE.estimated;
-    const confidence = isConfidenceLabel(requestedConfidence) ? requestedConfidence : CONFIDENCE.estimated;
+    const confidence = isConfidenceLabel(requestedConfidence) ? requestedConfidence : CONFIDENCE.unverified;
     const base = {
         tool: input.tool ?? '',
         source: input.source ?? '',

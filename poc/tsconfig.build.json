@@ -2,9 +2,17 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "noEmit": false,
-    "outDir": "src",
-    "rootDir": "src"
+    "outDir": ".",
+    "rootDir": "."
   },
-  "include": ["src/**/*.mts"],
-  "exclude": ["node_modules"]
+  "include": [
+    "src/**/*.mts",
+    "bin/**/*.mts",
+    "tools/**/*.mts",
+    "deploy/**/*.mts",
+    "test/**/*.mts",
+    "eslint.config.mts",
+    ".dependency-cruiser.mts"
+  ],
+  "exclude": ["node_modules", "type-tests", "test/fixtures"]
 }

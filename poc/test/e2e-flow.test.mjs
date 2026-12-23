@@ -49,9 +49,7 @@ import { projectForMode } from '../src/web-mode-projection.mjs';
 import { runPassiveAudit } from '../src/web-passive.mjs';
 import { inspectPublicHtml } from '../src/web-signals.mjs';
 import { startBenchServer } from '../tools/bench-synth/serve.mjs';
-
-process.env.SECURI_OWN_HOST ??= 'example.test';
-
+process.env['SECURI_OWN_HOST'] ??= 'example.test';
 const BENCH_DIR = fileURLToPath(new URL('../tools/bench-synth/', import.meta.url));
 const FIXTURE_SITE_PATH = '/healthy/index.html';
 // Returned by the resolver double only; never dialed, no DNS query made.
@@ -59,263 +57,283 @@ const PINNED_ADDRESS = '93.184.216.34';
 const OWNER_CREDENTIAL = 'owner:' + 'a'.repeat(43);
 const AUTHORIZATION = 'Basic ' + Buffer.from(OWNER_CREDENTIAL).toString('base64');
 const FORM_ORIGIN = 'https://portfolio.example';
-
 let bench;
-
+function currentBench() {
+    if (bench === undefined)
+        throw new Error('bench server is not started');
+    return bench;
+}
+function must(value, message) {
+    if (value === undefined || value === null)
+        throw new Error(message);
+    return value;
+}
+function isRecordValue(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+async function jsonRecord(response) {
+    const parsed = await response.json();
+    if (!isRecordValue(parsed))
+        throw new Error('expected a JSON object response');
+    return parsed;
+}
 // Fidelity probe (run-loopback.mjs convention): the loopback GET must
 // return the fixture bytes before any production check consumes them.
 before(async () => {
-  bench = await startBenchServer();
-  const fixtureText = await readFile(join(BENCH_DIR, 'healthy', 'index.html'), 'utf8');
-  const probe = await loopbackGet(bench.origin + FIXTURE_SITE_PATH);
-  assert.equal(probe.status, 200);
-  assert.equal(probe.bodyText, fixtureText);
+    const started = await startBenchServer();
+    bench = started;
+    const fixtureText = await readFile(join(BENCH_DIR, 'healthy', 'index.html'), 'utf8');
+    const probe = await loopbackGet(started.origin + FIXTURE_SITE_PATH);
+    assert.equal(probe.status, 200);
+    assert.equal(probe.bodyText, fixtureText);
 });
-
 after(async () => {
-  await bench.close();
+    await currentBench().close();
 });
-
 /** One real loopback GET. Headers keep Node's lowercase/incoming shape. */
 function loopbackGet(url) {
-  return new Promise((resolvePromise, rejectPromise) => {
-    const req = httpGet(url, { agent: false }, (res) => {
-      const chunks = [];
-      res.on('data', (chunk) => chunks.push(chunk));
-      res.on('end', () => resolvePromise({
-        status: res.statusCode,
-        headers: res.headers,
-        bodyText: Buffer.concat(chunks).toString('utf8'),
-      }));
-      res.on('error', rejectPromise);
+    return new Promise((resolvePromise, rejectPromise) => {
+        const req = httpGet(url, { agent: false }, (res) => {
+            const chunks = [];
+            res.on('data', (chunk) => { chunks.push(chunk); });
+            res.on('end', () => {
+                resolvePromise({
+                    status: res.statusCode,
+                    headers: res.headers,
+                    bodyText: Buffer.concat(chunks).toString('utf8'),
+                });
+            });
+            res.on('error', rejectPromise);
+        });
+        req.on('error', rejectPromise);
     });
-    req.on('error', rejectPromise);
-  });
 }
-
 /**
  * Injected httpsRequest double (bench transport translator): ignores the
  * pinned address and port 443, performs a real GET to the loopback bench
  * server, and hands the live response to production code.
  */
 function createLoopbackTranslator(origin, mappedPath) {
-  return (_options, callback) => {
-    const req = new EventEmitter();
-    req.end = () => {
-      loopbackGet(origin + mappedPath).then(({ status, headers, bodyText }) => {
-        const body = Buffer.from(bodyText, 'utf8');
-        callback({
-          statusCode: status,
-          headers,
-          complete: true,
-          socket: {
-            authorized: false,
-            getProtocol: () => undefined,
-            getCipher: () => null,
-            getPeerCertificate: () => undefined,
-            getPeerX509Certificate: () => undefined,
-          },
-          destroy() {},
-          async *[Symbol.asyncIterator]() {
-            yield body;
-          },
+    return (_options, callback) => {
+        const emitter = new EventEmitter();
+        const req = Object.assign(emitter, {
+            end: () => {
+                loopbackGet(origin + mappedPath).then(({ status, headers, bodyText }) => {
+                    const body = Buffer.from(bodyText, 'utf8');
+                    callback({
+                        statusCode: status,
+                        headers,
+                        complete: true,
+                        socket: {
+                            authorized: false,
+                            getProtocol: () => undefined,
+                            getCipher: () => undefined,
+                            getPeerCertificate: () => undefined,
+                            getPeerX509Certificate: () => undefined,
+                        },
+                        destroy: () => { },
+                        async *[Symbol.asyncIterator]() {
+                            await Promise.resolve();
+                            yield body;
+                        },
+                    });
+                }).catch((err) => { emitter.emit('error', err); });
+            },
+            destroy: () => emitter,
         });
-      }).catch((err) => req.emit('error', err));
+        return req;
     };
-    req.destroy = () => req;
-    return req;
-  };
 }
-
 const makeResolverDouble = () => ({
-  cancel() {},
-  resolve4: async () => [PINNED_ADDRESS],
+    cancel: () => { },
+    resolve4: () => Promise.resolve([PINNED_ADDRESS]),
 });
-
 // Same production subset as run-loopback.mjs runPage(), with the mode
 // handling createWebAudit applies for explicit simple/detailed modes:
 // detailedHeaders only in detailed, detailed-response checks only in
 // detailed, modeProjection recorded only in simple, auditMode echoed.
 function createBenchAudit(captured) {
-  return async (target, { onProgress, auditMode } = {}) => {
-    const effectiveMode = auditMode === 'simple' ? 'simple' : 'detailed';
-    onProgress?.('requesting');
-    let html = null;
-    let upgradeInsecureRequests = null;
-    let signalHeaders;
-    const passive = await runPassiveAudit(target, {
-      allowedHosts: [getOwnHost()],
-      includeHtml: true,
-      detailedHeaders: effectiveMode === 'detailed',
-      observeHttpRedirect: false,
-      makeResolver: makeResolverDouble,
-      httpsRequest: createLoopbackTranslator(bench.origin, FIXTURE_SITE_PATH),
-      onHtml: (value, meta) => {
-        html = value;
-        upgradeInsecureRequests = meta?.upgradeInsecureRequests ?? null;
-      },
-      onSignalHeaders: (value) => { signalHeaders = value; },
-      onProgress: () => {},
-      onAddress: () => {},
-      onTls: () => {},
-    });
-    if (typeof html !== 'string' || !html.trim()) {
-      throw new Error(`production captureHtml returned no HTML for ${FIXTURE_SITE_PATH}`);
-    }
-    onProgress?.('evaluating');
-    const signalChecks = inspectPublicHtml(html, { target, headers: signalHeaders });
-    const resourceChecks = inspectResourceLoading(html, {
-      target,
-      upgradeInsecureRequests,
-      includeStaticHostNames: false,
-      includeDynamic: false,
-    });
-    const detailedChecks = effectiveMode === 'detailed'
-      ? inspectDetailedPublicResponse(signalHeaders) : [];
-    const projection = projectForMode(
-      [...passive.checks, ...signalChecks, ...resourceChecks, ...detailedChecks],
-      effectiveMode,
-    );
-    onProgress?.('reporting');
-    const report = {
-      target,
-      observedAt: new Date().toISOString(),
-      httpStatus: passive.httpStatus,
-      auditMode: effectiveMode,
-      checks: projection.displayed,
-      ...(effectiveMode === 'simple' ? { modeProjection: {
-        total: projection.total,
-        displayedCount: projection.displayed.length,
-        withheldCounts: projection.withheldCounts,
-      } } : {}),
+    return async (target, { onProgress, auditMode }) => {
+        const effectiveMode = auditMode === 'simple' ? 'simple' : 'detailed';
+        onProgress?.('requesting');
+        const htmlRef = { value: null };
+        const upgradeRef = { value: null };
+        let signalHeaders;
+        const passive = await runPassiveAudit(target, {
+            allowedHosts: [getOwnHost()],
+            includeHtml: true,
+            detailedHeaders: effectiveMode === 'detailed',
+            observeHttpRedirect: false,
+            makeResolver: makeResolverDouble,
+            httpsRequest: createLoopbackTranslator(currentBench().origin, FIXTURE_SITE_PATH),
+            onHtml: (value, meta) => {
+                htmlRef.value = value;
+                upgradeRef.value = meta.upgradeInsecureRequests ?? null;
+            },
+            onSignalHeaders: (value) => { signalHeaders = value; },
+            onProgress: () => { },
+            onAddress: () => { },
+            onTls: () => { },
+        });
+        const capturedHtml = htmlRef.value;
+        if (typeof capturedHtml !== 'string' || !capturedHtml.trim()) {
+            throw new Error(`production captureHtml returned no HTML for ${FIXTURE_SITE_PATH}`);
+        }
+        onProgress?.('evaluating');
+        const signalChecks = inspectPublicHtml(capturedHtml, { target, headers: signalHeaders });
+        const resourceChecks = inspectResourceLoading(capturedHtml, {
+            target,
+            upgradeInsecureRequests: upgradeRef.value,
+            includeStaticHostNames: false,
+            includeDynamic: false,
+        });
+        const detailedChecks = effectiveMode === 'detailed'
+            ? inspectDetailedPublicResponse(signalHeaders) : [];
+        const allChecks = [...passive.checks, ...signalChecks, ...resourceChecks, ...detailedChecks.map((check) => ({ ...check }))];
+        const projection = projectForMode(allChecks, effectiveMode);
+        onProgress?.('reporting');
+        const report = {
+            target,
+            observedAt: new Date().toISOString(),
+            httpStatus: passive.httpStatus,
+            auditMode: effectiveMode,
+            checks: projection.displayed,
+            ...(effectiveMode === 'simple' ? { modeProjection: {
+                    total: projection.total,
+                    displayedCount: projection.displayed.length,
+                    withheldCounts: projection.withheldCounts,
+                } } : {}),
+        };
+        captured.report = report;
+        return report;
     };
-    captured.report = report;
-    return report;
-  };
 }
-
 // Portfolio harness (portfolio.test.mjs localFiles/localServer pattern):
 // fresh directory + server per test, so each job gets its own routes
 // state (one running job + 10s start interval) without cross-test waits.
 async function localServer(t, captured) {
-  const directory = await mkdtemp(join(tmpdir(), 'e2e-flow-test-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  await Promise.all([
-    writeFile(join(directory, 'report.html'), '<!doctype html><title>E2E fixture</title>'),
-    writeFile(join(directory, 'report.pdf'), '%PDF-1.7\n%%EOF\n'),
-  ]);
-  const server = await createPortfolioServer({
-    directory,
-    auth: 'basic',
-    basicCredentials: JSON.stringify({
-      owner: createHash('sha256').update(OWNER_CREDENTIAL).digest('hex'),
-    }),
-    auditSettings: {
-      origin: FORM_ORIGIN,
-      allowedHosts: [getOwnHost()],
-      audit: createBenchAudit(captured),
-    },
-  });
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', resolve);
-  });
-  t.after(() => new Promise((resolve, reject) => {
-    server.close((error) => error ? reject(error) : resolve());
-  }));
-  return `http://127.0.0.1:${server.address().port}`;
-}
-
-async function pollStatus(base, route) {
-  const deadline = Date.now() + 15_000;
-  let last;
-  while (Date.now() < deadline) {
-    const response = await fetch(base + route + '/status', {
-      headers: { authorization: AUTHORIZATION },
+    const directory = await mkdtemp(join(tmpdir(), 'e2e-flow-test-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    await Promise.all([
+        writeFile(join(directory, 'report.html'), '<!doctype html><title>E2E fixture</title>'),
+        writeFile(join(directory, 'report.pdf'), '%PDF-1.7\n%%EOF\n'),
+    ]);
+    const server = await createPortfolioServer({
+        directory,
+        auth: 'basic',
+        basicCredentials: JSON.stringify({
+            owner: createHash('sha256').update(OWNER_CREDENTIAL).digest('hex'),
+        }),
+        auditSettings: {
+            origin: FORM_ORIGIN,
+            allowedHosts: [getOwnHost()],
+            audit: createBenchAudit(captured),
+        },
     });
-    assert.equal(response.status, 200);
-    last = await response.json();
-    if (last.state === 'completed' || last.state === 'failed') return last;
-    await new Promise((resolve) => setTimeout(resolve, 150));
-  }
-  assert.fail(`polling ${route}/status timed out; last status=${JSON.stringify(last)}`);
+    await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', () => { resolve(); });
+    });
+    t.after(() => new Promise((resolve, reject) => {
+        server.close((error) => { if (error) {
+            reject(error);
+        }
+        else {
+            resolve();
+        } });
+    }));
+    const address = server.address();
+    if (address === null || typeof address === 'string')
+        assert.fail('expected a listening address');
+    return `http://127.0.0.1:${String(address.port)}`;
 }
-
+async function pollStatus(base, route) {
+    const deadline = Date.now() + 15_000;
+    let last;
+    while (Date.now() < deadline) {
+        const response = await fetch(base + route + '/status', {
+            headers: { authorization: AUTHORIZATION },
+        });
+        assert.equal(response.status, 200);
+        last = await jsonRecord(response);
+        if (last['state'] === 'completed' || last['state'] === 'failed')
+            return last;
+        await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    assert.fail(`polling ${route}/status timed out; last status=${JSON.stringify(last)}`);
+}
 // Submit -> run (concurrently poll /status) -> completed result page.
 // Returns { route, html, report } for mode-specific assertions.
 async function runDiagnosisFlow(t, mode) {
-  const captured = {};
-  const base = await localServer(t, captured);
-  const created = await fetch(base + '/diagnosis', {
-    method: 'POST',
-    redirect: 'manual',
-    headers: { origin: FORM_ORIGIN, authorization: AUTHORIZATION },
-    body: new URLSearchParams({ url: getOwnTarget(), mode }),
-  });
-  assert.equal(created.status, 303);
-  const route = created.headers.get('location');
-  assert.match(route, /^\/results\/[0-9a-f-]+$/);
-
-  const queued = await fetch(base + route + '/status', {
-    headers: { authorization: AUTHORIZATION },
-  });
-  assert.ok(['queued', 'running'].includes((await queued.json()).state), 'server auto-start may already have begun');
-
-  const runPromise = fetch(base + route + '/run', {
-    method: 'POST',
-    redirect: 'manual',
-    headers: { origin: FORM_ORIGIN, authorization: AUTHORIZATION },
-  });
-  const status = await pollStatus(base, route);
-  assert.equal((await runPromise).status, 303);
-  assert.equal(status.state, 'completed', `job failed: ${JSON.stringify(status)}`);
-
-  const result = await fetch(base + route, { headers: { authorization: AUTHORIZATION } });
-  assert.equal(result.status, 200);
-  return { base, route, html: await result.text(), report: captured.report };
+    const captured = {};
+    const base = await localServer(t, captured);
+    const created = await fetch(base + '/diagnosis', {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { origin: FORM_ORIGIN, authorization: AUTHORIZATION },
+        body: new URLSearchParams({ url: getOwnTarget(), mode }),
+    });
+    assert.equal(created.status, 303);
+    const route = must(created.headers.get('location'), 'missing redirect location');
+    assert.match(route, /^\/results\/[0-9a-f-]+$/);
+    const queued = await fetch(base + route + '/status', {
+        headers: { authorization: AUTHORIZATION },
+    });
+    const queuedStatus = await jsonRecord(queued);
+    const queuedState = queuedStatus['state'];
+    assert.ok(typeof queuedState === 'string' && ['queued', 'running'].includes(queuedState), 'server auto-start may already have begun');
+    const runPromise = fetch(base + route + '/run', {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { origin: FORM_ORIGIN, authorization: AUTHORIZATION },
+    });
+    const status = await pollStatus(base, route);
+    assert.equal((await runPromise).status, 303);
+    assert.equal(status['state'], 'completed', `job failed: ${JSON.stringify(status)}`);
+    const result = await fetch(base + route, { headers: { authorization: AUTHORIZATION } });
+    assert.equal(result.status, 200);
+    return { base, route, html: await result.text(), report: must(captured.report, 'missing captured report') };
 }
-
 function headerModeLabel(html) {
-  return html.match(/<p class="diagnosis-mode">([^<]+)<\/p>/)?.[1] ?? null;
+    return html.match(/<p class="diagnosis-mode">([^<]+)<\/p>/)?.[1] ?? null;
 }
-
 test('simple diagnosis over loopback completes with checks and the simple mode label', async (t) => {
-  const { html, report } = await runDiagnosisFlow(t, 'simple');
-  assert.equal(report.auditMode, 'simple');
-  assert.equal(report.httpStatus, 200);
-  assert.ok(report.checks.length > 0, `expected checks > 0, got ${report.checks.length}`);
-  // Simple projection is recorded and consistent with the displayed checks.
-  assert.equal(report.modeProjection.displayedCount, report.checks.length);
-  assert.ok(report.modeProjection.total >= report.modeProjection.displayedCount);
-  assert.equal(headerModeLabel(html), '簡易診断');
+    const { html, report } = await runDiagnosisFlow(t, 'simple');
+    assert.equal(report.auditMode, 'simple');
+    assert.equal(report.httpStatus, 200);
+    assert.ok(report.checks.length > 0, `expected checks > 0, got ${String(report.checks.length)}`);
+    // Simple projection is recorded and consistent with the displayed checks.
+    const modeProjection = report.modeProjection;
+    if (modeProjection === undefined)
+        assert.fail('expected a recorded mode projection');
+    assert.equal(modeProjection.displayedCount, report.checks.length);
+    assert.ok(modeProjection.total >= modeProjection.displayedCount);
+    assert.equal(headerModeLabel(html), '簡易診断');
 });
-
 test('detailed diagnosis over loopback completes with checks, the detailed mode label, and a PDF', async (t) => {
-  const { base, route, html, report } = await runDiagnosisFlow(t, 'detailed');
-  assert.equal(report.auditMode, 'detailed');
-  assert.equal(report.httpStatus, 200);
-  assert.ok(report.checks.length > 0, `expected checks > 0, got ${report.checks.length}`);
-  assert.equal(headerModeLabel(html), '詳細診断');
-
-  const pdf = await fetch(base + route + '/report.pdf', {
-    headers: { authorization: AUTHORIZATION },
-  });
-  assert.equal(pdf.status, 200);
-  assert.equal(pdf.headers.get('content-type'), 'application/pdf');
-  const bytes = Buffer.from(await pdf.arrayBuffer());
-  assert.equal(bytes.subarray(0, 5).toString(), '%PDF-');
+    const { base, route, html, report } = await runDiagnosisFlow(t, 'detailed');
+    assert.equal(report.auditMode, 'detailed');
+    assert.equal(report.httpStatus, 200);
+    assert.ok(report.checks.length > 0, `expected checks > 0, got ${String(report.checks.length)}`);
+    assert.equal(headerModeLabel(html), '詳細診断');
+    const pdf = await fetch(base + route + '/report.pdf', {
+        headers: { authorization: AUTHORIZATION },
+    });
+    assert.equal(pdf.status, 200);
+    assert.equal(pdf.headers.get('content-type'), 'application/pdf');
+    const bytes = Buffer.from(await pdf.arrayBuffer());
+    assert.equal(bytes.subarray(0, 5).toString(), '%PDF-');
 });
-
 test('invalid diagnosis mode is rejected with 400 and creates no job', async (t) => {
-  const captured = {};
-  const base = await localServer(t, captured);
-  const rejected = await fetch(base + '/diagnosis', {
-    method: 'POST',
-    redirect: 'manual',
-    headers: { origin: FORM_ORIGIN, authorization: AUTHORIZATION },
-    body: new URLSearchParams({ url: getOwnTarget(), mode: 'bogus' }),
-  });
-  assert.equal(rejected.status, 400);
-  assert.equal(rejected.headers.get('location'), null);
-  assert.equal(captured.report, undefined);
+    const captured = {};
+    const base = await localServer(t, captured);
+    const rejected = await fetch(base + '/diagnosis', {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { origin: FORM_ORIGIN, authorization: AUTHORIZATION },
+        body: new URLSearchParams({ url: getOwnTarget(), mode: 'bogus' }),
+    });
+    assert.equal(rejected.status, 400);
+    assert.equal(rejected.headers.get('location'), null);
+    assert.equal(captured.report, undefined);
 });

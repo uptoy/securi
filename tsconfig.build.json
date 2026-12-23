@@ -1,0 +1,12 @@
+{
+  "extends": "./poc/tsconfig.build.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "."
+  },
+  "include": [
+    "scripts/**/*.mts",
+    "tools/lab/**/*.mts"
+  ],
+  "exclude": ["node_modules", "poc/node_modules"]
+}

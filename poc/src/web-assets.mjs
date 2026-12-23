@@ -13,6 +13,7 @@
  *   取得した本文はメモリ内でのみ扱い、マスク済み本文だけを返す。
  */
 import { findPrivateKeyBlockSpans, hasWholeSegmentKeyword, scanSecretAssignments } from "./normalize/common.mjs";
+import { decodeParamComponentRepeated, findEncodedSecretParamEqIndex } from "./html.mjs";
 export const MAX_SCRIPT_COUNT = 10;
 export const MAX_STYLESHEET_COUNT = 10;
 export const MAX_ASSET_BYTES = 512 * 1024;
@@ -28,9 +29,10 @@ const CHARSET_PARAMETER = /;\s*charset\s*=\s*"?([^"\s;]+)/i;
 // PEM の線形走査は normalize/common.mts の findPrivateKeyBlockSpans を共用する。
 /**
  * BEGIN..END ブロックをマスクする。END がなければ BEGIN から終端までを
- * マスクする (fail-closed)。
+ * マスクする (fail-closed)。置換文字列は placeholderForSpan で面ごとに選ぶ
+ * （既定は [MASKED]。web-js-analysis は長さ付きの ********[len=N] を渡す）。
  */
-function maskPrivateKeyBlocks(text) {
+export function maskPrivateKeyBlocks(text, placeholderForSpan = () => MASK_PLACEHOLDER) {
     const spans = findPrivateKeyBlockSpans(text);
     if (spans.length === 0) {
         return { maskedText: text, maskedCount: 0 };
@@ -38,7 +40,7 @@ function maskPrivateKeyBlocks(text) {
     let maskedText = "";
     let copiedUpTo = 0;
     for (const span of spans) {
-        maskedText += text.slice(copiedUpTo, span.index) + MASK_PLACEHOLDER;
+        maskedText += text.slice(copiedUpTo, span.index) + placeholderForSpan(span);
         copiedUpTo = span.end;
     }
     maskedText += text.slice(copiedUpTo);
@@ -86,20 +88,7 @@ const URL_PARAM = /([?&#;]|%26)((?:[A-Za-z0-9_.\-]|%[0-9A-Fa-f]{2})+)(=|%25253[d
 const BARE_URL_PARAM = /(^|[\s"'`()<>\[\]{},;:=/])((?:[A-Za-z0-9_.\-]|%[0-9A-Fa-f]{2})+)(=|%25253[dD]|%253[dD]|%3[dD])([^\s"'`)\]&;]*)/gi;
 const URL_USERINFO = /(:\/\/[^/\s@:?#]+:)[^\s/]*@/g;
 const URL_USERINFO_ENCODED = /(:\/\/[^/\s@:?#]+:)[^\s/]*?(?:%252540|%2540|%40)/gi;
-function decodeParamComponent(value) {
-    return value.replace(/%([0-9A-Fa-f]{2})/g, (_match, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
-}
-// 二重符号化 (%2574oken) も判定できるよう最大3回まで繰り返しデコードする。
-function decodeParamComponentRepeated(value) {
-    let decoded = value;
-    for (let round = 0; round < 3; round += 1) {
-        const next = decodeParamComponent(decoded);
-        if (next === decoded)
-            break;
-        decoded = next;
-    }
-    return decoded;
-}
+// パーセントデコードは html.mjs の decodeParamComponentRepeated を共用する。
 function isSecretParamName(decodedName) {
     if (URL_PARAM_NAME.test(decodedName))
         return true;
@@ -126,54 +115,10 @@ function maskUrlParamMatch(prefix, name, eq, value) {
     if (isSecretParamName(decodeParamComponentRepeated(name))) {
         return `${prefix}${name}${eq}${MASK_PLACEHOLDER}`;
     }
-    const lowered = value.toLowerCase();
-    // Separator/eq needles cover single, double, and triple encoding (AK263).
-    const ampNeedles = [
-        ["%26", 3],
-        ["%2526", 5],
-        ["%252526", 7],
-    ];
-    const eqNeedles = [
-        ["%3d", 3],
-        ["%253d", 5],
-        ["%25253d", 7],
-    ];
-    let from = 0;
-    for (;;) {
-        let ampIndex = -1;
-        let ampLength = 0;
-        for (const [needle, length] of ampNeedles) {
-            const index = lowered.indexOf(needle, from);
-            if (index !== -1 && (ampIndex === -1 || index < ampIndex)) {
-                ampIndex = index;
-                ampLength = length;
-            }
-        }
-        if (ampIndex === -1)
-            break;
-        const restStart = ampIndex + ampLength;
-        let eqIndex = -1;
-        let eqLength = 0;
-        for (const [needle, length] of eqNeedles) {
-            const index = lowered.indexOf(needle, restStart);
-            if (index !== -1 && (eqIndex === -1 || index < eqIndex)) {
-                eqIndex = index;
-                eqLength = length;
-            }
-        }
-        if (eqIndex === -1)
-            break;
-        const encodedName = value.slice(restStart, eqIndex);
-        const encodedLower = encodedName.toLowerCase();
-        if (!encodedLower.includes("%26") &&
-            !encodedLower.includes("%2526") &&
-            !encodedLower.includes("%252526") &&
-            isSecretParamName(decodeParamComponentRepeated(encodedName))) {
-            return `${prefix}${name}${eq}${value.slice(0, eqIndex)}${MASK_PLACEHOLDER}`;
-        }
-        from = eqIndex + eqLength;
-    }
-    return `${prefix}${name}${eq}${value}`;
+    const eqIndex = findEncodedSecretParamEqIndex(value, isSecretParamName);
+    if (eqIndex === -1)
+        return `${prefix}${name}${eq}${value}`;
+    return `${prefix}${name}${eq}${value.slice(0, eqIndex)}${MASK_PLACEHOLDER}`;
 }
 /**
  * 機密らしき文字列を [MASKED] に置き換え、マスク箇所数を数える。

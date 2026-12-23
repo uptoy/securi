@@ -17,11 +17,79 @@ function attribute(attrs, name) {
     if (!m)
         return null;
     const matched = m[1] ?? m[2] ?? m[3];
-    return matched === undefined ? null : decodeEntities(matched);
+    return matched === undefined ? null : decodeHtmlEntities(matched);
 }
 // 属性の値に出る基本の実体参照だけを戻す（URL の &amp; を含め、解決前に読む）。
-function decodeEntities(value) {
+// 変換順は従来どおり &amp; を先に外す（&amp;lt; は < になる）。数値文字参照は &#39; だけを扱い、
+// 未終端の参照（; なし）はそのまま残す。
+export function decodeHtmlEntities(value) {
     return value.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+}
+// パーセント符号化を最大3回まで繰り返し戻す（二重・三重符号化のパラメータ名判定用）。
+// web-assets / web-js-analysis / web-report の URL パラメータ伏せ処理で共用する。
+export function decodeParamComponentRepeated(value) {
+    let decoded = value;
+    for (let round = 0; round < 3; round += 1) {
+        const next = decoded.replace(/%([0-9A-Fa-f]{2})/g, (_match, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
+        if (next === decoded)
+            break;
+        decoded = next;
+    }
+    return decoded;
+}
+const ENCODED_AMP_NEEDLES = [
+    ['%26', 3],
+    ['%2526', 5],
+    ['%252526', 7],
+];
+const ENCODED_EQ_NEEDLES = [
+    ['%3d', 3],
+    ['%253d', 5],
+    ['%25253d', 7],
+];
+/**
+ * 値中の符号化区切り (%26/%2526/%252526 の後の符号化 =) を走査し、符号化パラメータ名が
+ * 秘密名と判定された位置の、符号化 = の開始位置を返す。なければ -1。
+ * 各文字は最大1回だけ走査する（線形時間）。符号化区切りは1〜3重符号化までを扱う (AK263)。
+ */
+export function findEncodedSecretParamEqIndex(value, isSecretDecodedName) {
+    const lowered = value.toLowerCase();
+    let from = 0;
+    for (;;) {
+        let ampIndex = -1;
+        let ampLength = 0;
+        for (const [needle, length] of ENCODED_AMP_NEEDLES) {
+            const index = lowered.indexOf(needle, from);
+            if (index !== -1 && (ampIndex === -1 || index < ampIndex)) {
+                ampIndex = index;
+                ampLength = length;
+            }
+        }
+        if (ampIndex === -1)
+            break;
+        const restStart = ampIndex + ampLength;
+        let eqIndex = -1;
+        let eqLength = 0;
+        for (const [needle, length] of ENCODED_EQ_NEEDLES) {
+            const index = lowered.indexOf(needle, restStart);
+            if (index !== -1 && (eqIndex === -1 || index < eqIndex)) {
+                eqIndex = index;
+                eqLength = length;
+            }
+        }
+        if (eqIndex === -1)
+            break;
+        const encodedName = value.slice(restStart, eqIndex);
+        const encodedLower = encodedName.toLowerCase();
+        if (!encodedLower.includes('%26') &&
+            !encodedLower.includes('%2526') &&
+            !encodedLower.includes('%252526') &&
+            isSecretDecodedName(decodeParamComponentRepeated(encodedName))) {
+            return eqIndex;
+        }
+        from = eqIndex + eqLength;
+    }
+    return -1;
 }
 // 属性が「値のある形で」存在するか（integrity="" や属性名だけは、値があるとみなさない）。
 function hasValue(attrs, name) {

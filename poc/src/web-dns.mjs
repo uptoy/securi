@@ -239,6 +239,15 @@ function assertDnsSignal(signal) {
         throw new TypeError('signal must be an AbortSignal');
     }
 }
+/**
+ * 外部 signal の abort を action へ一度だけつなぐ名前付きリスナーを登録し、
+ * 正常終了時の removeEventListener 用にハンドラ参照を返す。
+ */
+function addExternalAbortListener(signal, action) {
+    const onExternalAbort = () => { action(); };
+    signal?.addEventListener('abort', onExternalAbort, { once: true });
+    return onExternalAbort;
+}
 async function inspectDnssec(name, validateDnssec, timeoutMs, signal) {
     if (typeof validateDnssec !== 'function')
         return row(DNSSEC, name, dnssecResult());
@@ -246,8 +255,7 @@ async function inspectDnssec(name, validateDnssec, timeoutMs, signal) {
     if (isSignalAborted(signal))
         return row(DNSSEC, name, dnssecResult());
     const controller = new AbortController();
-    const onExternalAbort = () => { controller.abort(signal?.reason); };
-    signal?.addEventListener('abort', onExternalAbort, { once: true });
+    const onExternalAbort = addExternalAbortListener(signal, () => { controller.abort(signal?.reason); });
     let timer;
     const deadline = new Promise((resolve) => {
         timer = setTimeout(() => {
@@ -255,8 +263,9 @@ async function inspectDnssec(name, validateDnssec, timeoutMs, signal) {
             controller.abort();
         }, timeoutMs);
     });
+    let onAborted;
     const aborted = new Promise((resolve) => {
-        signal?.addEventListener('abort', () => { resolve('error'); }, { once: true });
+        onAborted = addExternalAbortListener(signal, () => { resolve('error'); });
     });
     try {
         const result = await Promise.race([
@@ -272,6 +281,8 @@ async function inspectDnssec(name, validateDnssec, timeoutMs, signal) {
     finally {
         clearTimeout(timer);
         signal?.removeEventListener('abort', onExternalAbort);
+        if (onAborted !== undefined)
+            signal?.removeEventListener('abort', onAborted);
     }
 }
 async function climbCaa(lookup, host) {
@@ -318,8 +329,7 @@ export async function inspectPublicDns(host, { makeResolver = () => new Resolver
         }
         catch { /* 中断・期限切れは未確認として扱う */ }
     };
-    const onExternalAbort = () => { cancelResolver(); };
-    signal?.addEventListener('abort', onExternalAbort, { once: true });
+    const onExternalAbort = addExternalAbortListener(signal, () => { cancelResolver(); });
     if (aborted())
         onExternalAbort();
     let timer;
@@ -329,8 +339,9 @@ export async function inspectPublicDns(host, { makeResolver = () => new Resolver
             cancelResolver();
         }, timeoutMs);
     });
+    let onAbortOutcome;
     const abortOutcome = new Promise((resolve) => {
-        signal?.addEventListener('abort', () => { resolve(FAILED); }, { once: true });
+        onAbortOutcome = addExternalAbortListener(signal, () => { resolve(FAILED); });
     });
     const lookup = (method, queryName) => {
         // 中断後に新規照会を開始しない (R09-05/R16-02)。CAA 遡上もここで止まる。
@@ -360,5 +371,7 @@ export async function inspectPublicDns(host, { makeResolver = () => new Resolver
     finally {
         clearTimeout(timer);
         signal?.removeEventListener('abort', onExternalAbort);
+        if (onAbortOutcome !== undefined)
+            signal?.removeEventListener('abort', onAbortOutcome);
     }
 }

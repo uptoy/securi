@@ -189,6 +189,8 @@ export interface AuditRequestLike extends AsyncIterable<Uint8Array> {
   readonly method: string | undefined;
   readonly headers: Readonly<Record<string, string | undefined>>;
   readonly headersDistinct: Readonly<Record<string, readonly string[] | undefined>>;
+  /** node:http のソケット (実IPの取得用)。合成リクエストでは省略される。 */
+  readonly socket?: { readonly remoteAddress?: string | undefined };
 }
 
 /** HTTP レスポンス（node:http の ServerResponse のうち本モジュールが使う形）。 */
@@ -458,7 +460,7 @@ function redirect(response: AuditResponseLike, id: string): void {
 }
 
 function html(response: AuditResponseLike, status: number, body: string, headOnly = false): void {
-  response.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': dashboardCsp, 'Referrer-Policy': 'same-origin' });
+  response.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': dashboardCsp, 'Referrer-Policy': 'same-origin', 'X-Content-Type-Options': 'nosniff' });
   response.end(headOnly ? undefined : body);
 }
 
@@ -511,8 +513,9 @@ function normalizeWebTarget(raw: string): string {
 
 function isConsentStoreCandidate(value: unknown): value is ConsentStoreLike {
   if (value === null || typeof value !== 'object') return false;
-  const loadByHostValue: unknown = Reflect.get(value, 'loadByHost');
-  return typeof loadByHostValue === 'function';
+  return typeof Reflect.get(value, 'loadByHost') === 'function'
+    && typeof Reflect.get(value, 'getById') === 'function'
+    && typeof Reflect.get(value, 'add') === 'function';
 }
 
 function isDiagnosticLease(value: unknown): value is DiagnosticLease {
@@ -547,6 +550,15 @@ function bumpAuditMetric(event: AuditMetricEvent, mode: string | undefined): voi
   const stderr: unknown = isRecord(proc) ? proc['stderr'] : undefined;
   if (isMetricStderrLike(stderr)) {
     try { stderr.write(`securi_metric event=${event} mode=${key} count=${String(next)}\n`); } catch { /* ログ失敗で診断を壊さない */ }
+  }
+}
+
+/** 運用ログ1行を stderr へ出す (失敗しても呼び出し側を壊さない)。秘密・内部詳細を含まない文面でのみ使う。 */
+function writeAuditLogLine(line: string): void {
+  const proc: unknown = globalThis.process;
+  const stderr: unknown = isRecord(proc) ? proc['stderr'] : undefined;
+  if (isMetricStderrLike(stderr)) {
+    try { stderr.write(line); } catch { /* ログ失敗で診断を壊さない */ }
   }
 }
 
@@ -635,6 +647,12 @@ function jsonResponse(response: AuditResponseLike, status: number, value: unknow
 }
 
 async function readJsonBody(request: AuditRequestLike): Promise<Record<string, unknown> | null> {
+  // CRM (JSON API) の POST は Content-Type application/json を必須とする
+  // (単純リクエスト型の CSRF を Content-Type でも弾く。Origin 検証と併用)。
+  if (request.headersDistinct['content-type']?.length !== 1
+      || request.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') {
+    return null;
+  }
   const chunks: Uint8Array[] = [];
   let length = 0;
   for await (const chunk of request) {
@@ -776,10 +794,10 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
   if (beginDiagnosticLease !== undefined && typeof beginDiagnosticLease !== 'function') {
     throw new Error('A diagnostic lease callback must be a function.');
   }
-  // R09-01: the admission/run checks below need only loadByHost (the
-  // diagnosis-kind finder). getById/add stay optional call-site guards:
-  // the run-time getter and the checkbox attestation fail closed through
-  // their existing error paths when a store does not provide them.
+  // R09-01/M-2: startup validation (isConsentStoreCandidate) requires
+  // loadByHost (diagnosis-kind finder), getById (run-time getter) and
+  // add (checkbox attestation) up front, so a partial store fails at
+  // factory time instead of mid-request. appendDenial stays optional.
   const consentStoreCandidate: unknown = consentStore;
   if (consentStoreCandidate !== undefined && !isConsentStoreCandidate(consentStoreCandidate)) {
     throw new TypeError('Invalid consent store configuration.');
@@ -848,7 +866,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         ...(record.report !== undefined ? { reportJson: JSON.stringify(record.report) } : {}),
         ...(record.pdf !== undefined ? { pdf: record.pdf } : {}),
       });
-    } catch { /* 永続化の失敗は診断結果の表示を妨げない */ }
+    } catch { writeAuditLogLine(`securi_audit_persist_failed id=${record.id} state=${record.state}\n`); }
   };
   const ownerMatches = (record: AuditJobRecord, owner: string): boolean =>
     record.owner === owner
@@ -864,7 +882,11 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
       const interrupted: boolean = stored.state === 'queued' || stored.state === 'running';
       let restoredReport: unknown;
       if (stored.reportJson !== undefined) {
-        try { restoredReport = JSON.parse(stored.reportJson); } catch { restoredReport = undefined; }
+        try {
+          restoredReport = JSON.parse(stored.reportJson);
+          // 保存データの構造検証 (checks の id/status/severity)。不正なら復元しない。
+          parseReport(restoredReport);
+        } catch { restoredReport = undefined; }
       }
       jobs.set(stored.id, {
         id: stored.id,
@@ -924,12 +946,22 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
   const admissionMaxPerIp = 12;
   const admissionLog = new Map<string, number[]>();
   const clientIpKey = (request: AuditRequestLike): string => {
-    // 前段プロキシが実IPを末尾へ追記するため、先頭値ではなく末尾を信頼する
-    // (先頭値はクライアントが詐称できる)。アプリはループバック公開が前提で、
-    // 直接接続では XFF 自体が無いため 'direct' の共有バケットに倒れる。
-    const forwarded = (request.headersDistinct['x-forwarded-for'] ?? []).join(',');
-    const last = forwarded.split(',').pop()?.trim() ?? '';
-    return /^[0-9a-fA-F.:[\]-]{2,64}$/.test(last) ? last : 'direct';
+    // XFF の末尾だけを信頼する (前段プロキシが実IPを末尾へ追記し、先頭値は
+    // クライアントが詐称できる)。ただし信頼するのはリモートアドレスが
+    // ループバック (同機前段プロキシ経由) のときだけに限る。それ以外は
+    // 詐称可能な XFF を捨て、ソケットの実IPをキーにする。実IPが取れない
+    // 場合は 'direct' に倒れ、公開時は admissionLimited が拒否する (従来どおり)。
+    const remote: string | undefined = request.socket?.remoteAddress;
+    const normalizedRemote: string = remote !== undefined && remote.toLowerCase().startsWith('::ffff:')
+      ? remote.slice('::ffff:'.length)
+      : (remote ?? '');
+    const isLoopbackRemote: boolean = normalizedRemote === '::1' || normalizedRemote.startsWith('127.');
+    if (isLoopbackRemote) {
+      const forwarded = (request.headersDistinct['x-forwarded-for'] ?? []).join(',');
+      const last = forwarded.split(',').pop()?.trim() ?? '';
+      return /^[0-9a-fA-F.:[\]-]{2,64}$/.test(last) ? last : 'direct';
+    }
+    return remote !== undefined && /^[0-9a-fA-F.:[\]-]{2,64}$/.test(remote) ? remote : 'direct';
   };
   // 一般公開時はサーバー発行の推測困難なクライアントトークンで利用者を分離する。
   // IPだけでは同一NAT配下の他人同士が同一ownerになり結果・同意・枠を共有してしまうため、
@@ -1177,7 +1209,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     if (processorTimer !== undefined) return;
     processorTimer = setTimeout(() => {
       processorTimer = undefined;
-      processQueue().catch(() => undefined);
+      processQueue().catch(() => { writeAuditLogLine('securi_audit_process_queue_failed\n'); });
     }, delayMs);
     processorTimer.unref();
   }
@@ -1260,7 +1292,11 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         return;
       }
       if (request.method === 'GET' && routePath === '/admin/crm/companies.csv') {
-        const escapeCsv = (value: string): string => (/[",\n]/u.test(value) ? `"${value.replace(/"/gu, '""')}"` : value);
+        const escapeCsv = (value: string): string => {
+          // 先頭が数式開始文字の値はフォーミュラ注入対策として ' を前置する。
+          const safe: string = /^[=+\-@\t]/.test(value) ? `'${value}` : value;
+          return /[",\n\r]/u.test(safe) ? `"${safe.replace(/"/gu, '""')}"` : safe;
+        };
         const lines: string[] = ['domain,name,corporate_number,industry,total,completeness,needs_review'];
         for (const company of db.listCompanies()) {
           const scored = latestLeadScore(db, company.id);
@@ -1479,6 +1515,12 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         jsonResponse(response, 404, { error: 'not found' }, request.method === 'HEAD');
         return true;
       }
+      // CRM の POST は診断 POST と同型の Origin 検証を必須とする (CSRF 対策)。
+      // Content-Type application/json の必須化は readJsonBody が担う。
+      if (request.method === 'POST' && !acceptsFormOrigin(request)) {
+        jsonResponse(response, 403, { error: 'invalid origin' }, false);
+        return true;
+      }
       await handleCrm(request, response, path);
       return true;
     }
@@ -1487,12 +1529,12 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
       return true;
     }
     if (readMethod && path === '/assets/audit-progress.js') {
-      response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+      response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
       response.end(request.method === 'HEAD' ? undefined : progressScript);
       return true;
     }
     if (readMethod && path === '/assets/audit-focus.js') {
-      response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+      response.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'X-Content-Type-Options': 'nosniff' });
       response.end(request.method === 'HEAD' ? undefined : focusScript);
       return true;
     }
