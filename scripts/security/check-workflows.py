@@ -24,7 +24,21 @@ SECRET_RE = re.compile(r"(?<![\w.\-])secrets\.([A-Za-z_][A-Za-z0-9_]*)", re.IGNO
 EXPR_BAD_RE = re.compile(r"\$\{\{[^}]*\b(github\.event\.|github\.head_ref\b|inputs\.)")
 INSTALL_RE = re.compile(r"(npm ci|composer install|uv sync|pip install|go test|go run|npm run|bash scripts/)")
 ORTRUE_GATE_RE = re.compile(r"(audit|gitleaks|trivy|semgrep|check-[a-z\-]+)\S*\s[^\n]*\|\|\s*true")
-SELFHOSTED_ALLOW = {("deploy-controlled.yml", "deploy-production")}
+SELFHOSTED_ALLOW = {
+    ("deploy-controlled.yml", "deploy-production"),
+    # 必須CIのセルフホスト実行（GitHub-hosted枠枯渇時もゲートを通すための冗長化）。
+    # pull_requestではubuntu-latestへ分岐するruns-on式で自己ホストを避けること。
+    ("security-policy.yml", "policy"),
+    ("security-policy.yml", "semgrep"),
+    ("security-policy.yml", "sbom"),
+    ("security-policy.yml", "gitleaks"),
+    ("secret-scan.yml", "gitleaks"),
+    ("quality.yml", "web"),
+    ("quality.yml", "go"),
+    ("quality.yml", "python"),
+    ("quality.yml", "docker-e2e"),
+    ("quality.yml", "security"),
+}
 
 findings = []  # (path, line, rule, level, msg)
 

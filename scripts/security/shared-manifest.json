@@ -1,8 +1,8 @@
 {
-  "shared-version": "2026-12-22.11",
+  "shared-version": "2026-12-22.12",
   "canonical": "securi:scripts/security",
   "files": {
-    "check-workflows.py": "97062eb3af672ecba4bf8ef314bfa2062feab63606e717fb97a5afa7b0cebcea",
+    "check-workflows.py": "88dec4b3ae00a2cbf7ef0c67345874f371a246a3b3a2ffe830ca88e619383686",
     "check-compose.py": "e7c8d9ee09c828f8c7d2169d749278c9aa908024cb07589d93a891727a5e5e53",
     "check-exceptions.py": "14e3053caa00e45e8d1cd9e5fbc2c879b3e34f5503128da9ddb5795a59fd41ae",
     "check-headers.sh": "8e1eaa6b86898b1d68a4a9177f08a0627c2fb772d006aac2af99123c8cb07778",
