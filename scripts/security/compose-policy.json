@@ -1,11 +1,8 @@
 {
   "scan": [
-    "web-check/docker-compose.yml",
-    "http-observatory/docker-compose.yml"
+    "web-check/docker-compose.yml"
   ],
   "dockerfiles": [
-    "http-observatory/Dockerfile",
-    "http-observatory/httpobs/database/Dockerfile",
     "web-check/Dockerfile"
   ],
   "profiles": {},
