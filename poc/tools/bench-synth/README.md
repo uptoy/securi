@@ -25,7 +25,7 @@ bench-synth/
 ├── healthy-assets/          設定の整った合成アセットサイト（同ファイル構成）
 ├── ground-truth-assets.json サイト相対パス×アセット検知項目ID の期待有無（アセットベンチ、全70エントリ）
 ├── run-assets.mjs           JS/CSSアセット本文の診断＋突合（ネットワークアクセスなし）
-├── juice-ground-truth.json  Juice Shop チャレンジ由来の正解データ（全122アイテム、DRAFT。後述）
+├── juice-ground-truth.json  Juice Shop チャレンジ由来の正解データ（全122アイテム、juice-v1 として凍結済み。後述）
 └── juice-adapter.mjs        juice-ground-truth.json をベンチスコアラ用に投影するアダプタ
 ```
 
@@ -114,7 +114,7 @@ node poc/tools/bench-synth/juice-adapter.mjs --self-test
 ```
 
 - 全122アイテム（チャレンジ118件＋陰性対照4件）です。プライマリ採点対象は5件だけです（受動検知可能2件＋受動候補のみ3件）。残り117件はプライマリ採点から除外されます（受動検知不可113件＋陰性対照4件）
-- この正解データは DRAFT で、ライブ検証はされていません。ヒューマンレビューとライブ確認が終わるまで、パリティまたはベンチ計測に使わないでください。`--self-test` は合成予測での往復確認であり、実ターゲットの計測ではありません
+- この正解データは juice-v1 として凍結済みです（2026-12-13、プライマリ5件はライブ確認済み。凍結情報は `juice-ground-truth.json` の `freezeStatus` を参照）。`--self-test` は合成予測での往復確認であり、実ターゲットの計測ではありません
 
 ## 診断に使うモジュールについて（重要）
 

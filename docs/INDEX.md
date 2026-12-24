@@ -4,7 +4,7 @@
 
 履歴コーパス (`securi-oss-audit-v2/`、`RESUME.md`、`REMAINING-*.md`) は tier-6 であり、本索引の対象外である。置換済みの草案 (`REMAINING-ROUND4-DRAFT.md`、`REMAINING-ROUND5-DRAFT.md` 等) は現行主張として引用しない (使用禁止)。同コーパスのプレースホルダ付きリンク（`<home>/Desktop/securi/...`）は、正本への相対リンクに直すか、未追跡の参照先として平文化した（D20-04）。コード片や表の中の `<home>` はホームディレクトリの記法であり、リンクではない。上記の実在リンクの主張は正本文書にだけ適用する。本番URL・イメージ名・ポート・ダイジェストなどの数値の正本は [INFRASTRUCTURE](operations/INFRASTRUCTURE.md) と [API](specifications/API.md) であり、履歴側の重複転記は時点記録として扱う (D20-04/D20-05/D20-06)。
 
-目次: [ai](#ai) / [architecture](#architecture) / [specifications](#specifications) / [security](#security) / [development](#development) / [operations](#operations) / [adr](#adr) / [generated](#generated) / [履歴スナップショット](#履歴スナップショット)
+目次: [ai](#ai) / [architecture](#architecture) / [specifications](#specifications) / [security](#security) / [development](#development) / [operations](#operations) / [adr](#adr) / [generated](#generated) / [未リンクツリーへのポインタ](#未リンクツリーへのポインタ) / [履歴スナップショット](#履歴スナップショット)
 
 ## 正本・履歴の区分
 
@@ -97,6 +97,21 @@
 - [REQUIREMENTS-TRACEABILITY.json](generated/REQUIREMENTS-TRACEABILITY.json)
 
 自動生成、手編集禁止。再生成: `node poc/bin/gen-codemap.mjs` (repo rootから)。生成器が上記4件すべてを書き出す (REQUIREMENTS-TRACEABILITY.json の写像も生成器内蔵の curated mapping が正本)。再生成手順と差分の確認方法は [COMMANDS.md](development/COMMANDS.md) を参照。
+
+## 未リンクツリーへのポインタ
+
+下のツリーは個別ファイルへのリンクを本索引へ置かず、入口ファイルから辿る。現行主張の出典は各ツリーの入口ファイルが案内する正本であり、ツリー内の時点記録・レビュー記録を現行主張として引用しない。件数は転記せず、`find docs -name '*.md' | wc -l` と本索引のリンクの差分で実測する。
+
+| ツリー | 入口 | 扱い |
+|---|---|---|
+| `docs/adr/` | [ADR INDEX](adr/INDEX.md) | 個別 ADR への案内は ADR INDEX が正本。本節の「adr」節から辿る |
+| `docs/architecture/additional-design-20261214/` | [追加設計案](architecture/additional-design-20261214/00-README.md) | 2026-12-14 提案・未承認の設計候補。個別ファイル（01〜13）は入口から辿る |
+| `docs/design-implementation/` | [IMPLEMENTATION-STATUS](design-implementation/IMPLEMENTATION-STATUS.md) | 設計実装系の仕様群。現行の正本は各ファイル冒頭の案内に従う |
+| `docs/goal-2026-12-14/` | [FINAL-REPORT](goal-2026-12-14/FINAL-REPORT.md) | Goal 実施時の時点記録（履歴）。現行主張の出典にしない |
+| `docs/ui-review-2026-12-14/` | [UI-UX-CRITICAL-REVIEW](ui-review-2026-12-14/UI-UX-CRITICAL-REVIEW.md) | UI レビュー時点の記録（履歴）。現行仕様は [REPORT-SPEC](specifications/REPORT-SPEC.md) 等の正本から辿る |
+| `docs/security/` の追加ファイル | [EXCEPTIONS](security/EXCEPTIONS.md) | `ALLFIX_LEDGER`・`F02_*`・監査記録等は時点記録。現行の不変条件は [SECURITY-POLICY](security/SECURITY-POLICY.md) を正とする |
+| `docs/operations/BROKER-SEPARATION-DESIGN.md` | [BROKER-SEPARATION-DESIGN](operations/BROKER-SEPARATION-DESIGN.md) | ブローカー分離の設計記録。現行運用の正本は [INFRASTRUCTURE](operations/INFRASTRUCTURE.md) |
+| `docs/history/` | [REPORT_DESIGN](history/REPORT_DESIGN.md) | 履歴（草案）。現行の免責文の正本はコード `REPORT_DISCLAIMER`（[REPORT-SPEC](specifications/REPORT-SPEC.md)） |
 
 ## 履歴スナップショット
 

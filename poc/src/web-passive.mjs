@@ -12,7 +12,10 @@ import { Resolver } from 'node:dns/promises';
 import { request as httpRequestImpl } from 'node:http';
 import { request as httpsRequestImpl } from 'node:https';
 import { BlockList, isIPv4 as isIPv4Address } from 'node:net';
+import { Readable, Transform, Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { checkServerIdentity, connect as tlsConnect } from 'node:tls';
+import { createGunzip, createInflate } from 'node:zlib';
 import { getOwnOrigin } from './own-host.mjs';
 import { NONPUBLIC_CIDRS } from './nonpublic.mjs';
 import { RESPONSE_HEADER_NAMES } from './detect/fingerprints.mjs';
@@ -686,27 +689,108 @@ function cookieCheck(setCookie, httpStatus, method) {
             : 'Set-Cookie ヘッダーを受信しましたが、属性を判読できませんでした。') + SCRIPT_COOKIES_UNVERIFIED,
     };
 }
+function contentDecoders(encoding) {
+    if (encoding === undefined)
+        return [];
+    if (typeof encoding !== 'string')
+        return null;
+    const tokens = encoding.split(',')
+        .map((token) => token.trim().toLowerCase())
+        .filter((token) => token.length > 0);
+    const decoders = [];
+    // 符号化は適用順に並ぶため、復号は逆順に行う。
+    for (let index = tokens.length - 1; index >= 0; index -= 1) {
+        const token = tokens[index];
+        if (token === undefined || token === 'identity')
+            continue;
+        if (token === 'gzip' || token === 'x-gzip')
+            decoders.push(createGunzip());
+        else if (token === 'deflate')
+            decoders.push(createInflate());
+        else
+            return null;
+    }
+    return decoders;
+}
+async function inflateCollected(raw, decoders, maxOutputBytes, truncate) {
+    if (!decoders.length) {
+        if (raw.length <= maxOutputBytes)
+            return { kind: 'ok', bytes: raw, truncated: false };
+        return truncate ? { kind: 'ok', bytes: raw.subarray(0, maxOutputBytes), truncated: true } : { kind: 'overflow' };
+    }
+    const chunks = [];
+    let length = 0;
+    const overflowState = { overflow: false };
+    const sink = new Writable({
+        write(chunk, _encoding, callback) {
+            if (length + chunk.length > maxOutputBytes) {
+                const room = maxOutputBytes - length;
+                if (room > 0)
+                    chunks.push(chunk.subarray(0, room));
+                length = maxOutputBytes;
+                overflowState.overflow = true;
+                callback(new Error('decoded body exceeded its limit'));
+                return;
+            }
+            chunks.push(chunk);
+            length += chunk.length;
+            callback();
+        },
+    });
+    try {
+        await pipeline([Readable.from([raw]), ...decoders, sink]);
+    }
+    catch {
+        if (overflowState.overflow && truncate)
+            return { kind: 'ok', bytes: Buffer.concat(chunks, length), truncated: true };
+        return overflowState.overflow ? { kind: 'overflow' } : { kind: 'error' };
+    }
+    return { kind: 'ok', bytes: Buffer.concat(chunks, length), truncated: false };
+}
+// 応答本文を符号化に応じて復号しながら集める。入力（圧縮後）と出力（復号後）の両方に上限を掛け、
+// 上限超過は overflow、未対応符号化・復号失敗は error として返す（例外は外へ出さない）。
+// truncate のときだけ出力上限で切り捨て、その旨を truncated として返す。
+async function collectBody(response, encoding, maxOutputBytes, maxInputBytes, truncate) {
+    const decoders = contentDecoders(encoding);
+    if (decoders === null)
+        return { kind: 'error' };
+    const chunks = [];
+    let collectedLength = 0;
+    let inputTruncated = false;
+    try {
+        for await (const chunk of response) {
+            if (collectedLength + chunk.length > maxInputBytes) {
+                if (!truncate)
+                    return { kind: 'overflow' };
+                inputTruncated = true;
+                break;
+            }
+            chunks.push(chunk);
+            collectedLength += chunk.length;
+        }
+    }
+    catch {
+        return { kind: 'error' };
+    }
+    const inflated = await inflateCollected(Buffer.concat(chunks, collectedLength), decoders, maxOutputBytes, truncate);
+    // 圧縮途中で入力を打ち切った場合は復号結果も不完全なため、切り捨てには数えない。
+    if (inflated.kind === 'ok' && inputTruncated && decoders.length > 0 && !inflated.truncated)
+        return { kind: 'error' };
+    return inflated;
+}
 async function captureHtml(response, signal) {
     const type = response.headers['content-type'];
     const encoding = response.headers['content-encoding'];
     const charset = typeof type === 'string' ? /;\s*charset\s*=\s*"?([^"\s;]+)/i.exec(type)?.[1] : null;
     if (!isSuccessfulResponse(response.statusCode)
         || typeof type !== 'string' || !/^text\/html(?:\s*;|$)/i.test(type)
-        || (encoding !== undefined && (typeof encoding !== 'string' || encoding.toLowerCase() !== 'identity'))
         || Number(response.headers['content-length']) > MAX_HTML_BYTES)
         return null;
     try {
-        const chunks = [];
-        let length = 0;
-        for await (const chunk of response) {
-            length += chunk.length;
-            if (length > MAX_HTML_BYTES)
-                return null;
-            chunks.push(chunk);
-        }
-        if (signal.aborted || response.complete !== true)
+        const collected = await collectBody(response, encoding, MAX_HTML_BYTES, MAX_HTML_BYTES, false);
+        if (collected.kind !== 'ok' || signal.aborted || response.complete !== true)
             return null;
-        const bytes = Buffer.concat(chunks, length);
+        const bytes = collected.bytes;
         // WHATWG encoding determination: a leading BOM is authoritative over the
         // transport charset. Keep it visible downstream as U+FEFF so that
         // inspectPublicHtml credits the declaration; UTF-16 BOMs decode with
@@ -730,8 +814,9 @@ async function captureHtml(response, signal) {
 }
 // Bounded prefix of an already-received 400-599 root body (error-response
 // capture spec sections 3.1/6). Text/html, text/plain and application/json
-// only; never inflates and never throws into requestRoot. The snippet is
-// for in-process detection only and must never enter a returned report.
+// only; gzip/deflate bodies are inflated under the same byte caps and no
+// failure here ever throws into requestRoot. The snippet is for in-process
+// detection only and must never enter a returned report.
 const ERROR_SNIPPET_TYPES = /^(?:text\/html|text\/plain|application\/json)(?:\s*;|$)/i;
 async function captureErrorSnippet(response, signal) {
     const none = { body: null, truncated: false };
@@ -741,29 +826,16 @@ async function captureErrorSnippet(response, signal) {
         const charset = typeof type === 'string' ? /;\s*charset\s*=\s*"?([^"\s;]+)/i.exec(type)?.[1] : null;
         if (!isErrorResponse(response.statusCode)
             || typeof type !== 'string' || !ERROR_SNIPPET_TYPES.test(type)
-            || (encoding !== undefined && (typeof encoding !== 'string' || encoding.toLowerCase() !== 'identity'))
             || (charset !== undefined && charset !== null && charset !== '' && !/^utf-?8$/i.test(charset)))
             return none;
-        const chunks = [];
-        let length = 0;
-        let truncated = false;
-        for await (const chunk of response) {
-            if (length + chunk.length > MAX_ERROR_SNIPPET_BYTES) {
-                const room = MAX_ERROR_SNIPPET_BYTES - length;
-                if (room > 0)
-                    chunks.push(chunk.subarray(0, room));
-                length = MAX_ERROR_SNIPPET_BYTES;
-                truncated = true;
-                break;
-            }
-            chunks.push(chunk);
-            length += chunk.length;
-        }
-        if (signal.aborted || (response.complete !== true && !truncated))
+        const collected = await collectBody(response, encoding, MAX_ERROR_SNIPPET_BYTES, MAX_HTML_BYTES, true);
+        if (collected.kind !== 'ok')
+            return none;
+        if (signal.aborted || (response.complete !== true && !collected.truncated))
             return none;
         return {
-            body: new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, length)),
-            truncated,
+            body: new TextDecoder('utf-8', { fatal: true }).decode(collected.bytes),
+            truncated: collected.truncated,
         };
     }
     catch {
@@ -774,24 +846,19 @@ async function readScriptResponse(response, signal) {
     const status = response.statusCode;
     const contentType = (headerFieldText(response.headers['content-type']).split(';', 1)[0] ?? '').trim();
     const encoding = response.headers['content-encoding'];
-    if (status !== 200 || (encoding !== undefined && (typeof encoding !== 'string' || encoding.toLowerCase() !== 'identity')))
+    if (status !== 200 || contentDecoders(encoding) === null)
         return { status };
     if (!SCRIPT_TYPE.test(contentType))
         return { status, contentType: contentType || 'unknown', body: Buffer.alloc(0) };
     if (Number(response.headers['content-length']) > SCRIPT_BYTES) {
         return { status, contentType, body: Buffer.alloc(0), truncated: true };
     }
-    const chunks = [];
-    let length = 0;
-    for await (const chunk of response) {
-        length += chunk.length;
-        if (length > SCRIPT_BYTES)
-            return { status, contentType, body: Buffer.alloc(0), truncated: true };
-        chunks.push(chunk);
-    }
-    if (signal.aborted || response.complete !== true)
+    const collected = await collectBody(response, encoding, SCRIPT_BYTES, SCRIPT_BYTES, false);
+    if (collected.kind === 'overflow')
+        return { status, contentType, body: Buffer.alloc(0), truncated: true };
+    if (collected.kind !== 'ok' || signal.aborted || response.complete !== true)
         return { status };
-    return { status, contentType, body: Buffer.concat(chunks, length) };
+    return { status, contentType, body: collected.bytes };
 }
 // One reader per audit. The caller supplies the public IPv4 from the root HTTPS pass.
 export function createPinnedScriptReader(host, address, { httpsRequest = requestHttps, signal: externalSignal } = {}) {
@@ -824,7 +891,7 @@ export function createPinnedScriptReader(host, address, { httpsRequest = request
                 agent: false,
                 method: 'GET',
                 path: url.pathname + url.search,
-                headers: { host, connection: 'close', 'accept-encoding': 'identity' },
+                headers: { host, connection: 'close', 'accept-encoding': 'gzip, deflate' },
                 maxHeaderSize: 16_384,
                 signal,
             }, (response) => {
@@ -842,21 +909,13 @@ const TEXT_BYTES = 1024 * 1024;
 async function captureText(response, signal) {
     const encoding = response.headers['content-encoding'];
     if (!isSuccessfulResponse(response.statusCode)
-        || (encoding !== undefined && (typeof encoding !== 'string' || encoding.toLowerCase() !== 'identity'))
         || Number(response.headers['content-length']) > TEXT_BYTES)
         return null;
     try {
-        const chunks = [];
-        let length = 0;
-        for await (const chunk of response) {
-            length += chunk.length;
-            if (length > TEXT_BYTES)
-                return null;
-            chunks.push(chunk);
-        }
-        if (signal.aborted || response.complete !== true)
+        const collected = await collectBody(response, encoding, TEXT_BYTES, TEXT_BYTES, false);
+        if (collected.kind !== 'ok' || signal.aborted || response.complete !== true)
             return null;
-        return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, length));
+        return new TextDecoder('utf-8', { fatal: true }).decode(collected.bytes);
     }
     catch {
         return null;
@@ -902,7 +961,7 @@ export function createPinnedPageReader(host, address, { httpsRequest = requestHt
             agent: false,
             method: 'GET',
             path: url.pathname + url.search,
-            headers: { host, connection: 'close', 'accept-encoding': 'identity' },
+            headers: { host, connection: 'close', 'accept-encoding': 'gzip, deflate' },
             maxHeaderSize: 16_384,
             signal,
         }, (response) => {
@@ -942,7 +1001,7 @@ function requestRoot(host, address, send, { secure, includeHtml = false, onCerti
             agent: false,
             method,
             path: '/',
-            headers: { host, connection: 'close', ...(includeHtml && { 'accept-encoding': 'identity' }) },
+            headers: { host, connection: 'close', ...(includeHtml && { 'accept-encoding': 'gzip, deflate' }) },
             maxHeaderSize: 16_384,
             signal,
         }, (response) => {
@@ -1268,7 +1327,7 @@ function frameAncestorsAllowsToken(token) {
 // Absence of both is 'review', not 'missing': a page may be embedded on
 // purpose, so the administrator must confirm intent. Like the neighboring
 // header rows this row carries no scoreable flag (scored by default).
-function frameCheck(headers, method) {
+function frameCheck(headers, method, receivedNote = '') {
     // 等級は CLI 簡易診断（evaluateFrame）から付ける。状態（両方なしは要確認）は従来どおりローカルで決める。
     const cspEvaluation = evaluateCsp(headers['content-security-policy']);
     const frameEvaluation = evaluateFrame({ xfo: headers['x-frame-options'], csp: cspEvaluation });
@@ -1295,30 +1354,35 @@ function frameCheck(headers, method) {
             parts.push('CSP frame-ancestors で制限');
         return {
             ...details, status: 'observed', observedValue: parts.join(' / '),
-            evidence: 'フレーム埋め込みを制限する設定を確認しました。ブラウザーでの実際の埋め込み可否は未確認です。',
+            evidence: `フレーム埋め込みを制限する設定を確認しました。ブラウザーでの実際の埋め込み可否は未確認です。${receivedNote}`,
         };
     }
     const present = xfo !== '' || Array.isArray(xfoRaw) || ancestors !== null;
     return {
         ...details, status: 'review',
         observedValue: present ? 'ヘッダーはありますが、埋め込み制限を確認できませんでした。' : 'X-Frame-Options・frame-ancestors なし',
-        evidence: present
+        evidence: (present
             ? '埋め込み制限のヘッダーはありますが、制限として確認できませんでした。'
-            : 'X-Frame-Options も CSP frame-ancestors も応答に確認できませんでした。',
+            : 'X-Frame-Options も CSP frame-ancestors も応答に確認できませんでした。') + receivedNote,
     };
 }
-function evaluateHeaders(headers, httpStatus, method) {
-    if (!isSuccessfulResponse(httpStatus)) {
-        const received = Number.isInteger(httpStatus);
+function evaluateHeaders(headers, httpStatus, method, unreceivedEvidence) {
+    if (typeof httpStatus !== 'number' || !Number.isInteger(httpStatus)) {
+        // 応答を受信できなかった場合だけ未評価とし、理由は証跡に明示する。
         return [{
                 id: 'head-response', category: 'headers', status: 'unverified', title: `公開ルートの ${method} 応答`, analysis: STATIC,
-                evidence: received ? `HTTP ${String(httpStatus)} のためページ設定は未評価です。リダイレクト先には接続していません。` : 'HTTPS の検証が完了せず、ページ設定は未評価です。',
+                evidence: unreceivedEvidence,
                 recommendation: `対象 URL とルートの ${method} 応答を管理者が確認する。`,
-                criterion: `公開ルートの ${method} が 2xx を返した場合にヘッダーを評価します。`,
-                observedValue: received ? `HTTP ${String(httpStatus)}` : 'HTTPS 応答なし',
-                verify: `サイト側で ${method} 応答を確認し、2xx を返す公開ルートを再診断してください。`,
+                criterion: `公開ルートの ${method} 応答を受信できた場合は、ステータスにかかわらず受信ヘッダーを項目別に評価します。応答を受信できない場合は未評価です。`,
+                observedValue: 'HTTPS 応答なし',
+                verify: `サイト側で ${method} 応答を確認し、再診断してください。`,
             }];
     }
+    // 応答を受信できた以上、ステータスにかかわらず受信済みヘッダーは項目別に判定する。
+    // 非 2xx の場合はステータスと取得方法（GET/HEAD）の差異を証跡に明示する。
+    const receivedNote = isSuccessfulResponse(httpStatus)
+        ? ''
+        : ` HTTP ${String(httpStatus)} の ${method} 応答で受信したヘッダーです（2xx 応答ではありませんが、受信済みのヘッダーとして項目別に判定します）。`;
     return [...HEADER_CHECKS.map(({ id, title, field, sourceUrl, assess, evidence, review, recommendation, criterion, observe, verify }) => {
             const rawValue = headers[field];
             const text = headerFieldText(rawValue);
@@ -1327,12 +1391,12 @@ function evaluateHeaders(headers, httpStatus, method) {
             const value = id === 'csp' ? trimAsciiWhitespace(text) : text.trim();
             const details = { id, category: 'headers', title, field, analysis: STATIC, source: `対象ホストの公開 HTTPS ルートの ${method} 応答`, sourceUrl, recommendation, criterion, observedValue: value ? observe(value) : '応答ヘッダーにありません。', verify };
             if (!value)
-                return { ...details, status: 'missing', grade: 'C', evidence: `${field} を応答に確認できませんでした。` };
+                return { ...details, status: 'missing', grade: 'C', evidence: `${field} を応答に確認できませんでした。${receivedNote}` };
             const grade = assess(value);
             return grade === 'S' || grade === 'A'
-                ? { ...details, status: 'observed', grade, evidence }
-                : { ...details, status: 'review', grade, evidence: review ?? '明示的な値を確認しました。サイト要件に照らした確認が必要です。' };
-        }), frameCheck(headers, method)];
+                ? { ...details, status: 'observed', grade, evidence: `${evidence}${receivedNote}` }
+                : { ...details, status: 'review', grade, evidence: `${review ?? '明示的な値を確認しました。サイト要件に照らした確認が必要です。'}${receivedNote}` };
+        }), frameCheck(headers, method, receivedNote)];
 }
 export async function runPassiveAudit(raw, { allowedHosts, onProgress = () => { }, makeResolver = () => new Resolver(), dnsTimeoutMs = DNS_TIMEOUT_MS, httpsRequest = requestHttps, httpRequest = requestHttp, observeHttpRedirect = true, includeHtml = false, detailedHeaders = false, onHtml = () => { }, onAddress = () => { }, onSignalHeaders = () => { }, onErrorResponse = () => { }, onTls = () => { }, onCertificateEvidence, signal, } = {}) {
     const target = validatePassiveTarget(raw, allowedHosts);
@@ -1345,7 +1409,12 @@ export async function runPassiveAudit(raw, { allowedHosts, onProgress = () => { 
         observeHttpRedirect ? requestRoot(host, address, httpRequest, { secure: false, signal }) : null,
     ]);
     const redirect = http.status === 'fulfilled' ? http.value : null;
+    // ルート取得のタイムアウトは診断全体を失敗させず、項目別未確認の部分結果を返す。
+    // 外部 signal による中断（request-aborted）は従来どおり例外とし、部分結果にしない。
+    const rootTimedOut = https.status === 'rejected'
+        && https.reason instanceof PassiveAuditError && https.reason.code === 'request-timeout';
     if (https.status === 'rejected'
+        && !rootTimedOut
         && (!(https.reason instanceof PassiveAuditError) || !isSuccessfulResponse(redirect?.httpStatus))) {
         throw https.reason;
     }
@@ -1362,6 +1431,11 @@ export async function runPassiveAudit(raw, { allowedHosts, onProgress = () => { 
         }
     }
     const method = includeHtml ? 'GET' : 'HEAD';
+    const unreceivedEvidence = rootTimedOut
+        ? '公開ルートの応答が制限時間内に確認できなかったため、ページ設定は未評価です。'
+        : (tls !== null && 'verificationFailure' in tls
+            ? 'HTTPS の証明書検証が完了しなかったため、ページ設定は未評価です。'
+            : 'HTTPS の応答を確認できないため、ページ設定は未評価です。');
     if (httpStatus != null || redirect?.httpStatus != null)
         onAddress(address);
     onProgress('evaluating');
@@ -1395,7 +1469,7 @@ export async function runPassiveAudit(raw, { allowedHosts, onProgress = () => { 
     return {
         target, observedAt: now.toISOString(), httpStatus,
         checks: [
-            ...evaluateHeaders(headers, httpStatus, method),
+            ...evaluateHeaders(headers, httpStatus, method, unreceivedEvidence),
             cookie ?? cookieCheck(undefined, httpStatus, method),
             redirectCheck(redirect, host, target),
             ...tlsChecks(tls, now),

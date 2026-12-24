@@ -195,7 +195,8 @@ test('同じ dedupe_key の指摘は一つにまとめ、深刻度は最大、�
   const merged = required(rawMerged, 'merged finding must exist');
   assert.equal(merged.severity, 'high');
   assert.deepEqual([...merged.sources].sort(), ['wapiti', 'zap']);
-  assert.equal(merged.confidence, CONFIDENCE.estimated);
+  // 両件とも確度を省略するため既定は未確認であり、統合でも推定へ書き上げない。
+  assert.equal(merged.confidence, CONFIDENCE.unverified);
 });
 
 test('CVE が KEV の一覧にあれば kev を立てる（内部用）', () => {

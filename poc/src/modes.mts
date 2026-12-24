@@ -73,7 +73,8 @@ function requireFunction(record: Record<string, unknown>, key: 'mkdir', label: s
 function requireFunction(record: Record<string, unknown>, key: 'mkdtemp', label: string): FsPromisesLike['mkdtemp'];
 function requireFunction(record: Record<string, unknown>, key: 'realpath', label: string): FsPromisesLike['realpath'];
 function requireFunction(record: Record<string, unknown>, key: 'rm', label: string): FsPromisesLike['rm'];
-function requireFunction(record: Record<string, unknown>, key: 'spawnSync', label: string): SpawnSyncFn;
+function requireFunction(record: Record<string, unknown>, key: 'execFile', label: string): ExecFileFn;
+function requireFunction(record: Record<string, unknown>, key: 'spawn', label: string): SpawnChildFn;
 function requireFunction(record: Record<string, unknown>, key: 'createHash', label: string): (algorithm: string) => HashLike;
 function requireFunction(record: Record<string, unknown>, key: 'closeSync', label: string): FsSyncLike['closeSync'];
 function requireFunction(record: Record<string, unknown>, key: 'existsSync', label: string): FsSyncLike['existsSync'];
@@ -201,34 +202,140 @@ interface FsPromisesLike {
 
 const fsPromisesSpecifier: string = 'node:fs/promises';
 const fsPromisesRecord: Record<string, unknown> = moduleRecord(await import(fsPromisesSpecifier), 'node:fs/promises');
-const readFile: FsPromisesLike['readFile'] = requireFunction(fsPromisesRecord, 'readFile', 'node:fs/promises.readFile');
 const writeFile: FsPromisesLike['writeFile'] = requireFunction(fsPromisesRecord, 'writeFile', 'node:fs/promises.writeFile');
 const mkdir: FsPromisesLike['mkdir'] = requireFunction(fsPromisesRecord, 'mkdir', 'node:fs/promises.mkdir');
 const mkdtemp: FsPromisesLike['mkdtemp'] = requireFunction(fsPromisesRecord, 'mkdtemp', 'node:fs/promises.mkdtemp');
 const realpath: FsPromisesLike['realpath'] = requireFunction(fsPromisesRecord, 'realpath', 'node:fs/promises.realpath');
 const rm: FsPromisesLike['rm'] = requireFunction(fsPromisesRecord, 'rm', 'node:fs/promises.rm');
-/** node:child_process の spawnSync（使う欄だけの最小型）。 */
-interface SpawnSyncOptions {
+/** node:child_process の execFile（使う欄だけの最小型。T-024: 同期 spawnSync から非同期化）。 */
+interface ExecFileOptionsLike {
   readonly encoding?: string;
   readonly timeout?: number;
   readonly killSignal?: string;
   readonly maxBuffer?: number;
   readonly input?: ByteBuffer | string;
-  readonly stdio?: readonly string[];
 }
 
-interface SpawnSyncResultLike {
+/** execFile のコールバックエラー（使う欄だけの最小型）。 */
+interface ExecFileErrorLike extends Error {
+  readonly code?: string | number;
+  readonly signal?: string | null;
+  readonly stdout?: unknown;
+  readonly stderr?: unknown;
+}
+
+type ExecFileCallbackFn = (error: ExecFileErrorLike | null, stdout: unknown, stderr: unknown) => void;
+type ExecFileFn = (file: string, args: readonly string[], options: ExecFileOptionsLike, callback: ExecFileCallbackFn) => void;
+
+/** spawn の最小型（input を stdin へ実際に流す経路専用。execFile は非同期版で input を無視するため）。 */
+interface SpawnStreamLike {
+  on(event: 'data', listener: (chunk: ByteBuffer) => void): void;
+  write(data: ByteBuffer | string): boolean;
+  end(): void;
+}
+interface SpawnChildLike {
+  readonly stdin: SpawnStreamLike | null;
+  readonly stdout: SpawnStreamLike | null;
+  readonly stderr: SpawnStreamLike | null;
+  on(event: 'error', listener: (error: Error) => void): void;
+  on(event: 'close', listener: (code: number | null, signal: string | null) => void): void;
+  kill(signal: string): boolean;
+}
+type SpawnChildFn = (file: string, args: readonly string[]) => SpawnChildLike;
+
+/** 非同期実行の結果（spawnSync の戻り値と同じ欄だけを持つ互換形。parseRevocationResult がそのまま読む）。 */
+export interface SpawnSyncResultLike {
   readonly error?: Error | null;
   readonly signal?: string | null;
   readonly status: number | null;
   readonly stdout?: string | null;
+  readonly stderr?: string | null;
 }
-
-type SpawnSyncFn = (command: string, args: readonly string[], options?: SpawnSyncOptions) => SpawnSyncResultLike;
 
 const childProcessSpecifier: string = 'node:child_process';
 const childProcessRecord: Record<string, unknown> = moduleRecord(await import(childProcessSpecifier), 'node:child_process');
-const spawnSync: SpawnSyncFn = requireFunction(childProcessRecord, 'spawnSync', 'node:child_process.spawnSync');
+const execFile: ExecFileFn = requireFunction(childProcessRecord, 'execFile', 'node:child_process.execFile');
+const spawnChildProcess: SpawnChildFn = requireFunction(childProcessRecord, 'spawn', 'node:child_process.spawn');
+
+/**
+ * execFile を Promise 化し、spawnSync の戻り値と同じ形で返す（T-024）。
+ * 非ゼロ終了・起動失敗・上限超過はいずれも例外にせず結果として返し、
+ * 呼び出し側が従来どおり status/stdout/error/signal で判定する。
+ */
+function execFileResult(file: string, args: readonly string[], { timeoutMs, maxBuffer, input }: { readonly timeoutMs: number; readonly maxBuffer: number; readonly input?: ByteBuffer | string }): Promise<SpawnSyncResultLike> {
+  // input がある場合は spawn で stdin へ書き込む（非同期 execFile は input オプションを無視し、相手が EOF 待ちで止まるため）。
+  if (input !== undefined) {
+    return new Promise<SpawnSyncResultLike>((resolvePromise) => {
+      const stdoutChunks: ByteBuffer[] = [];
+      const stderrChunks: ByteBuffer[] = [];
+      let total = 0;
+      let settled = false;
+      const finish = (result: SpawnSyncResultLike): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolvePromise(result);
+      };
+      const collect = (chunks: ByteBuffer[]) => (chunk: ByteBuffer): void => {
+        total += chunk.length;
+        if (total > maxBuffer) {
+          try { child.kill('SIGKILL'); } catch { /* 終了済み */ }
+          finish({ status: null, signal: 'SIGKILL', stdout: '', stderr: '', error: new Error('maxBuffer exceeded') });
+          return;
+        }
+        chunks.push(chunk);
+      };
+      let child: SpawnChildLike;
+      try {
+        child = spawnChildProcess(file, args);
+      } catch (error: unknown) {
+        resolvePromise({ status: null, signal: null, stdout: '', stderr: '', error: error instanceof Error ? error : new Error('unknown spawn error') });
+        return;
+      }
+      const timer: ReturnType<typeof setTimeout> = setTimeout(() => {
+        try { child.kill('SIGKILL'); } catch { /* 終了済み */ }
+        finish({ status: null, signal: 'SIGKILL', stdout: Buffer.from(stdoutChunks.map((c) => c.toString('utf8')).join(''), 'utf8').toString('utf8'), stderr: '', error: new Error('timeout') });
+      }, timeoutMs);
+      child.stdout?.on('data', collect(stdoutChunks));
+      child.stderr?.on('data', collect(stderrChunks));
+      child.on('error', (error: Error) => { finish({ status: null, signal: null, stdout: '', stderr: '', error }); });
+      child.on('close', (code: number | null, signal: string | null) => {
+        finish({
+          status: code, signal,
+          stdout: stdoutChunks.map((c) => c.toString('utf8')).join(''),
+          stderr: stderrChunks.map((c) => c.toString('utf8')).join(''),
+          error: null,
+        });
+      });
+      try {
+        if (child.stdin !== null) { child.stdin.write(input); child.stdin.end(); }
+      } catch { /* close/error 側で解決する */ }
+    });
+  }
+  return new Promise<SpawnSyncResultLike>((resolvePromise) => {
+    const toText = (value: unknown): string => typeof value === 'string' ? value : '';
+    try {
+      execFile(file, args, {
+        encoding: 'utf8', timeout: timeoutMs, killSignal: 'SIGKILL', maxBuffer,
+      }, (error: ExecFileErrorLike | null, stdout: unknown, stderr: unknown) => {
+        if (error !== null) {
+          // 終了コード付きの終了は spawnSync 互換形では error=null（検証器は
+          // verified-revoked を終了コード1で返すため）。spawn 失敗・timeout のみ error を残す。
+          const exitCode: number | null = typeof error.code === 'number' ? error.code : null;
+          resolvePromise({
+            status: exitCode,
+            signal: typeof error.signal === 'string' ? error.signal : null,
+            stdout: toText(stdout), stderr: toText(stderr), error: exitCode !== null ? null : error,
+          });
+        } else {
+          resolvePromise({ status: 0, signal: null, stdout: toText(stdout), stderr: toText(stderr), error: null });
+        }
+      });
+    } catch (error) {
+      resolvePromise({ status: null, signal: null, stdout: '', stderr: '', error: error instanceof Error ? error : new Error('unknown exec error') });
+    }
+  });
+}
 
 /** node:crypto の createHash の戻り値（使う操作だけの最小型）。 */
 interface HashLike {
@@ -447,20 +554,246 @@ export const SECURI_ROOT = join(POC_ROOT, '..');
 export const TOOLS = Object.freeze({
   retire: join(SECURI_ROOT, 'tools/retire/node_modules/.bin/retire'),
   retireRepository: join(SECURI_ROOT, 'retire.js/repository/jsrepository-v5.json'),
-  nuclei: 'nuclei',
+  // T-016: 裸名をやめ、解決時に絶対パスへ寄せる。不在時は ToolResolutionError で fail-closed。
+  get nuclei() { return resolveToolPath('nuclei'); },
   nucleiTemplates: join(SECURI_ROOT, 'tools/nuclei-templates/http'),
   wapiti: join(SECURI_ROOT, 'tools/wapiti-venv/bin/wapiti'),
   nikto: join(SECURI_ROOT, 'tools/nikto/program/nikto.pl'),
   testssl: join(SECURI_ROOT, 'tools/testssl.sh/testssl.sh'),
-  bash5: '/opt/homebrew/bin/bash',
-  openssl3: '/opt/homebrew/opt/openssl@3/bin/openssl',
-  trivy: 'trivy',
-  zap: '/Applications/ZAP.app/Contents/Java/zap.sh',
-  javaHome: '/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home',
+  // macOS 固定パスは環境探索の第一候補に置換し、既定の表示値（存在確認用）として残す。
+  get bash5() { return firstExistingToolPath(['SECURI_BASH_PATH', '/bin/bash', '/usr/bin/bash', '/opt/homebrew/bin/bash'], '/bin/bash'); },
+  get openssl3() { return firstExistingToolPath(['SECURI_OPENSSL_PATH', '/opt/homebrew/opt/openssl@3/bin/openssl', '/usr/local/opt/openssl@3/bin/openssl', '/usr/bin/openssl', '/bin/openssl'], '/opt/homebrew/opt/openssl@3/bin/openssl'); },
+  get trivy() { return resolveToolPath('trivy'); },
+  get zap() { return firstExistingToolPath(['SECURI_ZAP_PATH', '/Applications/ZAP.app/Contents/Java/zap.sh', '/opt/zap/zap.sh', '/usr/local/bin/zap.sh'], '/Applications/ZAP.app/Contents/Java/zap.sh'); },
+  get javaHome() { return firstExistingToolPath(['JAVA_HOME', '/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home', '/opt/homebrew/opt/openjdk/libexec/openjdk.jdk/Contents/Home', '/usr/lib/jvm/default-java'], '/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home'); },
   zapPlanTemplate: join(POC_ROOT, 'zap/plan-lab.template.yaml'),
   // Lazy getter: resolve (and fail closed) only when a run actually reads it.
   get hoResult() { return join(SECURI_ROOT, `results/2026-12-12/http-observatory-${getOwnHost()}.json`); },
 });
+
+/* ---- T-016: ツール解決の統一（絶対パス優先・env 上書き可・不在は fail-closed） ---- */
+
+/** ツール解決に失敗したときの理由付きエラー。tried は順に試した候補を残す。 */
+export class ToolResolutionError extends Error {
+  readonly code = 'tool_resolution_failed';
+  readonly tried: readonly string[];
+  constructor(tool: string, tried: readonly string[], reason?: string) {
+    super(reason ?? `tool_resolution_failed: ${tool} を絶対パスで解決できませんでした（試行: ${tried.join(', ') || 'なし'}）。SECURI_*_PATH で絶対パスを指定してください。`);
+    this.name = 'ToolResolutionError';
+    this.tried = Object.freeze([...tried]);
+  }
+}
+
+/** resolveToolPath の入力（テストでは existsFn/env/pathEnv を差し替える。実バイナリは実行しない）。 */
+export interface ResolveToolPathOptions {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly envOverride?: string | undefined;
+  readonly candidates?: readonly string[];
+  readonly existsFn?: ((path: string) => boolean) | undefined;
+  readonly pathEnv?: string | undefined;
+  readonly binaryName?: string | undefined;
+}
+
+const TOOL_BINARY_NAMES: Readonly<Record<string, string>> = Object.freeze({
+  retire: 'retire', nuclei: 'nuclei', wapiti: 'wapiti', trivy: 'trivy',
+  bash: 'bash', openssl: 'openssl', perl: 'perl', zap: 'zap.sh',
+});
+const TOOL_ENV_KEYS: Readonly<Record<string, string>> = Object.freeze({
+  retire: 'SECURI_RETIRE_PATH', nuclei: 'SECURI_NUCLEI_PATH', wapiti: 'SECURI_WAPITI_PATH',
+  trivy: 'SECURI_TRIVY_PATH', bash: 'SECURI_BASH_PATH', openssl: 'SECURI_OPENSSL_PATH',
+  perl: 'SECURI_PERL_PATH', zap: 'SECURI_ZAP_PATH',
+});
+const TOOL_SYSTEM_DIRS: readonly string[] = Object.freeze(['/usr/local/bin', '/opt/homebrew/bin', '/usr/bin', '/bin']);
+
+/** ツールごとの既定の絶対パス候補（repo 内配置→代表的なシステム配置の順）。 */
+function defaultToolCandidates(tool: string): readonly string[] {
+  const system = TOOL_SYSTEM_DIRS.map((dir) => join(dir, TOOL_BINARY_NAMES[tool] ?? tool));
+  switch (tool) {
+    case 'retire': return [TOOLS.retire, ...system];
+    case 'wapiti': return [TOOLS.wapiti, ...system];
+    case 'nuclei': return [...system, join(os.homedir(), '.local/bin/nuclei')];
+    case 'trivy': return [...system, join(os.homedir(), '.local/bin/trivy')];
+    case 'bash': return ['/bin/bash', '/usr/bin/bash', '/opt/homebrew/bin/bash'];
+    case 'openssl': return ['/opt/homebrew/opt/openssl@3/bin/openssl', '/usr/local/opt/openssl@3/bin/openssl', '/usr/bin/openssl', '/bin/openssl'];
+    case 'perl': return ['/usr/bin/perl', '/usr/local/bin/perl', '/opt/homebrew/bin/perl'];
+    case 'zap': return ['/Applications/ZAP.app/Contents/Java/zap.sh', '/opt/zap/zap.sh', '/usr/local/bin/zap.sh'];
+    default: return system;
+  }
+}
+
+function toolPathExists(existsFn: ((path: string) => boolean) | undefined, path: string): boolean {
+  try {
+    return (existsFn ?? existsSync)(path);
+  } catch {
+    return false;
+  }
+}
+
+/** getter 用の軽い探索（先頭の実在候補、無ければ fallback の表示値。実行可否の判定には使わない）。 */
+function firstExistingToolPath(envOrPaths: readonly string[], fallback: string): string {
+  const env = processEnv();
+  for (const entry of envOrPaths) {
+    if (entry.startsWith('SECURI_') || entry === 'JAVA_HOME') {
+      const value: string | undefined = env[entry];
+      if (typeof value === 'string' && value.trim() !== '' && isAbsolute(value.trim()) && toolPathExists(undefined, value.trim())) return value.trim();
+      continue;
+    }
+    if (toolPathExists(undefined, entry)) return entry;
+  }
+  return fallback;
+}
+
+/**
+ * ツールを絶対パスで解決する（T-016）。優先順: env 上書き（SECURI_*_PATH、絶対パス必須）
+ * → 既定候補 → PATH（絶対パスへ解決して返す）。裸名は返さず、不在・相対上書きは
+ * ToolResolutionError で fail-closed にする（上書きが実在しない場合も候補へ落とさない）。
+ */
+export function resolveToolPath(tool: string, { env = processEnv(), envOverride, candidates, existsFn, pathEnv, binaryName }: ResolveToolPathOptions = {}): string {
+  const tried: string[] = [];
+  const envKey: string | undefined = TOOL_ENV_KEYS[tool];
+  const overrideRaw: string | undefined = envOverride ?? (envKey !== undefined ? env[envKey] : undefined);
+  if (typeof overrideRaw === 'string' && overrideRaw.trim() !== '') {
+    const override = overrideRaw.trim();
+    tried.push(override);
+    if (!isAbsolute(override)) {
+      throw new ToolResolutionError(tool, tried, `tool_resolution_failed: ${tool} の上書きパスは絶対パスで指定してください: ${override}`);
+    }
+    if (toolPathExists(existsFn, override)) return resolve(override);
+    throw new ToolResolutionError(tool, tried, `tool_resolution_failed: ${tool} の上書きパスが存在しません: ${override}`);
+  }
+  // PATH を候補より先に解決する（運用者の PATH とテスト用スタブを尊重し、版照合は
+  // ensureTool 側で fail-closed にする。T-016統合是正）。
+  const name = binaryName ?? TOOL_BINARY_NAMES[tool] ?? tool;
+  for (const dir of (pathEnv ?? env['PATH'] ?? '').split(':')) {
+    if (dir === '') continue;
+    const candidate = join(dir, name);
+    tried.push(candidate);
+    if (toolPathExists(existsFn, candidate)) return candidate;
+  }
+  for (const candidate of candidates ?? defaultToolCandidates(tool)) {
+    if (!isAbsolute(candidate)) continue;
+    tried.push(candidate);
+    if (toolPathExists(existsFn, candidate)) return candidate;
+  }
+  throw new ToolResolutionError(tool, tried);
+}
+
+/* ---- T-016: 起動前の版照合（--version 由来。不一致・不在は fail-closed） ---- */
+
+/** 版確認の期待値（引数と部分一致／正規表現。null は終了コード 0 のみを見る）。 */
+export interface ToolVersionExpectation {
+  readonly args: readonly string[];
+  readonly pattern: string | RegExp | null;
+}
+
+/** 版確認の実行関数（テストでは差し替え、実バイナリは実行しない）。 */
+export type ToolVersionRunner = (file: string, args: readonly string[]) => Promise<SpawnSyncResultLike>;
+export type ToolVersionExpectations = Readonly<Partial<Record<string, ToolVersionExpectation>>>;
+
+/** 既定の版ピン（既存の version 表示文字列由来。T-033 の実バイナリ検証で確定する）。 */
+export const TOOL_VERSION_EXPECTATIONS: Readonly<Record<string, ToolVersionExpectation>> = Object.freeze({
+  retire: Object.freeze({ args: Object.freeze(['--version']), pattern: '6.1.2' }),
+  nuclei: Object.freeze({ args: Object.freeze(['--version']), pattern: '3.11.1' }),
+  wapiti: Object.freeze({ args: Object.freeze(['--version']), pattern: '3.2.3' }),
+  trivy: Object.freeze({ args: Object.freeze(['--version']), pattern: '0.77.0' }),
+  testssl: Object.freeze({ args: Object.freeze(['--version']), pattern: '3.3dev' }),
+  bash: Object.freeze({ args: Object.freeze(['--version']), pattern: /GNU bash/ }),
+  openssl: Object.freeze({ args: Object.freeze(['version']), pattern: /OpenSSL \d/ }),
+  perl: Object.freeze({ args: Object.freeze(['--version']), pattern: /perl/i }),
+  zap: Object.freeze({ args: Object.freeze(['-version']), pattern: /ZAP/i }),
+});
+
+const defaultToolVersionRunner: ToolVersionRunner = (file, args) =>
+  execFileResult(file, args, { timeoutMs: 10000, maxBuffer: 64 * 1024 });
+
+export type ToolVersionResult =
+  | { readonly ok: true; readonly output: string }
+  | { readonly ok: false; readonly code: string; readonly reason: string };
+
+/** 解決済みバイナリの版を起動前に照合する。不一致・失敗・終了コード異常は理由付きで fail-closed。 */
+export async function verifyToolVersion(tool: string, command: string, { expectations, runner = defaultToolVersionRunner, args: argsOverride }: { readonly expectations?: ToolVersionExpectations | undefined; readonly runner?: ToolVersionRunner | undefined; readonly args?: readonly string[] | undefined } = {}): Promise<ToolVersionResult> {
+  const expectation: ToolVersionExpectation | undefined = expectations?.[tool] ?? TOOL_VERSION_EXPECTATIONS[tool];
+  if (expectation === undefined) return { ok: false, code: 'tool_version_unknown', reason: `tool_version_unknown: ${tool} の版の期待値が未設定です。` };
+  const args = argsOverride ?? expectation.args;
+  let run: SpawnSyncResultLike;
+  try {
+    run = await runner(command, args);
+  } catch (error) {
+    return { ok: false, code: 'tool_version_unavailable', reason: `tool_version_unavailable: ${tool} の版を確認できませんでした（${command}）: ${errorMessage(error) ?? errorName(error) ?? 'error'}` };
+  }
+  const output = `${run.stdout ?? ''}\n${run.stderr ?? ''}`;
+  if (run.error !== null && run.error !== undefined) {
+    return { ok: false, code: 'tool_version_unavailable', reason: `tool_version_unavailable: ${tool} の版を確認できませんでした（${command}）: ${errorMessage(run.error) ?? errorCode(run.error) ?? 'error'}` };
+  }
+  if (run.status !== 0) {
+    return { ok: false, code: 'tool_version_mismatch', reason: `tool_version_mismatch: ${tool} の版確認が成功しませんでした（終了コード ${String(run.status === null ? '不明' : run.status)}、${command}）。` };
+  }
+  const pattern = expectation.pattern;
+  const matched = pattern === null || (typeof pattern === 'string' ? output.includes(pattern) : pattern.test(output));
+  if (!matched) {
+    const expected = typeof pattern === 'string' ? pattern : pattern.source;
+    return { ok: false, code: 'tool_version_mismatch', reason: `tool_version_mismatch: ${tool} の版が期待値と一致しません（期待: ${expected}、${command}）。出力: ${output.trim().slice(0, 200)}` };
+  }
+  return { ok: true, output: output.trim() };
+}
+
+export type EnsureToolResult =
+  | { readonly ok: true; readonly command: string; readonly output: string }
+  | { readonly ok: false; readonly code: string; readonly reason: string; readonly command: string };
+
+/** 解決＋版照合をまとめた起動前検証。不在・不一致は理由付きで fail-closed にする。 */
+export async function ensureTool(tool: string, { command, resolution, expectations, runner, args }: { readonly command?: string | undefined; readonly resolution?: ResolveToolPathOptions | undefined; readonly expectations?: ToolVersionExpectations | undefined; readonly runner?: ToolVersionRunner | undefined; readonly args?: readonly string[] | undefined } = {}): Promise<EnsureToolResult> {
+  let resolved = command;
+  if (resolved === undefined) {
+    try {
+      resolved = resolveToolPath(tool, resolution);
+    } catch (error) {
+      const reason = error instanceof ToolResolutionError ? error.message : `tool_resolution_failed: ${tool} を解決できませんでした: ${errorMessage(error) ?? 'error'}`;
+      return { ok: false, code: 'tool_not_found', reason, command: '' };
+    }
+  }
+  const verified = await verifyToolVersion(tool, resolved, { expectations, runner, args });
+  if (!verified.ok) return { ok: false, code: verified.code, reason: verified.reason, command: resolved };
+  return { ok: true, command: resolved, output: verified.output };
+}
+
+/** ensureTool の失敗を ToolRun（失敗記録）にする。 */
+function toolFailureRun(label: string, command: string, code: string, reason: string): ToolRun {
+  return incompleteToolRun({ label, command, failed: true, failure: reason, code });
+}
+
+/* ---- T-025: ツール出力ファイルの読戻し上限（超過は unverified 側へ倒す） ---- */
+
+/** ツール出力ファイルの読戻し上限（exec.mts のストリーム上限と同じ 8 MiB）。 */
+export const TOOL_OUTPUT_MAX_BYTES = 8 * 1024 * 1024;
+
+/** 上限付きでツール出力を読む。超過・欠落・symlink は null（呼び出し側が unverified 化する）。 */
+export function readToolOutputText(file: string, limit: number = TOOL_OUTPUT_MAX_BYTES): string | null {
+  try {
+    return readBoundedSync(file, limit).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+/** 上限付きでツール出力を JSON として読む。超過時は理由を error に残し value は null。 */
+export function readToolOutputJson(file: string, limit: number = TOOL_OUTPUT_MAX_BYTES): { readonly value: unknown; readonly error: string | null } {
+  let text: string;
+  try {
+    text = readBoundedSync(file, limit).toString('utf8');
+  } catch (error) {
+    if (!existsSync(file)) return { value: null, error: '出力ファイルなし' };
+    const message = errorMessage(error) ?? '';
+    if (message.includes('Invalid offline evidence file')) return { value: null, error: '出力ファイルが上限を超えているか通常ファイルではありません' };
+    return { value: null, error: `出力の読み取りに失敗（${errorName(error) ?? 'Error'}）` };
+  }
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return { value: parsed, error: null };
+  } catch (error) {
+    return { value: null, error: `出力の解析に失敗（${errorName(error) ?? 'Error'}）` };
+  }
+}
 
 // ---- 同意の再検証（診断経路） ----
 //
@@ -544,13 +877,31 @@ function consentKindForMode(map: Readonly<Record<string, DiagnosisKind>>, mode: 
   return map[mode];
 }
 
+let cliConsentUnsetWarned = false;
+
+function isTextWriteFn(value: unknown): value is (chunk: string) => void {
+  return typeof value === 'function';
+}
+
 export async function resolveCliConsentRecord({ consentStore, mode, host, now = new Date() }: {
   readonly consentStore?: CliConsentStoreLike | undefined;
   readonly mode: string;
   readonly host: string;
   readonly now?: ConsentTimeInput;
 }): Promise<ConsentRecord | null> {
-  if (consentStore === undefined) return null;
+  if (consentStore === undefined) {
+    // T-001統合分: ストア無しは従来互換で通過させるが、無検証であることを一度だけ警告する。
+    if (!cliConsentUnsetWarned) {
+      cliConsentUnsetWarned = true;
+      const proc: unknown = globalThis.process;
+      const stderr: unknown = isRecord(proc) ? proc['stderr'] : undefined;
+      const write: unknown = isRecord(stderr) ? stderr['write'] : undefined;
+      if (isTextWriteFn(write)) {
+        write.call(stderr, '[securi] 警告: 同意ストアが設定されていないため、CLI診断の同意検証は行われません（所有権の確認は呼び出し側の責任です）。\n');
+      }
+    }
+    return null;
+  }
   const kind: DiagnosisKind | undefined = consentKindForMode(CLI_CONSENT_KIND_BY_MODE, mode);
   if (kind === undefined) throw new Error(`同意ゲートが未対応のモードです: ${mode}`);
   const record = await findConsentRecordForDiagnosis(consentStore, host, kind, now);
@@ -600,6 +951,9 @@ export interface RunSimpleOptions {
   readonly consentNowFn?: () => number | Date;
   readonly consentSetTimeoutFn?: (handler: () => unknown, ms: number) => unknown;
   readonly consentClearTimeoutFn?: (handle: unknown) => void;
+  readonly toolResolution?: ResolveToolPathOptions | undefined;
+  readonly toolVersions?: ToolVersionExpectations | undefined;
+  readonly versionRunner?: ToolVersionRunner | undefined;
 }
 
 /** 評価項目から作る指摘1件（Finding の一部だけを持つ従来の形のまま）。 */
@@ -646,7 +1000,7 @@ export interface RunSimpleResult {
   readonly page: { readonly finalUrl: string; readonly status: number };
 }
 
-export async function runSimple({ target, runDir, dkimSelector, now = new Date(), consentStore, consentRecord, consentIntervalMs, consentNowFn, consentSetTimeoutFn, consentClearTimeoutFn }: RunSimpleOptions): Promise<RunSimpleResult> {
+export async function runSimple({ target, runDir, dkimSelector, now = new Date(), consentStore, consentRecord, consentIntervalMs, consentNowFn, consentSetTimeoutFn, consentClearTimeoutFn, toolResolution, toolVersions, versionRunner }: RunSimpleOptions): Promise<RunSimpleResult> {
   const start = performance.now();
   const log: LogEntry[] = [];
   const targetInfo = classifyTarget(target);
@@ -685,7 +1039,7 @@ export async function runSimple({ target, runDir, dkimSelector, now = new Date()
   // 一括取得の途中でも止める: 各取得の直前に再検証し、取得中は信号で中断する。
   const scripts = await fetchScripts(html.sameOriginScripts, { outDir: jsDir, log, signal: gate.signal, assertConsent: () => { gate.assertConsent(); } });
   gate.assertConsent();
-  const retire = await runRetireOn(jsDir, runDir, { signal: gate.signal });
+  const retire = await runRetireOn(jsDir, runDir, { signal: gate.signal, toolResolution, toolVersions, versionRunner });
   gate.assertConsent();
   const evaluation = evaluateSite({
     now,
@@ -702,7 +1056,7 @@ export async function runSimple({ target, runDir, dkimSelector, now = new Date()
     retireError: retire.summary.error,
     jsFetched: scripts.length,
   });
-  const hoReference = await readHoReference();
+  const hoReference = readHoReference();
   // 保存名（01.js …）から元の URL を引けるようにし、版の抽出に URL を使えるようにする（A3 の指摘）。
   const urlByFile = Object.fromEntries(scripts.map((s) => [s.file, s.url]));
   const retireReportPresent: boolean = retire.report !== null && retire.report !== undefined;
@@ -781,28 +1135,30 @@ function incompleteToolRun(fields: {
   };
 }
 
-async function runRetireOn(jsDir: string, runDir: string, { signal }: { readonly signal?: AbortSignal | null | undefined } = {}): Promise<RetireOnResult> {
+async function runRetireOn(jsDir: string, runDir: string, { signal, toolResolution, toolVersions, versionRunner }: { readonly signal?: AbortSignal | null | undefined; readonly toolResolution?: ResolveToolPathOptions | undefined; readonly toolVersions?: ToolVersionExpectations | undefined; readonly versionRunner?: ToolVersionRunner | undefined } = {}): Promise<RetireOnResult> {
   const outputFile = join(runDir, 'tool-outputs/retire.json');
   const cacheDir = join(SECURI_ROOT, 'poc/cache/retire');
   await mkdir(dirname(outputFile), { recursive: true });
   await mkdir(cacheDir, { recursive: true });
   const retireArgs: readonly string[] = ['--path', jsDir, '--jsrepo', TOOLS.retireRepository, '-v', '--outputformat', 'json', '--outputpath', outputFile, '--cachedir', cacheDir, '--exitwith', '0'];
+  // T-016: 起動前に解決＋版照合をし、不在・不一致は理由付きで fail-closed（実行しない）。
+  const ensured = await ensureTool('retire', { resolution: toolResolution, expectations: toolVersions, runner: versionRunner });
+  if (!ensured.ok) {
+    return { report: null, summary: toolFailureRun('retire', ensured.command, ensured.code, ensured.reason) };
+  }
   const run = await runTool({
     label: 'retire',
-    command: TOOLS.retire,
+    command: ensured.command,
     args: retireArgs,
     cwd: POC_ROOT,
     timeoutMs: 300000,
     signal,
     stdoutFile: join(runDir, 'tool-logs/retire.stdout'),
     stderrFile: join(runDir, 'tool-logs/retire.stderr'),
-  }).catch((error: unknown): ToolRun => incompleteToolRun({ label: 'retire', command: TOOLS.retire, args: retireArgs, error: errorMessage(error) }));
-  let report: unknown = null;
-  try {
-    report = JSON.parse(await readFile(outputFile, 'utf8'));
-  } catch {
-    report = null;
-  }
+  }).catch((error: unknown): ToolRun => incompleteToolRun({ label: 'retire', command: ensured.command, args: retireArgs, error: errorMessage(error) }));
+  // T-025: 出力ファイルの読戻しに上限を付け、超過は未確認として理由を残す。
+  const retireRead = readToolOutputJson(outputFile);
+  const report: unknown = retireRead.value;
   const reportRecord: Record<string, unknown> | null = isRecord(report) ? report : null;
   const reportData: unknown = reportRecord?.['data'];
   // Retire.js は失敗を errors に書いて終了することがある。その場合は判定を未確認にし、理由を残す。
@@ -816,6 +1172,7 @@ async function runRetireOn(jsDir: string, runDir: string, { signal }: { readonly
     && errorsLength !== 0 && errorsLength !== '' && !(typeof errorsLength === 'number' && Number.isNaN(errorsLength));
   const decoded = filterReportRecords(reportData, ['results', 'vulnerabilities']);
   const failure = processFailure(run) ?? run.error
+    ?? (retireRead.error !== null ? `Retire.js の出力が読み取れません（${retireRead.error}）。` : null)
     ?? (!Array.isArray(reportData) ? 'Retire.js の出力が欠落しているか解析できません。' : null)
     ?? incompleteRecords(decoded.rejected)
     ?? (errorsPresent ? 'Retire.js が診断エラーを報告しました。' : null);
@@ -856,13 +1213,16 @@ function incompleteRecords(count: number): string | null {
 function processFailure(run: ToolRun): string | null {
   if (run.outputTruncated || (run.streamError !== null && run.streamError !== '')) return 'ツールログの保存が不完全です。';
   if (run.timedOut) return 'ツールが時間内に終了しませんでした。';
-  if (run.exitCode !== 0) return `ツール終了コード ${run.exitCode === null ? '不明' : String(run.exitCode)}`;
+  if (run.exitCode !== 0) return `ツール終了コード ${String(run.exitCode === null ? '不明' : run.exitCode)}`;
   return null;
 }
 
-async function readHoReference(): Promise<HoReference> {
+function readHoReference(): HoReference {
   try {
-    const raw: unknown = JSON.parse(await readFile(TOOLS.hoResult, 'utf8'));
+    // T-025: 参照ファイルの読戻しにも上限を付ける（超過は失敗形の error として残す）。
+    const hoRead = readToolOutputJson(TOOLS.hoResult);
+    if (hoRead.error !== null) return { file: TOOLS.hoResult, error: hoRead.error };
+    const raw: unknown = hoRead.value;
     // 従来の raw.tests と同じ読み方。JSON が null のときはここで例外になり、catch の失敗形になる。
     const rawRecord: Record<string, unknown> = recordForFieldAccess(raw, 'tests');
     const testsRaw: unknown = rawRecord['tests'] ?? {};
@@ -1045,40 +1405,34 @@ function parseCrlText(text: string): ParsedCrlText {
   };
 }
 
-function opensslCrlText(der: ByteBuffer, command: string): string | null {
-  const run = spawnSync(command, ['crl', '-inform', 'DER', '-noout', '-text'], {
-    input: der, encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', maxBuffer: OFFLINE_CRL_TEXT_MAX_BYTES,
-    stdio: ['pipe', 'pipe', 'ignore'],
-  });
+async function opensslCrlText(der: ByteBuffer, command: string): Promise<string | null> {
+  // T-024: spawnSync をやめ非同期 execFile（stdin は input で流す）にする。
+  const run = await execFileResult(command, ['crl', '-inform', 'DER', '-noout', '-text'], { timeoutMs: 15000, maxBuffer: OFFLINE_CRL_TEXT_MAX_BYTES, input: der });
   return (run.error === null || run.error === undefined) && (run.signal === null || run.signal === undefined || run.signal === '')
     && run.status === 0 && typeof run.stdout === 'string' ? run.stdout : null;
 }
 
 // env 上書き用の検証器実行器（web 経路の配線が使う）。引数の並びは
 // revocation-process.mjs の固定検証器と同じで、実行ファイルだけを差し替える。
-// バイナリが無い・失敗する場合は spawnSync の結果そのまま（error/status）になり、
+// T-024: 同期 spawnSync ではなく非同期 execFile で実行し、イベントループを塞がない。
+// バイナリが無い・失敗する場合は結果そのまま（error/status）になり、
 // parseRevocationResult が例外にして呼び出し側は unknown へ倒す。
 export function offlineVerifierRunner(binaryPath: string): OfflineRunVerifier {
   if (typeof binaryPath !== 'string' || !binaryPath.trim()) {
     throw new TypeError('offlineVerifierRunner: 検証器バイナリのパスを指定してください。');
   }
-  return ({ kind, directory, untrustedChain }) => {
+  return async ({ kind, directory, untrustedChain }) => {
     const { args } = revocationCommand(kind, directory, { untrustedChain });
-    return spawnSync(binaryPath, args, {
-      encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', maxBuffer: REVOCATION_RESULT_MAX_BYTES,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
+    return execFileResult(binaryPath, args, { timeoutMs: 15000, maxBuffer: REVOCATION_RESULT_MAX_BYTES });
   };
 }
 
-// 既定の検証器は固定バイナリ（revocation-process.mjs）。実行できない場合は parseRevocationResult が例外にし、
+// 既定の検証器は固定バイナリ（revocation-process.mjs）。T-024 で非同期 execFile 化。
+// 実行できない場合は parseRevocationResult が例外にし、
 // 呼び出し側は signatureVerified: false として unknown へ倒す。
-function defaultOfflineRunVerifier({ kind, directory, untrustedChain }: { readonly kind: string; readonly directory: string; readonly untrustedChain?: boolean }): SpawnSyncResultLike {
+async function defaultOfflineRunVerifier({ kind, directory, untrustedChain }: { readonly kind: string; readonly directory: string; readonly untrustedChain?: boolean }): Promise<SpawnSyncResultLike> {
   const { file, args } = revocationCommand(kind, directory, { untrustedChain });
-  return spawnSync(file, args, {
-    encoding: 'utf8', timeout: 15000, killSignal: 'SIGKILL', maxBuffer: REVOCATION_RESULT_MAX_BYTES,
-    stdio: ['ignore', 'pipe', 'ignore'],
-  });
+  return execFileResult(file, args, { timeoutMs: 15000, maxBuffer: REVOCATION_RESULT_MAX_BYTES });
 }
 
 function offlineManifestError(message: string): TypeError {
@@ -1269,10 +1623,11 @@ function readOfflineCertificate(path: string, label: string): OfflineCertificate
 async function loadOfflineCrlForCertificate(
   certificate: OfflineRevocationCertificate,
   shared: NormalizedOfflineRevocationManifest,
-  { now, host, opensslCommand, runVerifier, verifierLabel }: {
+  { now, host, opensslCommand, opensslFailure, runVerifier, verifierLabel }: {
     readonly now: Date;
     readonly host: string;
     readonly opensslCommand: string;
+    readonly opensslFailure: string | null;
     readonly runVerifier: OfflineRunVerifier;
     readonly verifierLabel: string;
   },
@@ -1404,14 +1759,15 @@ async function loadOfflineCrlForCertificate(
     leafSha256, issuerSha256, crlSha256, rootsSha256: rootsHash, serialNumber: leaf.serialNumber,
     ...(chainHash !== null ? { chainSha256: chainHash } : {}),
   };
-  const text = opensslCrlText(crlBytes, opensslCommand);
+  // T-024: CRL テキスト化も非同期 execFile（stdin へ DER を流す）。
+  const text = opensslFailure !== null || opensslCommand === '' ? null : await opensslCrlText(crlBytes, opensslCommand);
   const parsed = text === null ? null : parseCrlText(text);
   const parsedIssuerName: string | null = parsed?.issuerName ?? null;
   const parsedThisUpdate: string | null = parsed?.thisUpdate ?? null;
   if (parsed === null || parsed.malformed || parsedIssuerName === null || parsedThisUpdate === null) {
     return fail(
-      ['crl-parse-failed', ...(signatureVerified ? [] : ['signature-not-verified'])],
-      ['CRL を判読できませんでした。'],
+      opensslFailure !== null ? ['openssl-unavailable', ...(signatureVerified ? [] : ['signature-not-verified'])] : ['crl-parse-failed', ...(signatureVerified ? [] : ['signature-not-verified'])],
+      [opensslFailure ?? 'CRL を判読できませんでした。'],
       extra,
     );
   }
@@ -1434,11 +1790,22 @@ async function loadOfflineCrlForCertificate(
 // manifest のローカルファイルだけから保存 CRL の判定結果を作る。通信はしない。
 // 証明書が1件なら単一結果、複数なら証明書番号順の配列を返す（web-tls.mjs の offlineCrl の形）。
 /**
- * CRL 検証に使う既定の OpenSSL。macOS の Homebrew 版があればそれを使い、
- * 無ければ（Linux の本番コンテナや CI など）PATH 上の openssl を使う。
+ * CRL 検証に使う OpenSSL。T-016 で統一した解決規則（env→候補→PATH の絶対パス解決）を使い、
+ * 裸名 "openssl" へはフォールバックしない。不在時は空文字を返し、呼び出し側が
+ * openssl-unavailable として unknown に倒す（診断全体は失敗させない）。
  */
-function defaultOpensslCommand(): string {
-  return existsSync(TOOLS.openssl3) ? TOOLS.openssl3 : "openssl";
+function defaultOpensslCommand(resolution?: ResolveToolPathOptions): string {
+  try {
+    return resolveToolPath('openssl', resolution);
+  } catch {
+    return '';
+  }
+}
+
+/** 明示指定の opensslCommand を絶対パスへ寄せる（裸名はその名前で PATH 探索する）。 */
+function resolveExplicitOpensslCommand(command: string, resolution?: ResolveToolPathOptions): string {
+  if (isAbsolute(command)) return command;
+  return resolveToolPath('openssl', { ...resolution, binaryName: command });
 }
 
 /** loadOfflineCrlRevocation の第2引数。 */
@@ -1447,15 +1814,33 @@ export interface LoadOfflineCrlRevocationOptions {
   readonly host?: string;
   readonly opensslCommand?: string;
   readonly runVerifier?: OfflineRunVerifier;
+  readonly toolResolution?: ResolveToolPathOptions | undefined;
+  readonly toolVersions?: ToolVersionExpectations | undefined;
+  readonly versionRunner?: ToolVersionRunner | undefined;
 }
 
 export async function loadOfflineCrlRevocation(
   manifest: unknown,
-  { now = new Date(), host, opensslCommand = defaultOpensslCommand(), runVerifier }: LoadOfflineCrlRevocationOptions = {},
+  { now = new Date(), host, opensslCommand, runVerifier, toolResolution, toolVersions, versionRunner }: LoadOfflineCrlRevocationOptions = {},
 ): Promise<OfflineRevocationResult | readonly OfflineRevocationResult[]> {
   if (!(now instanceof Date) || Number.isNaN(now.getTime())) throw new TypeError('now は有効な Date を指定してください。');
   if (host !== undefined && (typeof host !== 'string' || !host.trim())) throw new TypeError('host は文字列で指定してください。');
   const normalized = normalizeOfflineRevocationManifest(manifest);
+  // T-016: OpenSSL は証明書ごとに繰り返さず、ここで一度だけ解決＋版照合する。
+  // 失敗時は各証明書を openssl-unavailable の unknown に倒し、診断全体は失敗させない。
+  let resolvedOpenssl = '';
+  let opensslFailure: string | null = null;
+  try {
+    resolvedOpenssl = opensslCommand !== undefined ? resolveExplicitOpensslCommand(opensslCommand, toolResolution) : defaultOpensslCommand(toolResolution);
+    if (resolvedOpenssl === '') {
+      opensslFailure = 'tool_not_found: openssl を絶対パスで解決できませんでした。SECURI_OPENSSL_PATH で絶対パスを指定してください。';
+    } else if (opensslCommand === undefined) {
+      const verified = await verifyToolVersion('openssl', resolvedOpenssl, { expectations: toolVersions, runner: versionRunner });
+      if (!verified.ok) opensslFailure = verified.reason;
+    }
+  } catch (error) {
+    opensslFailure = error instanceof ToolResolutionError ? error.message : `tool_resolution_failed: openssl を解決できませんでした: ${errorMessage(error) ?? 'error'}`;
+  }
   const effectiveHost = host ?? normalized.host;
   const effectiveRunner = runVerifier ?? normalized.runVerifier ?? defaultOfflineRunVerifier;
   const verifierLabel = normalized.verifierLabel
@@ -1473,7 +1858,7 @@ export async function loadOfflineCrlRevocation(
         verifiedAt: new Date().toISOString(),
       })
       : await loadOfflineCrlForCertificate(certificate, normalized, {
-        now, host: effectiveHost, opensslCommand, runVerifier: effectiveRunner, verifierLabel,
+        now, host: effectiveHost, opensslCommand: resolvedOpenssl, opensslFailure, runVerifier: effectiveRunner, verifierLabel,
       }));
   }
   const singleResult = results.length === 1 ? results[0] : undefined;
@@ -1487,6 +1872,9 @@ export interface RunTlsOptions {
   readonly target: string;
   readonly runDir: string;
   readonly offlineRevocation?: unknown;
+  readonly toolResolution?: ResolveToolPathOptions | undefined;
+  readonly toolVersions?: ToolVersionExpectations | undefined;
+  readonly versionRunner?: ToolVersionRunner | undefined;
   readonly consentStore?: CliConsentStoreLike;
   readonly consentRecord?: ConsentRecordSource | null;
   readonly consentIntervalMs?: number;
@@ -1506,7 +1894,7 @@ export interface RunTlsResult {
   readonly offlineCrl?: OfflineRevocationResult | readonly OfflineRevocationResult[];
 }
 
-export async function runTls({ target, runDir, offlineRevocation, consentStore, consentRecord, consentIntervalMs, consentNowFn, consentSetTimeoutFn, consentClearTimeoutFn }: RunTlsOptions): Promise<RunTlsResult> {
+export async function runTls({ target, runDir, offlineRevocation, consentStore, consentRecord, consentIntervalMs, consentNowFn, consentSetTimeoutFn, consentClearTimeoutFn, toolResolution, toolVersions, versionRunner }: RunTlsOptions): Promise<RunTlsResult> {
   const targetInfo = classifyTarget(target);
   assertModeAllowed('tls', targetInfo);
   await resolveCliConsentRecord({ consentStore, mode: 'tls', host: targetInfo.host });
@@ -1525,10 +1913,27 @@ export async function runTls({ target, runDir, offlineRevocation, consentStore, 
   await mkdir(dirname(outputFile), { recursive: true });
   const version = 'testssl.sh 3.3dev';
   const scannedAt = new Date();
+  // T-016: bash と testssl.sh の解決＋版照合を起動前に行い、不在・不一致は実行せず失敗記録にする。
+  const bashEnsured = await ensureTool('bash', { resolution: toolResolution, expectations: toolVersions, runner: versionRunner });
+  const testsslArgsForRun = testsslArgs({ script: TOOLS.testssl, openssl: defaultOpensslCommand(toolResolution) || TOOLS.openssl3, outputFile, host: targetInfo.host });
+  if (!bashEnsured.ok) {
+    const failedRun = toolFailureRun('testssl', bashEnsured.command, bashEnsured.code, bashEnsured.reason);
+    return { findings: [], checks: tlsDetailChecks({ blocker: bashEnsured.reason }, { version }), scannedAt, version, run: { ...failedRun, failed: true, failure: bashEnsured.reason }, entries: 0 };
+  }
+  if (!existsSync(TOOLS.testssl)) {
+    const reason = `tool_not_found: testssl.sh が存在しません: ${TOOLS.testssl}`;
+    const failedRun = toolFailureRun('testssl', bashEnsured.command, 'tool_not_found', reason);
+    return { findings: [], checks: tlsDetailChecks({ blocker: reason }, { version }), scannedAt, version, run: { ...failedRun, failed: true, failure: reason }, entries: 0 };
+  }
+  const testsslVerified = await verifyToolVersion('testssl', bashEnsured.command, { expectations: toolVersions, runner: versionRunner, args: [TOOLS.testssl, '--version'] });
+  if (!testsslVerified.ok) {
+    const failedRun = toolFailureRun('testssl', bashEnsured.command, testsslVerified.code, testsslVerified.reason);
+    return { findings: [], checks: tlsDetailChecks({ blocker: testsslVerified.reason }, { version }), scannedAt, version, run: { ...failedRun, failed: true, failure: testsslVerified.reason }, entries: 0 };
+  }
   const run = await runTool({
     label: 'testssl',
-    command: TOOLS.bash5,
-    args: testsslArgs({ script: TOOLS.testssl, openssl: TOOLS.openssl3, outputFile, host: targetInfo.host }),
+    command: bashEnsured.command,
+    args: testsslArgsForRun,
     cwd: join(SECURI_ROOT, 'tools/testssl.sh'),
     timeoutMs: 1800000,
     stdoutFile: join(runDir, 'tool-logs/testssl.stdout'),
@@ -1537,7 +1942,7 @@ export async function runTls({ target, runDir, offlineRevocation, consentStore, 
     signal: gate.signal,
   });
   gate.assertConsent();
-  const { value: entries, error: outputError } = await readJsonDetailed(outputFile);
+  const { value: entries, error: outputError } = readJsonDetailed(outputFile);
   const status: { readonly state: string; readonly reasons?: readonly (string | null)[] } =
     Array.isArray(entries) ? testsslScanStatus(entries) : { state: 'empty', reasons: [outputError] };
   const findings = normalizeTestssl(Array.isArray(entries) ? entries : [], { mode: 'tls', version, target: redactUrl(target) });
@@ -1567,21 +1972,15 @@ export async function runTls({ target, runDir, offlineRevocation, consentStore, 
   }
 }
 
-async function readJsonOrNull(file: string): Promise<unknown> {
-  try {
-    return JSON.parse(await readFile(file, 'utf8'));
-  } catch {
-    return null;
-  }
+function readJsonOrNull(file: string): unknown {
+  // T-025: 上限付き読戻し（超過は null＝未確認側へ倒す）。形は従来どおり Promise で返す。
+  return readToolOutputJson(file).value;
 }
 
-// 出力の読み込みの結果を、欠落と解析失敗の違いとともに返す（R7-1：解析失敗を「0 件」にしない）。
-async function readJsonDetailed(file: string): Promise<{ value: unknown; error: string | null }> {
-  try {
-    return { value: JSON.parse(await readFile(file, 'utf8')), error: null };
-  } catch (error) {
-    return { value: null, error: errorCode(error) === 'ENOENT' ? '出力ファイルなし' : `出力の解析に失敗（${String(errorName(error))}）` };
-  }
+// 出力の読み込みの結果を、欠落・上限超過と解析失敗の違いとともに返す（R7-1：解析失敗を「0 件」にしない）。
+function readJsonDetailed(file: string): { value: unknown; error: string | null } {
+  // T-025: 上限付き読戻し（超過は error として返し、呼び出し側が未確認化する）。
+  return readToolOutputJson(file);
 }
 
 // ---- 検証環境（Juice Shop）の詳細診断。順番に実行して、処理時間を比べやすくする。----
@@ -1774,6 +2173,9 @@ export interface RunDetailLabOptions {
   readonly zapScript?: string;
   readonly zapPlanTemplate?: string;
   readonly zapExistsFn?: (path: string) => boolean;
+  readonly toolResolution?: ResolveToolPathOptions | undefined;
+  readonly toolVersions?: ToolVersionExpectations | undefined;
+  readonly versionRunner?: ToolVersionRunner | undefined;
 }
 
 /** 詳細 Lab 診断の戻り値。 */
@@ -1783,7 +2185,7 @@ export interface RunDetailLabResult {
   readonly runs: ToolRun[];
 }
 
-export async function runDetailLab({ target, runDir, tools = DEFAULT_LAB_TOOLS, consentStore, consentRecord, consentIntervalMs, consentNowFn, consentSetTimeoutFn, consentClearTimeoutFn, zapScript, zapPlanTemplate, zapExistsFn }: RunDetailLabOptions): Promise<RunDetailLabResult> {
+export async function runDetailLab({ target, runDir, tools = DEFAULT_LAB_TOOLS, consentStore, consentRecord, consentIntervalMs, consentNowFn, consentSetTimeoutFn, consentClearTimeoutFn, zapScript, zapPlanTemplate, zapExistsFn, toolResolution, toolVersions, versionRunner }: RunDetailLabOptions): Promise<RunDetailLabResult> {
   assertLabTarget(target);
   // 未知のツール名は、先のツールを実行する前に拒否する（A7：L-02）。
   const unknown = tools.filter((t) => !LAB_TOOLS.includes(t));
@@ -1803,7 +2205,7 @@ export async function runDetailLab({ target, runDir, tools = DEFAULT_LAB_TOOLS, 
   for (const tool of tools) {
     gate.assertConsent();
     try {
-      const step = await runLabTool(tool, { target, runDir, signal: gate.signal, zapScript, zapPlanTemplate, zapExistsFn });
+      const step = await runLabTool(tool, { target, runDir, signal: gate.signal, zapScript, zapPlanTemplate, zapExistsFn, toolResolution, toolVersions, versionRunner });
       gate.assertConsent();
       // 終了コード、時間超過、出力の欠落のどれかで失敗（ZAP は runLabTool が判定済み）。R1-12、R4-2。
       const failed = step.run.failed ?? (Boolean(processFailure(step.run)) || step.outputOk === false);
@@ -1835,15 +2237,19 @@ interface LabToolStep {
 
 async function runLabTool(
   tool: string,
-  { target, runDir, signal, zapScript, zapPlanTemplate, zapExistsFn }: {
+  { target, runDir, signal, zapScript, zapPlanTemplate, zapExistsFn, toolResolution, toolVersions, versionRunner }: {
     readonly target: string;
     readonly runDir: string;
     readonly signal?: AbortSignal | null | undefined;
     readonly zapScript?: string | undefined;
     readonly zapPlanTemplate?: string | undefined;
     readonly zapExistsFn?: ((path: string) => boolean) | undefined;
+    readonly toolResolution?: ResolveToolPathOptions | undefined;
+    readonly toolVersions?: ToolVersionExpectations | undefined;
+    readonly versionRunner?: ToolVersionRunner | undefined;
   },
 ): Promise<LabToolStep> {
+  const ensureOpts = { resolution: toolResolution, expectations: toolVersions, runner: versionRunner } as const;
   const outDir = join(runDir, 'tool-outputs');
   await mkdir(outDir, { recursive: true });
   const logs = (name: string) => ({
@@ -1853,16 +2259,19 @@ async function runLabTool(
   await mkdir(join(runDir, 'tool-logs'), { recursive: true });
   if (tool === 'nuclei') {
     const file = join(outDir, 'nuclei.jsonl');
+    // T-016: 解決＋版照合を起動前に行い、不在・不一致は実行せず失敗記録にする。
+    const ensured = await ensureTool('nuclei', ensureOpts);
+    if (!ensured.ok) return { run: toolFailureRun('nuclei', ensured.command, ensured.code, ensured.reason), findings: [], outputOk: false };
     const run = await runTool({
       label: 'nuclei',
-      command: TOOLS.nuclei,
+      command: ensured.command,
       args: labToolArgs('nuclei', { target, file }),
       cwd: POC_ROOT,
       timeoutMs: 1800000,
       signal,
       ...logs('nuclei'),
     });
-    const text = await readText(file);
+    const text = readText(file);
     if (text === null) return { run, findings: [], outputOk: false };
     const { findings, rejected } = readNucleiFindings(text, { mode: 'detail', version: 'nuclei 3.11.1', target });
     return { run: rejected ? { ...run, failed: true, failure: `出力の ${String(rejected)} 行は解析できませんでした。` } : run,
@@ -1871,9 +2280,11 @@ async function runLabTool(
   if (tool === 'wapiti') {
     const file = join(outDir, 'wapiti.json');
     const sessionDir = join(runDir, 'tool-outputs/wapiti-session');
+    const ensured = await ensureTool('wapiti', ensureOpts);
+    if (!ensured.ok) return { run: toolFailureRun('wapiti', ensured.command, ensured.code, ensured.reason), findings: [], outputOk: false };
     const run = await runTool({
       label: 'wapiti',
-      command: TOOLS.wapiti,
+      command: ensured.command,
       args: labToolArgs('wapiti', { target, file, sessionDir }),
       cwd: POC_ROOT,
       timeoutMs: 1200000,
@@ -1908,13 +2319,20 @@ async function runLabTool(
     const zapTemplatePath = zapPlanTemplate ?? TOOLS.zapPlanTemplate;
     const preflight = zapPreflight({ zapScript: zapScriptPath, zapPlanTemplate: zapTemplatePath, existsFn: zapExistsFn });
     if (preflight) return { run: zapFailureToolRun(preflight), findings: [], outputOk: false };
+    // T-016: ZAP も起動前に版照合する（存在確認の次に版を確かめ、不一致は実行しない）。
+    const zapVerified = await ensureTool('zap', { command: zapScriptPath, expectations: toolVersions, runner: versionRunner });
+    if (!zapVerified.ok) {
+      return { run: zapFailureToolRun(zapFailureRecord(zapVerified.code, zapVerified.reason, zapScriptPath)), findings: [], outputOk: false };
+    }
     const reportDir = join(outDir, 'zap-report');
     if (/["\\\x00-\x1f\x7f]/.test(reportDir)) throw new Error('報告書の出力先に未対応の文字があります。');
     const homeDir = join(runDir, 'tool-outputs/zap-home');
-    // テンプレートが読めなければ（ディレクトリや権限なし等）起動も出力先作成もしない。
+    // テンプレートが読めなければ（ディレクトリや権限なし・上限超過等）起動も出力先作成もしない（T-025）。
     let template;
     try {
-      template = await readFile(zapTemplatePath, 'utf8');
+      const templateText = readToolOutputText(zapTemplatePath);
+      if (templateText === null) throw new Error('template unreadable');
+      template = templateText;
     } catch {
       return {
         run: zapFailureToolRun(zapFailureRecord('zap_plan_template_not_found', `zap_plan_template_not_found: ZAP plan template not found: ${zapTemplatePath}`, zapScriptPath)),
@@ -1958,9 +2376,16 @@ async function runLabTool(
   }
   if (tool === 'nikto') {
     const file = join(outDir, 'nikto.json');
+    // T-016: perl の解決＋版照合と nikto.pl の存在確認を起動前に行う（裸名 'perl' を使わない）。
+    const ensured = await ensureTool('perl', ensureOpts);
+    if (!ensured.ok) return { run: toolFailureRun('nikto', ensured.command, ensured.code, ensured.reason), findings: [], outputOk: false };
+    if (!existsSync(TOOLS.nikto)) {
+      const reason = `tool_not_found: nikto.pl が存在しません: ${TOOLS.nikto}`;
+      return { run: toolFailureRun('nikto', ensured.command, 'tool_not_found', reason), findings: [], outputOk: false };
+    }
     const run = await runTool({
       label: 'nikto',
-      command: 'perl',
+      command: ensured.command,
       // 既定の構成には含めない（README.md §8）。オプトインの時だけ NIKTO_TUNING で実行する。
       args: labToolArgs('nikto', { target, file }),
       cwd: join(SECURI_ROOT, 'tools/nikto/program'),
@@ -1987,12 +2412,9 @@ async function runLabTool(
   throw new Error(`未知のツールです: ${tool}`);
 }
 
-async function readText(file: string): Promise<string | null> {
-  try {
-    return await readFile(file, 'utf8');
-  } catch {
-    return null;
-  }
+function readText(file: string): string | null {
+  // T-025: 上限付き読戻し（超過は null＝未確認側へ倒す）。
+  return readToolOutputText(file);
 }
 
 // ---- 内部診断（このリポジトリの依存関係。脆弱性のみ）----
@@ -2019,6 +2441,9 @@ export function resolveTrivyCacheDir({ env = processEnv(), homedir = os.homedir(
 export interface RunInternalOptions {
   readonly repoPath: string;
   readonly runDir: string;
+  readonly toolResolution?: ResolveToolPathOptions | undefined;
+  readonly toolVersions?: ToolVersionExpectations | undefined;
+  readonly versionRunner?: ToolVersionRunner | undefined;
 }
 
 /** 内部診断の戻り値。 */
@@ -2027,16 +2452,21 @@ export interface RunInternalResult {
   readonly run: ToolRun & { readonly failed: boolean; readonly failure: string | null };
 }
 
-export async function runInternal({ repoPath, runDir }: RunInternalOptions): Promise<RunInternalResult> {
+export async function runInternal({ repoPath, runDir, toolResolution, toolVersions, versionRunner }: RunInternalOptions): Promise<RunInternalResult> {
   const outputFile = join(runDir, 'tool-outputs/trivy.json');
   await mkdir(dirname(outputFile), { recursive: true });
   // runTool は起動前に tool-logs/ の stdout/stderr ファイルを開くため、呼び出し側が作成済みでなくてもよいよう先に作る。
   await mkdir(join(runDir, 'tool-logs'), { recursive: true });
+  // T-016: 解決＋版照合を起動前に行い、不在・不一致は実行せず失敗として返す。
+  const ensured = await ensureTool('trivy', { resolution: toolResolution, expectations: toolVersions, runner: versionRunner });
+  if (!ensured.ok) {
+    return { findings: [], run: { ...toolFailureRun('trivy', ensured.command, ensured.code, ensured.reason), failed: true, failure: ensured.reason } };
+  }
   // 内部診断では DB を取得しない（オフライン固定）。
   const trivyCacheDir = resolveTrivyCacheDir();
   const run = await runTool({
     label: 'trivy',
-    command: TOOLS.trivy,
+    command: ensured.command,
     args: [
       'fs', '--scanners', 'vuln', '--format', 'json', '--output', outputFile,
       '--disable-telemetry', '--skip-version-check',

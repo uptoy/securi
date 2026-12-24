@@ -5,28 +5,28 @@
   "licenseUrl": "https://github.com/endoflife-date/endoflife.date/blob/master/LICENSE",
   "licenseScopeUrl": "https://github.com/endoflife-date/endoflife.date/discussions/5254",
   "verificationReport": "../../research/S2-data-provenance-20261213.md",
-  "retrievedOn": "2026-12-13",
-  "retrievedOnBasis": "AK308 refresh 2026-12-13T16:18:59Z: bin/fetch-eol.mjs fetched the allowlisted endoflife.date API v1 product URLs; publishedAt 2026-12-13T16:18:59.151Z. Earlier basis was inferred (no fetch record).",
+  "retrievedOn": "2026-12-23",
+  "retrievedOnBasis": "bin/fetch-eol.mjs refresh 2026-12-23T21:04:02.056Z: fetched the allowlisted endoflife.date API v1 product URLs; publishedAt 2026-12-23T21:04:02.056Z.",
   "rawFilesKept": false,
   "rawFilesNote": "元の API 応答は保存されていないため、sha256 の再計算はできない。sha256 は projection.json の digest（投影時に記録した元データの SHA-256）を転記した",
   "products": [
     {
       "product": "jquery",
       "sourceUrl": "https://endoflife.date/api/v1/products/jquery/",
-      "generatedAt": "2026-12-13T11:54:59.000Z",
-      "sha256": "61b6d62f060e8337a4373e9488c2f6f5c2266fa6832005df49708e16bdd0e2b0"
+      "generatedAt": "2026-12-23T07:52:42.000Z",
+      "sha256": "61e7398688e4084e1b2813a966d38f3852d3d3c20018d45b0f0b75c2ebe2f763"
     },
     {
       "product": "vue",
       "sourceUrl": "https://endoflife.date/api/v1/products/vue/",
-      "generatedAt": "2026-12-13T11:54:59.000Z",
-      "sha256": "b80c2d849aa28bba1cd456dc9e514a75dc676f9960ea5624fa28bbe4f7f8a043"
+      "generatedAt": "2026-12-23T07:52:42.000Z",
+      "sha256": "318de24108f039a539844c4bc3bfafc50fce208a6a3bd1f5a7143f542139649d"
     },
     {
       "product": "bootstrap",
       "sourceUrl": "https://endoflife.date/api/v1/products/bootstrap/",
-      "generatedAt": "2026-12-13T11:54:59.000Z",
-      "sha256": "863f7438cfb0da87bbb5739dff7df19ce27f4a3a74624b92a9774bb54ce1ac4d"
+      "generatedAt": "2026-12-23T07:52:42.000Z",
+      "sha256": "6ee4e7f0ef8d74c66f47380025866ff9746499a70c0c3ddb04b6ff1855a2bd77"
     }
   ],
   "freshness": "generatedAt から45日以内のときだけ照合に使う（web-eol.mjs）。この投影は 2027-01-27 11:55（UTC）まで",

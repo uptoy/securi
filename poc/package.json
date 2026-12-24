@@ -10,6 +10,7 @@
   "scripts": {
     "test": "node bin/check-ts-drift.mjs && SECURI_OWN_HOST=${SECURI_OWN_HOST:-example.test} SECURI_CONSENT_INTEGRITY_KEY=${SECURI_CONSENT_INTEGRITY_KEY:-securi-test-only-consent-integrity-key-not-for-production} node --test test/*.test.mjs",
     "test:coverage": "node bin/check-ts-drift.mjs && SECURI_OWN_HOST=${SECURI_OWN_HOST:-example.test} SECURI_CONSENT_INTEGRITY_KEY=${SECURI_CONSENT_INTEGRITY_KEY:-securi-test-only-consent-integrity-key-not-for-production} node --experimental-test-coverage --test-coverage-include='src/**/*.mjs' --test-coverage-lines=90 --test-coverage-branches=85 --test-coverage-functions=90 --test test/*.test.mjs",
+    "test:coverage:report": "SECURI_OWN_HOST=${SECURI_OWN_HOST:-example.test} SECURI_CONSENT_INTEGRITY_KEY=${SECURI_CONSENT_INTEGRITY_KEY:-securi-test-only-consent-integrity-key-not-for-production} node --experimental-test-coverage --test-coverage-include='src/**/*.mjs' --test-coverage-include='bin/**/*.mjs' --test-coverage-include='tools/lab/**/*.mjs' --test test/*.test.mjs",
     "check:drift": "node bin/check-ts-drift.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build:ts": "tsc -p tsconfig.build.json && tsc -p ../tsconfig.build.json",

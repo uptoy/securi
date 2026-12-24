@@ -1,5 +1,5 @@
 # securi — generated files, secrets, and caches only. Source stays tracked.
-# Nested upstream checkouts (http-observatory/, retire.js/, web-check/, WhatWeb/,
+# Nested upstream checkouts (retire.js/, web-check/ (http-observatory/ and WhatWeb/ removed 2026-12-24),
 # tools/{nikto,testssl.sh,juice-shop,nuclei-templates,httpobs}) each carry their
 # own .git/.gitignore (except tools/nuclei-templates, which has no .gitignore);
 # decide submodule-vs-vendor before the first commit.
@@ -25,7 +25,6 @@ works-auth.env
 # Tracked fixtures/CA bundles in vendored checkouts — not secrets:
 !tools/testssl.sh/etc/*.pem
 !retire.js/node/spec/fixtures/tls/*.pem
-!http-observatory/httpobs/conf/amazon-rds.pem
 
 # Python (venvs incl. the observed tools/httpobs-venv and tools/wapiti-venv)
 .venv/

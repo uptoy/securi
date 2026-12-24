@@ -139,7 +139,7 @@ const labelReport = {
     ],
 };
 test('web-report はタイトル欠落の所見見出しを項目ラベル辞書に置き、件数行の数値は変えない', () => {
-    const html = renderAuditHtml(labelReport);
+    const html = renderAuditHtml(labelReport, { audience: 'internal' });
     assert.ok(html.includes('<h3>暗号化通信の強制（HSTS）</h3>'), 'hsts heading uses the plain headline display');
     assert.doesNotMatch(html, /<h3>hsts<\/h4>/);
     // 明示タイトルと辞書外IDは従来どおり。

@@ -5,6 +5,12 @@
 # - 手順は poc-checks.yml の `- run:` から読み取る（ワークフローとずれない）。
 # - 作業ツリー（追跡済み + 未追跡で .gitignore 対象外のファイル）の写しをコンテナ内に作る。
 #   手元のファイル・node_modules・docs/generated は書き換えない。
+# - 対象外（T-042、明示）: poc-checks.yml の secrets ジョブ、
+#   security-policy.yml、poc-mutation-nightly.yml、actions-usage-check.yml は
+#   この手順に含まれない。「ci:local が通った」は poc ジョブ同等を意味し、
+#   上記ジョブ/ワークフローの代替にはならない。
+# - コンテナイメージは poc/.nvmrc（"22"）から node:22 で浮動する
+#   （22系の最新minorに寄る。厳密な再現が必要な場合は .nvmrc の版を明示すること）。
 # - 使い方: cd poc && npm run ci:local
 set -euo pipefail
 

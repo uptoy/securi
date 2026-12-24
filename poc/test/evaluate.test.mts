@@ -39,6 +39,11 @@ import type { HttpRequestFn, PassiveAuditResult } from '../src/web-passive.mjs';
 const NOW = new Date('2026-12-12T00:00:00Z');
 const daysFromNow = (n: number): Date => new Date(NOW.getTime() + n * 86400000);
 
+// テスト用の実 RSA 公開鍵（SPKI DER の base64）。ビット数ごとの等級確認に使う（T-012）。
+const RSA2048 = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwkbYfXnwMtcuH5G2WHzleWuMgukwRyVkuKS4e85KyzxYzyrIY+/zsHpKGQoB2tWhNoBKNK6++bXBTjaGYYL004BaxlvUr5ovg211804cPheAHsf++4/PqLIhpl+8tu0i/3VxbNf4HogqjtTkOW+anh76sZk16RqHI/9BZWS8cz0mu0lcYg9CLlP6cv3/H/c1Gxeh9D5EFEOqV31dnG1XM9CrCPsNiEEmsmyGrXTzrxdldR3KqekCfBiDqz1kApve4G831UZl/3sug3fnomQprPxIUMhaaFaKxUCa+X6RNI+TyPW77IRY4YTk4Lna7R6RaHqwLUiEvgFHXErpwT49LQIDAQAB';
+const RSA1024 = 'MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCzeGHtjYdVrG50hLaoyDwUPFJ45q8JJVW2jLnNyhLMypWrP4GijBKO9bEX4q6Ufw2CRlTlSdUZ6AcSbVPpOh5Z7V5JaKeITPvY3+ZxJJPSSfHtFLj/1zn/k5+P5/m3BViZHmyU6Baf9zc+f3kjPETNXoZXafSsS1pCqHithPUlJwIDAQAB';
+const RSA512 = 'MFwwDQYJKoZIhvcNAQEBBQADSwAwSAJBAMs+U5wW3fEYxIePZfdCISQzEhHuRC1Nw6io7azaN3UeFAUwSLu2tJNb80yrr16nffhwXHQw2FFO/dW3Ki+UrncCAwEAAQ==';
+
 // ---- 型境界の検証用ヘルパー（不正型の引数は unknown 経由で呼ぶ） ----
 
 function isGradeLabel(value: unknown): value is GradeLabel {
@@ -352,7 +357,7 @@ test('DMARC：reject は S、quarantine は A、none は B、無しは C、不�
 });
 
 test('SPF：-all は S、~all は DMARC の値で A か B、+all は C、無しは C、複数は D', () => {
-  assert.equal(evaluateSpf(['v=spf1 include:x -all'], { dmarcPolicy: 'none' }).grade, 'S');
+  assert.equal(evaluateSpf(['v=spf1 include:spf.example.com -all'], { dmarcPolicy: 'none' }).grade, 'S');
   assert.equal(evaluateSpf(['v=spf1 ~all'], { dmarcPolicy: 'none' }).grade, 'B');
   assert.equal(evaluateSpf(['v=spf1 ~all'], { dmarcPolicy: 'reject' }).grade, 'A');
   assert.equal(evaluateSpf(['v=spf1 +all'], { dmarcPolicy: 'reject' }).grade, 'C');
@@ -362,8 +367,17 @@ test('SPF：-all は S、~all は DMARC の値で A か B、+all は C、無し�
 
 test('DKIM：セレクタ未指定は未確認（推測で探さない）、鍵ありは S、鍵なしは C', () => {
   assert.equal(evaluateDkim({ selector: undefined, records: [] }).grade, UNCONFIRMED);
-  assert.equal(evaluateDkim({ selector: 'sel1', records: ['v=DKIM1; k=rsa; p=MIIBIjANBg'] }).grade, 'S');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; k=rsa; p=${RSA2048}`] }).grade, 'S');
   assert.equal(evaluateDkim({ selector: 'sel1', records: [] }).grade, 'C');
+});
+
+// T-012：RSA 鍵長を web-mail と同じ基準で見る。2048 ビット以上は S、1024 ビットは B、
+// 1024 未満は D、途中で切れた鍵は鍵長を確認できないため S にしない（B）。
+test('DKIM：RSA のビット数で等級が変わる（2048 は S、1024 は B、512 は D、切れた鍵は B）', () => {
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; k=rsa; p=${RSA2048}`] }).grade, 'S');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; k=rsa; p=${RSA1024}`] }).grade, 'B');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; k=rsa; p=${RSA512}`] }).grade, 'D');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: ['v=DKIM1; k=rsa; p=MIIBIjANBg'] }).grade, 'B');
 });
 
 // web-mail interpretDmarc と同じ：t=y・pct<100 は実効方針を1段階下げ、重複タグ・不正な t と pct は構文エラー。
@@ -428,7 +442,8 @@ test('DMARC：p が無ければ省略時の none として B', () => {
 // AK238 fix-now：先頭の空白がある SPF は対象外とし、タブ区切りの項は区切りとして認めない。
 test('SPF：先頭の空白はレコードなし、タブ区切りは -all として読まない', () => {
   assert.equal(evaluateSpf([' v=spf1 -all'], { dmarcPolicy: 'reject' }).grade, 'C');
-  assert.equal(evaluateSpf(['v=spf1 include:a.example\t-all'], { dmarcPolicy: 'reject' }).grade, 'C');
+  // タブは区切りでないため項は 1 つになり、引数が不正な機構として D（web-mail の review と同じ扱い）。
+  assert.equal(evaluateSpf(['v=spf1 include:a.example\t-all'], { dmarcPolicy: 'reject' }).grade, 'D');
   assert.equal(evaluateSpf(['v=spf1\t-all'], { dmarcPolicy: 'reject' }).grade, 'C');
   assert.equal(evaluateSpf(['v=spf1 include:a.example -all'], { dmarcPolicy: 'reject' }).grade, 'S');
 });
@@ -439,8 +454,9 @@ test('DKIM：t=y・h に sha256 が無い・s がメール用途でないもの�
   assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; t=y; ${key}`] }).grade, 'D');
   assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; h=sha1; ${key}`] }).grade, 'D');
   assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; s=other; ${key}`] }).grade, 'D');
-  assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; t=n; h=sha256; s=email; ${key}`] }).grade, 'S');
-  assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; h=sha1:sha256; s=*; ${key}`] }).grade, 'S');
+  // 鍵長の確認できない鍵のため、問題なしでも S ではなく B（T-012）。
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; t=n; h=sha256; s=email; ${key}`] }).grade, 'B');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; h=sha1:sha256; s=*; ${key}`] }).grade, 'B');
 });
 
 // AK238 fix-now：重複 p・複数レコード・v が先頭でないものは D、空の p（失効）は D。
@@ -450,7 +466,7 @@ test('DKIM：重複 p、複数レコード、v 先頭でない、失効した鍵
   assert.equal(evaluateDkim({ selector: 'sel1', records: [`v=DKIM1; ${key}`, `v=DKIM1; ${key}`] }).grade, 'D');
   assert.equal(evaluateDkim({ selector: 'sel1', records: [`${key}; v=DKIM1`] }).grade, 'D');
   assert.equal(evaluateDkim({ selector: 'sel1', records: ['v=DKIM1; p='] }).grade, 'D');
-  assert.equal(evaluateDkim({ selector: 'sel1', records: [`k=rsa; ${key}`] }).grade, 'S');
+  assert.equal(evaluateDkim({ selector: 'sel1', records: [`k=rsa; ${key}`] }).grade, 'B');
 });
 
 // AK238 fix-now：パディングなし Ed25519 も正規形を要求する（web-mail inspectDkimKey と同じ）。
@@ -697,6 +713,51 @@ test('証明書：残り 60 日以上は S、30〜59 日は B、30 日未満は 
   assert.equal(evaluateCert({ error: 'CERT_HAS_EXPIRED', authorized: false }, NOW).grade, 'D');
 });
 
+// T-012：確定的な検証失敗は D、列挙外の一時的なエラーは D でなく未確認。開始前も D。
+test('証明書：自己署名などの検証失敗は D、列挙外エラーは未確認、開始前は D', () => {
+  assert.equal(evaluateCert({ error: 'DEPTH_ZERO_SELF_SIGNED_CERT', authorized: false }, NOW).grade, 'D');
+  assert.equal(evaluateCert({ error: 'self-signed certificate', authorized: false }, NOW).grade, 'D');
+  assert.equal(evaluateCert({ error: 'ERR_TLS_HANDSHAKE_TIMEOUT', authorized: false }, NOW).grade, UNCONFIRMED);
+  assert.equal(evaluateCert({ error: 'some transient failure', authorized: false }, NOW).grade, UNCONFIRMED);
+  assert.equal(evaluateCert({ validFrom: daysFromNow(1), validTo: daysFromNow(100), authorized: true }, NOW).grade, 'D');
+  assert.equal(evaluateCert({ validFrom: daysFromNow(-30), validTo: daysFromNow(100), authorized: true }, NOW).grade, 'S');
+});
+
+// T-012：SPF の引数・照会数・重複・all の複数を web-mail と同じ条件で見る。
+test('SPF：不正な引数・照会数 10 超・redirect 重複は D、all の複数は B 上限', () => {
+  assert.equal(evaluateSpf(['v=spf1 include:x -all'], { dmarcPolicy: 'reject' }).grade, 'D');
+  assert.equal(evaluateSpf(['v=spf1 ip4:not-an-ip -all'], { dmarcPolicy: 'reject' }).grade, 'D');
+  assert.equal(evaluateSpf(['v=spf1 ip4:192.0.2.1/24 -all'], { dmarcPolicy: 'reject' }).grade, 'S');
+  assert.equal(evaluateSpf(['v=spf1 ip6:2001:db8::1 -all'], { dmarcPolicy: 'reject' }).grade, 'S');
+  const manyLookups = `v=spf1 ${Array.from({ length: 11 }, (_v, i) => `include:spf${String(i)}.example.com`).join(' ')} -all`;
+  assert.equal(evaluateSpf([manyLookups], { dmarcPolicy: 'reject' }).grade, 'D');
+  const tenLookups = `v=spf1 ${Array.from({ length: 10 }, (_v, i) => `include:spf${String(i)}.example.com`).join(' ')} -all`;
+  assert.equal(evaluateSpf([tenLookups], { dmarcPolicy: 'reject' }).grade, 'S');
+  assert.equal(evaluateSpf(['v=spf1 redirect=a.example redirect=b.example'], { dmarcPolicy: 'reject' }).grade, 'D');
+  assert.equal(evaluateSpf(['v=spf1 -all -all'], { dmarcPolicy: 'reject' }).grade, 'B');
+});
+
+// T-012：Retire.js データの鮮度ゲート。公開日時が 45 日を超えたら照合せず未確認、
+// 日時が無ければ等級を変えず「鮮度未確認」の注記を付ける。
+test('JSライブラリ：Retire.js データの鮮度ゲートと鮮度未確認の注記', () => {
+  const versioned = { data: [{ results: [{ component: 'jquery', version: '3.7.1', vulnerabilities: [] }] }] };
+  const vulnerable = { data: [{ results: [{ component: 'jquery', version: '1.0.0', vulnerabilities: [{ severity: 'medium' }] }] }] };
+  const freshAt = new Date(NOW.getTime() - 10 * 86400000).toISOString();
+  const staleAt = new Date(NOW.getTime() - 46 * 86400000).toISOString();
+  const fresh = evaluateJsLibraries(versioned, { dataPublishedAt: freshAt, now: NOW });
+  assert.equal(fresh.grade, 'A');
+  assert.ok(!fresh.status.includes('鮮度未確認'));
+  const stale = evaluateJsLibraries(vulnerable, { dataPublishedAt: staleAt, now: NOW });
+  assert.equal(stale.grade, UNCONFIRMED);
+  assert.match(stale.status, /鮮度の条件/);
+  const undated = evaluateJsLibraries(versioned, { dataPublishedAt: undefined, now: NOW });
+  assert.equal(undated.grade, 'A');
+  assert.match(undated.status, /鮮度は未確認/);
+  const undatedVulnerable = evaluateJsLibraries(vulnerable, { now: NOW });
+  assert.equal(undatedVulnerable.grade, 'C');
+  assert.match(undatedVulnerable.status, /鮮度は未確認/);
+});
+
 test('radar の既定値：対象外は false、未確認と通常の等級は true（明示指定が無い項目）', () => {
   const result = evaluateSite({
     now: NOW,
@@ -809,7 +870,7 @@ const BASE_SITE: SiteInput = {
   httpRedirect: { status: 301, location: getOwnTarget() },
   cert: { validTo: daysFromNow(200), authorized: true },
   html: { externalScripts: [], mixedContent: [], sameOriginScripts: [] },
-  dns: { spf: ['v=spf1 -all'], dmarc: ['v=DMARC1; p=reject'], dkim: ['v=DKIM1; k=rsa; p=MIIBIjANBg'], caa: [] },
+  dns: { spf: ['v=spf1 -all'], dmarc: ['v=DMARC1; p=reject'], dkim: [`v=DKIM1; k=rsa; p=${RSA2048}`], caa: [] },
   dkimSelector: 'sel1',
   retire: null,
 };

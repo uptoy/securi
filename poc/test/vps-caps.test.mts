@@ -254,25 +254,7 @@ test('F4: every Sakura docker create/run carries memory caps', () => {
 });
 
 test('compose aux services carry mem, cpu, pid, and log caps', () => {
-  const observatory = read('../../http-observatory/docker-compose.yml');
-  // Two services (website, postgres): every cap key exactly twice,
-  // and no other mem/memswap value in the file.
-  const observatoryCaps: readonly (readonly [RegExp, number])[] = [
-    [/mem_limit: 512m/g, 2],
-    [/memswap_limit: 512m/g, 2],
-    [/cpus: "1\.0"/g, 2],
-    [/pids_limit: 128/g, 2],
-    [/logging:/g, 2],
-    [/driver: json-file/g, 2],
-    [/max-size: "10m"/g, 2],
-    [/max-file: "3"/g, 2],
-  ];
-  for (const [re, expected] of observatoryCaps) {
-    assert.equal(count(observatory, re), expected, `observatory ${String(re)}`);
-  }
-  assert.equal(count(observatory, /mem_limit:/g), 2, 'observatory has no other mem_limit values');
-  assert.equal(count(observatory, /memswap_limit:/g), 2, 'observatory has no other memswap values');
-
+  // http-observatory は T-049 で削除済みのため compose 検証から除く。
   const webCheck = read('../../web-check/docker-compose.yml');
   // One service (web-check): every cap key exactly once, no others.
   const webCheckCaps: readonly (readonly [RegExp, number])[] = [

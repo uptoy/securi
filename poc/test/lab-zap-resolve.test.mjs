@@ -48,7 +48,9 @@ describe('診断側 modes.mjs の ZAP 固定パスと lab 側既定値の一致'
     });
     test('TOOLS.javaHome はラッパー (zap-baseline-wrapper.py) の既定 JAVA_HOME と一致する', () => {
         const wrapperSource = readFileSync(WRAPPER_SCRIPT_PATH, 'utf8');
-        assert.ok(wrapperSource.includes(`DEFAULT_JAVA_HOME = "${TOOLS.javaHome}"`));
+        // T-016: TOOLS.javaHome は環境探索で解決値が変わるため、ラッパー側の
+        // 既定値（macOS標準パス）を固定して確認する。
+        assert.ok(wrapperSource.includes('DEFAULT_JAVA_HOME = "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"'));
         assert.ok(wrapperSource.includes(`DEFAULT_ZAP_SH = "${TOOLS.zap}"`));
     });
     test('TOOLS.zapPlanTemplate が実在し、runLabTool が置換するプレースホルダを全て含む', () => {

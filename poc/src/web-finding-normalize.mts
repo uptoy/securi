@@ -20,6 +20,8 @@
 // - 深刻度の表記ゆれは下記 SEVERITY_ALIASES で正規化する（common.mjs の別名表を基礎に
 //   crit / severe を追加）。数値 0〜10 は CVSS 帯域で切り替える。不明な表記は info へ
 //   寄せず保留（severity: null）とし、元の表記を severityRaw に残す。
+// - 入力が makeFinding 形で severityRaw を持つ場合はそちらを最優先する。severity が
+//   info へ潰れていても原文が未知・欠落・矛盾なら保留にし、確度も未確認へ寄せる。
 // - 出力は決定的。配列は入力順に依らずコードユニット順でソートし、結果は凍結する。
 //
 // 出力形 CommonFinding は web-types.mts の WebFinding と同じ欄名・同じ値域を
@@ -77,6 +79,13 @@ export interface LegacyFindingInput {
   readonly severity?: string | number;
   /** 深刻度の根拠（入力に直接ある場合。最優先で採用する）。 */
   readonly severityBasis?: string;
+  /**
+   * makeFinding が保持した深刻度原文。あれば severity より優先する
+   * （severity が info へ潰れていても、原文が未知なら保留にする）。空文字は欠落の保持。
+   */
+  readonly severityRaw?: string;
+  /** 深刻度原文の別名（web-active-findings の rawSeverity）。severityRaw が無いときに読む。 */
+  readonly rawSeverity?: string;
   /** 対象（URL でない値が入ることがある。例: ファイル名、ロックファイル名）。 */
   readonly target?: string;
   /** 対象URLの別名。 */
@@ -317,6 +326,14 @@ interface SeverityOutcome {
   readonly severityRaw: string | null;
   /** 深刻度を保留にした理由。確定できたら null。 */
   readonly holdReason: string | null;
+  /** 未知・欠落・矛盾で保留した場合は確度も未確認へ寄せる（根拠未確認での保留は対象外）。 */
+  readonly forcesUnverified: boolean;
+}
+
+/** 数値文字列（'9.8' など）を CVSS 帯域で読む。makeFinding が原文として保持した数値の回復用。 */
+function severityFromNumericText(value: string): WebFindingSeverity | null {
+  if (!/^\d+(?:\.\d+)?$/.test(value)) return null;
+  return severityFromNumber(Number(value));
 }
 
 /**
@@ -325,6 +342,8 @@ interface SeverityOutcome {
  * 2) evidence がある場合は「ツール表記と観測根拠」から決定的に組み立てる
  * 3) どちらも無い場合は保留（severity: null）にする
  * 表記が不明な場合も、根拠があっても確定させない（表記を severityRaw に残して保留）。
+ * 入力の severityRaw（makeFinding が保持した原文）があれば最優先し、severity が
+ * info へ潰れていても原文が未知・欠落・矛盾なら保留にする。
  */
 function resolveSeverity(
   input: LegacyFindingInput,
@@ -334,8 +353,70 @@ function resolveSeverity(
   const raw = input.severity;
   const severityRaw =
     raw === undefined ? null : typeof raw === 'number' ? String(raw) : raw.trim() === '' ? raw : raw.trim();
+  const withinBasis = (
+    normalized: WebFindingSeverity,
+    severityRawOut: string | null,
+    sourceText: string,
+  ): SeverityOutcome & { readonly severityBasis: string | null } => {
+    const explicitBasis = nullableNonEmpty(input.severityBasis);
+    if (explicitBasis !== null) {
+      return { severity: normalized, severityRaw: severityRawOut, severityBasis: explicitBasis, holdReason: null, forcesUnverified: false };
+    }
+    if (evidence === '') {
+      return {
+        severity: null,
+        severityRaw: severityRawOut,
+        severityBasis: null,
+        holdReason: 'severity保留:根拠未確認',
+        forcesUnverified: false,
+      };
+    }
+    const toolPart = nonEmptyString(input.tool);
+    const basisParts = [
+      `検出ツール${toolPart === '' ? '' : ` ${toolPart}`}の深刻度表記「${sourceText}」を「${normalized}」へ正規化`,
+      `観測根拠（evidence）: ${evidence}`,
+    ];
+    if (cvssScore !== null) basisParts.push(`CVSSスコア: ${String(cvssScore)}`);
+    return { severity: normalized, severityRaw: severityRawOut, severityBasis: basisParts.join('。'), holdReason: null, forcesUnverified: false };
+  };
+  const explicitRawPresent = typeof input.severityRaw === 'string' || typeof input.rawSeverity === 'string';
+  if (explicitRawPresent) {
+    const explicitRaw = nullableNonEmpty(input.severityRaw) ?? nullableNonEmpty(input.rawSeverity);
+    if (explicitRaw === null) {
+      return { severity: null, severityRaw: '', severityBasis: null, holdReason: 'severity保留:欠落（未確認）', forcesUnverified: true };
+    }
+    const normalizedFromNumeric = severityFromNumericText(explicitRaw);
+    const normalizedExplicit = SEVERITY_BY_TOKEN[explicitRaw.toLowerCase()] ?? normalizedFromNumeric;
+    if (normalizedExplicit === null) {
+      return {
+        severity: null,
+        severityRaw: explicitRaw,
+        severityBasis: null,
+        holdReason: 'severity保留:未知表記（未確認）',
+        forcesUnverified: true,
+      };
+    }
+    if (raw !== undefined && !(typeof raw === 'string' && raw.trim() === '')) {
+      const normalizedFromSeverity = typeof raw === 'number'
+        ? severityFromNumber(raw)
+        : (SEVERITY_BY_TOKEN[raw.trim().toLowerCase()] ?? null);
+      // 数値原文のとき severity 側の info は潰れた値（makeFinding 経由）なので矛盾とみなさない。
+      const collapsedInfoFromNumeric = normalizedFromNumeric !== null && normalizedFromSeverity === 'Info'
+        && SEVERITY_BY_TOKEN[explicitRaw.toLowerCase()] === undefined;
+      if (normalizedFromSeverity !== normalizedExplicit && !collapsedInfoFromNumeric) {
+        return {
+          severity: null,
+          severityRaw: explicitRaw,
+          severityBasis: null,
+          holdReason: 'severity保留:正規化値と原文の矛盾（未確認）',
+          forcesUnverified: true,
+        };
+      }
+    }
+    return withinBasis(normalizedExplicit, explicitRaw, explicitRaw);
+  }
   if (raw === undefined || (typeof raw === 'string' && raw.trim() === '')) {
-    return { severity: null, severityRaw, severityBasis: null, holdReason: 'severity保留:欠落（未確認）' };
+    return { severity: null, severityRaw, severityBasis: null, holdReason: 'severity保留:欠落（未確認）', forcesUnverified: true };
   }
   const normalized =
     typeof raw === 'number'
@@ -347,27 +428,10 @@ function resolveSeverity(
       severityRaw,
       severityBasis: null,
       holdReason: 'severity保留:未知表記（未確認）',
+      forcesUnverified: true,
     };
   }
-  const explicitBasis = nullableNonEmpty(input.severityBasis);
-  if (explicitBasis !== null) {
-    return { severity: normalized, severityRaw, severityBasis: explicitBasis, holdReason: null };
-  }
-  if (evidence === '') {
-    return {
-      severity: null,
-      severityRaw,
-      severityBasis: null,
-      holdReason: 'severity保留:根拠未確認',
-    };
-  }
-  const toolPart = nonEmptyString(input.tool);
-  const basisParts = [
-    `検出ツール${toolPart === '' ? '' : ` ${toolPart}`}の深刻度表記「${String(raw).trim()}」を「${normalized}」へ正規化`,
-    `観測根拠（evidence）: ${evidence}`,
-  ];
-  if (cvssScore !== null) basisParts.push(`CVSSスコア: ${String(cvssScore)}`);
-  return { severity: normalized, severityRaw, severityBasis: basisParts.join('。'), holdReason: null };
+  return withinBasis(normalized, severityRaw, String(raw).trim());
 }
 
 interface CweOutcome {
@@ -616,8 +680,12 @@ export function convertFinding(input: LegacyFindingInput): CommonFinding {
   const confidenceToken = nonEmptyString(input.confidence);
   const evidenceConfidence =
     CONFIDENCE_BY_TOKEN[confidenceToken] ?? CONFIDENCE_BY_TOKEN[confidenceToken.toLowerCase()];
-  const resolvedConfidence: EvidenceConfidence = evidenceConfidence ?? 'unverified';
+  let resolvedConfidence: EvidenceConfidence = evidenceConfidence ?? 'unverified';
   if (evidenceConfidence === undefined) hold('confidence未確認');
+  if (severity.forcesUnverified && resolvedConfidence !== 'unverified') {
+    resolvedConfidence = 'unverified';
+    hold('confidence未確認（severity保留）');
+  }
 
   const impactConditions = nonEmptyString(input.impactConditions);
   if (impactConditions === '') hold('impactConditions未確認');

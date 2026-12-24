@@ -25,6 +25,13 @@ jobs:
         with:
           node-version-file: poc/.nvmrc
       - run: npm ci
+      # SCA gate (T-040): fail on high/critical advisories in poc/package-lock.json.
+      # Threshold is high, not moderate: moderate findings currently exist in
+      # dev-only transitive deps (minimatch/qs via @stryker-mutator/core and
+      # typed-rest-client; measured 2026-12-24: high 0 / moderate 4), so a
+      # moderate gate would be red today. Vendored OSS checkouts are out of
+      # scope for this gate (first-party lockfile only).
+      - run: npm audit --audit-level=high
       - run: npm run typecheck
       - run: npm run test:types
       - run: npm run check:drift
@@ -43,6 +50,15 @@ jobs:
       # test:coverage runs the full test suite (with drift) under coverage
       # thresholds, so it replaces `npm test` here instead of running both.
       - run: npm run test:coverage
+      # Coverage report over the expanded scope (src + bin + tools/lab),
+      # report-only with no thresholds (T-036): the gating thresholds above
+      # stay scoped to src/** only. Measured 2026-12-24 on Node 22 (current
+      # tree): expanded lines 91.15 / branches 85.13 / functions 92.51 vs
+      # src-only 93.63 / 87.31 / 94.50. Branch margin over 85 is only ~0.1pt,
+      # so thresholds are NOT widened to the expanded scope yet; this step
+      # only makes the expanded numbers visible in CI logs. Fails only when
+      # the test suite itself fails (already gated above).
+      - run: npm run test:coverage:report
   secrets:
     runs-on: ubuntu-latest
     timeout-minutes: 5

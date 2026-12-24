@@ -26,7 +26,8 @@ function assertUnverifiedProductRow(row, label) {
     assert.equal(row['status'], 'unverified', label);
     assert.equal(row['scoreable'], false, label);
     assert.deepEqual(row['candidates'], [], label);
-    assert.equal(row['observedValue'], '未照合', label);
+    assert.equal(row['observedValue'], '未照合（データ未構成）', label);
+    assert.equal(row['unverifiedReason'], 'data-not-configured', label);
     const evidence = row['evidence'];
     if (typeof evidence !== 'string')
         assert.fail(`${label}: product row evidence must be a string`);

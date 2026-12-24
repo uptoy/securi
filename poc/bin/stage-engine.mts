@@ -38,6 +38,24 @@ const VALIBOT_FILES: readonly string[] = ['package.json', 'LICENSE.md', 'dist/in
 // startup env validation. Only its runtime files stage (the package
 // exports resolve dist/index.mjs for ESM and dist/index.cjs for CJS;
 // type declarations never ship), under the same 256KiB per-file cap.
+// T-051: staging must not ship an unverified host node_modules copy.
+// package-lock.json pins the valibot *tarball* by VALIBOT_TARBALL_INTEGRITY
+// (sha512); individual files cannot be hashed against a tarball digest, so
+// VALIBOT_FILE_SHA256 pins each staged file with the sha256 taken from that
+// exact tarball (its sha512 equals the lock integrity). Staging fails unless
+// package.json + package-lock.json still carry this version/integrity/
+// resolved triple AND every staged valibot file hashes to its pin, so a
+// polluted host node_modules fails closed. Upgrading valibot must update
+// all of these pins together from the new lock-verified tarball.
+const VALIBOT_VERSION: string = '1.6.0';
+const VALIBOT_RESOLVED: string = 'https://registry.npmjs.org/valibot/-/valibot-1.6.0.tgz';
+const VALIBOT_TARBALL_INTEGRITY: string = 'sha512-r8Cpu38zehdfONp8KbtWDDAFR3S3sklmSm0hAn61yC5WUKJvMr4LTds+c3kQqkjw4bKliHlo29doqZk0mbiTXQ==';
+const VALIBOT_FILE_SHA256: ReadonlyMap<string, string> = new Map<string, string>([
+  ['package.json', '83c802c0dd47d792b97433efdf5d95dca75b6f8f9be22fc1716b6092c148e727'],
+  ['LICENSE.md', '1ca6c9ca372cffe26c313464b9d9f0aef2417b27b2bad20396f4769005122d4d'],
+  ['dist/index.mjs', 'abe3a741baaf7761d4dff6c842fc233c88dce30aa4649c2d6181de947517f537'],
+  ['dist/index.cjs', 'ce6795204e0378d52369f7daff6ee3755f5e216b1a429c8374292700e589a0f0'],
+]);
 // Parse the literal module specifiers used in this engine.
 const IMPORT: RegExp = /(?:(?<!['"])\bfrom\s*|\bimport\s*\(\s*|^\s*import\s*)['"]([^'"]+)['"]/gm;
 
@@ -87,7 +105,56 @@ async function verifiedFile(root: string, file: string, maxBytes: number): Promi
   return readFile(file);
 }
 
+export interface ValibotLockPin {
+  readonly version: string;
+  readonly integrity: string;
+}
+
+function validateValibotLockfile(pkg: unknown, lock: unknown): ValibotLockPin {
+  const deps: unknown = isRecord(pkg) ? pkg['dependencies'] : undefined;
+  if (!isRecord(deps) || Object.keys(deps).length !== 1 || deps['valibot'] !== VALIBOT_VERSION) {
+    throw new Error(`Valibot lockfile pin mismatch: package.json runtime dependencies must be exactly valibot ${VALIBOT_VERSION}.`);
+  }
+  const packages: unknown = isRecord(lock) ? lock['packages'] : undefined;
+  if (!isRecord(packages)) throw new Error('Valibot lockfile pin mismatch: package-lock.json has no packages table.');
+  const rootEntry: unknown = packages[''];
+  const rootDeps: unknown = isRecord(rootEntry) ? rootEntry['dependencies'] : undefined;
+  if (!isRecord(rootDeps) || Object.keys(rootDeps).length !== 1 || rootDeps['valibot'] !== VALIBOT_VERSION) {
+    throw new Error(`Valibot lockfile pin mismatch: package-lock root dependencies must be exactly valibot ${VALIBOT_VERSION}.`);
+  }
+  const entry: unknown = packages['node_modules/valibot'];
+  if (!isRecord(entry) || entry['version'] !== VALIBOT_VERSION
+    || entry['integrity'] !== VALIBOT_TARBALL_INTEGRITY
+    || entry['resolved'] !== VALIBOT_RESOLVED) {
+    throw new Error('Valibot lockfile pin mismatch: package-lock valibot version/integrity/resolved differs from the pinned tarball.');
+  }
+  return { version: VALIBOT_VERSION, integrity: VALIBOT_TARBALL_INTEGRITY };
+}
+
+async function verifyValibotLockfile(root: string): Promise<void> {
+  const pkgBytes: Buffer = await verifiedFile(root, join(root, 'package.json'), 64 << 10);
+  const lockBytes: Buffer = await verifiedFile(root, join(root, 'package-lock.json'), 2 << 20);
+  let pkg: unknown;
+  let lock: unknown;
+  try {
+    pkg = JSON.parse(pkgBytes.toString('utf8'));
+    lock = JSON.parse(lockBytes.toString('utf8'));
+  } catch {
+    throw new Error('Valibot lockfile pin mismatch: package.json/package-lock.json is not valid JSON.');
+  }
+  validateValibotLockfile(pkg, lock);
+}
+
+function assertValibotFilePinned(file: string, bytes: Buffer): void {
+  const expected: string | undefined = VALIBOT_FILE_SHA256.get(file);
+  const actual: string = createHash('sha256').update(bytes).digest('hex');
+  if (expected === undefined || actual !== expected) {
+    throw new Error(`Staged valibot file does not match the package-lock integrity pin: ${file}.`);
+  }
+}
+
 async function collectModules(root: string): Promise<Map<string, Buffer>> {
+  await verifyValibotLockfile(root);
   const pending: string[] = [...COMPONENTS];
   const modules: Map<string, Buffer> = new Map<string, Buffer>();
   while (pending.length > 0) {
@@ -119,7 +186,11 @@ async function collectModules(root: string): Promise<Map<string, Buffer>> {
         if (specifier !== VALIBOT_PACKAGE) throw new Error('Unexpected package in the dependency-free runtime.');
         for (const file of VALIBOT_FILES) {
           const staged = join('node_modules', VALIBOT_PACKAGE, file);
-          if (!modules.has(staged)) modules.set(staged, await verifiedFile(root, join(root, staged), 256 << 10));
+          if (!modules.has(staged)) {
+            const bytes: Buffer = await verifiedFile(root, join(root, staged), 256 << 10);
+            assertValibotFilePinned(file, bytes);
+            modules.set(staged, bytes);
+          }
         }
         continue;
       }

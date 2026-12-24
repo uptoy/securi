@@ -2,7 +2,7 @@
 
 本書は Securi のインフラに関する**正本**である。本書と稼働コード（`poc/deploy/sakura/` の install スクリプト・systemd unit・Dockerfile）が優先し、他の運用文書は本書へのポインタとして読む。矛盾を見つけた場合は本書とコードを直し、他文書の記述を本書に合わせる。本番イメージ名・サービス名・ポートの数値は本書の表が唯一の出典であり、他文書に転記しない（D18-01 / D18-02 是正）。
 
-- 現行本番: さくらVPS の公開リプレイ（公開モード版。稼働イメージは `securi-portfolio:sakura-replay` タグの公開モード世代で、Git HEAD が唯一の正本）。正規 URL は https://securi.aigent-works.com/
+- 現行本番: さくらVPS の公開リプレイ（公開モード版の記録がある世代。稼働イメージは `securi-portfolio:sakura-replay` タグの世代で、Git HEAD が唯一の正本）。同意台帳の本番有効化の有無は本書では断定せず、要ホスト確認事項と [APPROVAL-REGISTRY](APPROVAL-REGISTRY.md) の確認欄を正とする。正規 URL は https://securi.aigent-works.com/
 - Cloud Run は履歴。現行の公開先ではない（実行可能な手順の形で残っていることに注意、D18-10）。
 - M1 は検証・ステージング専用。さくら用 amd64 成果物と混同しない（D18-08）。
 
@@ -69,7 +69,7 @@
 | crawl3 | それ以前の世代 | 履歴 / ロールバック候補 |
 | Cloud Run `portfolio` 系 | `portfolio-r3-b0a50f` 等の旧配信と検証リビジョン群 | 履歴（現行の公開先ではない） |
 
-過去世代への言及は履歴として保持してよいが、現行と誤認される表現（現在形の「本番は…」「既定のイメージは…」）で書いてはならない。本番への反映は直列・承認制が既定である。
+過去世代への言及は履歴として保持してよいが、現行と誤認される表現（現在形の「本番は…」「既定のイメージは…」）で書いてはならない。本番への反映は直列・承認制が既定である。上の「現行本番」の区分はイメージ世代の記録であり、同意台帳の有効化状態（`PORTFOLIO_CONSENT_FILE` の設定有無）は証明しない。有効化の有無は下の要ホスト確認事項で実測し、[APPROVAL-REGISTRY](APPROVAL-REGISTRY.md) の確認欄へ日付付きで記入する。未確認の間は「本番で有効化済み」「本番は未有効化」のいずれも主張しない。
 
 ## 3. ホスト前提と配置物
 
@@ -92,6 +92,8 @@ install スクリプトは事前配置済みのツリーを前提とする（D18
 - Web-Check ブリッジは既定無効（`PORTFOLIO_WEB_CHECK=0`）。有効化には実行時の `PORTFOLIO_WEB_CHECK=1` とループバックの `PORTFOLIO_WEB_CHECK_BASE_URL` が必要で、別途承認がいる（§5）。
 
 要ホスト確認事項:
+
+- 本番同意台帳の有効化状態: 稼働コンテナの設定に `PORTFOLIO_CONSENT_FILE` が含まれるか、`PORTFOLIO_CONSENT=0` の明示無効化がないか、および台帳レコード（ファイル台帳、または DB モードでは台帳封筒）が実在するかを確認する。確認は環境変数名の有無とレコード有無に限り、値を本書へ転記しない。結果は [APPROVAL-REGISTRY](APPROVAL-REGISTRY.md) の確認欄へ日付・確認方法とともに記入する。
 
 - `poc/deploy/sakura/securi-public-replay.conf`（`securi-public` への drop-in。`securi-replay.service` への Requires/After と、ソケットが `1000:600` になるまでの待機を `ExecStartPre` に追加する）は `install-public-replay.sh` が `/etc/systemd/system/securi-public.service.d/` へ配置する（`--modes` 指定時も同じ）。ホストへの適用状態は再デプロイ前に `systemctl cat securi-public` で確認すること。
 - DRAFT（未適用）の制限ファイルが 3 つツリーにある。`journald-securi-limits.conf`（適用は `install-journald-limits.sh --apply` のみ。既定は `--dry-run`、root、承認必須）、`caddy-securi-limits.conf`（どの install スクリプトからも参照されない）。`docker-daemon-limits.json` は §4 の guarded startup が初回のみ導入する。詳細は [RESOURCE-LIMITS](RESOURCE-LIMITS.md)。
@@ -221,7 +223,7 @@ Trivy アドバイザリ実行は 1g の cap で Lab 専用であり、本番診
 | # | 矛盾 | 是正 |
 | --- | --- | --- |
 | D18-01 | 正本のインフラ文書が無く、正本宣言が文書ごとに食い違う | 本書を正本に定め、他文書をポインタに統一 |
-| D18-02 | 本番イメージ名が資料ごとに食い違う（`portfolio-cloud-run:*` / `portfolio` vs `securi-portfolio:sakura-replay`） | 現行は `securi-portfolio:sakura-replay`（crawl5）に統一し、他は履歴と明記 |
+| D18-02 | 本番イメージ名が資料ごとに食い違う（`portfolio-cloud-run:*` / `portfolio` vs `securi-portfolio:sakura-replay`） | 現行は `securi-portfolio:sakura-replay`（crawl5）に統一し、他は履歴と明記（**取消し**: 世代の現行区分は §2 を正とし、本行の「(crawl5)」は現行主張としては取り消す。D18 是正当時の表記として履歴に残す） |
 | D18-03 | crawl5 の保護規則がツリー外にしか無い | §5 にゲート規則を内包 |
 | D18-04 | guarded startup の一回限り性が警告止まり | §4 でブートストラップとして明示し再実行禁止を正本化 |
 | D18-05 | install の事前配置前提が文書に無い | §3・§4 に前提と未整備を明記 |

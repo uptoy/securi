@@ -56,7 +56,7 @@ test('サイト全体の評価で、DNS が確認できなければ CAA は「�
 
 test('禁止語「放置すると」は見込み向けの文章で検出される', () => {
   const issues: string[] = lintProspectText('この状態を放置すると問題になります。');
-  assert.ok(issues.includes('禁止語: 放置すると'), `検出されるべき: ${issues.join(', ')}`);
+  assert.ok(issues.includes('禁止語（語幹）: 放置すると'), `検出されるべき: ${issues.join(', ')}`);
   assert.deepEqual(lintProspectText('対策の優先順位を示します。'), []);
 });
 

@@ -597,7 +597,7 @@ test('result page shows category grades without numeric points instead of the ca
     .map(([, id]) => id)
     .filter((id) => id !== 'rpt-summary')
     .sort();
-  const download = renderAuditHtml(report);
+  const download = renderAuditHtml(report, { audience: 'internal' });
   assert.deepEqual(contentIds(results), contentIds(download));
   assert.match(results, /<dl class="rpt-summary-cards">/);
   assert.doesNotMatch(download, /<dl class="rpt-summary-cards">/);
@@ -722,24 +722,29 @@ test('result header labels the executed tier, never the submitted form mode', as
 
 test('full result storage rejects a new request without evicting existing jobs', async (t) => {
   const config = await localFiles(t);
-  const credentials = 'guest:' + 'a'.repeat(43);
+  // T-019の所有者枠（同時4件）を避けるため、充填は利用者を分ける。
+  const credentialFor = (index: number): string => `filler${String(index)}:` + 'a'.repeat(43);
+  const basicCredentials: Record<string, string> = {};
+  for (let index = 0; index < 20; index += 1) {
+    basicCredentials[`filler${String(index)}`] = createHash('sha256').update(credentialFor(index)).digest('hex');
+  }
   const port = await localServer(t, {
     ...config, auth: 'basic',
-    basicCredentials: JSON.stringify({ guest: createHash('sha256').update(credentials).digest('hex') }),
+    basicCredentials: JSON.stringify(basicCredentials),
     auditSettings: { allowedHosts: ['site.example'], origin: 'https://portfolio.example' },
   });
   const origin = 'http://127.0.0.1:' + String(port);
-  const authorization = 'Basic ' + Buffer.from(credentials).toString('base64');
-  const start = () => fetch(origin + '/diagnosis', {
+  const authorizationFor = (index: number): string => 'Basic ' + Buffer.from(credentialFor(index)).toString('base64');
+  const start = (index: number) => fetch(origin + '/diagnosis', {
     method: 'POST', redirect: 'manual',
-    headers: { authorization, origin: 'https://portfolio.example' },
+    headers: { authorization: authorizationFor(index), origin: 'https://portfolio.example' },
     body: new URLSearchParams({ url: 'https://site.example/' }),
   });
-  const first = await start();
+  const first = await start(0);
   assert.equal(first.status, 303);
-  for (let index = 1; index < 20; index += 1) assert.equal((await start()).status, 303);
-  assert.equal((await start()).status, 429);
-  assert.equal((await fetch(origin + asString(first.headers.get('location')), { headers: { authorization } })).status, 200);
+  for (let index = 1; index < 20; index += 1) assert.equal((await start(index)).status, 303);
+  assert.equal((await start(0)).status, 429);
+  assert.equal((await fetch(origin + asString(first.headers.get('location')), { headers: { authorization: authorizationFor(0) } })).status, 200);
 });
 
 test('public checks and DNS ownership use separate audit scopes', async (t) => {

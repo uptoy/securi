@@ -21,7 +21,9 @@
 ## 固定フィードとブリッジの取得（リダイレクト拒否、IP 固定なし）
 
 - KEV の取得は宛先を固定する。`poc/src/kev.mjs` の `refreshKev` は URL が公式フィードの定数と正確に一致する場合だけを取得し、`fetchImpl` が渡されなければ例外にする。取得時のオプションは `redirect: 'error'` であり、明示的に渡された取得関数だけを使う。
-- Carpathian の取得は宛先の基点を固定する。`poc/src/web-carpathian-feed.mjs` の `fetchBounded` は定数の origin に名前を付けた URL だけを取得し、`redirect: 'error'` を指定してサイズの上限付きで読む。内容の検証は取得後の投影とスナップショットの検証に委ねる。
+- Carpathian の取得は宛先の基点を固定する。`poc/src/web-carpathian-feed.mts` の `fetchBounded` は定数の origin に名前を付けた URL だけを取得し、`redirect: 'error'` を指定してサイズの上限付きで読む。内容の検証は取得後の投影とスナップショットの検証に委ねる。
+- Feodo の取得は宛先を定数 URL に固定し、転送を追わない。`poc/src/web-reputation-feodo.mts` の `download` は定数 `FEODO_FEED.url` だけを `redirect: 'manual'` で取得し、opaque redirect または 3xx 応答を拒否してサイズ上限付きで読む。既定の取得関数は `globalThis.fetch` のアダプタであり、名前解決の結果を接続に使う。
+- EOL の取得は許可一覧の製品だけを対象にする。`poc/bin/fetch-eol.mts` の `eolSourceUrl` は許可一覧にない製品を拒否し、`refreshEol` は構築した URL を `redirect: 'error'` で取得する。取得関数の注入が必須であり、IP 固定はしない。
 - Web-Check の取得はブリッジの検証の後に行われる。`poc/bin/portfolio.mjs` の `webCheckFetchJson` は `credentials: 'omit'` と `redirect: 'error'` を付け、非 2xx 応答では例外にする。例外はブリッジ側で未確認の所見になる（`docs/adr/ADR-002-web-check-default-off-bridge.md` が正本）。
 - 検証環境の版の確認もリダイレクトを拒否する。`poc/bin/diagnose.mjs` の `assertLabEnvironment` は検証環境の対象から作った URL を取得する際に `redirect: 'error'` を指定し、取得できなければ版の不一致として拒否する。
 - 留保として明記する。これらの取得箇所は IP を固定しない。宛先の制限は URL の定数または一致検査とリダイレクトの拒否であり、名前解決から接続までの固定方式とは異なる。固定方式と同じ保証をこれらの箇所へ広げて主張しない。
@@ -44,4 +46,4 @@
 
 ## 照合の範囲
 
-- 本書は `poc/src/web-passive.mjs` の `parsePublicAuditTarget`、`validatePassiveTarget`、`resolvePublicAddress`、`requestRoot`、`redirectCheck`、`createPinnedPageReader`、`createPinnedScriptReader`、`runPassiveAudit`、`poc/src/probe.mjs` の `guard`、`resolvePinnedAddress`、`pinnedRequestOnce`、`fetchPage`、`probeHttpRedirect`、`probeCert`、`poc/src/kev.mjs` の `refreshKev`、`poc/src/web-carpathian-feed.mjs` の `fetchBounded`、`poc/bin/portfolio.mjs` の `webCheckFetchJson`、`poc/bin/diagnose.mjs` の `assertLabEnvironment`、`poc/src/modes.mjs` の `assertLabTarget`、`labToolArgs`、`zapIncludePattern`、`poc/tools/lab/run-lab.mjs` の `evaluateCommonGate`、`poc/deploy/sakura/install-public-egress.sh`、`poc/deploy/sakura/securi-egress.service` の実在する分岐を照合したものである。
+- 本書は `poc/src/web-passive.mts` の `parsePublicAuditTarget`、`validatePassiveTarget`、`resolvePublicAddress`、`requestRoot`、`redirectCheck`、`createPinnedPageReader`、`createPinnedScriptReader`、`runPassiveAudit`、`poc/src/probe.mts` の `guard`、`resolvePinnedAddress`、`pinnedRequestOnce`、`fetchPage`、`probeHttpRedirect`、`probeCert`、`poc/src/kev.mts` の `refreshKev`、`poc/src/web-carpathian-feed.mts` の `fetchBounded`、`poc/src/web-reputation-feodo.mts` の `download` と `defaultFetch`、`poc/bin/fetch-eol.mts` の `refreshEol` と `eolSourceUrl`、`poc/bin/portfolio.mts` の `webCheckFetchJson`、`poc/bin/diagnose.mts` の `assertLabEnvironment`、`poc/src/modes.mts` の `assertLabTarget`、`labToolArgs`、`zapIncludePattern`、`poc/tools/lab/run-lab.mts` の `evaluateCommonGate`、`poc/deploy/sakura/install-public-egress.sh`、`poc/deploy/sakura/securi-egress.service` の実在する分岐を照合したものである。照合範囲に含まれる取得面は、公開診断経路（固定 IP）、CLI 読み取り経路（固定 IP）、固定フィードとブリッジ（定数宛先＋転送拒否、IP 固定なし）、Lab の二つの入口、Sakura egress の定義であり、実 egress の範囲はこの列挙を正とする。

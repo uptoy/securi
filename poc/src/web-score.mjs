@@ -4,6 +4,7 @@ import { getOwnHost, getOwnTarget } from './own-host.mjs';
 import { selectModeChecks } from './web-mode-policy.mjs';
 import { maskSecrets } from './web-assets.mjs';
 import { maskSecretValues } from './web-js-analysis.mjs';
+import { lintProspectText, REPORT_DISCLAIMER } from './policy.mjs';
 import { isRecord } from './web-types.mjs';
 export const WEB_SCORE_METHOD = Object.freeze({
     version: '公開設定評価 v3',
@@ -265,12 +266,19 @@ function priorityOf(check) {
         return null;
     if (check.scoreable === false && check.status === 'missing')
         return null;
+    const baseline = check.status === 'missing' && ['tls', 'https'].includes(check.category)
+        ? 'P1' : check.status === 'missing' ? 'P2' : 'P3';
     const declaredPriority = check['priority'];
-    if (isScorePriority(declaredPriority))
+    if (!isScorePriority(declaredPriority))
+        return baseline;
+    // 宣言優先度の整合検証（T-045）: 状態・区分から決まる既定より格上（P1方向）の宣言は、
+    // 根拠（証跡・観測値・判定基準）の記録がある場合だけ採用する。根拠のない格上宣言で
+    // 経営者向けの上位表示が埋まらないようにする。既定と同じか格下の宣言は従来どおり採用する。
+    if (declaredPriority >= baseline)
         return declaredPriority;
-    if (check.status === 'missing' && ['tls', 'https'].includes(check.category))
-        return 'P1';
-    return check.status === 'missing' ? 'P2' : 'P3';
+    const hasBasis = [check['evidence'], check['observedValue'], check['criterion']]
+        .some((value) => typeof value === 'string' && value.trim() !== '');
+    return hasBasis ? declaredPriority : baseline;
 }
 // scoreKind：scored（採点）・unconfirmed（採点対象だが未確認）・not-applicable（対象外）・unscored（採点外の参考・棚卸し）。
 function scoreNote(check, category) {
@@ -431,7 +439,7 @@ export function summarizeWebAudit(report) {
 // 表示する値と文言は、ここで一度だけ作る。各形式はこのモデルを描画するだけにして、情報量と点数を揃える。
 // Cloud Run のイメージは src のファイルを個別に複製するため、表示モデルは既存のこのファイルに置く。
 const REPORT_TITLE = 'Web セキュリティ設定レポート';
-const REPORT_DISCLAIMER = '今回確認した範囲の設定評価であり、安全性を保証するものではありません。';
+// 免責文の正本は policy.mjs の REPORT_DISCLAIMER（T-045で一本化。ここでは複製しない）。
 const REPORT_AUDIENCES = Object.freeze({
     internal: '内部用（CISA KEV の照合結果を含む）',
     external: '外部提示用',
@@ -840,6 +848,10 @@ const PUBLIC_ACTION_TITLES = Object.freeze({
     frame: '他のサイトからページを枠内に表示されない設定',
 });
 function impactOf(check) {
+    // 所見固有の事業影響（変換層が運ぶ businessImpact）があればカテゴリ定型文より優先する（T-046）。
+    const ownImpact = text(check.businessImpact);
+    if (ownImpact !== '' && ownImpact !== '未確認')
+        return ownImpact;
     const headerImpact = PUBLIC_HEADER_IMPACT[check.id];
     if (headerImpact !== undefined)
         return headerImpact;
@@ -888,6 +900,9 @@ function findingView(check, { anchors, categoryLabels, showScores }) {
         ['観測値', text(check.observedValue)],
         ['判定の根拠', text(check.evidence)],
         ['判定基準', text(check.criterion)],
+        // 影響条件が入力にある場合は伝搬し（変換層止まりにしない）、再現手順は受動確認のため未実施を明示する（T-046）。
+        ['影響条件', (() => { const conditions = text(check['impactConditions']); return conditions !== '' && conditions !== '未確認' ? conditions : ''; })()],
+        ['再現手順', '未実施（受動確認）'],
         [fixLabel, shownRecommendation],
         ['再確認方法', text(check.verify)],
         ['重複した結果', conflicts],
@@ -1342,16 +1357,13 @@ function maskReportModel(model) {
     return model;
 }
 // 結果画面・HTML・PDF の共通モデル。外部提示用は採点と CISA KEV を伏せる。
-// Audience default (D15-04): omitting `audience` yields the internal model
-// (scores and KEV visible). Every production caller that may render for an
-// external reader must pass audience explicitly: web-audit-routes passes
-// the validated reportAudience, bin/diagnose-shared passes its setting
-// (itself defaulting to internal for the local operator report), and
-// bin/diagnose-offline relies on this default for its local parity check.
-// Flipping this default would silently strip scores/KEV from those local
-// operator paths, so the default stays until each caller names its
-// audience explicitly.
-export function buildAuditReportModel(report, { audience = 'internal' } = {}) {
+// Audience default (T-044): omitting `audience` now yields the external model
+// (scores and KEV hidden), so a new caller that forgets to name its audience
+// fails closed instead of leaking internal fields. Production callers already
+// pass audience explicitly (web-audit-routes passes the validated
+// reportAudience; bin/diagnose-shared passes its setting). Local operator
+// callers that need the internal model must pass { audience: 'internal' }.
+export function buildAuditReportModel(report, { audience = 'external' } = {}) {
     if (!Object.hasOwn(REPORT_AUDIENCES, audience))
         throw new Error('Unknown report audience.');
     const internal = audience === 'internal';
@@ -1535,5 +1547,48 @@ export function buildAuditReportModel(report, { audience = 'internal' } = {}) {
         ],
         standards: { explanation: showScores ? STANDARDS_OVERVIEW : STANDARDS_SCOPE + STANDARDS_LIMIT, references: STANDARDS_REFERENCES },
     };
-    return maskReportModel(model);
+    const masked = maskReportModel(model);
+    // 外部境界の検査（T-044）: 外部提示用モデルに含まれる所見由来の文面を lint し、
+    // 禁止語・断定・点数の言い換えがあれば例外にする。検査対象は所見の文面に限る
+    // （対象URL・識別子・出典リンクは誤検知の源になるため含めない）。モデル自身の
+    // 定型文（確度・区分・証跡ID）は対象外で、正本免責文は lint 側で除外される。
+    // 件名は技術用語を含みうるため断定語幹を除く検査にし、本文は全検査にする。
+    if (audience === 'external')
+        lintExternalModel(masked);
+    return masked;
+}
+function lintExternalModel(model) {
+    const issues = new Set();
+    const offenders = [];
+    const lint = (value, descriptive) => {
+        if (value === '')
+            return;
+        for (const issue of lintProspectText(value, { descriptive })) {
+            issues.add(issue);
+            if (offenders.length < 3)
+                offenders.push(value.slice(0, 120));
+        }
+    };
+    for (const finding of model.findings) {
+        lint(finding.title, false);
+        lint(finding.summary, true);
+        lint(finding.recommendation, true);
+        for (const [label, value] of finding.details) {
+            if (label === '証跡ID' || label === '区分' || label === '確度')
+                continue;
+            lint(value, true);
+        }
+        // 出典の自由文（check.source 由来のラベル・表示文）も外部提示の対象として見る（T-043残余）。
+        for (const source of finding.sources) {
+            lint(source.label, false);
+            lint(source.text, false);
+        }
+    }
+    for (const row of model.products) {
+        lint(row.name, false);
+        lint(row.version, false);
+    }
+    if (issues.size > 0) {
+        throw new Error(`外部提示用のレポートに禁止語・断定表現が含まれています: ${[...issues].join(', ')}（検出箇所: ${offenders.join(' / ')}）`);
+    }
 }

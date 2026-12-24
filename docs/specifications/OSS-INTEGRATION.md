@@ -1,11 +1,11 @@
 # OSS-INTEGRATION (接続状態が正。存在≠実行)
 
+注記（2026-12-24 ALL FIX）: WhatWeb と HTTP Observatory の vendored 本体は未配線のため削除した（T-049）。`modes.mts` の `hoResult` は vendored 本体ではなく `results/` 保存済みJSONの参照表示として残存する（再実行はしない）。
+
 | OSS | 版 | 接続状態 |
 |---|---|---|
-| HTTP Observatory | 0.9.3 | 実行せず保存済みJSON参照のみ (modes.mts) |
 | Retire.js | 6.1.2 (npm tools/retire) + vendored DB jsrepository-v5 | Lab実行。binとDBは別pin (R13-07) |
 | Web-Check | 2.4.7 | bridge→adapter→web-audit。既定OFF (PORTFOLIO_WEB_CHECK=0)。sidecar未同梱 |
-| WhatWeb | 0.6.4 | 参照のみ。runner/normalize無し |
 | Nikto | 2.6.1 | Lab時opt-inのみ。DB配布制限あり (商用条件未確認) |
 | testssl.sh | 3.3dev | TLS詳細で実行 |
 | nuclei | 本体v3.11.1 (PATH) + templates pin | Lab実行。版スタンプは固定文字列 (R13-04) |

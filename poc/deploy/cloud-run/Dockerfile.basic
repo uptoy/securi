@@ -1,5 +1,9 @@
 FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS base
 WORKDIR /app
+# PORTFOLIO_AUTH defaults by image (T-052, do not unify blindly: the entry
+# point differs per target and runtime -e/--env-file overrides this default):
+#   Dockerfile (Cloud Run IAP) = iap; this Dockerfile.basic = basic;
+#   Dockerfile.engine = basic; bin/portfolio.mjs unset = cloudflare.
 # Default for local/Sakura runs publishing :8080; Cloud Run injects PORT and runtime -e/--env-file overrides this.
 # Web-Check bridge is default-off (DEPLOY-CONSISTENCY M3): enabling it needs runtime
 # PORTFOLIO_WEB_CHECK=1 plus a loopback PORTFOLIO_WEB_CHECK_BASE_URL (e.g. http://127.0.0.1:3000).
@@ -14,13 +18,22 @@ ENV PORT=8080 \
     PORTFOLIO_WEB_CHECK_BASE_URL=
 RUN mkdir -m 0755 /app/demo /app/bin /app/src /app/src/detect /app/src/normalize /app/data /app/data/fonts /app/node_modules /app/node_modules/valibot /app/node_modules/valibot/dist
 COPY --chmod=0444 portfolio.mjs diagnose-shared.mjs /app/bin/
-COPY --chmod=0444 own-host.mjs web-audit-routes.mjs web-abort.mjs web-passive.mjs web-ui.mjs web-report.mjs web-score.mjs web-audit.mjs web-advisories.mjs web-product-advisories.mjs web-eol.mjs web-dns.mjs web-dnssec-unbound.mjs web-reputation.mjs web-mail.mjs web-signals.mjs web-dynamic.mjs web-feodo-cache.mjs web-tls-checks.mjs evaluate.mjs html.mjs carpathian-projection.mjs tls-reference.mjs web-asset-checks.mjs web-asset-reader.mjs web-assets.mjs web-carpathian-feed.mjs web-crawl.mjs web-detailed-response.mjs web-js-analysis.mjs web-mode-comparison.mjs web-mode-policy.mjs web-mode-projection.mjs web-check-bridge.mjs web-check-adapter.mjs web-types.mjs web-consent-watch.mjs web-consent.mjs web-consent-store.mjs web-consent-db.mjs web-db.mjs web-site-classification.mjs web-visitor.mjs web-company-enrichment.mjs web-sales-scoring.mjs web-report-diff.mjs web-ocsp-staple.mjs web-revocation.mjs web-data-freshness.mjs nonpublic.mjs /app/src/
+COPY --chmod=0444 own-host.mjs web-audit-routes.mjs web-abort.mjs web-passive.mjs web-ui.mjs web-report.mjs web-score.mjs web-audit.mjs web-advisories.mjs web-product-advisories.mjs web-eol.mjs web-dns.mjs web-dnssec-unbound.mjs web-reputation.mjs web-mail.mjs web-signals.mjs web-dynamic.mjs web-feodo-cache.mjs web-tls-checks.mjs evaluate.mjs html.mjs carpathian-projection.mjs tls-reference.mjs web-asset-checks.mjs web-asset-reader.mjs web-assets.mjs web-carpathian-feed.mjs web-crawl.mjs web-detailed-response.mjs web-js-analysis.mjs web-mode-comparison.mjs web-mode-policy.mjs web-mode-projection.mjs web-check-bridge.mjs web-check-adapter.mjs web-types.mjs web-consent-watch.mjs web-consent.mjs web-consent-store.mjs web-consent-db.mjs web-db.mjs web-site-classification.mjs web-visitor.mjs web-company-enrichment.mjs web-sales-scoring.mjs web-report-diff.mjs web-ocsp-staple.mjs web-revocation.mjs web-data-freshness.mjs nonpublic.mjs policy.mjs /app/src/
 COPY --chmod=0444 detect/fingerprints.mjs /app/src/detect/
 COPY --chmod=0444 normalize/common.mjs /app/src/normalize/
 # Valibot 1.6.0 runtime files (exact-pinned in package.json; the staging
 # context carries the node_modules/valibot subtree staged by stage-engine).
 COPY --chmod=0444 node_modules/valibot/package.json node_modules/valibot/LICENSE.md /app/node_modules/valibot/
 COPY --chmod=0444 node_modules/valibot/dist/index.mjs node_modules/valibot/dist/index.cjs /app/node_modules/valibot/dist/
+# Valibot の同梱物を stage-engine のピンと照合する（ホスト node_modules の無検証同梱を防ぐ。T-051残余）。
+ARG VALIBOT_PACKAGE_JSON_SHA256=83c802c0dd47d792b97433efdf5d95dca75b6f8f9be22fc1716b6092c148e727
+ARG VALIBOT_LICENSE_SHA256=1ca6c9ca372cffe26c313464b9d9f0aef2417b27b2bad20396f4769005122d4d
+ARG VALIBOT_INDEX_MJS_SHA256=abe3a741baaf7761d4dff6c842fc233c88dce30aa4649c2d6181de947517f537
+ARG VALIBOT_INDEX_CJS_SHA256=ce6795204e0378d52369f7daff6ee3755f5e216b1a429c8374292700e589a0f0
+RUN printf '%s  %s\n' "$VALIBOT_PACKAGE_JSON_SHA256" /app/node_modules/valibot/package.json | sha256sum -c - \
+    && printf '%s  %s\n' "$VALIBOT_LICENSE_SHA256" /app/node_modules/valibot/LICENSE.md | sha256sum -c - \
+    && printf '%s  %s\n' "$VALIBOT_INDEX_MJS_SHA256" /app/node_modules/valibot/dist/index.mjs | sha256sum -c - \
+    && printf '%s  %s\n' "$VALIBOT_INDEX_CJS_SHA256" /app/node_modules/valibot/dist/index.cjs | sha256sum -c -
 COPY --chmod=0444 retire-projection.json LICENSE-Retire.md NOTICE-Retire.md /app/data/
 COPY --chmod=0444 report.html report.pdf /app/demo/
 COPY --chmod=0444 fonts/NotoSansJP-Regular-subset.ttf fonts/cidmap.json fonts/OFL.txt /app/data/fonts/

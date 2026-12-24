@@ -1,3 +1,4 @@
+const RSA2048 = 'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwkbYfXnwMtcuH5G2WHzleWuMgukwRyVkuKS4e85KyzxYzyrIY+/zsHpKGQoB2tWhNoBKNK6++bXBTjaGYYL004BaxlvUr5ovg211804cPheAHsf++4/PqLIhpl+8tu0i/3VxbNf4HogqjtTkOW+anh76sZk16RqHI/9BZWS8cz0mu0lcYg9CLlP6cv3/H/c1Gxeh9D5EFEOqV31dnG1XM9CrCPsNiEEmsmyGrXTzrxdldR3KqekCfBiDqz1kApve4G831UZl/3sug3fnomQprPxIUMhaaFaKxUCa+X6RNI+TyPW77IRY4YTk4Lna7R6RaHqwLUiEvgFHXErpwT49LQIDAQAB';
 // 所有：A3。Retire.js（JavaScript ライブラリ）の状態の分け方を確かめる。
 // 入力は test/fixtures/retire/ の実際の Retire.js の出力（パスは書き換え済み）だけを使う。通信も実行もしない。
 import { test } from 'node:test';
@@ -236,6 +237,9 @@ test('Retire.js CLI の結果を、実ファイル由来は確認済み、ファ
     assert.deepEqual(synthetic.candidates.map(({ version, methods, ids }) => [version, [...methods], [...ids]]), [['1.6.1', ['filename'], ['GHSA-579v-mp3v-rrw5']]]);
     assert.equal(synthetic.confirmed.length, 0);
     assert.equal(synthetic.unversioned, 1);
+    assert.equal(confirmedRow.basis, 'confirmed');
+    assert.deepEqual(synthetic.candidates.map(({ basis }) => basis), ['candidate']);
+    assert.deepEqual(synthetic.indeterminate.map(({ basis }) => basis), ['indeterminate']);
 });
 test('Retire.js CLI の結果に項目が null でも例外にならず分類できる', () => {
     const result = classifyRetireResults({ data: [{ file: 'a.js', results: [
@@ -285,7 +289,7 @@ function siteInput({ sameOriginScripts, retire, retireError, jsFetched }) {
         httpRedirect: { status: 301, location: 'https://example.test/' },
         cert: { validTo: new Date('2027-06-01T00:00:00Z'), authorized: true },
         html: { externalScripts: [], mixedContent: [], sameOriginScripts },
-        dns: { spf: ['v=spf1 -all'], dmarc: ['v=DMARC1; p=reject'], dkim: ['v=DKIM1; k=rsa; p=MIIBIjANBg'], caa: [] },
+        dns: { spf: ['v=spf1 -all'], dmarc: ['v=DMARC1; p=reject'], dkim: [`v=DKIM1; k=rsa; p=${RSA2048}`], caa: [] },
         dkimSelector: 'sel1',
         retire,
         retireError,

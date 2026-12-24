@@ -1,3 +1,18 @@
+# Reproducible build (T-042): the base image below is digest-pinned and the
+# apt packages are version-pinned. The `engine` named context is a staged
+# directory (buildx --build-context), not a registry image, so it has no
+# digest to pin here; pin it with its manifest hash instead:
+#   1. cd poc && npm run build:ts   (generated .mjs must be current)
+#   2. node bin/stage-engine.mjs <new-staging-dir> <verified-assets-dir>
+#      (fails unless staged valibot files match the package-lock integrity
+#       pin; engine-manifest.json records sha256+size of every staged file)
+#   3. ENGINE_MANIFEST_SHA256=$(shasum -a 256 <new-staging-dir>/engine-manifest.json)
+#   4. docker build --platform linux/amd64 --pull=false \
+#        --build-context engine=<new-staging-dir> \
+#        --build-arg ENGINE_MANIFEST_SHA256=$ENGINE_MANIFEST_SHA256 \
+#        -f deploy/cloud-run/Dockerfile.engine -t <image> deploy/cloud-run
+# A missing or wrong ENGINE_MANIFEST_SHA256 fails the RUN after the manifest
+# COPY below, so an unverified prebuilt `engine` context cannot slip through.
 FROM node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
 
 WORKDIR /app
@@ -18,6 +33,8 @@ COPY --from=engine /demo/ /app/demo/
 COPY --from=engine /data/ /app/data/
 COPY --from=engine /node_modules/ /app/node_modules/
 COPY --from=engine --chmod=0444 /engine-manifest.json /app/engine-manifest.json
+ARG ENGINE_MANIFEST_SHA256
+RUN printf '%s  /app/engine-manifest.json\n' "$ENGINE_MANIFEST_SHA256" | sha256sum -c -
 RUN set -eu; \
     test -z "$(find /app/bin /app/src /app/demo /app/data -type l -print -quit)"; \
     test -s /app/bin/portfolio.mjs; \
@@ -36,6 +53,10 @@ RUN set -eu; \
     find /app/bin /app/src /app/demo /app/data /app/node_modules -type d -exec chmod 0555 {} +; \
     find /app/bin /app/src /app/demo /app/data /app/node_modules -type f -exec chmod 0444 {} +
 
+# PORTFOLIO_AUTH defaults by image (T-052, do not unify blindly: the entry
+# point differs per target and runtime -e/--env-file overrides this default):
+#   Dockerfile (Cloud Run IAP) = iap; Dockerfile.basic = basic;
+#   this Dockerfile.engine = basic; bin/portfolio.mjs unset = cloudflare.
 # Default for local/Sakura runs publishing :8080; Cloud Run injects PORT and runtime -e/--env-file overrides this.
 # Web-Check bridge is default-off (DEPLOY-CONSISTENCY M3): enabling it needs runtime
 # PORTFOLIO_WEB_CHECK=1 plus a loopback PORTFOLIO_WEB_CHECK_BASE_URL (e.g. http://127.0.0.1:3000).

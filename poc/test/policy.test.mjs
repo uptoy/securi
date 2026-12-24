@@ -1,7 +1,7 @@
 import { getOwnTarget } from '../src/own-host.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyTarget, assertModeAllowed, lintProspectText, BANNED_PHRASES, } from '../src/policy.mjs';
+import { classifyTarget, assertModeAllowed, lintProspectText, BANNED_PHRASES, REPORT_DISCLAIMER, } from '../src/policy.mjs';
 import * as policy from '../src/policy.mjs';
 test('自社ドメインは own と判定する（www を含む）', () => {
     assert.equal(classifyTarget(getOwnTarget()).kind, 'own');
@@ -140,4 +140,50 @@ test('detail は lab 以外の種別を専用の理由で拒否する（座標�
 test('simple の種別不一致の理由にはモード名が入る。http 以外の scheme の理由も固定する', () => {
     assert.throws(() => { assertModeAllowed('simple', classifyTarget('http://127.0.0.1:3000/')); }, /モード simple は自社ドメインだけ許可します/);
     assert.equal(classifyTarget('ftp://example.test/').reason, 'http と https 以外は扱いません');
+});
+// T-043: 言い換え形（語幹・安全と保証の近接・点数の言い換え）を検出する。
+test('禁止語検査は言い換え形（完全に安全／絶対に安全／安全性を保証します／問題ありません／スコア・評価の数値）を検出する', () => {
+    for (const text of [
+        'このサイトは完全に安全です。',
+        '絶対に安全です。',
+        '安全性を保証します。',
+        '安全を保証します。',
+        '問題ありません。',
+        'スコアは85です。',
+        '評価は85/100です。',
+        'この設定は脆弱です。',
+        'リスクが高い状態です。',
+        '放置すれば問題になります。',
+        '法令に準拠しています。',
+    ]) {
+        assert.ok(lintProspectText(text).length > 0, text);
+    }
+});
+// T-043: 否定文と正本免責文は誤検知しない（文境界）。
+test('禁止語検査は否定文と正本免責文を誤検知しない', () => {
+    for (const text of [
+        '危険であると断定できません。',
+        '脆弱性と断定できません。',
+        '安全性を保証するものではありません。',
+        '安全とも設定なしとも判定していません。',
+        REPORT_DISCLAIMER,
+        `設定を確認しました。${REPORT_DISCLAIMER}`,
+    ]) {
+        assert.deepEqual(lintProspectText(text), [], text);
+    }
+    // 別文の断定は否定文があっても検出される。
+    assert.ok(lintProspectText('危険であると断定できません。この設定は完全に安全です。').length > 0);
+});
+// 再監査是正: 等級記号の後に句読点・括弧が続く形も検出する（結果はS。 / 結果は(S)です）。
+test('等級記号の句読点・括弧付き言い換えを検出する', () => {
+    for (const text of ['結果はS。', '結果は(S)です', '結果はS級でした']) {
+        assert.ok(lintProspectText(text).some((issue) => issue.includes('等級')), text);
+    }
+    // 技術用語の単独英字は従来どおり検出しない。
+    assert.deepEqual(lintProspectText('DNSのAレコードを確認しました。'), []);
+});
+// 再監査是正: 否定は節ごとに判定する（別節の断定が節末の否定に紛れない）。
+test('同一文でも別節の断定は否定に紛れて消えない', () => {
+    assert.ok(lintProspectText('脆弱な設定であり、安全性を保証するものではありません。').length > 0);
+    assert.deepEqual(lintProspectText('危険であると断定できません。'), []);
 });

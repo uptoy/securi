@@ -5,7 +5,7 @@
 // （web-eol.mts と同じ作法）。
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
-import { MAX_DATA_AGE_DAYS } from './web-advisories.mjs';
+import { DATA_FRESHNESS_SKEW_MS, MAX_DATA_AGE_DAYS, dataExpiryWarning } from './web-advisories.mjs';
 import { isRecord } from './web-types.mjs';
 import { isFreshSnapshot } from './web-data-freshness.mjs';
 function isUnknownArray(value) {
@@ -258,8 +258,9 @@ function matchesRange(version, range) {
  * 常に行を出し、scoreable:false のまま未照合として集計に残す（近傍の CVE 行と同じ扱い）。
  */
 export function buildUnverifiedProductAdvisoryCheck() {
-    return { ...BASE, status: 'unverified', candidates: [],
-        evidence: '検証済みの製品アドバイザリーが構成されていません。', observedValue: '未照合' };
+    return { ...BASE, status: 'unverified', candidates: [], unverifiedReason: 'data-not-configured',
+        evidence: '検証済みの製品アドバイザリーが構成されていません（照合データの opt-in 未設定）。掲載の有無は判定していません。',
+        observedValue: '未照合（データ未構成）' };
 }
 export function inspectProductAdvisories(signals, snapshot, { now = new Date() } = {}) {
     if (!isProductAdvisorySnapshot(snapshot))
@@ -270,9 +271,10 @@ export function inspectProductAdvisories(signals, snapshot, { now = new Date() }
     const source = `提供元の案内に基づくローカル照合データ ／ 確認日時 ${snapshot.reviewedAt} ／ SHA-256 ${snapshot.sha256}`;
     // Freshness goes through the shared web-data-freshness module (R14-04).
     const nowValue = now instanceof Date ? now : NaN;
-    if (!isFreshSnapshot('product-advisories', snapshot.sha256, snapshot.reviewedAt, nowValue, MAX_AGE_MS)) {
-        return { ...BASE, source, status: 'unverified', candidates: [],
-            evidence: `照合データの確認日は ${String(MAX_DATA_AGE_DAYS)} 日以内の範囲外です。`, observedValue: '未照合' };
+    if (!isFreshSnapshot('product-advisories', snapshot.sha256, snapshot.reviewedAt, nowValue, MAX_AGE_MS, DATA_FRESHNESS_SKEW_MS)) {
+        return { ...BASE, source, status: 'unverified', candidates: [], unverifiedReason: 'data-stale',
+            evidence: `照合データの確認日は ${String(MAX_DATA_AGE_DAYS)} 日以内の範囲外です（データ失効）。データの更新が必要です。`,
+            observedValue: '未照合（データ失効）' };
     }
     const candidates = [];
     let covered = 0;
@@ -319,12 +321,16 @@ export function inspectProductAdvisories(signals, snapshot, { now = new Date() }
         ...(noData.length ? [`データなしの検出製品 ${String(noData.length)}件：${noData.join('、')}`] : []),
         ...(ineligible.length ? [`照合対象外の検出製品 ${String(ineligible.length)}件：${ineligible.join('、')}（未確認）`] : []),
     ].join(' ／ ');
+    const expiryWarning = now instanceof Date ? dataExpiryWarning(snapshot.reviewedAt, now) : null;
+    const hasDataGap = !candidates.length && noData.length > 0;
     return {
         ...BASE, source, status: candidates.length ? 'review' : 'unverified', candidates,
+        ...(hasDataGap ? { unverifiedReason: 'no-data' } : {}),
         sourceUrl: candidates.length ? [...new Set(candidates.map(({ sourceUrl }) => sourceUrl))].slice(0, 10) : undefined,
         observedValue: (candidates.length ? `公開宣言の版に一致する CVE 候補 ${String(candidates.length)} 件${observedFixes}`
             : `公開宣言の版を照合した製品 ${String(covered)} 件、該当する候補 0 件`) + (gapNotes ? ` ／ ${gapNotes}` : ''),
         evidence: '公開宣言は実際の導入版を証明しません。設定、修正のバックポート、配信経路と配信元の差異、対象への影響、悪用の有無は未確認です。'
-            + '修正版は提供元の情報に明記された場合に表示します。CVSS 深刻度はこの照合データの対象外です。',
+            + '修正版は提供元の情報に明記された場合に表示します。CVSS 深刻度はこの照合データの対象外です。'
+            + (expiryWarning !== null ? ` ${expiryWarning}` : ''),
     };
 }

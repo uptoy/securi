@@ -103,6 +103,8 @@ test('confirmed versions, CVE candidates, backport-unknown and data-excluded bui
         ['1.12.4-aem', 'CVE-2019-11358'], ['1.12.4-wp', 'CVE-2015-9251'], ['1.12.4-wp', 'CVE-2019-11358'],
     ]);
     assert.deepEqual(requireDefined(cve.excluded, 'excluded').map(row => [row.version, row.cve]), [['1.12.4-aem', 'CVE-2015-9251']]);
+    assert.deepEqual(requireDefined(cve.indeterminate, 'indeterminate').map(row => row.basis), ['indeterminate', 'indeterminate', 'indeterminate']);
+    assert.deepEqual(requireDefined(cve.excluded, 'excluded').map(row => row.basis), ['excluded']);
     assert.match(cve.observedValue, /^版確認済みの照合候補 3件：jquery 1\.6\.1 → CVE-2011-4969、/);
     assert.match(cve.observedValue, /推定版の照合候補 2件：handlebars 4\.0\.0 → GHSA-q42p-pg8m-cqh6、jquery 3\.3\.1 → CVE-2019-11358/);
     assert.match(cve.observedValue, /バックポート判定不能（未確認） 3件：jquery 1\.12\.4-aem → CVE-2019-11358、jquery 1\.12\.4-wp → CVE-2015-9251/);
@@ -146,12 +148,13 @@ test('only backport-unknown matches keep the CVE check unverified and KEV unmatc
     assert.match(kev.evidence, /バックポート判定不能の 2件は照合していません/);
 });
 test('repository data outside the freshness window or with invalid provenance is not matched', () => {
-    const stale = inspectAdvisories(components, snapshot, { now: new Date(Date.parse(PUBLISHED) + 46 * DAY) });
+    const stale = inspectAdvisories(components, snapshot, { now: new Date(Date.parse(PUBLISHED) + 47 * DAY) });
     assert.equal(stale.status, 'unverified');
     assert.match(stale.evidence, /鮮度/);
     assert.ok(requireDefined(stale.source, 'source').includes(PUBLISHED));
     assert.equal(stale.sourceUrl, SOURCE);
-    assert.equal(inspectAdvisories(components, snapshot, { now: new Date(Date.parse(PUBLISHED) - DAY) }).status, 'unverified');
+    // 未来方向の猶予は統一で1日（T-007）。2日未来の場合は鮮度外。
+    assert.equal(inspectAdvisories(components, snapshot, { now: new Date(Date.parse(PUBLISHED) - 2 * DAY) }).status, 'unverified');
     const snapshotCopy = JSON.parse(JSON.stringify(snapshot));
     if (!isRecord(snapshotCopy))
         assert.fail('snapshot copy must be an object');

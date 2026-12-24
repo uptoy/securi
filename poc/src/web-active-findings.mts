@@ -15,8 +15,9 @@
 //   受動スコアには影響しない。
 // - 深刻度 (normalizeSeverity 適用後) critical/high/medium/low は
 //   ステータス 'review'、info は 'unconfirmed' へ写す。未知の深刻度は
-//   info へ寄せつつ元の文字列を rawSeverity に残し confidence: 'low' とする
-//   (黙って格下げしない)。
+//   info へ寄せつつ元の文字列を rawSeverity / severityRaw に残し
+//   confidence: 'low' とし、ステータスも明示的に 'unconfirmed' にする
+//   (黙って格下げしない)。入力に severityRaw / rawSeverity があれば severity より優先する。
 // - title・推奨文・証拠文は web-lab-result の redactSecrets で伏字化する。
 //   証拠文は 512 字に切り詰め、切り詰めた場合は末尾にマーカーを付ける。
 // - 重複排除: 既存 checks と生成 id 完全一致、または (category, title) の
@@ -35,6 +36,10 @@ export interface LabFindingInput {
   readonly tool?: unknown;
   readonly category?: unknown;
   readonly severity?: unknown;
+  /** 保持済みの深刻度原文。あれば severity より優先して未知判定に使う。 */
+  readonly severityRaw?: unknown;
+  /** 深刻度原文の別名。severityRaw が無いときに読む。 */
+  readonly rawSeverity?: unknown;
   readonly dedupe_key?: unknown;
   readonly evidence?: unknown;
   readonly remediation?: unknown;
@@ -48,7 +53,7 @@ export interface ExistingCheckInput {
   readonly title?: unknown;
 }
 
-/** 変換後の checks 行（凍結される）。未知の深刻度の場合だけ rawSeverity と confidence が付く。 */
+/** 変換後の checks 行（凍結される）。未知の深刻度の場合だけ rawSeverity / severityRaw と confidence が付く。 */
 export interface LabActiveCheck {
   readonly id: string;
   readonly category: string;
@@ -56,6 +61,8 @@ export interface LabActiveCheck {
   readonly status: 'review' | 'unconfirmed';
   readonly severity: FindingSeverity;
   readonly rawSeverity?: string;
+  /** rawSeverity と同じ値の別名（Finding 側の severityRaw への寄せ）。 */
+  readonly severityRaw?: string;
   readonly confidence?: 'low';
   readonly evidence: string;
   readonly recommendation: string;
@@ -164,9 +171,9 @@ export function labFindingsToChecks(
     const title = assertString(record['title'], 'title');
     const tool = readNonEmptyString(record['tool']) ?? 'lab';
     const category = readNonEmptyString(record['category']) ?? 'other';
-    const severityRaw: unknown = record['severity'];
-    const severityKnown = isKnownSeverity(severityRaw);
-    const severity = normalizeSeverity(severityRaw);
+    const severityInput: unknown = record['severityRaw'] ?? record['rawSeverity'] ?? record['severity'];
+    const severityKnown = isKnownSeverity(severityInput);
+    const severity = normalizeSeverity(severityInput);
     const safeTitle = redactSecrets(title);
     const checkId = `lab:${tool}:${id}`;
     const evidenceRaw = record['evidence'];
@@ -185,10 +192,11 @@ export function labFindingsToChecks(
       id: checkId,
       category,
       title: safeTitle,
-      status: severity === 'info' ? 'unconfirmed' : 'review',
+      status: !severityKnown || severity === 'info' ? 'unconfirmed' : 'review',
       severity,
       ...(severityKnown ? {} : {
-        rawSeverity: rawSeverityText(severityRaw),
+        rawSeverity: rawSeverityText(severityInput),
+        severityRaw: rawSeverityText(severityInput),
         confidence: 'low',
       }),
       evidence: capEvidence(redactSecrets(`[${tool}] ${evidenceText}`).trim()),

@@ -1,12 +1,30 @@
 // 共通の正規化部品：指摘の作成、分類、重複の統合、並び順、要約。
 // 確度：決定的に読めた値（ヘッダの値、TLS の設定値、版の文字列）は「確認済み」。
-// スキャナの警告や DB の照合は「推定」。未知の確度ラベルが渡されたときは「未確認」に寄せる。
+// スキャナの警告や DB の照合は「推定」。未知の確度ラベルが渡されたときと、確度が
+// 省略されたときは「未確認」に寄せる（欠落を推定で埋めない）。
+// 深刻度：未知・欠落・原文との矛盾は severityRaw 欄で保持し「未確認」として扱う
+// （severity の info への寄せは閉じた型との互換のための表示上の値であり、安全の証拠ではない）。
 // 所有：A5（診断精度）。ツール別の変換は src/normalize/<tool>.mjs。
-// 型（Finding / FindingInput など）は ../web-types.mts の共通型を使う。実行時動作は従来の common.mjs と同一に保つ。
+// 型（Finding / FindingInput など）は ../web-types.mts の共通型を使う（不変）。
+// 実行時動作は従来と同一を保つが、深刻度保留時の severityRaw 追加と確度の既定のみ安全側へ変更した。
 import { createHash } from 'node:crypto';
 import type { Confidence, Finding, FindingInput, FindingSeverity, FindingSummary } from '../web-types.mts';
 
 export type { Confidence, ConfidenceKey, Finding, FindingInput, FindingSeverity, FindingSummary } from '../web-types.mts';
+
+/**
+ * makeFinding の出力へ追加する任意欄を持つ形（web-types の Finding は不変）。
+ * severityRaw は未知・欠落・矛盾のときだけ付き、既知の深刻度では欄自体が無い
+ * （既知の所見の形は従来と同一）。欄があること自体が「保留（未確認）」の印であり、
+ * 値は原文どおり（欠落時は空文字）。型への恒常的な追加は web-types 側の統合課題。
+ */
+export type FindingWithSeverityRaw = Finding & { readonly severityRaw?: string };
+
+/** makeFinding の入力へ追加できる任意欄。既存の FindingInput は不変で、欄は後方互換の追加。 */
+export interface FindingInputWithSeverityRaw extends FindingInput {
+  /** 既に保持されている深刻度原文。severity より優先して保留判定に使う。 */
+  readonly severityRaw?: string;
+}
 
 export const SEVERITIES = Object.freeze(['info', 'low', 'medium', 'high', 'critical'] as const);
 export const CONFIDENCE = Object.freeze({
@@ -52,7 +70,10 @@ export function isKnownSeverity(value: unknown): boolean {
  * lossy collapse, not a judgement that the finding is harmless: callers
  * that must react to unknown severities check isKnownSeverity first
  * (web-active-findings downgrades confidence and marks the check
- * unconfirmed). Do not read 'info' here as evidence of safety.
+ * unconfirmed), and makeFinding preserves the original token in
+ * severityRaw with confidence unverified so the collapse is recoverable
+ * downstream (web-finding-normalize holds severity null).
+ * Do not read 'info' here as evidence of safety.
  * Contrast normalizeWebStatus (web-score.mts), where the closed status
  * union does contain 'unconfirmed', so unknown statuses collapse there.
  */
@@ -63,6 +84,34 @@ export function normalizeSeverity(value: unknown): FindingSeverity {
 
 export function maxSeverity(a: FindingSeverity, b: FindingSeverity): FindingSeverity {
   return SEVERITIES.indexOf(a) >= SEVERITIES.indexOf(b) ? a : b;
+}
+
+/** Finding が保持する深刻度原文。欄が無ければ undefined、欠落で保持された場合は空文字。 */
+export function severityRawOf(finding: Finding): string | undefined {
+  if (!('severityRaw' in finding)) return undefined;
+  const raw: unknown = finding.severityRaw;
+  return typeof raw === 'string' ? raw : undefined;
+}
+
+/**
+ * 深刻度が保留（未確認）か。makeFinding は未知・欠落・矛盾のときだけ severityRaw を
+ * 付けるため、欄があり原文が空か既知の別名でない場合を保留とする。
+ * 手作業で欄を付けた所見にも同じ判定が効く（既知の原文だけの場合は保留にしない）。
+ */
+export function isSeverityPending(finding: Finding): boolean {
+  const raw = severityRawOf(finding);
+  return raw !== undefined && (raw === '' || !isKnownSeverity(raw) || normalizeSeverity(raw) !== finding.severity);
+}
+
+/** 深刻度が保留の所見の件数。summarize の bySeverity は info に数えるため、消費側は併せて数えること。 */
+export function countUnknownSeverity(findings: readonly Finding[]): number {
+  return findings.filter((finding) => isSeverityPending(finding)).length;
+}
+
+/** 確度の強さ（確認済み 2 > 推定 1 > 未確認 0）。統合時は弱い方へ寄せる（強い方への書き換えをしない）。 */
+function weakestConfidence(a: Confidence, b: Confidence): Confidence {
+  const rank = (value: Confidence): number => (value === CONFIDENCE.confirmed ? 2 : value === CONFIDENCE.estimated ? 1 : 0);
+  return rank(a) <= rank(b) ? a : b;
 }
 
 export function pathOf(url: string): string {
@@ -694,7 +743,10 @@ function dedupeKeyFor({ category, target, cves, title, component, evidence }: De
 }
 
 // 1 件の指摘を作る。evidence と remediation は短くし、秘密らしい値を伏せる。
-export function makeFinding(input: FindingInput): Finding {
+// 深刻度が未知・欠落・原文との矛盾の場合は severityRaw（原文）付けて確度を未確認に寄せる
+// （severity の値は閉じた型の互換のため info 等へ寄るが、原文が残るので下流で保留にできる）。
+// 確度が省略された場合は推定で埋めず未確認にする。
+export function makeFinding(input: FindingInputWithSeverityRaw): FindingWithSeverityRaw {
   const cve = [...new Set((input.cve ?? []).filter(Boolean))].sort();
   const category = input.category ?? 'web-other';
   const target = input.target ?? '';
@@ -707,15 +759,31 @@ export function makeFinding(input: FindingInput): Finding {
     component: componentOf(title, input.component),
     evidence: input.evidence ?? '',
   });
-  const requestedConfidence = input.confidence ?? CONFIDENCE.estimated;
-  const confidence: Confidence = isConfidenceLabel(requestedConfidence) ? requestedConfidence : CONFIDENCE.unverified;
+  const hasExplicitRaw = typeof input.severityRaw === 'string';
+  const explicitRaw = hasExplicitRaw ? input.severityRaw.trim() : '';
+  const severityText = textValue(input.severity).trim();
+  const effectiveRaw = hasExplicitRaw ? explicitRaw : severityText;
+  const severity: FindingSeverity = input.severity === undefined && hasExplicitRaw && explicitRaw !== ''
+    ? normalizeSeverity(effectiveRaw)
+    : normalizeSeverity(input.severity);
+  const rawKnown = isKnownSeverity(effectiveRaw);
+  const rawConflicts = hasExplicitRaw && explicitRaw !== '' && rawKnown
+    && isKnownSeverity(severityText) && normalizeSeverity(effectiveRaw) !== severity;
+  const severityPending = effectiveRaw === '' || !rawKnown || rawConflicts;
+  const requestedConfidence = input.confidence ?? CONFIDENCE.unverified;
+  // 深刻度の欠落・未知・矛盾（severityPending）は、入力側の確度指定があっても未確認へ寄せる。
+  // アダプタが深刻度を省略する経路でも保留が確度で覆らないようにする（T-006残余是正）。
+  const confidence: Confidence = severityPending || !isConfidenceLabel(requestedConfidence)
+    ? CONFIDENCE.unverified
+    : requestedConfidence;
   const base = {
     tool: input.tool ?? '',
     source: input.source ?? '',
     mode: input.mode ?? '',
     category,
     title: short(title, 160),
-    severity: normalizeSeverity(input.severity),
+    severity,
+    ...(severityPending ? { severityRaw: effectiveRaw } : {}),
     target,
     evidence: short(input.evidence ?? '', 240),
     confidence,
@@ -735,6 +803,7 @@ export function makeFinding(input: FindingInput): Finding {
 // 並び順は入力の順に依らない。深刻度が高い順、次に鍵・ツール・対象・タイトルなど。全項目を比べるので、同順位は生じない。
 export function compareFindings(a: Finding, b: Finding): number {
   return (SEVERITIES.indexOf(b.severity) - SEVERITIES.indexOf(a.severity))
+    || cmp(severityRawOf(a) ?? '', severityRawOf(b) ?? '')
     || cmp(a.dedupe_key, b.dedupe_key)
     || cmp(a.tool, b.tool)
     || cmp(a.target, b.target)
@@ -787,6 +856,18 @@ export function dedupe(findings: readonly Finding[]): Finding[] {
 
 function mergeFindings(a: Finding, b: Finding): Finding {
   const cvss = Math.max(a.cvss ?? -1, b.cvss ?? -1);
+  // 未知・欠落の原文は統合で消さない。どちらか一方でも保留なら統合後も保留（確度は未確認）にする。
+  // 既知同士の場合は欄を付けず、従来の形を保つ。確度は弱い方へ寄せる（推定への書き上げをしない）。
+  const unknownRaws = [...new Set(
+    [severityRawOf(a), severityRawOf(b)].filter((raw): raw is string => raw !== undefined && (raw === '' || !isKnownSeverity(raw))),
+  )].sort();
+  const nonEmptyUnknownRaws = unknownRaws.filter((raw) => raw !== '');
+  const winner = maxSeverity(a.severity, b.severity) === a.severity ? a : b;
+  const mergedRaw = nonEmptyUnknownRaws.length > 0
+    ? nonEmptyUnknownRaws.join(',')
+    : unknownRaws.length > 0
+      ? ''
+      : severityRawOf(winner);
   const merged = makeFinding({
     tool: a.tool,
     source: a.source,
@@ -794,9 +875,10 @@ function mergeFindings(a: Finding, b: Finding): Finding {
     category: a.category,
     title: a.title,
     severity: maxSeverity(a.severity, b.severity),
+    ...(mergedRaw !== undefined ? { severityRaw: mergedRaw } : {}),
     target: a.target,
     evidence: a.evidence || b.evidence,
-    confidence: a.confidence === b.confidence ? a.confidence : CONFIDENCE.estimated,
+    confidence: weakestConfidence(a.confidence, b.confidence),
     cve: [...a.cve, ...b.cve],
     cvss: cvss >= 0 ? cvss : null,
     remediation: a.remediation || b.remediation,

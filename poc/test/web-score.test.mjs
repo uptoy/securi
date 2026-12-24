@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { auditScope, buildAuditReportModel, gradeForScore, normalizeWebStatus, summarizeWebAudit, WEB_SCORE_METHOD } from '../src/web-score.mjs';
+import { auditScope, buildAuditReportModel as buildAuditReportModelImpl, gradeForScore, normalizeWebStatus, summarizeWebAudit, WEB_SCORE_METHOD } from '../src/web-score.mjs';
+// 既存の各テストは内部モデルを前提に書かれているため、省略時の既定を内部へ寄せる写しで受ける。
+// 省略時の既定（external）そのものを検証するテストは buildAuditReportModelImpl を直接使う（T-044）。
+const buildAuditReportModel = (report, options) => buildAuditReportModelImpl(report, options ?? { audience: 'internal' });
 import { renderAuditHtml } from '../src/web-report.mjs';
 const headers = ['hsts', 'csp', 'nosniff', 'referrer', 'frame'].map(id => ({ id, status: 'observed' }));
 const core = [
@@ -224,7 +227,7 @@ test('unexpected header rows cannot stand in for a required core check: the fiel
 test('対象外は採点から除外し、採点外の「設定なし」は優先度なし・採点外の「要確認」は優先度を保つ', () => {
     const result = summarizeWebAudit({ checks: [
             ...core, { id: 'cookies', category: 'cookies', status: 'not-applicable' },
-            { id: 'redirect-alert', category: 'https', status: 'review', priority: 'P1', scoreable: false },
+            { id: 'redirect-alert', category: 'https', status: 'review', priority: 'P1', scoreable: false, evidence: '転送先の応答を確認しました' },
         ] });
     assert.equal(result.score, 100);
     assert.equal(result.counts.notApplicable, 1);
@@ -265,7 +268,7 @@ test('優先度の精密化プローブ：採点外missingは無し（明示が�
     const result = summarizeWebAudit({ checks: [
             ...core.map((row) => row.id === 'csp' ? { ...row, status: 'missing' } : row),
             { id: 'meta-description', category: 'meta', status: 'missing', priority: 'P2', scoreable: false },
-            { id: 'tls-revocation-leaf-crl', category: 'tls', status: 'review', priority: 'P1', scoreable: false },
+            { id: 'tls-revocation-leaf-crl', category: 'tls', status: 'review', priority: 'P1', scoreable: false, evidence: '失効の照合で結果を確認しました' },
             { id: 'dns-caa', category: 'dns', status: 'review', scoreable: false },
         ] });
     assert.equal(check(result, 'meta-description').priority, undefined, '採点外missingは明示した優先度でも付けない');
@@ -639,4 +642,54 @@ test('表示モデルは数値の総合点・分野点・項目点を表示せ�
     assert.ok(model.findings.every((finding) => !/^\d+ 点/.test(finding.details.find(([label]) => label === '区分')?.[1] ?? '')));
     const summary = summarizeWebAudit({ checks: [...core, ...mailComplete, ...mixedComplete] });
     assert.equal(summary.score, 100, '内部の集計スコアは従来どおり残す');
+});
+// T-044: audience 省略時は外部モデル（fail-closed）。明示の内部モデルは従来どおり。
+test('buildAuditReportModel の audience 省略時は外部提示用モデルになる', () => {
+    const report = { target: 'https://example.invalid/', checks: [...core, ...mailComplete, ...mixedComplete] };
+    const omitted = buildAuditReportModelImpl(report);
+    assert.equal(omitted.audience, 'external');
+    assert.equal(omitted.showScore, false);
+    assert.equal(omitted.summary, null);
+    const internal = buildAuditReportModelImpl(report, { audience: 'internal' });
+    assert.equal(internal.audience, 'internal');
+    assert.equal(internal.showScore, true);
+});
+// T-044: 外部境界で所見文面に断定・点数の言い換えがあれば例外。否定文は許容する。
+test('外部提示用モデルは断定・点数入り所見を例外にする（否定文は許容）', () => {
+    const bad = { target: 'https://example.invalid/', checks: [
+            { id: 'hsts', category: 'headers', status: 'missing', title: 'HSTS', evidence: 'このサイトは完全に安全です。' },
+        ] };
+    assert.throws(() => buildAuditReportModelImpl(bad), /禁止語・断定表現/);
+    const scored = { target: 'https://example.invalid/', checks: [
+            { id: 'hsts', category: 'headers', status: 'missing', title: 'HSTS', evidence: 'スコアは85です。' },
+        ] };
+    assert.throws(() => buildAuditReportModelImpl(scored), /禁止語・断定表現/);
+    const negated = { target: 'https://example.invalid/', checks: [
+            { id: 'hsts', category: 'headers', status: 'missing', title: 'HSTS', evidence: '危険であると断定できません。' },
+        ] };
+    assert.doesNotThrow(() => buildAuditReportModelImpl(negated));
+    // 内部モデルは外部境界の検査をしない（従来どおり生成できる）。
+    assert.doesNotThrow(() => buildAuditReportModelImpl(bad, { audience: 'internal' }));
+});
+// T-045: 根拠のない格上宣言は既定へ戻し、根拠のある宣言は採用する。
+test('宣言優先度は根拠のない格上を既定へ戻す', () => {
+    const noBasis = summarizeWebAudit({ checks: [
+            ...core.filter((row) => row.id !== 'hsts'),
+            { id: 'hsts', category: 'headers', status: 'missing', priority: 'P1' },
+        ] });
+    assert.equal(check(noBasis, 'hsts').priority, 'P2', 'missing（headers）の既定P2へ戻す');
+    const withBasis = summarizeWebAudit({ checks: [
+            ...core.filter((row) => row.id !== 'hsts'),
+            { id: 'hsts', category: 'headers', status: 'missing', priority: 'P1', evidence: '応答ヘッダーにありませんでした' },
+        ] });
+    assert.equal(check(withBasis, 'hsts').priority, 'P1', '根拠があれば宣言P1を採用する');
+});
+// T-046: 詳細行に再現手順（未実施・受動確認）を載せ、影響条件があれば伝搬する。
+test('詳細行に再現手順行があり影響条件を伝搬する', () => {
+    const model = buildAuditReportModel({ target: 'https://example.invalid/', checks: [
+            { id: 'hsts', category: 'headers', status: 'missing', title: 'HSTS', impactConditions: 'HTTPS の応答で確認した場合' },
+        ] });
+    const finding = requireDefined(model.findings.find((row) => row.id === 'hsts'));
+    assert.ok(finding.details.some(([label, value]) => label === '再現手順' && value === '未実施（受動確認）'));
+    assert.ok(finding.details.some(([label, value]) => label === '影響条件' && value === 'HTTPS の応答で確認した場合'));
 });

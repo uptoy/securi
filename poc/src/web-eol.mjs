@@ -3,7 +3,7 @@
 // 実行時動作は従来の web-eol.mjs と同一に保つ。
 // web-advisories.mjs の分類関数は同じ型付きモジュールから静的に取り込む
 // （以前の文字列指定子の動的読込で最小型に絞る作法は不要になった）。
-import { classifyVersion, isContentMethod, MAX_DATA_AGE_DAYS } from './web-advisories.mjs';
+import { classifyVersion, DATA_FRESHNESS_SKEW_MS, isContentMethod, MAX_DATA_AGE_DAYS } from './web-advisories.mjs';
 import { isRecord } from './web-types.mjs';
 import { isFreshSnapshot } from './web-data-freshness.mjs';
 const PRODUCTS = new Set(['jquery', 'vue', 'bootstrap']);
@@ -209,7 +209,7 @@ export function inspectLifecycle(components, snapshots, now = new Date()) {
             : '';
         const freshVersion = typeof digestValue === 'string' ? digestValue : (digestValue === null || digestValue === undefined ? name : '');
         // Freshness goes through the shared web-data-freshness module (R14-04).
-        if (snapshot === undefined || !isFreshSnapshot('endoflife-date', freshVersion, fetchedAt, now, MAX_DATA_AGE_DAYS * DAY)) {
+        if (snapshot === undefined || !isFreshSnapshot('endoflife-date', freshVersion, fetchedAt, now, MAX_DATA_AGE_DAYS * DAY, DATA_FRESHNESS_SKEW_MS)) {
             missing.push(`${name} ${info.version}：${String(MAX_DATA_AGE_DAYS)}日以内のサポート情報なし（未確認）`);
             continue;
         }

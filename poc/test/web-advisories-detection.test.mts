@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import {
-  classifyVersion, collectScriptEvidence, detectContentComponents, detectReferenceComponents, isRetireAtOrAbove,
+  classifyVersion, collectScriptEvidence, detectContentComponents, detectReferenceComponents,
+  detectReferenceComponentsDetailed, inspectAdvisories, isRetireAtOrAbove,
   prepareRetireCatalog, projectRetireRepository, RETIRE_FORMAT, selectSameOriginScripts,
 } from '../src/web-advisories.mjs';
 
@@ -473,4 +474,26 @@ test('structurally invalid catalogs yield no detections and no fetches instead o
     fetchScript(): Promise<unknown> { return Promise.resolve({ status: 200, contentType: 'text/javascript', body: '/*! jQuery v3.7.1 */' }); },
   });
   assert.deepEqual(junkHints.detections.map(({ version }) => version), ['3.7.1']);
+});
+
+test('reference scan timeouts stay unknown in the summary and coverage text instead of empty detections (T-008)', async () => {
+  const slowRef: PreparedRetireCatalog = projectRetireRepository({
+    slowlib: {
+      vulnerabilities: [{ below: '9.0.0', identifiers: { CVE: ['CVE-2099-0001'] } }],
+      extractors: { filename: ['^(?:a|aa)+(§§version§§)'] },
+    },
+  }, SOURCE, DIGEST, PUBLISHED);
+  const ref: string = 'https://owner.example/' + 'a'.repeat(48) + '!.js';
+  const detailed = detectReferenceComponentsDetailed([ref], slowRef, { timeoutMs: 50 });
+  assert.equal(detailed.state, 'timeout');
+  assert.deepEqual(detailed.detections, []);
+  assert.deepEqual(detectReferenceComponents([ref], slowRef, { timeoutMs: 50 }), []);
+  const evidence = await collectScriptEvidence({
+    target: 'https://owner.example/', allowedHosts: ['owner.example'],
+    sameOriginScripts: [ref], externalScripts: [], snapshot: slowRef,
+  });
+  assert.equal(evidence.summary.referenceTimedOut, 1);
+  const check = inspectAdvisories([{ name: 'slowlib', version: '1.0.0', method: 'filename' }], slowRef,
+    { now: new Date(PUBLISHED), scripts: evidence.summary });
+  assert.match(check.observedValue, /参照スキャンの上限超過（未確認） 1件/);
 });

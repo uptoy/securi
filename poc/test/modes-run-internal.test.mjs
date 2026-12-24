@@ -47,6 +47,8 @@ test('runInternal: tool-logs/ が無い runDir でも、ログ保存の失敗な
     // すぐ終わらせず少し待つ。先行するログファイルの open 失敗で SIGTERM される欠陥を再現しやすくするため。
     await writeFile(fakeTrivy, [
         '#!/bin/sh',
+        // T-016 の起動前版照合: --version にはピン版を返す（本線のスキャンは従来どおり）。
+        'case "$1" in --version) printf "Version: 0.77.0\\n"; exit 0 ;; esac',
         'out=""',
         'while [ "$#" -gt 0 ]; do',
         '  case "$1" in',

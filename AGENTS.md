@@ -10,7 +10,7 @@
 
 ## プロジェクト
 - Securi: 自社ドメイン向けセキュリティ診断PoC。既存OSSを現地実行し結果を統合 (poc/README.md)。
-- 対象ディレクトリ: poc/ が自社コード本体。http-observatory/ retire.js/ web-check/ WhatWeb/ はvendored OSS (本体変更禁止)。tools/ 配下でvendoredなのは tools/fetch-vendored.sh の取得先サブディレクトリ (nuclei-templates、juice-shop、testssl.sh、nikto。取得先の除外範囲は .gitignore を参照) のみであり、tools/fetch-vendored.sh と tools/lab/loopback-only.cjs は自作 (vendoredではない)。
+- 対象ディレクトリ: poc/ が自社コード本体。retire.js/ web-check/ はvendored OSS (本体変更禁止)。http-observatory/ と WhatWeb/ は2026-12-24に削除済み (removed-features.md)。tools/ 配下でvendoredなのは tools/fetch-vendored.sh の取得先サブディレクトリ (nuclei-templates、juice-shop、testssl.sh、nikto。取得先の除外範囲は .gitignore を参照) のみであり、tools/fetch-vendored.sh と tools/lab/loopback-only.cjs は自作 (vendoredではない)。
 - 技術: Node >=22 (poc/.nvmrc=22)、TypeScript strict (.mts→build:ts→.mjs。TypeScript の版は poc/package.json で固定)。依存は poc/package.json を正本とする (実行時依存は valibot、ほかは開発依存: TypeScript、ESLint、型定義、解析ツール)。
 
 ## 変更禁止・凍結

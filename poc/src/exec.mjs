@@ -2,6 +2,10 @@
 // 引数は配列で渡す（シェルを通さない）。子は独自のプロセスグループで起動し、止めるときは
 // グループ全体（孫や、親より先に終了して孤児になった子を含む）に信号を送る。
 // 通信先は、ツールのプロセス群を lsof で周期的に採った標本であり、網羅の証明ではない（TCP のみ、短い接続は取り逃がす）。
+// 権限の降下は、uid/gid の指定（引数、または環境変数 SECURI_TOOL_UID/SECURI_TOOL_GID）が
+// ある場合だけ行う（既定は親と同一で現行どおり）。降下できない環境では降下せずに実行し、
+// 理由を ToolRun.privilegeDropWarning に残す。降下が適用された実行では親の HOME 等を継承しない。
+// network namespace・seccomp・egress の遮断はこの層ではできない（ホスト／コンテナ側の統制）。
 //
 // node:* は文字列指定子で動的読込し、unknown から最小構造型へ絞る（@types/node 不在のため）。
 // top-level await とするのは、runTool が実行子の中で同期的にファイルを開き子を起動するため
@@ -95,12 +99,35 @@ const HARD_MS = 2000;
 const CAPTURE_TIMEOUT_MS = 2000;
 const MAX_TOOL_OUTPUT_BYTES = 8 * 1024 * 1024;
 const CHILD_ENV_KEYS = ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'SSL_CERT_FILE', 'SSL_CERT_DIR'];
+// 子の権限が実際に降下した実行では、親の身元・作業場を継承しない（呼び出し側が env で
+// 明示した値は常に優先される）。降下しない実行では互換のため従来どおり継承する。
+const DROP_ENV_STRIP_KEYS = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'TMP', 'TEMP'];
+const TOOL_UID_ENV = 'SECURI_TOOL_UID';
+const TOOL_GID_ENV = 'SECURI_TOOL_GID';
 // 起動中のプロセスグループ（先頭の PID）。親の Node プロセスが終了するとき、まとめて止める。
 const liveGroups = new Set();
 let exitHookInstalled = false;
+// 絶対パス候補から順に実行し、ENOENT のときだけ次の候補を試す（PATH裸名への依存を避ける。T-016統合分）。
+async function execFileFirstAvailable(commands, args, options) {
+    let lastError;
+    for (const command of commands) {
+        try {
+            return await execFileAsync(command, args, options);
+        }
+        catch (error) {
+            lastError = error;
+            const rec = errorRecord(error);
+            const message = rec['message'];
+            if (rec['code'] === 'ENOENT' || (typeof message === 'string' && message.includes('ENOENT')))
+                continue;
+            throw error;
+        }
+    }
+    throw lastError;
+}
 // ps の 1 回の読み取り。PID・親 PID・プロセスグループ ID の表を返す。
 async function processTable() {
-    const { stdout } = await execFileAsync('ps', ['-axo', 'pid=,ppid=,pgid='], {
+    const { stdout } = await execFileFirstAvailable(['/bin/ps', '/usr/bin/ps', 'ps'], ['-axo', 'pid=,ppid=,pgid='], {
         timeout: CAPTURE_TIMEOUT_MS,
         killSignal: 'SIGKILL',
     });
@@ -231,7 +258,7 @@ export async function sampleEstablished(pids, { lsof = 'lsof' } = {}) {
     if (pids.length === 0)
         return [];
     try {
-        const { stdout } = await execFileAsync(lsof, ['-nP', '-a', '-i', 'TCP', '-sTCP:ESTABLISHED', '-p', pids.join(',')], {
+        const { stdout } = await execFileFirstAvailable(lsof === 'lsof' ? ['/usr/sbin/lsof', '/usr/bin/lsof', '/bin/lsof', 'lsof'] : [lsof], ['-nP', '-a', '-i', 'TCP', '-sTCP:ESTABLISHED', '-p', pids.join(',')], {
             timeout: CAPTURE_TIMEOUT_MS,
             killSignal: 'SIGKILL',
         });
@@ -254,12 +281,74 @@ export async function sampleEstablished(pids, { lsof = 'lsof' } = {}) {
         throw new Error(`lsof の採取に失敗しました（${label}）${detail ? `: ${detail}` : ''}`);
     }
 }
+// 身元取得関数から妥当な id を読む。無い／不正な環境では undefined（降下不可として扱う）。
+function currentId(getter) {
+    if (typeof getter !== 'function')
+        return undefined;
+    try {
+        const value = getter();
+        return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+    }
+    catch {
+        return undefined;
+    }
+}
+// 引数で明示された uid/gid の形を検査する（不正値は起動前に落とす）。
+function validateToolIdOption(value, name, label) {
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) {
+        throw new TypeError(`${name} は0以上の整数で指定してください（${label}）`);
+    }
+}
+// 環境変数の身元指定を読む。不正値は警告にし、降下しない（実行自体は止めない）。
+function parseToolIdEnv(raw, envName, warnings) {
+    if (raw === undefined)
+        return undefined;
+    const trimmed = raw.trim();
+    const value = /^\d+$/.test(trimmed) ? Number(trimmed) : Number.NaN;
+    if (!Number.isSafeInteger(value)) {
+        warnings.push(`${envName} の値が不正なため、子の権限を降下しません`);
+        return undefined;
+    }
+    return value;
+}
+// 降下の適用可否を定める。実効 id と同じ指定は no-op（警告なし）。別の id への降下は
+// 親が root のときだけ適用し、それ以外は警告を残して親の身元のまま起動する。
+function resolvePrivilegeDrop(proc, target) {
+    const warnings = [];
+    const uid = target.uid !== undefined ? target.uid : parseToolIdEnv(proc.env[TOOL_UID_ENV], TOOL_UID_ENV, warnings);
+    const gid = target.gid !== undefined ? target.gid : parseToolIdEnv(proc.env[TOOL_GID_ENV], TOOL_GID_ENV, warnings);
+    const euid = currentId(proc.geteuid);
+    const decide = (value, effective, name) => {
+        if (value === undefined)
+            return false;
+        if (effective === undefined) {
+            warnings.push(`この環境では ${name} を取得できないため、指定された ${name} に降下しません`);
+            return false;
+        }
+        if (value === effective)
+            return false;
+        if (euid === 0)
+            return true;
+        warnings.push(`非 root のため、子の ${name} を降下できません（指定は無効化されます）`);
+        return false;
+    };
+    const applyUid = decide(uid, euid, 'uid');
+    const applyGid = decide(gid, currentId(proc.getegid), 'gid');
+    return {
+        uid,
+        gid,
+        applyUid,
+        applyGid,
+        stripInheritedEnv: applyUid || applyGid,
+        warning: warnings.length === 0 ? null : warnings.join('; '),
+    };
+}
 // コマンドを実行し、処理時間・終了コード・通信先（標本）を返す。
 // timeoutMs を超えたら、プロセスグループ全体に SIGTERM を送り、graceMs のあと SIGKILL を送る。
 // それでも出力が閉じなければ、出力を閉じて forced: true で返す。出力ファイルの書き込みが終わってから返す。
 // signal を渡すと、投入時に既に中断されていれば子を起動せず aborted: true で返し、
 // 実行中に中断されたらタイムアウトと同じ停止手順で子を止める（timedOut は落とさず aborted のみで区別する）。
-export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, stdoutFile, stderrFile, sampleEveryMs = 1000, graceMs = GRACE_MS, lsof = 'lsof', maxOutputBytes = MAX_TOOL_OUTPUT_BYTES, signal, }) {
+export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, stdoutFile, stderrFile, sampleEveryMs = 1000, graceMs = GRACE_MS, lsof = 'lsof', maxOutputBytes = MAX_TOOL_OUTPUT_BYTES, signal, uid, gid, }) {
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
         throw new TypeError(`timeoutMs は正の数で指定してください（${label}）`);
     }
@@ -270,6 +359,8 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
     if (!Number.isSafeInteger(maxOutputBytes) || maxOutputBytes < 1) {
         throw new TypeError(`maxOutputBytes は正の整数で指定してください（${label}）`);
     }
+    validateToolIdOption(uid, 'uid', label);
+    validateToolIdOption(gid, 'gid', label);
     // 構造検査は isSignalLike に寄せる（現行のインライン検査と同形。型の上では AbortSignal でも、実行時は素の受け口も通す）。
     if (signal != null && !isSignalLike(signal)) {
         throw new TypeError(`signal は AbortSignal を指定してください（${label}）`);
@@ -293,14 +384,22 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
             killError: null,
             streamError: null,
             outputTruncated: false,
+            // 子を起動していないため降下も試みていない（警告は立てない）。
+            privilegeDropWarning: null,
         };
     }
     const proc = currentProcess();
+    const privilege = resolvePrivilegeDrop(proc, { uid, gid });
     const inherited = {};
     for (const key of CHILD_ENV_KEYS) {
         const value = proc.env[key];
         if (value !== undefined)
             inherited[key] = value;
+    }
+    // 降下が適用された実行では、親の HOME・身元名・作業場を子に渡さない（必要なら呼び出し側が env で明示する）。
+    if (privilege.stripInheritedEnv) {
+        for (const key of DROP_ENV_STRIP_KEYS)
+            Reflect.deleteProperty(inherited, key);
     }
     return new Promise((resolve, reject) => {
         const startedAt = new Date().toISOString();
@@ -313,6 +412,9 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
             child = spawn(command, args, {
                 cwd,
                 env: { ...inherited, ...env },
+                // 適用できると判定した降下だけを渡す（未指定／不可の場合は親の身元のまま＝現行どおり）。
+                ...(privilege.applyUid && privilege.uid !== undefined ? { uid: privilege.uid } : {}),
+                ...(privilege.applyGid && privilege.gid !== undefined ? { gid: privilege.gid } : {}),
                 stdio: ['ignore', 'pipe', 'pipe'],
                 // 子を新しいプロセスグループの先頭にする。孫や孤児を、グループ単位で止めるため。
                 detached: true,
@@ -509,6 +611,7 @@ export async function runTool({ label, command, args, cwd, env = {}, timeoutMs, 
                     killError: state.killError,
                     streamError: state.streamError,
                     outputTruncated: state.outputTruncated,
+                    privilegeDropWarning: privilege.warning,
                 });
             }).catch((error) => {
                 reject(error instanceof Error ? error : new Error(errorMessage(error)));

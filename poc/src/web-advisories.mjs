@@ -94,6 +94,22 @@ export const MAX_DATA_AGE_DAYS = 45;
 const DISPLAY_LIMIT = 12;
 const DAY_MS = 86_400_000;
 const MAX_AGE_MS = MAX_DATA_AGE_DAYS * DAY_MS;
+/** 45日フィード（Retire/KEV/製品勧告）共通の鮮度規則（T-007）: 窓45日・未来許容1日・基準日=データの公開/確認日。 */
+export const DATA_FRESHNESS_SKEW_MS = DAY_MS;
+/** 失効前警告を診断結果に出す残り期間（T-007）。 */
+export const EXPIRY_WARNING_MS = 7 * DAY_MS;
+/** データの失効（基準日から45日）まで7日以内のとき診断結果に残す警告文。範囲外・日付不正では null。 */
+export function dataExpiryWarning(publishedAt, now) {
+    if (typeof publishedAt !== 'string')
+        return null;
+    const published = Date.parse(publishedAt);
+    if (!Number.isFinite(published) || !Number.isFinite(now.getTime()))
+        return null;
+    const remaining = published + MAX_AGE_MS - now.getTime();
+    if (remaining < 0 || remaining > EXPIRY_WARNING_MS)
+        return null;
+    return `照合データの失効（基準日から${String(MAX_DATA_AGE_DAYS)}日）まで${String(Math.ceil(remaining / DAY_MS))}日以内です（失効日 ${new Date(published + MAX_AGE_MS).toISOString().slice(0, 10)}）。データの更新が必要です。`;
+}
 const MAX_ENTRIES = 40;
 export const RETIRE_FORMAT = 'retire-v2';
 const PLACEHOLDER = '§§version§§';
@@ -636,13 +652,13 @@ function retireVersion(value) {
     return classifyVersion(version).kind === 'invalid' ? null : version;
 }
 // Retire.js scanFileName + scanUri on script URLs. Query strings and fragments are not used.
-export function detectReferenceComponents(references, snapshot, options = {}) {
+export function detectReferenceComponentsDetailed(references, snapshot, options = {}) {
     const { timeoutMs = 250, referenceConflicts = [] } = options;
     const index = repositoryIndex(snapshot);
     const referenceList = Array.isArray(references) ? references : [references];
     const list = referenceList.slice(0, MAX_REFERENCES);
     if (!index || !index.referenceScan.length)
-        return [];
+        return { state: 'no-data', detections: [] };
     const texts = [];
     const owners = [];
     const conflictList = Array.isArray(referenceConflicts) ? referenceConflicts : [];
@@ -667,13 +683,14 @@ export function detectReferenceComponents(references, snapshot, options = {}) {
         owners.push(position, position);
     });
     if (!texts.length)
-        return [];
+        return { state: 'no-references', detections: [] };
     let found;
     try {
         found = runScanner(index.referenceScan, texts, timeoutMs);
     }
-    catch {
-        return [];
+    catch (error) {
+        const code = isRecord(error) ? error['code'] : undefined;
+        return { state: code === 'ERR_SCRIPT_EXECUTION_TIMEOUT' ? 'timeout' : 'error', detections: [] };
     }
     const detections = new Map();
     for (const [text, job, value] of found) {
@@ -697,7 +714,10 @@ export function detectReferenceComponents(references, snapshot, options = {}) {
         else if (previous?.version !== version)
             detections.set(key, null);
     }
-    return [...detections.values()].filter((detection) => Boolean(detection));
+    return { state: 'inspected', detections: [...detections.values()].filter((detection) => Boolean(detection)) };
+}
+export function detectReferenceComponents(references, snapshot, options = {}) {
+    return detectReferenceComponentsDetailed(references, snapshot, options).detections;
 }
 // Only leading license comments can independently declare a package version.
 function licenseBannerDetections(content) {
@@ -883,7 +903,12 @@ export async function collectScriptEvidence(options = {}) {
     const external = distinctReferences(externalScripts, (url) => url.origin !== page.origin);
     const referenced = [...sameOrigin, ...external];
     const positions = new Map(referenced.map((href, reference) => [href, reference]));
-    const references = detectReferenceComponents(referenced, snapshot, { referenceConflicts });
+    const referenceScan = detectReferenceComponentsDetailed(referenced, snapshot, { referenceConflicts });
+    if (referenceScan.state === 'timeout')
+        summary.referenceTimedOut = 1;
+    else if (referenceScan.state === 'error')
+        summary.referenceFailed = 1;
+    const references = [...referenceScan.detections];
     const hints = Array.isArray(referenceHints) ? referenceHints : [];
     for (const hint of hints) {
         const hintRecord = recordOf(hint);
@@ -1045,7 +1070,7 @@ function rowsFor(name, version, rules, extra = {}) {
 function uniqueRows(rows) {
     const seen = new Set();
     return rows.filter((row) => {
-        const key = `${row.component}|${row.version}|${row.cve ?? row.ghsa ?? ''}`;
+        const key = `${row.component}|${row.version}|${row.basis ?? ''}|${row.cve ?? row.ghsa ?? ''}`;
         if (seen.has(key))
             return false;
         seen.add(key);
@@ -1071,14 +1096,14 @@ function correlate(entries, byName) {
                 (rule.excludes.includes(info.version) ? patched : matched).push(rule);
         }
         const matchedIds = new Set(matched.flatMap((rule) => [...rule.cve, ...rule.ghsa]));
-        excluded.push(...rowsFor(name, info.version, patched).filter((row) => {
+        excluded.push(...rowsFor(name, info.version, patched, { basis: 'excluded', basisLabel: '修正版として除外（データの除外指定）' }).filter((row) => {
             const rowId = row.cve ?? row.ghsa ?? '';
             return !matchedIds.has(rowId);
         }));
         if (!matched.length)
             continue;
         if (info.kind === 'distributor')
-            indeterminate.push(...rowsFor(name, info.version, matched));
+            indeterminate.push(...rowsFor(name, info.version, matched, { basis: 'indeterminate', basisLabel: '配布元固有の版表記（バックポート判定不能）' }));
         else if (bodyMethod !== undefined)
             confirmed.push(...rowsFor(name, info.version, matched, {
                 basis: 'confirmed',
@@ -1107,6 +1132,7 @@ function scriptCoverage(summary) {
         return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
     };
     const gaps = [['取得失敗', 'failed'], ['対象外の形式', 'rejectedType'], ['上限超過', 'tooLarge'], ['解析時間の上限', 'timedOut'],
+        ['参照スキャンの上限超過（未確認）', 'referenceTimedOut'], ['参照スキャンの失敗（未確認）', 'referenceFailed'],
         ['同じファイル内で版候補が矛盾', 'ambiguous'], ['未取得', 'notFetched']];
     const gapText = gaps
         .filter(([, key]) => count(key)).map(([label, key]) => `${label} ${String(count(key))}件`);
@@ -1125,7 +1151,7 @@ function isFresh(publishedAt, now, source, digest) {
     // Freshness goes through the shared web-data-freshness module (R14-04); no per-subsystem reimplementation.
     if (typeof publishedAt !== 'string')
         return false;
-    return isFreshSnapshot('retire-js', digest ?? source ?? publishedAt, publishedAt, now, MAX_AGE_MS);
+    return isFreshSnapshot('retire-js', digest ?? source ?? publishedAt, publishedAt, now, MAX_AGE_MS, DATA_FRESHNESS_SKEW_MS);
 }
 function cveEvidence(result) {
     const { confirmed, candidates, indeterminate } = result;
@@ -1182,11 +1208,13 @@ function evaluateAdvisories(components, snapshot, options = {}) {
     ];
     const usesGhsa = [confirmed, candidates, indeterminate, excluded].some((rows) => rows.some((row) => row.ghsa !== undefined));
     const cves = (rows) => [...new Set(rows.map((row) => row.cve).filter((value) => Boolean(value)))];
+    const expiryWarning = dataExpiryWarning(index.publishedAt, now);
     return {
         check: {
             ...CVE_COMMON,
             status: confirmed.length || candidates.length ? 'review' : 'unverified',
-            evidence: cveEvidence(result) + 'この照合データは CVSS 深刻度や提供元が指定した修正版を収録していません。',
+            evidence: cveEvidence(result) + 'この照合データは CVSS 深刻度や提供元が指定した修正版を収録していません。'
+                + (expiryWarning !== null ? ` ${expiryWarning}` : ''),
             observedValue: segments.join(' ／ '),
             sourceUrl: usesGhsa && sourceUrl !== undefined ? [sourceUrl, GHSA_LICENSE_URL] : sourceUrl,
             source: dataset.source !== undefined && dataset.source !== '' ? dataset.source
@@ -1270,17 +1298,29 @@ export function projectKevCatalog(content, expectedSha256) {
         ids: vulnerabilityList.map((entry) => recordOf(entry)?.['cveID']),
     });
 }
-// The catalog version (YYYY.MM.DD) must be a real date within the freshness window (one day of clock skew allowed).
-// The window itself is judged by the shared web-data-freshness module (R14-04).
-export function isKevCatalogFresh(catalogVersion, now = new Date(), maxAgeDays = MAX_DATA_AGE_DAYS) {
+/** カタログ版（YYYY.MM.DD）の実在する発効日（UTC深夜）の epoch ms。不正な版では null。 */
+function kevReleasedMs(catalogVersion) {
     const versionText = typeof catalogVersion === 'string' ? catalogVersion : '';
     const match = KEV_VERSION.exec(versionText);
-    if (!match || !Number.isFinite(now.getTime()))
-        return false;
+    if (!match)
+        return null;
     const released = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
     if (new Date(released).getUTCDate() !== Number(match[3]))
+        return null;
+    return released;
+}
+// The catalog version (YYYY.MM.DD) must be a real date within the freshness window (shared DATA_FRESHNESS_SKEW_MS tolerance).
+// The window itself is judged by the shared web-data-freshness module (R14-04). Basis date = catalogVersion date, same 45-day window as Retire/product (T-007).
+export function isKevCatalogFresh(catalogVersion, now = new Date(), maxAgeDays = MAX_DATA_AGE_DAYS) {
+    const versionText = typeof catalogVersion === 'string' ? catalogVersion : '';
+    const released = kevReleasedMs(versionText);
+    if (released === null || !Number.isFinite(now.getTime()))
         return false;
-    return isFreshSnapshot('cisa-kev', versionText, new Date(released).toISOString(), now, maxAgeDays * DAY_MS, DAY_MS);
+    return isFreshSnapshot('cisa-kev', versionText, new Date(released).toISOString(), now, maxAgeDays * DAY_MS, DATA_FRESHNESS_SKEW_MS);
+}
+function kevExpiryWarning(catalogVersion, now) {
+    const released = kevReleasedMs(catalogVersion);
+    return released === null ? null : dataExpiryWarning(new Date(released).toISOString(), now);
 }
 const KEV_COMMON = {
     id: 'kev-correlation', category: 'kev', title: 'CISA KEV 収載状況', scoreable: false,
@@ -1318,16 +1358,18 @@ function inspectKev(evaluation, catalog, now) {
     const fromConfirmed = evaluation.confirmedCves.filter((id) => known.has(id));
     const fromCandidates = evaluation.candidateCves.filter((id) => known.has(id) && !fromConfirmed.includes(id));
     const listed = [...fromConfirmed, ...fromCandidates];
+    const expiryWarning = kevExpiryWarning(catalogVersion, now);
+    const warningSuffix = expiryWarning !== null ? ` ${expiryWarning}` : '';
     if (!listed.length) {
         return {
             ...base, status: 'unconfirmed', listed: [],
-            evidence: 'このカタログ版に収載された CVE 候補はありません。対象ホストへの影響と悪用の有無は未確認です。' + skipped,
+            evidence: 'このカタログ版に収載された CVE 候補はありません。対象ホストへの影響と悪用の有無は未確認です。' + skipped + warningSuffix,
             observedValue: `収載を確認した CVE 0件 / 照合した CVE 候補 ${String(matched.length)}件`,
         };
     }
     return {
         ...base, status: 'review', listed,
-        evidence: 'CISA KEV に収載された CVE です。対象ホストへの影響と悪用の有無は未確認です。' + skipped,
+        evidence: 'CISA KEV に収載された CVE です。対象ホストへの影響と悪用の有無は未確認です。' + skipped + warningSuffix,
         observedValue: [
             ...(fromConfirmed.length ? [`確認済みの版 ${String(fromConfirmed.length)}件：${summarizeMatches(fromConfirmed)}`] : []),
             ...(fromCandidates.length ? [`CVE 候補 ${String(fromCandidates.length)}件：${summarizeMatches(fromCandidates)}`] : []),
@@ -1393,7 +1435,7 @@ export function classifyRetireResults(report) {
             groups.set(key, entry);
         }
     }
-    const rows = (basis) => [...groups.values()].filter((entry) => entry.basis === basis).map(({ component, version, methods, ids }) => Object.freeze({ component, version, methods: Object.freeze([...methods]), ids: Object.freeze([...ids]) }));
+    const rows = (basis) => [...groups.values()].filter((entry) => entry.basis === basis).map(({ component, version, methods, ids }) => Object.freeze({ component, version, basis, methods: Object.freeze([...methods]), ids: Object.freeze([...ids]) }));
     return Object.freeze({
         confirmed: Object.freeze(rows('confirmed')), candidates: Object.freeze(rows('candidate')),
         indeterminate: Object.freeze(rows('indeterminate')), unversioned, unidentified,

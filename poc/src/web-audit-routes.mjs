@@ -132,7 +132,7 @@ function assertValidRoleByOwner(roleByOwner) {
         }
     }
 }
-const idRoute = /^\/results\/([0-9a-f-]{36})(?:\/(report\.html|report\.pdf|run|status))?$/;
+const idRoute = /^\/results\/([0-9a-f-]{36})(?:\/(report\.html|report\.pdf|run|status|cancel))?$/;
 const dashboardCsp = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'";
 const auditIntervalMs = 10_000;
 const maxJobs = 20;
@@ -251,6 +251,65 @@ if (panel) {
 `;
 function sleep(ms) {
     return new Promise((resolve) => { setTimeout(resolve, ms); });
+}
+/** エラーから Retry-After 相当を取り出す (ms、上限60秒)。数値プロパティと秒数文字列ヘッダに対応する。 */
+function retryAfterMsFrom(error) {
+    const capMs = 60_000;
+    const fromRecord = (value) => {
+        if (!isRecord(value))
+            return undefined;
+        const direct = value['retryAfterMs'];
+        if (typeof direct === 'number' && Number.isFinite(direct) && direct >= 0) {
+            return Math.min(Math.floor(direct), capMs);
+        }
+        const headers = value['headers'];
+        if (isRecord(headers)) {
+            const raw = headers['retry-after'] ?? headers['Retry-After'];
+            if (typeof raw === 'string' && /^\d{1,6}$/.test(raw.trim())) {
+                return Math.min(Number(raw.trim()) * 1000, capMs);
+            }
+        }
+        return undefined;
+    };
+    return fromRecord(error) ?? (isRecord(error) ? fromRecord(error['cause']) : undefined);
+}
+/** AbortSignal で起こせる sleep。シグナルが発火したら残り時間を待たずに戻る (呼び出し側が印で判定する)。 */
+function sleepWithAbort(ms, signal) {
+    if (ms <= 0)
+        return Promise.resolve();
+    if (signal === undefined)
+        return sleep(ms);
+    if (signal.aborted)
+        return Promise.resolve();
+    return new Promise((resolve) => {
+        const onAbort = () => {
+            clearTimeout(timer);
+            resolve();
+        };
+        const timer = setTimeout(() => {
+            signal.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+        signal.addEventListener('abort', onAbort, { once: true });
+        if (signal.aborted)
+            onAbort();
+    });
+}
+/** ジョブシグナルで診断Promiseを打ち切るレース。signal を無視する部品でもスロットを解放できる。 */
+async function raceWithJobSignal(promise, signal) {
+    if (signal === undefined)
+        return promise;
+    if (signal.aborted)
+        throw new Error('診断が中断されました。');
+    return new Promise((resolve, reject) => {
+        const onAbort = () => {
+            const error = new Error('診断が中断されました。');
+            error.name = 'AbortError';
+            reject(error);
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        promise.then((value) => { signal.removeEventListener('abort', onAbort); resolve(value); }, (error) => { signal.removeEventListener('abort', onAbort); reject(error instanceof Error ? error : new Error('診断が中断されました。')); });
+    });
 }
 function redirect(response, id) {
     response.writeHead(303, { Location: '/results/' + id });
@@ -534,7 +593,7 @@ function latestLeadScore(db, companyId) {
         explicitInterest: last.explicitInterest ?? null,
     });
 }
-export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup = false, proofSecret, reportAudience = 'internal', verificationOrigin, inspectOwnScripts = false, validateDnssec, inspectModernTls = false, inspectCrawl = false, crawlMaxPages, replayOwnPage, tlsReference, offlineRevocation, inspectWebCheck = false, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, beginDiagnosticLease, makeProofResolver = () => new Resolver(), allowedHosts, origin, audit, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian, consentStore, consentIntervalMs, consentTtlMs, roleByOwner, publicAccess = false, database, jobRetentionMs, visitorEventsEnabled = false }) {
+export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup = false, proofSecret, reportAudience = 'internal', verificationOrigin, inspectOwnScripts = false, validateDnssec, inspectModernTls = false, inspectCrawl = false, crawlMaxPages, replayOwnPage, tlsReference, offlineRevocation, inspectWebCheck = false, webCheck, webCheckFetchJson, webCheckBaseUrl, webCheckTimeoutMs, webCheckDeadlineMs, beginDiagnosticLease, makeProofResolver = () => new Resolver(), allowedHosts, origin, audit, dkimByHost, advisories, productAdvisories, kevCatalog, lifecycle, localPsbl, feodo, carpathian, refreshCarpathian, consentStore, consentIntervalMs, consentTtlMs, roleByOwner, publicAccess = false, database, jobRetentionMs, visitorEventsEnabled = false, diagnosticSuspended, jobDeadlineMs, auditIntervalMs: auditIntervalOption }) {
     assertValidRoleByOwner(roleByOwner);
     if (reportAudience !== 'internal' && reportAudience !== 'external')
         throw new Error('Unknown report audience.');
@@ -542,6 +601,18 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     if (beginDiagnosticLease !== undefined && typeof beginDiagnosticLease !== 'function') {
         throw new Error('A diagnostic lease callback must be a function.');
     }
+    if (diagnosticSuspended !== undefined && typeof diagnosticSuspended !== 'function') {
+        throw new TypeError('Invalid diagnostic kill-switch configuration.');
+    }
+    if (jobDeadlineMs !== undefined && (!Number.isInteger(jobDeadlineMs) || jobDeadlineMs < 1000 || jobDeadlineMs > 3_600_000)) {
+        throw new TypeError('Invalid job deadline configuration.');
+    }
+    if (auditIntervalOption !== undefined && (!Number.isInteger(auditIntervalOption) || auditIntervalOption < 0 || auditIntervalOption > 60_000)) {
+        throw new TypeError('Invalid audit interval configuration.');
+    }
+    const effectiveJobDeadlineMs = jobDeadlineMs ?? 600_000;
+    const startIntervalMs = auditIntervalOption ?? auditIntervalMs;
+    const isSuspended = () => diagnosticSuspended !== undefined && diagnosticSuspended();
     // R09-01/M-2: startup validation (isConsentStoreCandidate) requires
     // loadByHost (diagnosis-kind finder), getById (run-time getter) and
     // add (checkbox attestation) up front, so a partial store fails at
@@ -549,6 +620,11 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     const consentStoreCandidate = consentStore;
     if (consentStoreCandidate !== undefined && !isConsentStoreCandidate(consentStoreCandidate)) {
         throw new TypeError('Invalid consent store configuration.');
+    }
+    // T-001: 公開アクセスでは同意ストア必須。未設定配線は起動時例外で止める
+    // (従来はストア無し=同意検証なしで無条件に受理される迂回があった)。
+    if (publicAccess && consentStoreCandidate === undefined) {
+        throw new Error('Public access requires a consent store: consent verification must never be skipped in public mode.');
     }
     if (database !== undefined && !isAuditDatabaseLike(database)) {
         throw new TypeError('Invalid audit database configuration.');
@@ -669,6 +745,25 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         if (typeof database.purgeConsentDenialsBefore === 'function') {
             database.purgeConsentDenialsBefore(new Date(restoreNow - 180 * 86_400_000).toISOString());
         }
+        // T-026: 起動時だけでなく定期的に掃除する (常駐運用でのDB肥大を抑える)。
+        // 期限切れqueuedのfailed化もここで行う。失敗は診断を壊さず次回へ持ち越す。
+        const purgeTimer = setInterval(() => {
+            const purgeNow = Date.now();
+            try {
+                failExpiredQueuedJobs(purgeNow);
+                database.purgeExpiredJobs(purgeNow);
+                if (typeof database.purgeUsageEventsBefore === 'function') {
+                    database.purgeUsageEventsBefore(purgeNow - 90 * 86_400_000);
+                }
+                if (typeof database.purgeConsentDenialsBefore === 'function') {
+                    database.purgeConsentDenialsBefore(new Date(purgeNow - 180 * 86_400_000).toISOString());
+                }
+            }
+            catch {
+                writeAuditLogLine('securi_audit_periodic_purge_failed\n');
+            }
+        }, 10 * 60 * 1000);
+        purgeTimer.unref();
     }
     const recordVisitorEvent = (meta, eventOwner, eventName, eventMode) => {
         if (!visitorEventsEnabled || database === undefined)
@@ -788,6 +883,12 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         }
         return false;
     };
+    // 429応答の Retry-After 用: 窓内の最古スタンプから解放までの秒数。
+    const admissionRetryAfterSeconds = (request, now) => {
+        const stamps = admissionLog.get(clientIpKey(request)) ?? [];
+        const oldest = stamps.length > 0 ? Math.min(...stamps) : now;
+        return Math.max(1, Math.ceil((oldest + admissionWindowMs - now) / 1000));
+    };
     const proofKey = allowPublicChecks ? (proofSecret ?? randomBytes(32)) : null;
     function proofFor(host, owner) {
         if (proofKey === null) {
@@ -825,12 +926,32 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     let nextStart = 0;
     let processorActive = false;
     let processorTimer;
+    // ジョブ単位の AbortController (cancel / 全体deadline)。実行中だけ入る。
+    const jobControllers = new Map();
+    // 同一対象ホストの同時実行を直列化するガード。単一スロット配下では通常到達しないが、
+    // 将来の並行化でも同一対象ホストへの集中実行を作らないための明示的な直列化。
+    const hostsInFlight = new Set();
+    // 外部 (cancelルート/deadlineタイマ) が立てる印の判定。プロパティ直接比較だと
+    // 型推論の絞り込みと矛盾するためヘルパー経由で読む。
+    const jobCancelled = (job) => job.cancelRequested === true;
+    const jobDeadlineHit = (job) => job.deadlineExceeded === true;
+    const jobFinished = (job) => job.state === 'failed' || job.state === 'completed';
+    // 失敗率ベースの簡易ブレーカー: 一時失敗が連続したら新規試行を短時間止める (T-020)。
+    let transientFailureStreak = 0;
+    let breakerOpenUntil = 0;
+    const breakerFailureThreshold = 5;
+    const breakerPauseMs = 30_000;
     // Transient execution failures (lease acquisition, unexpected audit throw)
     // retry inside the same admitted job: 1 initial attempt + 2 retries.
     // Consent loss, DNS proof failure and aborted reports are terminal and
     // never retry (their stop must stay visible and manual).
     const maxAttempts = 3;
     const retryBackoffMs = [150, 450];
+    const retryBackoffCapMs = 5_000;
+    const cancelledError = '診断がキャンセルされました。';
+    const deadlineError = '診断時間が上限に達したため失敗しました。時間をおいて最初からお試しください。';
+    const suspendedError = '診断サービスは現在停止中です。時間をおいてお試しください。';
+    const expiredQueuedError = '診断の有効期限が切れたため失敗しました。時間をおいて最初からお試しください。';
     const terminalRefusalCodes = new Set([
         'invalid-target', 'host-not-allowed', 'address-not-allowed',
         'script-endpoint-not-allowed', 'script-url-not-allowed', 'page-endpoint-not-allowed',
@@ -842,11 +963,18 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     // former /run path runs here unchanged: lease acquisition, verified-mode
     // TXT proof, consent getById binding + mid-run watch, allowlist/publicOnly
     // derivation. The processor path and the /run path share this function.
-    async function executeOnce(record) {
+    async function executeOnce(record, signal) {
         const owner = record.owner;
         let lease;
+        let hostClaimed = false;
         let failureMessage = '診断の実行枠を確保できませんでした。少し時間をおいて再試行してください。';
         try {
+            if (jobCancelled(record) || jobDeadlineHit(record) || isSuspended()) {
+                finishRecord(record, 'failed');
+                record.error = jobCancelled(record) ? cancelledError
+                    : jobDeadlineHit(record) ? deadlineError : suspendedError;
+                return 'failed';
+            }
             if (beginDiagnosticLease) {
                 const leaseCandidate = await beginDiagnosticLease();
                 if (!isDiagnosticLease(leaseCandidate)) {
@@ -856,6 +984,11 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             }
             failureMessage = 'HTTPS 応答を確認できませんでした。時間をおいて再試行してください。';
             const host = new URL(record.target).hostname;
+            if (hostsInFlight.has(host)) {
+                throw new Error('Diagnostic host already in flight.');
+            }
+            hostsInFlight.add(host);
+            hostClaimed = true;
             const recordMode = record.mode ?? '';
             if (recordMode === 'verified' && !await hasProof(proofFor(host, owner))) {
                 finishRecord(record, 'failed');
@@ -863,7 +996,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                 return 'failed';
             }
             const jobConsentId = record.consentId;
-            const report = await runAudit(record.target, {
+            const report = await raceWithJobSignal(runAudit(record.target, {
                 allowedHosts,
                 targetHosts: ['public', 'public-simple', 'public-detailed', 'public-honkaku', 'verified'].includes(recordMode) ? [host] : allowedHosts,
                 publicOnly: ['public', 'public-simple', 'public-detailed', 'public-honkaku'].includes(recordMode),
@@ -872,6 +1005,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                         : recordMode === 'public-simple' ? { auditMode: 'simple' }
                             : REGISTERED_MODES.has(recordMode) ? { auditMode: recordMode } : {}),
                 ...(lease ? { leaseId: lease.id } : {}),
+                ...(signal !== undefined ? { signal } : {}),
                 ...(jobConsentId !== undefined && consentStore ? {
                     consentRecord: () => consentStore.getById(jobConsentId),
                 } : {}),
@@ -879,20 +1013,49 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                     if (Object.hasOwn(phases, phase))
                         record.phase = phase;
                 },
-            });
+            }), signal);
             record.phase = 'reporting';
             if (isRecord(report) && report['aborted'] === true) {
                 // 中断した部分結果は完了として扱わない。レポートも保持しないため PDF・HTML も出ない。
                 finishRecord(record, 'failed');
-                record.error = '診断が中断されたため、結果を完了できませんでした。時間をおいて最初からお試しください。';
+                record.error = jobCancelled(record) ? cancelledError
+                    : jobDeadlineHit(record) ? deadlineError
+                        : '診断が中断されたため、結果を完了できませんでした。時間をおいて最初からお試しください。';
                 return 'failed';
             }
             record.pdf = renderAuditPdf(report, { audience: effectiveAudience });
             record.report = report;
             finishRecord(record, 'completed');
+            // T-022: 診断成功を実行履歴へ記録する (同意記録がある場合のみ)。
+            // sink未設定ストアの例外を含め、記録失敗で成功判定を覆さない。
+            if (jobConsentId !== undefined && consentStore && typeof consentStore.appendAuditEnd === 'function') {
+                try {
+                    const auditKind = recordMode === 'detailed' ? 'content-check' : 'passive-check';
+                    await consentStore.appendAuditEnd({
+                        id: randomUUID(),
+                        executedAt: new Date().toISOString(),
+                        consentRecordId: jobConsentId,
+                        targetHost: host,
+                        diagnosisKind: auditKind,
+                        tools: ['web-audit'],
+                        resultSummaryRef: 'job:' + record.id,
+                    });
+                }
+                catch { /* The prepared report remains readable. */ }
+            }
             return 'completed';
         }
         catch (error) {
+            if (jobCancelled(record)) {
+                finishRecord(record, 'failed');
+                record.error = cancelledError;
+                return 'failed';
+            }
+            if (jobDeadlineHit(record)) {
+                finishRecord(record, 'failed');
+                record.error = deadlineError;
+                return 'failed';
+            }
             if (error instanceof ConsentWatchError) {
                 finishRecord(record, 'failed');
                 record.error = '同意の確認が取れなくなったため中止しました。管理者に許可を取り直してからお試しください。';
@@ -918,10 +1081,21 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                 record.error = failureMessage;
                 return 'failed';
             }
+            const retryAfterMs = retryAfterMsFrom(error);
+            if (retryAfterMs !== undefined)
+                record.retryAfterMs = retryAfterMs;
+            else
+                delete record.retryAfterMs;
             record.error = failureMessage;
             return 'retry';
         }
         finally {
+            if (hostClaimed) {
+                try {
+                    hostsInFlight.delete(new URL(record.target).hostname);
+                }
+                catch { /* target は受付時に検証済み */ }
+            }
             if (typeof lease?.release === 'function') {
                 try {
                     await lease.release();
@@ -942,20 +1116,73 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
     async function runJob(record) {
         if (record.state !== 'queued' || running || processorActive)
             return false;
+        if (isSuspended())
+            return false;
         const now = Date.now();
         const firstAttempt = (record.attempts ?? 0) === 0;
         if (firstAttempt && now < nextStart)
             return false;
+        if (firstAttempt && now < breakerOpenUntil)
+            return false;
         processorActive = true;
-        if (firstAttempt)
-            nextStart = now + auditIntervalMs;
+        // ジョブ全体deadline (T-023): 試行・再試行・待機を含めた上限。超過時はシグナルで打ち切る。
+        const controller = new AbortController();
+        jobControllers.set(record.id, controller);
+        const deadlineTimer = setTimeout(() => {
+            record.deadlineExceeded = true;
+            try {
+                controller.abort();
+            }
+            catch { /* signal無視部品はレース側でも打ち切る */ }
+        }, effectiveJobDeadlineMs);
         try {
             for (;;) {
+                if (jobFinished(record))
+                    return true;
+                if (jobCancelled(record)) {
+                    finishRecord(record, 'failed');
+                    record.error = cancelledError;
+                    persistRecord(record);
+                    return true;
+                }
+                if (jobDeadlineHit(record)) {
+                    finishRecord(record, 'failed');
+                    record.error = deadlineError;
+                    persistRecord(record);
+                    return true;
+                }
+                if (isSuspended()) {
+                    finishRecord(record, 'failed');
+                    record.error = suspendedError;
+                    persistRecord(record);
+                    return true;
+                }
+                // T-020: ブレーカー解放までの待機と開始間隔は再試行にも適用する。
+                const breakerWaitMs = breakerOpenUntil - Date.now();
+                if (breakerWaitMs > 0 && (record.attempts ?? 0) > 0) {
+                    await sleepWithAbort(breakerWaitMs, controller.signal);
+                    continue;
+                }
+                const intervalWaitMs = nextStart - Date.now();
+                if (intervalWaitMs > 0) {
+                    if ((record.attempts ?? 0) === 0)
+                        return false;
+                    await sleepWithAbort(intervalWaitMs, controller.signal);
+                    continue;
+                }
+                nextStart = Date.now() + startIntervalMs;
                 running = true;
                 record.state = 'running';
-                const outcome = await executeOnce(record);
+                const outcome = await executeOnce(record, controller.signal);
+                if (outcome === 'completed')
+                    transientFailureStreak = 0;
                 if (outcome !== 'retry')
                     return true;
+                transientFailureStreak += 1;
+                if (transientFailureStreak >= breakerFailureThreshold) {
+                    breakerOpenUntil = Date.now() + breakerPauseMs;
+                    transientFailureStreak = 0;
+                }
                 const attempts = (record.attempts ?? 0) + 1;
                 record.attempts = attempts;
                 if (attempts >= maxAttempts) {
@@ -964,10 +1191,17 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                 }
                 record.state = 'queued';
                 delete record.error;
-                await sleep(retryBackoffMs[attempts - 1] ?? 450);
+                // ジッター付きbackoff (上限あり)。エラー側の Retry-After があれば尊重する。
+                const baseBackoffMs = retryBackoffMs[attempts - 1] ?? 450;
+                const jitteredBackoffMs = Math.round(baseBackoffMs * (0.75 + Math.random() * 0.5));
+                const backoffMs = Math.min(retryBackoffCapMs, Math.max(jitteredBackoffMs, record.retryAfterMs ?? 0));
+                delete record.retryAfterMs;
+                await sleepWithAbort(backoffMs, controller.signal);
             }
         }
         finally {
+            clearTimeout(deadlineTimer);
+            jobControllers.delete(record.id);
             processorActive = false;
             // Kick the queue so jobs admitted during this run are picked up
             // even when this execution was claimed inline by POST /run.
@@ -983,6 +1217,19 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         }, delayMs);
         processorTimer.unref();
     }
+    // 期限切れqueuedをfailedに倒す (T-023)。止まったまま見える状態を残さない。
+    // 再試行ループ中のジョブはループ側の期限判定に任せるため対象外にする。
+    function failExpiredQueuedJobs(now) {
+        for (const record of jobs.values()) {
+            if (record.state !== 'queued' || record.expires >= now)
+                continue;
+            if (processorActive && jobControllers.has(record.id))
+                continue;
+            finishRecord(record, 'failed');
+            record.error = expiredQueuedError;
+            persistRecord(record);
+        }
+    }
     // Server-side queue processor: admitted jobs begin execution without
     // requiring the browser's POST /run. Single-flight and the start interval
     // are honored exactly as before; a busy slot leaves jobs queued.
@@ -990,12 +1237,13 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         if (processorActive)
             return;
         const now = Date.now();
+        failExpiredQueuedJobs(now);
         for (const record of jobs.values()) {
-            if (record.state !== 'queued' || record.expires < now)
+            if (record.state !== 'queued')
                 continue;
             const claimed = await runJob(record);
             if (!claimed) {
-                const waitMs = Math.max(0, nextStart - Date.now());
+                const waitMs = Math.max(0, nextStart - Date.now(), breakerOpenUntil - Date.now());
                 scheduleProcessor(waitMs > 0 ? waitMs : 100);
                 return;
             }
@@ -1285,6 +1533,16 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             badRequest(error instanceof Error ? error.message : 'invalid request');
         }
     };
+    // DB無し構成でも期限切れqueuedを定期的にfailedへ倒す (T-023/T-026)。
+    const queuedSweepTimer = setInterval(() => {
+        try {
+            failExpiredQueuedJobs(Date.now());
+        }
+        catch {
+            writeAuditLogLine('securi_audit_queued_sweep_failed\n');
+        }
+    }, 60_000);
+    queuedSweepTimer.unref();
     return async (request, response, authenticatedOwner) => {
         const issuedTokenRandom = ensureClientCookie(request, response);
         const owner = publicAccess && issuedTokenRandom !== null ? tokenOwnerOf(issuedTokenRandom) : authenticatedOwner;
@@ -1386,13 +1644,36 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                     redirect(response, id);
                 return true;
             }
-            if (!readMethod || artifact === 'run')
+            if (request.method === 'POST' && artifact === 'cancel') {
+                if (!acceptsFormOrigin(request)) {
+                    dashboard(response, 'この画面の診断フォームから実行してください。', 403);
+                    return true;
+                }
+                // T-021: 利用者によるキャンセル。実行中はシグナルで打ち切り、未実行 (再試行ループ外) は即failed化する。
+                record.cancelRequested = true;
+                const controller = jobControllers.get(id);
+                if (controller !== undefined) {
+                    try {
+                        controller.abort();
+                    }
+                    catch { /* ループ側の印でfailed化する */ }
+                }
+                else if (record.state === 'queued') {
+                    finishRecord(record, 'failed');
+                    record.error = cancelledError;
+                    persistRecord(record);
+                }
+                redirect(response, id);
+                return true;
+            }
+            if (!readMethod || artifact === 'run' || artifact === 'cancel')
                 return false;
             if (artifact === 'status') {
                 const step = Object.keys(phases).indexOf(record.phase ?? '') + 1;
                 response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
                 response.end(request.method === 'HEAD' ? undefined : JSON.stringify({
                     state: record.state, step, message: phases[record.phase ?? ''],
+                    verificationLevel: record.verificationLevel ?? 'none',
                 }));
             }
             else if (artifact === undefined) {
@@ -1439,6 +1720,12 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             dashboard(response, 'この画面の診断フォームから実行してください。', 403);
             return true;
         }
+        // T-021: 診断キルスイッチ。有効な間は新規受付を拒否する (実行開始側の遮断は runJob/executeOnce)。
+        if (isSuspended()) {
+            response.setHeader('Retry-After', '60');
+            dashboard(response, suspendedError, 503);
+            return true;
+        }
         let target;
         let mode;
         let consentValues = [];
@@ -1477,6 +1764,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             validatedTarget = echoableTarget(form.url);
             const host = new URL(target).hostname;
             if (publicAccess && admissionLimited(request, Date.now())) {
+                response.setHeader('Retry-After', String(admissionRetryAfterSeconds(request, Date.now())));
                 dashboard(response, '診断の受付が密集しています。1分ほど時間をおいてお試しください。', 429);
                 return true;
             }
@@ -1484,12 +1772,31 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                 // 同一IPの保持枠 (同意記録の作成より前に判定し、拒否された要求で台帳を増やさない)。
                 const accessNow = Date.now();
                 let owned = 0;
+                let oldestExpiry = Number.POSITIVE_INFINITY;
                 for (const record of jobs.values()) {
-                    if (ownerMatches(record, owner) && record.expires >= accessNow)
+                    if (ownerMatches(record, owner) && record.expires >= accessNow) {
                         owned += 1;
+                        oldestExpiry = Math.min(oldestExpiry, record.expires);
+                    }
                 }
                 if (owned >= 4) {
+                    const retryAfterSec = Number.isFinite(oldestExpiry)
+                        ? Math.max(1, Math.ceil((oldestExpiry - accessNow) / 1000)) : 60;
+                    response.setHeader('Retry-After', String(retryAfterSec));
                     dashboard(response, 'この接続からの診断結果の保存枠が埋まっています。保存期限を過ぎてからお試しください。', 429, validatedInput());
+                    return true;
+                }
+            }
+            else {
+                // T-019: 認証モードでも単一利用者が実行枠を占有できないよう、待機中+実行中の利用者枠を適用する。
+                let activeOwned = 0;
+                for (const record of jobs.values()) {
+                    if (ownerMatches(record, owner) && (record.state === 'queued' || record.state === 'running'))
+                        activeOwned += 1;
+                }
+                if (activeOwned >= 4) {
+                    response.setHeader('Retry-After', '60');
+                    dashboard(response, 'この利用者の診断枠が埋まっています。少し時間をおいてお試しください。', 429, validatedInput());
                     return true;
                 }
             }
@@ -1547,6 +1854,8 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
         // authorized-agent + manual-review, never dns-txt: the TXT proof is only
         // checked later at /run for verified mode.
         let consentId;
+        // T-002: 申告 (manual-review) と証明 (dns-txt等) をジョブ上で区別する。
+        let consentVerificationLevel = 'none';
         if (consentStore) {
             const consentHost = new URL(target).hostname;
             let covered = [];
@@ -1609,6 +1918,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                 : covered.find(hasPassiveCheck);
             if (governing !== undefined) {
                 consentId = governing.id;
+                consentVerificationLevel = proofVerified.has(governing.ownershipVerificationMethod) ? 'proof' : 'attestation';
             }
             else if (detailedMode && mode === 'detailed' && consentValues.length === 1 && consentValues[0] === '1'
                 && (covered.length === 0 || covered.some(hasPassiveCheck))) {
@@ -1628,6 +1938,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                         ownershipVerificationMethod: 'manual-review',
                         allowedDiagnosisKinds: ['passive-check'],
                     }))).id;
+                    consentVerificationLevel = 'attestation';
                     mode = 'public-detailed';
                 }
                 catch {
@@ -1649,6 +1960,7 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                         allowedDiagnosisKinds: ['passive-check'],
                     }));
                     consentId = created.id;
+                    consentVerificationLevel = 'attestation';
                 }
                 catch {
                     dashboard(response, '同意台帳を確認できませんでした。少し時間をおいてお試しください。', 503, validatedInput());
@@ -1656,29 +1968,23 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
                 }
             }
             else {
-                // Denial logging (R09-01): row only when the ledger holds no valid
-                // record for the host at all. Kind-mismatch refusals with existing
-                // coverage keep the current row-free admission copy.
-                let hostRecordCount = covered.length;
-                if (hostRecordCount === 0) {
-                    try {
-                        hostRecordCount = (await consentStore.loadByHost(consentHost, now)).length;
-                    }
-                    catch {
-                        hostRecordCount = 0;
-                    }
-                }
-                if (hostRecordCount === 0 && typeof consentStore.appendDenial === 'function') {
+                // Denial logging (R09-01 expanded by T-022): every consent-gate
+                // rejection leaves a denial row (host + reason, no secrets).
+                // Kind-mismatch refusals use diagnosis-kind-not-allowed; the
+                // admission copy shown to the user is unchanged.
+                const detailedDenial = detailedMode
+                    && (covered.length > 0 || (consentValues.length === 1 && consentValues[0] === '1'));
+                if (typeof consentStore.appendDenial === 'function') {
                     try {
                         await consentStore.appendDenial({
                             schemaVersion: 1, id: randomUUID(), deniedAt: new Date().toISOString(),
-                            targetHost: consentHost, reason: 'host-not-in-scope', operator: owner,
+                            targetHost: consentHost,
+                            reason: detailedDenial ? 'diagnosis-kind-not-allowed' : 'host-not-in-scope',
+                            operator: owner,
                         });
                     }
                     catch { /* The denial itself is already enforced; the log is best-effort. */ }
                 }
-                const detailedDenial = detailedMode
-                    && (covered.length > 0 || (consentValues.length === 1 && consentValues[0] === '1'));
                 dashboard(response, `${detailedDenial ? detailedConsentMessage : consentRequiredMessage} 同意記録が確認できませんでした。対象ホストの有効な同意記録を同意台帳に登録してください。`, 400, validatedInput());
                 return true;
             }
@@ -1697,12 +2003,36 @@ export function createAuditRoutes({ allowPublicChecks = false, allowPublicLookup
             dashboard(response, '保存枠が埋まっています。既存の診断結果の保存期限を過ぎてからお試しください。', 429, validatedInput());
             return true;
         }
+        // T-026: 冪等性。同一所有者・対象・同意・時間窓で待機中/実行中の診断があればそれを再利用する
+        // (二重送信で同一診断が複数queuedされるのを防ぐ)。
+        // 冪等性はクライアントが明示したキーがある場合のみ適用する（T-026是正）。
+        // キー無しの再送信（同一対象の別診断）は従来どおり新規ジョブとして扱い、
+        // 件数制限・所有者枠の判定を潰さない。
+        const clientIdempotencyKey = typeof request.headers['idempotency-key'] === 'string'
+            && request.headers['idempotency-key'].trim() !== '' && request.headers['idempotency-key'].length <= 128
+            ? request.headers['idempotency-key'].trim() : undefined;
+        const idempotencyKey = clientIdempotencyKey !== undefined
+            ? [owner, clientIdempotencyKey].join('\u0000') : undefined;
+        if (idempotencyKey !== undefined) {
+            for (const existing of jobs.values()) {
+                if (existing.idempotencyKey === idempotencyKey && (existing.state === 'queued' || existing.state === 'running')) {
+                    // キーは対象・モードと結び付ける。同じキーを別診断に使い回した場合は、
+                    // 静かに初回の結果へ寄せず競合として返す（T-026残余是正）。
+                    if (existing.target !== target || (existing.mode ?? '') !== (mode ?? '')) {
+                        dashboard(response, '同じ冪等性キーが異なる診断に使われています。キーを変えてお試しください。', 409, validatedInput());
+                        return true;
+                    }
+                    redirect(response, existing.id);
+                    return true;
+                }
+            }
+        }
         const id = randomUUID();
         const visitorMeta = visitorEventsEnabled ? {
             ...(request.headers['user-agent'] !== undefined ? { userAgent: request.headers['user-agent'] } : {}),
             ...(request.headers['referer'] !== undefined ? { referrer: request.headers['referer'] } : {}),
         } : undefined;
-        const newRecord = { id, owner, target, ...(mode !== undefined ? { mode } : {}), state: 'queued', expires: now + effectiveRetentionMs, createdAt: now, ...(consentId !== undefined ? { consentId } : {}), ...(database !== undefined ? { ownerHash: hashAuditOwner(owner) } : {}), ...(visitorMeta !== undefined ? { visitorMeta } : {}) };
+        const newRecord = { id, owner, target, ...(mode !== undefined ? { mode } : {}), state: 'queued', expires: now + effectiveRetentionMs, createdAt: now, verificationLevel: consentVerificationLevel, ...(consentId !== undefined ? { consentId } : {}), ...(idempotencyKey !== undefined ? { idempotencyKey } : {}), ...(database !== undefined ? { ownerHash: hashAuditOwner(owner) } : {}), ...(visitorMeta !== undefined ? { visitorMeta } : {}) };
         jobs.set(id, newRecord);
         persistRecord(newRecord);
         recordVisitorEvent(newRecord.visitorMeta, owner, 'diagnosis-started', mode);

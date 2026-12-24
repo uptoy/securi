@@ -88,7 +88,19 @@ Cloud Run リビジョン `portfolio-trivy-config-00001-bl6` で、共通エン�
 
 `securi/poc` から、`node bin/stage-engine.mjs <新規ステージングディレクトリ> <検証済みデータと見本のディレクトリ>` を実行する。生成される `bin/` と `src/` は Web と共通 CLI の依存ファイル、`demo/` と `data/` は見本と承認済みの Retire・KEV・EOL 投影およびライセンスです。元のリポジトリ全体を名前付きビルドコンテキストに渡さない。
 
-`docker build --platform linux/amd64 --pull=false --build-context engine=<ステージングディレクトリ> -f deploy/cloud-run/Dockerfile.engine -t portfolio-cloud-run:shared-engine-local deploy/cloud-run` で共通イメージを作る。実行ファイルとデータはイメージ内で読み取り専用になる。起動時に非 root の Unbound と Web を開始する。DNS の既定は `platform` で、承認済みの再帰構成は `PORTFOLIO_DNSSEC_RESOLUTION=recursive` を実行時に指定する。
+`docker build --platform linux/amd64 --pull=false --build-context engine=<ステージングディレクトリ> --build-arg ENGINE_MANIFEST_SHA256=<ステージングディレクトリ>/engine-manifest.json の sha256> -f deploy/cloud-run/Dockerfile.engine -t portfolio-cloud-run:shared-engine-local deploy/cloud-run` で共通イメージを作る。`ENGINE_MANIFEST_SHA256` は必須で、欠落・不一致では `Dockerfile.engine` の照合 `RUN` が失敗する（T-042）。ステージング自体も valibot 同梱物の lock integrity 照合に失敗すると止まる（T-051）。実行ファイルとデータはイメージ内で読み取り専用になる。起動時に非 root の Unbound と Web を開始する。DNS の既定は `platform` で、承認済みの再帰構成は `PORTFOLIO_DNSSEC_RESOLUTION=recursive` を実行時に指定する。
+
+#### 認証既定の一覧（`PORTFOLIO_AUTH`、T-052）
+
+イメージごとに既定は割り、一律には統一しない（入口が対象ごとに異なるため）。実行時の `-e` / `--env-file` がイメージ既定を上書きする。選択は以下の表に従い、Dockerfile 冒頭のコメントにも同じ一覧を置く。
+
+| 対象 | `PORTFOLIO_AUTH` 既定 | 備考 |
+|---|---|---|
+| `deploy/cloud-run/Dockerfile` | `iap` | Cloud Run IAP 専用（履歴） |
+| `deploy/cloud-run/Dockerfile.basic` | `basic` | Basic 認証版 |
+| `deploy/cloud-run/Dockerfile.engine` | `basic` | 共通エンジン（現行の主経路） |
+| `bin/portfolio.mjs`（env 未設定） | `cloudflare` | コード側既定。さくら等は runtime env で上書き |
+| その他の deploy Dockerfile（`Dockerfile.dnssec` は基底継承、browser-replay / crypto-tools / retire-tools / tls-fixture / trivy-config はツール・fixture） | 設定なし | Web 配信イメージではない |
 
 Carpathian 照合を提供する場合は、検証済みの `carpathian-ipv4.json` をステージング入力に置く。ローカルと Cloud Run の双方で同じイメージを使い、`PORTFOLIO_AUDIT_CARPATHIAN=/app/data/carpathian-ipv4.json` と `PORTFOLIO_AUDIT_CARPATHIAN_SHA256` にマニフェストで照合した SHA-256 を指定する。鮮度を超えたデータの判定は未確認になる。
 

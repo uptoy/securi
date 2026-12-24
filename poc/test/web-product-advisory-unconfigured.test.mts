@@ -39,7 +39,8 @@ function assertUnverifiedProductRow(row: unknown, label: string): void {
   assert.equal(row['status'], 'unverified', label);
   assert.equal(row['scoreable'], false, label);
   assert.deepEqual(row['candidates'], [], label);
-  assert.equal(row['observedValue'], '未照合', label);
+  assert.equal(row['observedValue'], '未照合（データ未構成）', label);
+  assert.equal(row['unverifiedReason'], 'data-not-configured', label);
   const evidence: unknown = row['evidence'];
   if (typeof evidence !== 'string') assert.fail(`${label}: product row evidence must be a string`);
   assert.match(evidence, /検証済みの製品アドバイザリーが構成されていません/, label);

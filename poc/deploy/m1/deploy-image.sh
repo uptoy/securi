@@ -33,8 +33,9 @@ ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$host" \
     cat > \"\$uploaded\"
     printf \"%s  %s\\n\" $sha \"\$uploaded\" | shasum -a 256 -c -
     tar -xzf \"\$uploaded\"
+    manifest_sha=\$(shasum -a 256 engine/engine-manifest.json | cut -c1-64) \\
     docker build --platform linux/arm64 \\
-      --build-context engine=\$PWD/engine -f build/Dockerfile.engine \\
+      --build-context engine=\$PWD/engine --build-arg ENGINE_MANIFEST_SHA256=\$manifest_sha -f build/Dockerfile.engine \\
       -t securi-portfolio:$sha build
     docker image inspect securi-portfolio:$sha --format \"{{.Id}} {{.Architecture}}\"
   '" < "$release/release.tgz"

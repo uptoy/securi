@@ -9,8 +9,8 @@ set -euo pipefail
 #   FETCH_GROUPS   Comma-separated groups (default "tools4"):
 #                    tools4    tools/nuclei-templates, tools/juice-shop,
 #                              tools/testssl.sh, tools/nikto
-#                    root4     http-observatory, retire.js, WhatWeb
-#                              (root-relative via PATHS; SECURITY: OFF by
+#                    root4     retire.js (root-relative via PATHS;
+#                              SECURITY: OFF by
 #                              default — requires FETCH_ROOT4=1 or --root4)
 #                    webcheck  web-check (SECURITY: requires the explicit
 #                              --web-check flag; there is no env equivalent)
@@ -37,7 +37,7 @@ set -euo pipefail
 #   FETCH_ROOT4=1    Root-4 opt-in (see above).   FETCH_SHALLOW=1: shallow.
 #
 # Securi-owned bootstrap files (tools/retire/package.json,
-# tools/retire/package-lock.json, tools/httpobs/Dockerfile.local) are
+# tools/retire/package-lock.json) are
 # materialized from embedded copies when missing and are never
 # overwritten; a differing on-disk file only warns that the embedded
 # copy may be stale. Keep the embedded copies in sync until the files
@@ -58,7 +58,7 @@ set -euo pipefail
 # Refresh a hash only after eyeballing drift (RECORD_HASHES=1);
 # a fresh clone at the HEADS pin should reproduce the recorded hash.
 #
-# Root-4/web-check basis (R13-01): those four trees are tracked in
+# Root-4/web-check basis (R13-01): those two trees are tracked in
 # this parent repository (no nested .git), so their recorded hashes
 # cover parent-tracked files ONLY — the sorted `git ls-files` set
 # for the dir, in the same manifest format as tree_digest (see
@@ -91,7 +91,7 @@ Usage: tools/fetch-vendored.sh [--root4] [--web-check] [--shallow] [--dry-run]
 Default fetches/verifies tools-4 only (tools/nuclei-templates,
 tools/juice-shop, tools/testssl.sh, tools/nikto).
 
-  --root4      Also select root-4 (http-observatory, retire.js, WhatWeb).
+  --root4      Also select root-4 (retire.js).
                SECURITY: off by default; needs FETCH_ROOT4=1 or this flag.
   --web-check  Also select web-check. SECURITY: explicit flag only;
                no environment-variable equivalent.
@@ -139,24 +139,22 @@ if group_in webcheck && [[ "$WEB_CHECK" != "1" ]]; then
   exit 2
 fi
 
-NAMES=(nuclei-templates juice-shop testssl.sh nikto http-observatory retire.js WhatWeb web-check)
+NAMES=(nuclei-templates juice-shop testssl.sh nikto retire.js web-check)
 # Root-relative checkout paths (FETCH-PLAN proposed PATHS array).
-PATHS=(tools/nuclei-templates tools/juice-shop tools/testssl.sh tools/nikto http-observatory retire.js WhatWeb web-check)
+PATHS=(tools/nuclei-templates tools/juice-shop tools/testssl.sh tools/nikto retire.js web-check)
 URLS=(
   "https://github.com/projectdiscovery/nuclei-templates.git"
   "https://github.com/juice-shop/juice-shop.git"
   "https://github.com/drwetter/testssl.sh.git"
   "https://github.com/sullo/nikto.git"
-  "https://github.com/mozilla/http-observatory.git"
   "https://github.com/RetireJS/retire.js.git"
-  "https://github.com/urbanadventurer/WhatWeb.git"
   "https://github.com/Lissy93/web-check.git"
 )
 # Short fetch/checkout pins. Tools-4 pins unchanged. Root-4 pins from
 # FETCH-PLAN/GIT-NESTED-INVENTORY; fetched only behind the explicit
 # opt-ins above (root4: FETCH_ROOT4=1/--root4, default OFF;
 # web-check: --web-check only).
-HEADS=(b26700f 9fdb1f8 f14f661 312645d 8b59e6e 4325385 d279d930 d7b2ea8)
+HEADS=(b26700f 9fdb1f8 f14f661 312645d 4325385 d7b2ea8)
 # Full pins for the same commits (authoritative; used for shallow
 # fetch-by-SHA). Tools-4 entries are the full SHAs of the HEADS pins.
 FULL_HEADS=(
@@ -164,9 +162,7 @@ FULL_HEADS=(
   9fdb1f8f09d13bf12b18219ace3d8f7c3d77222f
   f14f6610b86fa76735ec935a9b9d165e1eec51ee
   312645d873478a77986627ab1fc8cffe595e85d4
-  8b59e6e1cef14221b6ba75a59a5005dd4bd930b4
   432538543ac16b1ab3c1d22f89a103d50624a130
-  d279d93042d034f3fd29d5a893d44ccc0595d3f8
   d7b2ea8b04de30d533373bcc213e5a21f9562c2b
 )
 # Content tree hashes (see header). Recorded 2026-12-14 from the
@@ -175,7 +171,7 @@ FULL_HEADS=(
 # above remain the fetch/checkout pins when .git is present.
 # Root-4/web-check recorded 2026-12-14 (R13-01) over parent-tracked
 # files only (see header basis note; counts are the `git ls-files`
-# counts 82 / 198 / 1942 / 354), computed in a clean checkout and
+# counts 198 / 354), computed in a clean checkout and
 # cross-checked three ways (tree_digest, tracked-files-only and
 # HEAD-blob recomputations — identical digests).
 # Never record web-check from a hardened tree as the bare-pin hash:
@@ -185,15 +181,13 @@ TREE_HASHES=(
   "d482382f39240e5b9b763b78eaacf46325d907f4b29ad7882855277e336548e6"
   "8ca50fee07e1842a7497c3ad592cb7ae1a3acbf49322506606d3f18eb8fd0252"
   "d681ca121bbfbda72f41f310b4d092b8476073025b28dae8a2b7b110ecb6a5cd"
-  "6a20948b5afd15c23de0e542133603a646b9f81d0f3bbacc63d460e729ec13ef"
   "223529f6d982c4e504a1c71d44371ad38af950cb95bc849a530c8125925dbfbc"
-  "475c2b5100b982e0a08aabc098f59ce8fb7eb240a39c345a1d199b704728bc1c"
   "13a66e8caef47f193a0e9b5da5e8e8803db542948d26f9835c3fb686371b25cc"
 )
 # Extra top-level dirs pruned per tool (space-separated, may be empty).
-EXTRA_PRUNE=("" "logs" "" "" "" "" "" "")
+EXTRA_PRUNE=("" "logs" "" "" "" "")
 # NOTE: not named GROUPS — bash reserves GROUPS for the user's group IDs.
-ENTRY_GROUPS=(tools4 tools4 tools4 tools4 root4 root4 root4 webcheck)
+ENTRY_GROUPS=(tools4 tools4 tools4 tools4 root4 webcheck)
 # Securi hardening files allowed to differ on web-check re-runs
 # (dirty-guard whitelist; FETCH-PLAN §7). Patchset applied on fresh
 # web-check fetch when present.
@@ -288,7 +282,7 @@ tree_digest() {
 }
 
 # Tracked-only digest for parent-tracked trees (root4/webcheck; see
-# header basis note). $1 is the root-relative dir (e.g. WhatWeb).
+# header basis note). $1 is the root-relative dir (e.g. retire.js).
 # Manifest lines match tree_digest: "f <sha256> <rel>" for regular
 # files in LC_ALL=C sorted order, then "l <sha256 of target text>
 # <rel>" for symlinks in sorted order; digest is the sha256 of the
@@ -396,17 +390,6 @@ verify_or_record_hash() { # $1 name, $2 dir, $3 recorded hash, $4 extra prune
 post_checkout_hooks() { # $1 name, $2 dir
   local name="$1" dir="$2"
   case "$name" in
-    http-observatory)
-      if [[ "$DRY_RUN" == "1" && "$VERIFY_ONLY" != "1" ]]; then
-        printf '+ [http-observatory] cp %q %q (if securi copy present)\n' \
-          "$ROOT/tools/httpobs/http-observatory.dockerignore" "$dir/.dockerignore"
-      elif [[ -e "$ROOT/tools/httpobs/http-observatory.dockerignore" ]]; then
-        cp "$ROOT/tools/httpobs/http-observatory.dockerignore" "$dir/.dockerignore"
-        echo "HOOK http-observatory: restored .dockerignore from tools/httpobs/http-observatory.dockerignore"
-      else
-        echo "NOTE http-observatory: no tools/httpobs/http-observatory.dockerignore securi copy; pin .dockerignore used as-is" >&2
-      fi
-      ;;
     retire.js)
       echo "NOTE retire.js: bundle policy undecided (discard vs regenerate); no bundle regeneration automated" >&2
       ;;
@@ -431,7 +414,7 @@ post_checkout_hooks() { # $1 name, $2 dir
 
 # --- Securi-owned bootstrap files (embedded copies; keep in sync) ---
 # Durable fix is tracking these files in git (approval-gated untrack of
-# tools/retire/ and tools/httpobs/ in .gitignore). Until then this
+# tools/retire/ in .gitignore). Until then this
 # script recreates them on a fresh clone when missing; an existing
 # file is never overwritten (a differing file only warns).
 securi_retire_package_json() {
@@ -524,44 +507,6 @@ securi_retire_package_lock_json() {
 EOF
 }
 
-securi_httpobs_dockerfile_local() {
-  cat <<'EOF'
-# 検証用の単発スキャン専用イメージ（AIGENT ACE 側で作成。OSS 本体の Dockerfile は変更しない）
-#
-# 理由: 本体の Dockerfile は `poetry install` をシステム Python に対して実行し、
-#       uWSGI/psycopg2 などWebサーバー用の依存まで入れるため、ビルドが失敗する（virtualenv の差し替えで停止）。
-#       単発スキャン（httpobs-local-scan 相当）に必要なのは bs4 / publicsuffixlist / requests の3件だけ。
-#
-# ビルド（build context は OSS の作業ツリー）:
-#   docker build -f securi/tools/httpobs/Dockerfile.local -t aigent-httpobs-local securi/http-observatory
-# 実行（公開ポートなし。DB なし）:
-#   docker run --rm aigent-httpobs-local --format report aigent-ace.com
-
-FROM python:3.11-slim
-
-# 版は OSS の poetry.lock（httpobs 0.9.3）に合わせる
-RUN pip install --no-cache-dir \
-    beautifulsoup4==4.12.2 \
-    publicsuffixlist==0.10.0.20231214 \
-    requests==2.31.0 \
-    urllib3==2.1.0 \
-    certifi==2023.11.17 \
-    charset-normalizer==3.3.2 \
-    idna==3.6 \
-    soupsieve==2.5
-
-RUN useradd --uid 1001 --create-home app
-
-WORKDIR /opt/httpobs
-COPY httpobs /opt/httpobs/httpobs
-
-ENV PYTHONPATH=/opt/httpobs
-USER app
-
-ENTRYPOINT ["python", "-m", "httpobs.scripts.scan"]
-EOF
-}
-
 ensure_securi_file() { # $1 root-relative path, $2 content function
   local rel="$1" fn="$2" target="$ROOT/$1" tmp
   if [[ -e "$target" ]]; then
@@ -592,7 +537,6 @@ ensure_securi_file() { # $1 root-relative path, $2 content function
 bootstrap_securi_tools() {
   ensure_securi_file "tools/retire/package.json" securi_retire_package_json
   ensure_securi_file "tools/retire/package-lock.json" securi_retire_package_lock_json
-  ensure_securi_file "tools/httpobs/Dockerfile.local" securi_httpobs_dockerfile_local
 }
 
 failures=0

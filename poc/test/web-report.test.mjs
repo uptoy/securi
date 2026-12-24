@@ -6,8 +6,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inflateSync } from 'node:zlib';
-import { AUDIT_SUMMARY_CSS, renderAuditHtml, renderAuditPdf, renderAuditSummary, renderExecutionEvidencePdf, renderReportSections } from '../src/web-report.mjs';
-import { buildAuditReportModel, summarizeWebAudit } from '../src/web-score.mjs';
+import { AUDIT_SUMMARY_CSS, renderAuditHtml as renderAuditHtmlImpl, renderAuditPdf as renderAuditPdfImpl, renderAuditSummary, renderExecutionEvidencePdf, renderReportSections } from '../src/web-report.mjs';
+import { buildAuditReportModel as buildAuditReportModelImpl, summarizeWebAudit } from '../src/web-score.mjs';
+// 既存の各テストは内部モデルを前提に書かれているため、省略時の既定を内部へ寄せる写しで受ける。
+// 省略時の既定（external）そのものは実装を直接呼ぶ検証で確かめる（T-044。web-score.test 参照）。
+const buildAuditReportModel = (report, options) => buildAuditReportModelImpl(report, options ?? { audience: 'internal' });
+const renderAuditHtml = (report, options) => renderAuditHtmlImpl(report, options ?? { audience: 'internal' });
+const renderAuditPdf = (report, options) => renderAuditPdfImpl(report, options ?? { audience: 'internal' });
 import { selectModeChecks } from '../src/web-mode-policy.mjs';
 import { MODE_COMPARISON_ROWS, PUBLIC_MODE_COMPARISON_NOTE, PUBLIC_MODE_COMPARISON_ROWS } from '../src/web-mode-comparison.mjs';
 import { isRecord } from '../src/web-types.mjs';

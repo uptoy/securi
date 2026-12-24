@@ -159,7 +159,7 @@ test('counts invariant: prior coverage, status cards, summary counts and priorit
   assert.deepEqual(summarizeWebAudit(report).counts, { observed: 4, missing: 3, review: 3, unconfirmed: 3, notApplicable: 1 });
   assert.deepEqual(
     Object.fromEntries(model.riskCards.map((card) => [card.key, card.count])),
-    { P1: 1, P2: 1, P3: 2 },
+    { P1: 0, P2: 1, P3: 3 },
   );
   // specStatus は表示モデルだけの付加情報で、集計側の checks には付けない。
   assert.ok(summarizeWebAudit(report).checks.every((check) => !('specStatus' in check)));
@@ -181,9 +181,9 @@ test('specStatusCounts partitions the findings and preserves severity independen
   );
   assert.equal(model.specStatusLabels, SPEC_STATUS_LABELS);
 
-  // 同じ REVIEW でも優先度は独立に保つ（明示 P1 の失効候補と既定 P3 の要確認）。
+  // T-045: 根拠記録の無い宣言優先度の格上げは既定へ戻す（明示 P1 でも証跡が無ければ P3）。
   const findings = byId(model);
-  assert.equal(mustGet(findings, 'tls-revocation-leaf-crl').priority, 'P1');
+  assert.equal(mustGet(findings, 'tls-revocation-leaf-crl').priority, 'P3');
   assert.equal(mustGet(findings, 'tls-revocation-leaf-crl').specStatus, 'REVIEW');
   assert.equal(mustGet(findings, 'referrer').priority, 'P3');
   assert.equal(mustGet(findings, 'referrer').specStatus, 'REVIEW');
@@ -192,7 +192,7 @@ test('specStatusCounts partitions the findings and preserves severity independen
 });
 
 test('spec fields ride along on item-score rows and status lists, with existing labels kept', () => {
-  const model = buildAuditReportModel(report);
+  const model = buildAuditReportModel(report, { audience: 'internal' });
   const headers = mustFind(model.itemScores, 'headers');
   const csp = mustFind(headers.rows, 'csp');
   assert.equal(csp.status, '設定なし');

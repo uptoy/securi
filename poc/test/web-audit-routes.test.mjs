@@ -40,8 +40,10 @@ class MockResponse {
         this.status = status;
         this.headers = headers ?? null;
     }
-    setHeader(_name, _value) {
-        // 本テストでは setHeader 経由のヘッダは読まない。
+    /** setHeader 経由で付けられたヘッダ (Retry-After 等の検証用)。 */
+    setHeaders = {};
+    setHeader(name, value) {
+        this.setHeaders[name] = value;
     }
     end(body) {
         this.body = typeof body === 'string' ? body : '';
@@ -222,12 +224,15 @@ function consentRig(settings = {}, audit) {
     });
     return { handler, store, denials };
 }
-async function postDiagnosis(handler, fields, owner = 'owner') {
+async function postDiagnosis(handler, fields, owner = 'owner', extraHeaders = {}) {
     const form = new URLSearchParams(fields);
-    const request = makeRequest('/diagnosis', 'POST', { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://portfolio.example' }, {
+    const multiHeaders = {
         'content-type': ['application/x-www-form-urlencoded'],
         origin: ['https://portfolio.example'],
-    }, Buffer.from(form.toString()));
+    };
+    for (const [key, value] of Object.entries(extraHeaders))
+        multiHeaders[key] = [value];
+    const request = makeRequest('/diagnosis', 'POST', { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://portfolio.example', ...extraHeaders }, multiHeaders, Buffer.from(form.toString()));
     const response = mockResponse();
     await handler(request, response, owner);
     return response;
@@ -528,7 +533,7 @@ function watchEnforcingAudit(captured) {
         return okReport(target);
     };
 }
-test('header-only coverage is rejected at admission: no job, no record, no denial row', async () => {
+test('header-only coverage is rejected at admission: no job, no new record, denial rows recorded (T-022)', async () => {
     const { handler, store, denials } = consentRig();
     await seedCoverage(store, {
         id: 'header-only-simple',
@@ -542,7 +547,7 @@ test('header-only coverage is rejected at admission: no job, no record, no denia
     const withBox = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple', consent: '1' });
     assert.equal(withBox.status, 400);
     assert.equal((await store.listAll()).length, 1);
-    assert.deepEqual(denials, []);
+    assert.equal(denials.length, 2, 'T-022: 同意拒否は理由付きで監査ログに残る');
 });
 test('mixed ledger: newest header-only record does not shadow the passive record; the job runs', async () => {
     const captured = { recordId: null };
@@ -591,7 +596,7 @@ test('verified detailed needs passive-check too: proof+passive admitted, proof+h
     assert.equal(rejected.status, 400);
     assert.match(rejected.body, /ドメイン認証/);
     assert.equal(locationHeaderOrUndefined(rejected), undefined);
-    assert.deepEqual(deniedRig.denials, []);
+    assert.equal(deniedRig.denials.length, 1, 'T-022: 詳細の同意拒否も監査ログに残る');
 });
 // ---- Error-state UX: failure copy stays truthful and leak-free ----
 test('consent ledger failures are 503 with the retry message and no internal detail', async () => {
@@ -822,4 +827,158 @@ test('normalizer: public lookup still rejects IP literals, ports, credentials an
 test('normalizer: challenge without the proof flow is refused explicitly in lookup-only mode', async () => {
     const refused = await refusedAdmission(normalizeRig({ allowPublicLookup: true }), { url: 'new.example', mode: 'challenge' });
     assert.match(refused.body, /DNSによる所有権の確認はこの環境では利用できません/);
+});
+// ---- T-001/T-019〜T-026 (routes resilience fix) ----
+async function postCancel(handler, id, owner = 'owner') {
+    const request = makeRequest('/results/' + id + '/cancel', 'POST', { origin: 'https://portfolio.example' }, { origin: ['https://portfolio.example'] });
+    const response = mockResponse();
+    await handler(request, response, owner);
+    return response;
+}
+async function getStatus(handler, id, owner = 'owner') {
+    const response = mockResponse();
+    await handler(makeRequest('/results/' + id + '/status', 'GET', {}, {}), response, owner);
+    return response;
+}
+const neverSettles = () => new Promise(() => { });
+test('T-001: publicAccess without a consent store fails at startup', () => {
+    assert.throws(() => createAuditRoutes({ ...baseSettings, publicAccess: true }), /consent store/);
+    const { store } = consentRig();
+    assert.doesNotThrow(() => createAuditRoutes({ ...baseSettings, publicAccess: true, consentStore: store }));
+    assert.doesNotThrow(() => createAuditRoutes(baseSettings));
+});
+test('T-021: kill switch refuses admission with 503 while suspended', async () => {
+    const { handler } = consentRig({ diagnosticSuspended: () => true }, neverSettles);
+    const created = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple', consent: '1' });
+    assert.equal(created.status, 503);
+    assert.match(created.body, /停止中です/);
+    assert.equal(created.setHeaders['Retry-After'], '60');
+});
+test('T-021: cancel of a queued job fails it immediately', async () => {
+    const { handler } = consentRig({ auditIntervalMs: 60_000 }, neverSettles);
+    const created = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple', consent: '1' });
+    assert.equal(created.status, 303);
+    const id = jobIdFrom(created);
+    const cancelled = await postCancel(handler, id);
+    assert.equal(cancelled.status, 303);
+    const status = await getStatus(handler, id);
+    assert.equal(jobState(status.body), 'failed');
+    const job = await getJob(handler, id);
+    assert.match(job.body, /キャンセルされました/);
+});
+test('T-021: cancel of a running job aborts a signal-ignoring audit via the race', async () => {
+    const { handler } = consentRig({ auditIntervalMs: 0 }, neverSettles);
+    const created = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple', consent: '1' });
+    const id = jobIdFrom(created);
+    const running2 = postRun(handler, id);
+    await sleep(50);
+    await postCancel(handler, id);
+    await running2;
+    const status = await getStatus(handler, id);
+    assert.equal(jobState(status.body), 'failed');
+    const job = await getJob(handler, id);
+    assert.match(job.body, /キャンセルされました/);
+});
+test('T-023: job deadline fails a signal-ignoring audit and frees the slot', async () => {
+    const { handler } = consentRig({ auditIntervalMs: 0, jobDeadlineMs: 1000 }, neverSettles);
+    const created = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple', consent: '1' });
+    const id = jobIdFrom(created);
+    await postRun(handler, id);
+    const status = await getStatus(handler, id);
+    assert.equal(jobState(status.body), 'failed');
+    const job = await getJob(handler, id);
+    assert.match(job.body, /上限に達したため失敗しました/);
+});
+test('T-020: retries honour the start interval before the next attempt', async () => {
+    let calls = 0;
+    const audit = (target) => {
+        calls += 1;
+        return calls === 1 ? Promise.reject(new Error('transient boom')) : Promise.resolve(okReport(target));
+    };
+    const { handler } = consentRig({ auditIntervalMs: 300 }, audit);
+    const created = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple', consent: '1' });
+    const id = jobIdFrom(created);
+    const startedAt = Date.now();
+    await postRun(handler, id);
+    const elapsed = Date.now() - startedAt;
+    assert.equal(calls, 2, 'one transient failure then success');
+    assert.ok(elapsed >= 250, `retry waited out the start interval (elapsed ${String(elapsed)}ms)`);
+    const status = await getStatus(handler, id);
+    assert.equal(jobState(status.body), 'completed');
+});
+test('T-026: duplicate submission while queued reuses the same job', async () => {
+    const { handler } = consentRig({ auditIntervalMs: 60_000 }, neverSettles);
+    const fields = { url: getOwnTarget(), mode: 'simple', consent: '1' };
+    const first = await postDiagnosis(handler, fields, 'owner', { 'idempotency-key': 'dup-submission-1' });
+    const second = await postDiagnosis(handler, fields, 'owner', { 'idempotency-key': 'dup-submission-1' });
+    assert.equal(first.status, 303);
+    assert.equal(second.status, 303);
+    assert.equal(jobIdFrom(second), jobIdFrom(first), 'second submission redirects to the existing job');
+});
+// 再監査是正: 同じ冪等性キーを別対象に使い回すと 409（静かに初回へ寄せない）。
+test('T-026: idempotency key reused for a different target returns 409', async () => {
+    const { handler } = consentRig({ auditIntervalMs: 60_000, allowedHosts: [getOwnHost(), 'other.example'] }, neverSettles);
+    const first = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple', consent: '1' }, 'owner', { 'idempotency-key': 'dup-submission-2' });
+    assert.equal(first.status, 303);
+    const conflict = await postDiagnosis(handler, { url: 'https://other.example/', mode: 'simple', consent: '1' }, 'owner', { 'idempotency-key': 'dup-submission-2' });
+    assert.equal(conflict.status, 409);
+});
+test('T-019: authenticated owner active-job quota returns 429 with Retry-After', async () => {
+    const { handler } = consentRig({ auditIntervalMs: 0 }, neverSettles);
+    const ownBase = getOwnTarget().replace(/\/$/, '');
+    for (const path of ['/a', '/b', '/c', '/d']) {
+        const created = await postDiagnosis(handler, { url: ownBase + path, mode: 'simple', consent: '1' });
+        assert.equal(created.status, 303, `admission for ${path} within quota`);
+    }
+    const fifth = await postDiagnosis(handler, { url: ownBase + '/e', mode: 'simple', consent: '1' });
+    assert.equal(fifth.status, 429);
+    assert.equal(fifth.setHeaders['Retry-After'], '60');
+});
+test('T-002: status exposes verificationLevel (attestation vs none)', async () => {
+    const { handler } = consentRig();
+    const created = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple', consent: '1' });
+    const id = jobIdFrom(created);
+    const status = await getStatus(handler, id);
+    assert.equal(parseJsonRecord(status.body)['verificationLevel'], 'attestation');
+    const bare = createAuditRoutes({ ...baseSettings, audit: () => Promise.resolve({ checks: [] }) });
+    const bareCreated = await postDiagnosis(bare, { url: getOwnTarget() });
+    const bareStatus = await getStatus(bare, jobIdFrom(bareCreated));
+    assert.equal(parseJsonRecord(bareStatus.body)['verificationLevel'], 'none');
+});
+test('T-022: successful diagnosis appends an audit-history entry when the sink exists', async () => {
+    let text = null;
+    const auditLines = [];
+    const store = createConsentStore({
+        ledger: {
+            read() { return Promise.resolve(text); },
+            write(value) { text = value; return Promise.resolve(); },
+        },
+        denialLog: { appendLine() { return Promise.resolve(); } },
+        auditHistory: {
+            appendLine(line) { auditLines.push(line); return Promise.resolve(); },
+        },
+    });
+    const handler = createAuditRoutes({
+        ...baseSettings,
+        consentStore: store,
+        auditIntervalMs: 0,
+        audit: (target) => Promise.resolve(okReport(target)),
+    });
+    const created = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'simple', consent: '1' });
+    const id = jobIdFrom(created);
+    await postRun(handler, id);
+    const status = await getStatus(handler, id);
+    assert.equal(jobState(status.body), 'completed');
+    assert.equal(auditLines.length, 1, 'one audit-history row for the completed diagnosis');
+    const row = parseJsonRecord(requireDefined(auditLines[0], 'audit line'));
+    assert.equal(row['targetHost'], getOwnHost());
+    assert.equal(row['resultSummaryRef'], 'job:' + id);
+});
+test('T-022: kind-mismatch consent refusal leaves a diagnosis-kind-not-allowed denial row', async () => {
+    const { handler, store, denials } = consentRig();
+    await seedCoverage(store, { ownershipVerificationMethod: 'manual-review', allowedDiagnosisKinds: ['passive-check'] });
+    const refused = await postDiagnosis(handler, { url: getOwnTarget(), mode: 'detailed' });
+    assert.equal(refused.status, 400);
+    assert.equal(denials.length, 1);
+    assert.equal(requireDefined(denials[0], 'denial row').reason, 'diagnosis-kind-not-allowed');
 });

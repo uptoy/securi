@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { radarSvg, renderProspectText, renderSimpleReport, renderFindingsReport, esc, DISCLAIMER } from '../src/render.mjs';
 import { evaluateSite } from '../src/evaluate.mjs';
 import type { SiteInput, SiteResult } from '../src/evaluate.mjs';
-import { lintProspectText } from '../src/policy.mjs';
+import { lintProspectText, REPORT_DISCLAIMER } from '../src/policy.mjs';
 import {
   renderSalesReport,
   salesInputFromSimpleRun,
@@ -14,6 +14,7 @@ import {
   SALES_TEXT,
   SALES_LAB_CATEGORIES,
   SALES_ID_SOURCES,
+  SALES_SAMPLE_LABEL,
 } from '../src/sales.mjs';
 import type {
   SalesFinding,
@@ -154,6 +155,23 @@ test('営業向け：出力に等級・点数・CVSS・KEV・総合・S〜D の�
   const html: string = renderSalesReport(salesFixture());
   assert.doesNotMatch(html, /総合|等級|点数|スコア|CVSS|cvss|KEV|S〜D/);
   assert.deepEqual(lintSalesText(html), []);
+});
+
+// T-043: 営業追加語はゼロ幅文字を挟んでも検出する（正規化して検査するため）。
+test('営業向け：禁止語へのゼロ幅文字の挿入は検出される', () => {
+  assert.ok(lintSalesText('スコ​アは高いです').length > 0);
+  assert.ok(lintSalesText('危​険です').length > 0);
+});
+
+// T-045: 免責文は policy の正本と render の公開名が一致する。
+test('免責文の正本（REPORT_DISCLAIMER）と render の DISCLAIMER が一致する', () => {
+  assert.equal(DISCLAIMER, REPORT_DISCLAIMER);
+});
+
+// T-047: 営業レポートには見本専用のラベルが載る。
+test('営業向け：出力に見本専用のラベルが載る', () => {
+  const html: string = renderSalesReport(salesFixture());
+  assert.ok(html.includes(SALES_SAMPLE_LABEL), '見本専用ラベルがない');
 });
 
 test('営業向け：各指摘に一次資料のリンクが付き、リンク先は定数の URL と一致する', () => {
@@ -346,7 +364,7 @@ test('OSS 表：ライセンス限定詞と DB 条件、追加候補、完全な
   assert.match(html, /Trivy[\s\S]*?コードは Apache-2\.0/);
   assert.match(html, /Trivy[\s\S]*?per-source/);
   // 追加候補（参考のみ／採用保留／未導入）
-  for (const name of ['WhatWeb', 'WebAppAnalyzer', 'enthec', 'Web-Check', 'Semgrep', 'OSV-Scanner', 'Playwright', 'Chromium', 'WPScan']) {
+  for (const name of ['WebAppAnalyzer', 'enthec', 'Web-Check', 'Semgrep', 'OSV-Scanner', 'Playwright', 'Chromium', 'WPScan']) {
     assert.ok(html.includes(name), `${name} が OSS 表にない`);
   }
   assert.match(html, /WebAppAnalyzer[\s\S]*?unconfirmed/);

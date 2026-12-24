@@ -474,3 +474,116 @@ test('runTool: 不正な signal は起動前に拒否する', { timeout: 10000 }
         signal: {},
     }), /signal/);
 });
+// ---- 権限の降下（uid/gid）と HOME 継承の最小化 ----
+const IDENTITY_SCRIPT = "process.stdout.write(JSON.stringify({ uid: typeof process.getuid === 'function' ? process.getuid() : null, home: process.env.HOME ?? null }))";
+function currentEuidForTest() {
+    return typeof process.geteuid === 'function' ? process.geteuid() : undefined;
+}
+function isStringRecord(value) {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function identityRecord(value) {
+    if (!isStringRecord(value)) {
+        assert.fail('子が出力した identity が JSON オブジェクトではない');
+    }
+    return value;
+}
+test('runTool: uid/gid が0以上の整数でなければ起動前に拒否する', { timeout: 10000 }, async (t) => {
+    const dir = await makeTmp('bad-id-');
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    await assert.rejects(runTool({ label: 'bad-uid', command: 'sh', args: ['-c', 'exit 0'], timeoutMs: 2000, ...outFiles(dir), uid: -1 }), /uid/);
+    await assert.rejects(runTool({ label: 'bad-gid', command: 'sh', args: ['-c', 'exit 0'], timeoutMs: 2000, ...outFiles(dir), gid: 1.5 }), /gid/);
+});
+test('runTool: 別の uid への降下は root のときだけ適用し、できなければ警告を残して現行どおり実行する', { timeout: 10000 }, async (t) => {
+    const dir = await makeTmp('drop-uid-');
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    // root が別 uid へ降下した子も作業ディレクトリに入れるようにする。
+    await chmod(dir, 0o755);
+    const target = 65534;
+    const run = await runTool({
+        label: 'drop-uid',
+        command: process.execPath,
+        args: ['-e', IDENTITY_SCRIPT],
+        timeoutMs: 5000,
+        cwd: dir,
+        ...outFiles(dir),
+        uid: target,
+    });
+    assert.equal(run.exitCode, 0);
+    const identity = identityRecord(JSON.parse(await readFile(join(dir, 'stdout.txt'), 'utf8')));
+    const euid = currentEuidForTest();
+    if (euid === 0) {
+        // 降下が適用された実行では、親の HOME も継承されない。
+        assert.equal(identity['uid'], target);
+        assert.equal(run.privilegeDropWarning ?? null, null);
+        assert.equal(identity['home'], null);
+    }
+    else if (euid !== undefined) {
+        // 降下できない環境では親の身元のまま実行し、理由を警告に残す（互換維持）。
+        assert.equal(identity['uid'], euid);
+        assert.match(run.privilegeDropWarning ?? '', /降下できません/);
+        assert.equal(identity['home'], process.env['HOME'] ?? null);
+    }
+    else {
+        assert.match(run.privilegeDropWarning ?? '', /取得できない/);
+    }
+});
+test('runTool: 降下を指定しても、呼び出し側が env で明示した HOME は子に渡る', { timeout: 10000 }, async (t) => {
+    const dir = await makeTmp('drop-home-');
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    await chmod(dir, 0o755);
+    const fakeHome = join(dir, 'fake-home');
+    const run = await runTool({
+        label: 'drop-home',
+        command: process.execPath,
+        args: ['-e', IDENTITY_SCRIPT],
+        timeoutMs: 5000,
+        cwd: dir,
+        ...outFiles(dir),
+        uid: 65534,
+        env: { HOME: fakeHome },
+    });
+    assert.equal(run.exitCode, 0);
+    const identity = identityRecord(JSON.parse(await readFile(join(dir, 'stdout.txt'), 'utf8')));
+    assert.equal(identity['home'], fakeHome);
+});
+test('runTool: SECURI_TOOL_UID が不正なら警告して降下せず実行し、実効 uid と同じ指定は警告なしで実行する', { timeout: 10000 }, async (t) => {
+    const dir = await makeTmp('drop-env-');
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const previous = process.env['SECURI_TOOL_UID'];
+    try {
+        process.env['SECURI_TOOL_UID'] = 'not-a-number';
+        const invalid = await runTool({
+            label: 'drop-env-invalid',
+            command: process.execPath,
+            args: ['-e', IDENTITY_SCRIPT],
+            timeoutMs: 5000,
+            ...outFiles(dir),
+        });
+        assert.equal(invalid.exitCode, 0);
+        assert.match(invalid.privilegeDropWarning ?? '', /SECURI_TOOL_UID/);
+        const euid = currentEuidForTest();
+        if (euid !== undefined) {
+            process.env['SECURI_TOOL_UID'] = String(euid);
+            const same = await runTool({
+                label: 'drop-env-same',
+                command: process.execPath,
+                args: ['-e', IDENTITY_SCRIPT],
+                timeoutMs: 5000,
+                ...outFiles(dir),
+            });
+            assert.equal(same.exitCode, 0);
+            assert.equal(same.privilegeDropWarning ?? null, null);
+            const identity = identityRecord(JSON.parse(await readFile(join(dir, 'stdout.txt'), 'utf8')));
+            assert.equal(identity['uid'], euid);
+        }
+    }
+    finally {
+        if (previous === undefined) {
+            Reflect.deleteProperty(process.env, 'SECURI_TOOL_UID');
+        }
+        else {
+            process.env['SECURI_TOOL_UID'] = previous;
+        }
+    }
+});

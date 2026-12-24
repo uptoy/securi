@@ -69,7 +69,8 @@ test('R5-12/13：バージョンの前方一致を認めない（v=DMARC10、v=s
 
 test('R5-15：DKIM の空の鍵（p====）を鍵ありと数えない', () => {
   assert.equal(evaluateDkim({ selector: 's1', records: ['v=DKIM1; p===='] }).grade, 'C');
-  assert.equal(evaluateDkim({ selector: 's1', records: ['v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4'] }).grade, 'S');
+  // T-012統一: 切れた鍵（非正規base64）は web-mail と同じく解釈不能として D（旧Sは廃止）
+  assert.equal(evaluateDkim({ selector: 's1', records: ['v=DKIM1; k=rsa; p=MIGfMA0GCSqGSIb3DQEBAQUAA4'] }).grade, 'D');
 });
 
 test('R5-19：HSTS の max-age は数字だけを認め、区切りで読む', () => {

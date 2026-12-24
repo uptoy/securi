@@ -21,9 +21,9 @@
 
 | 用途 | URL |
 |---|---|
-| 本番（現行の公開先、Caddy と Basic 認証） | https://securi.aigent-works.com/ |
+| 本番（公開先。認証方式と同意台帳の有効化状態は本番実測まで未確認） | https://securi.aigent-works.com/ |
 
-- 本番は限定公開で、入口は Basic 認証です。トップの診断対象は登録済みホスト（自社サイトなど）が基本ですが、公開設定チェックを有効にした環境では登録されていない公開ドメインも対象にできます（[poc/README.md](poc/README.md) の経路表を参照）。
+- 本番の認証方式（Basic 認証か公開モードか）と同意台帳の有効化状態は、本リポジトリの文書だけでは断定せず「未確認」を正とします。確認手順と記入欄は [APPROVAL-REGISTRY](docs/operations/APPROVAL-REGISTRY.md) の「現在の正本」節、ホスト側の確認項目は [INFRASTRUCTURE](docs/operations/INFRASTRUCTURE.md) §3 の要ホスト確認事項を参照してください。トップの診断対象は登録済みホスト（自社サイトなど）が基本ですが、公開設定チェックを有効にした環境では登録されていない公開ドメインも対象にできます（[poc/README.md](poc/README.md) の経路表を参照）。
 - 旧 Cloud Run 版（`*.run.app`）は履歴であり、現在の公開先ではありません。
 
 ## 構成
@@ -35,7 +35,7 @@
 | `results/` | 実行結果の保存先（日付ごと）。生データを含むため、公開しない前提で扱う |
 | [REPORT_DESIGN](docs/history/REPORT_DESIGN.md) | 履歴（初期の設計草案）。現行の報告書仕様の正本は [REPORT-SPEC](docs/specifications/REPORT-SPEC.md) |
 | `REMAINING-2026-12-13.md` / `RESUME.md` | 作業の進捗と未決定事項の記録 |
-| `web-check/`、`WhatWeb/`、`retire.js/`、`http-observatory/` | 各OSSの作業ツリー（上流のクローン。`.git` は含みません。後述） |
+| `web-check/`、`retire.js/` | 各OSSの作業ツリー（上流のクローン。`.git` は含みません。後述）。`WhatWeb/` と `http-observatory/` は未配線のため2026-12-24に削除済み（[removed-features.md](removed-features.md)） |
 | `tools/` | 取得スクリプトと検証用の補助（`lab/`）。上流のコピーは含みません |
 
 ## 状態（2026-12-12 時点）
@@ -66,14 +66,9 @@ tools/fetch-vendored.sh             # nuclei-templates、juice-shop、testssl.sh
 
 ## 各ツールの実行方法
 
-### WhatWeb
+### WhatWeb（削除済み）
 
-```bash
-ruby WhatWeb/whatweb --no-errors https://[自社ドメイン]
-```
-
-- 既定の aggression は 1（stealthy）。対象1つにつき GET を1回送り、リダイレクトに従います。
-- aggression 3 以上は使いません（追加のリクエストが増えるため）。
+未配線のvendored本体だったため2026-12-24に削除した（[removed-features.md](removed-features.md)）。実行手順は現存しない。
 
 ### Web-Check API（停止中）
 
@@ -105,19 +100,9 @@ docker run --rm -v <取得フォルダ>:/js:ro -v "$PWD/tools/retire:/tool:ro" n
 - 陽性対照として、旧版 jQuery 1.6.1 のサンプルを検査し、CVE 付きで検出されることを確認しています。
 - 範囲の限界：自社の同一オリジン JS だけです。第三者のスクリプト（タグマネージャー、計測ツールなど）は対象外です。
 
-### HTTP Observatory
+### HTTP Observatory（削除済み）
 
-OSS 本体の `Dockerfile` は `poetry install` が失敗するため、単発スキャンに必要な3パッケージ（bs4、publicsuffixlist、requests）を `poetry.lock` の版で固定した `tools/httpobs/Dockerfile.local` を使います。OSS 本体の `docker-compose.yml` は、全インターフェースに公開してしまうため使いません。
-
-```bash
-# 1回だけ：イメージを作成（build context は OSS の作業ツリー）
-docker build -f tools/httpobs/Dockerfile.local -t aigent-httpobs-local http-observatory
-# スキャン（公開ポートなし、DB なし、終了後に破棄）
-docker run --rm aigent-httpobs-local --format json [自社ドメイン] > results/<日付>/http-observatory-aigent-ace.json
-```
-
-- 結果（2026-12-12）：grade A+、score 100、テスト 10 件中 9 件合格（SRI のみ不合格、-5）。
-- Observatory はアーカイブ済みで、MDN 版への移行が推奨されています。評価は参考値で、等級判定の根拠にはしません。差分の履歴記録は [REPORT_DESIGN](docs/history/REPORT_DESIGN.md) §9（見直し可能で、現行仕様ではありません）。現行の判定規則は [DIAGNOSTIC-RULES](docs/specifications/DIAGNOSTIC-RULES.md)、報告書の仕様は [REPORT-SPEC](docs/specifications/REPORT-SPEC.md) を正とします。
+未配線のvendored本体だったため2026-12-24に削除した（[removed-features.md](removed-features.md)）。実行手順は現存しない。過去の参考結果（2026-12-12、grade A+）は履歴であり、等級判定の根拠にはしません。現行の判定規則は [DIAGNOSTIC-RULES](docs/specifications/DIAGNOSTIC-RULES.md)、報告書の仕様は [REPORT-SPEC](docs/specifications/REPORT-SPEC.md) を正とします。保存済み結果JSONの表示経路（参考表示）は残存する。
 
 ### PoC 診断エンジン（`poc/`）
 

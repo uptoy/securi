@@ -133,7 +133,7 @@ function pdfTextViaToUnicode(buffer) {
     return { text, missing };
 }
 test('T10: HTML and PDF show the same target, plan and counts from one model, with no secret samples', () => {
-    const model = buildAuditReportModel(report);
+    const model = buildAuditReportModel(report, { audience: 'internal' });
     // Fixture pins: 9 checks = 5 determined + 2 unknown (unconfirmed) + 2 not applicable.
     const { total, applicable, denominator, determined, unconfirmed, notApplicable } = model.coverage;
     assert.deepEqual({ total, applicable, denominator, determined, unconfirmed, notApplicable }, { total: 9, applicable: 7, denominator: 7, determined: 5, unconfirmed: 2, notApplicable: 2 });
@@ -146,9 +146,9 @@ test('T10: HTML and PDF show the same target, plan and counts from one model, wi
     assert.ok(model.vulnerabilityLine.includes('既知の脆弱性候補 2件'));
     assert.equal(model.mode, 'detailed');
     assert.equal(model.modeLabel, '詳細診断');
-    const htmlRaw = renderAuditHtml(report);
+    const htmlRaw = renderAuditHtml(report, { audience: 'internal' });
     const html = htmlText(htmlRaw);
-    const pdfBuffer = renderAuditPdf(report);
+    const pdfBuffer = renderAuditPdf(report, { audience: 'internal' });
     assert.equal(Buffer.from(pdfBuffer.subarray(0, 8)).toString('ascii'), '%PDF-1.7');
     const pdfRaw = pdfBuffer.toString('latin1');
     const { text: pdf, missing } = pdfTextViaToUnicode(pdfBuffer);

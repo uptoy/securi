@@ -8,6 +8,7 @@ import { AUDIT_SUMMARY_CSS, escapeHtml, renderMetaList, renderReportSections } f
 import { auditScope, buildAuditReportModel } from './web-score.mjs';
 import type { FindingView, FindingListRow, ItemScoreRow, ReportModel, ScoreReportInput } from './web-score.mjs';
 import { WEB_DIAGNOSTIC_PHASES } from './web-audit.mjs';
+import { REPORT_DISCLAIMER } from './policy.mjs';
 
 /** 診断ジョブ（入力画面・進捗・結果画面が読む形）。レポート本体は未検証のまま保持する。 */
 interface AuditJobLike {
@@ -16,6 +17,7 @@ interface AuditJobLike {
   readonly phase?: string;
   readonly mode?: string | null;
   readonly target: string;
+  readonly verificationLevel?: string;
   readonly error?: string | null;
   readonly report?: unknown;
 }
@@ -34,6 +36,15 @@ interface RecentJobLike {
   readonly mode?: string | null;
   readonly state: string;
   readonly createdAt?: number;
+  readonly verificationLevel?: string;
+}
+
+/** 同意の検証水準の表示文。none は「申告のみ」ではなく gate 未実行（確認なし）と区別する。 */
+function verificationLevelLabel(level: string | undefined): string {
+  if (level === 'proof') return 'DNS証明で確認';
+  if (level === 'attestation') return '申告の記録（証明なし）';
+  if (level === 'none') return '確認なし';
+  return '';
 }
 
 /** 受け付け失敗時にフォームへ戻す利用者自身の入力（再入力の手間を省く表示専用）。 */
@@ -497,7 +508,7 @@ ${scopeSummary(internal, publicLookup)}
 <footer class="lp-footer">
   <h2>運営・利用条件・データの取り扱い</h2>
   <p>${publicLookup || publicChecks ? '点検できるサイトの範囲は診断フォームの案内をご確認ください。' : '本サービスは招待制です。'} 本サービスは一般公開のPoCです。ログインや会員登録は不要です。</p>
-  <details><summary>診断対象の許可と免責</summary><p>許可されたサイトだけを診断してください。公開設定の結果は観測した範囲に限り、サイト全体の安全性を保証しません。</p></details>
+  <details><summary>診断対象の許可と免責</summary><p>許可されたサイトだけを診断してください。公開設定の結果は観測した範囲に限ります。${escapeHtml(REPORT_DISCLAIMER)}</p></details>
   <details><summary>取得するデータと保存期間</summary><p>入力URL、公開応答・DNSから得た所見、実行時刻を診断結果に使います。実行した利用者が、診断終了後${escapeHtml(retentionLabel)}間、結果を閲覧・ダウンロードできます。ダウンロード後のファイルはご自身で管理してください。</p></details>
 </footer>`;
 }
@@ -520,6 +531,8 @@ function statusMessage(job: AuditJobLike, jobPath: string, retentionLabel = '30�
   <h2>診断状況</h2>
   <p id="phase" role="status">${phase}</p>
   ${job.state === 'queued' ? '<p class="hint">順番待ちです。診断は1件ずつ実行されます。</p>' : ''}
+  ${job.verificationLevel !== undefined ? `<p class="hint">所有権の確認方法: ${escapeHtml(verificationLevelLabel(job.verificationLevel))}</p>` : ''}
+  ${(job.state === 'queued' || job.state === 'running') ? `<noscript><form method="post" action="${jobPath}/cancel"><button type="submit">診断をキャンセルする</button></form></noscript>` : ''}
   <progress aria-labelledby="phase" value="${String(completedSteps)}" max="${String(steps.length)}"></progress>
   <p class="hint" data-audit-count>${String(completedSteps)}／${String(steps.length)} 段階が完了</p>
   <p class="hint" data-audit-elapsed>経過時間 0秒</p>
@@ -600,7 +613,8 @@ function recentJobsSection(recentJobs: readonly RecentJobLike[] | undefined, csr
     const stateLabel = RECENT_STATE_LABELS[job.state] ?? job.state;
     const modeLabel = recentModeLabel(job.mode);
     const created = job.createdAt !== undefined ? `<time datetime="${new Date(job.createdAt).toISOString()}">${escapeHtml(new Date(job.createdAt).toLocaleString('ja-JP'))}</time>` : '';
-    return `<li><span class="target">${escapeHtml(job.target)}</span> <span>${escapeHtml(stateLabel)}</span>${modeLabel !== '' ? ` <span>${escapeHtml(modeLabel)}</span>` : ''} ${created} <a href="/results/${encodeURIComponent(job.id)}">診断結果を見る</a> ${retryForm(job.target, job.mode, csrfToken)}</li>`;
+    const levelLabel: string = verificationLevelLabel(job.verificationLevel);
+    return `<li><span class="target">${escapeHtml(job.target)}</span> <span>${escapeHtml(stateLabel)}</span>${modeLabel !== '' ? ` <span>${escapeHtml(modeLabel)}</span>` : ''}${levelLabel !== '' ? ` <span>${escapeHtml(levelLabel)}</span>` : ''} ${created} <a href="/results/${encodeURIComponent(job.id)}">診断結果を見る</a> ${retryForm(job.target, job.mode, csrfToken)}</li>`;
   }).join('');
   return `<section id="recent-jobs"><h2>最近の診断</h2><p class="hint">保存期限内（${escapeHtml(retentionLabel)}）の、あなたが診断した結果です。他の人には表示されません。</p><ul>${rows}</ul></section>`;
 }
@@ -691,6 +705,7 @@ ${landingDetails(internal, allowPublicChecks, allowPublicLookup, retentionLabel)
   const header = `<header>
   <h1>${pending ? 'セキュリティ診断中' : job ? 'セキュリティ診断結果' : 'Webサイトセキュリティ診断'}</h1>
   ${job ? `<p class="target">${escapeHtml(job.target)}</p>` : ''}
+  ${completed && job.verificationLevel !== undefined ? `<p class="hint">所有権の確認方法: ${escapeHtml(verificationLevelLabel(job.verificationLevel))}</p>` : ''}
   ${modeLabel !== null && modeLabel !== '' ? `<p class="diagnosis-mode">${escapeHtml(modeLabel)}</p>` : ''}
   ${completed && siteKind ? `<p class="site-kind">サイトの種類の推定: ${escapeHtml(siteKind.label)}<details><summary>根拠（確度: ${escapeHtml(siteKind.confidence)}）</summary><ul>${siteKind.evidence.map((entry) => `<li>${escapeHtml(entry)}</li>`).join('')}</ul><p class="hint">公開情報からの推定です。共通の検査項目は省略していません。</p>${siteKind.focusHints !== undefined && siteKind.focusHints.length > 0 ? `<p class="hint">重点観点: ${siteKind.focusHints.map((hint) => escapeHtml(hint)).join(' ')}</p>` : ''}</details></p>` : ''}
   ${job ? toolbar(job, jobPath, csrfToken, completed) : ''}

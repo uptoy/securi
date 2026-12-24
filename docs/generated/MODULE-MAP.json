@@ -79,8 +79,8 @@
       "path_mts": "poc/src/evaluate.mts",
       "path_mjs": "poc/src/evaluate.mjs",
       "pair_status": "paired",
-      "lines": 1119,
-      "responsibility": "簡易診断（simple）の評価。規則は REPORT_DESIGN.md §3〜§4 に従う（暫定規則を含む）。 この関数は通信をしない。入力（取得済みの値）から、等級と分野・総合の等級を決める。 等級は規則で決め、説明文だけを AI が書く（REPORT_DESIGN.md §6）。  暫定規則（REPORT_DESIGN.md に明記がないもの。README.md §7 と DESIGN.md で人が見直す）： - SPF：+all・?all・all の指定なしは C。複数の SPF レコードと未知の機構は D（構文エラー扱い）。redirect のみは未確認。 - DMARC：p が不正",
+      "lines": 1337,
+      "responsibility": "簡易診断（simple）の評価。規則は docs/history/REPORT_DESIGN.md §3〜§4 に従う（暫定規則を含む）。 この関数は通信をしない。入力（取得済みの値）から、等級と分野・総合の等級を決める。 等級は規則で決め、説明文だけを AI が書く（docs/history/REPORT_DESIGN.md §6）。  暫定規則（docs/history/REPORT_DESIGN.md に明記がないもの。README.md §7 と DESIGN.md で人が見直す）： - SPF：+all・?all・all の指定なしは C。複数の SPF レコードと未知の機構は D（",
       "exports": [
         "AggregateResult",
         "AreaResult",
@@ -145,8 +145,8 @@
       "path_mts": "poc/src/exec.mts",
       "path_mjs": "poc/src/exec.mjs",
       "pair_status": "paired",
-      "lines": 725,
-      "responsibility": "ツールの起動、処理時間の計測、実行中の通信先（egress）の採取。 引数は配列で渡す（シェルを通さない）。子は独自のプロセスグループで起動し、止めるときは グループ全体（孫や、親より先に終了して孤児になった子を含む）に信号を送る。 通信先は、ツールのプロセス群を lsof で周期的に採った標本であり、網羅の証明ではない（TCP のみ、短い接続は取り逃がす）。  node:* は文字列指定子で動的読込し、unknown から最小構造型へ絞る（@types/node 不在のため）。 top-level await とするのは、runTool が実行子の中で同期的にファイルを開き子を起動するため ",
+      "lines": 852,
+      "responsibility": "ツールの起動、処理時間の計測、実行中の通信先（egress）の採取。 引数は配列で渡す（シェルを通さない）。子は独自のプロセスグループで起動し、止めるときは グループ全体（孫や、親より先に終了して孤児になった子を含む）に信号を送る。 通信先は、ツールのプロセス群を lsof で周期的に採った標本であり、網羅の証明ではない（TCP のみ、短い接続は取り逃がす）。 権限の降下は、uid/gid の指定（引数、または環境変数 SECURI_TOOL_UID/SECURI_TOOL_GID）が ある場合だけ行う（既定は親と同一で現行どおり）。降下できない環境では降下せずに実行し、 理由を ToolRu",
       "exports": [
         "EgressSample",
         "ProcessRow",
@@ -171,7 +171,8 @@
       "effects_candidates": [
         "fs",
         "subprocess",
-        "clock"
+        "clock",
+        "env"
       ],
       "tests_direct": [
         "S7-active-scope.test.mjs",
@@ -207,7 +208,7 @@
       "path_mts": "poc/src/kev.mts",
       "path_mjs": "poc/src/kev.mjs",
       "pair_status": "paired",
-      "lines": 283,
+      "lines": 299,
       "responsibility": "CISA KEV（Known Exploited Vulnerabilities）の一覧を読む（CLI の内部報告用）。所有：S2。 取得（refreshKev）は人が明示的に指示したときだけ実行する。通常の診断からは呼ばない。 保存済みの一覧は data/kev/known_exploited_vulnerabilities.json。出典・取得日・SHA-256 は data/kev/SOURCE.json に記録する。 利用条件：research/A4-licenses.md は CC0 1.0 と記録。本 PoC の方針として内部用の報告にだけ載せ、営業向けの資料には載せない。 照合に",
       "exports": [
         "KEV_FEED_URL",
@@ -251,13 +252,14 @@
       "path_mts": "poc/src/modes.mts",
       "path_mjs": "poc/src/modes.mjs",
       "pair_status": "paired",
-      "lines": 2062,
+      "lines": 2492,
       "responsibility": "モードごとの組み立て。通信と実行はここ、判定と変換は pure な関数（evaluate・normalize）に任せる。 実行時動作は従来の modes.mjs と同一に保つ。モードは簡易 (runSimple)／TLS 詳細 (runTls)／ 詳細 Lab (runDetailLab)／内部 (runInternal)。本格診断（能動診断）にはこのモジュールにも 入口が無い: policy の assertModeAllowed が未知モードを理由付きで拒否し、詳細は loopback 検証環境だけに限る従来のゲートをそのまま守る（型付けで緩めない）。 @types/node が無いため ",
       "exports": [
         "CLI_CONSENT_KIND_BY_MODE",
         "CLI_CONSENT_WATCH_KIND_BY_MODE",
         "CliConsentStoreLike",
         "DEFAULT_LAB_TOOLS",
+        "EnsureToolResult",
         "EvaluateItemFinding",
         "EvaluationItem",
         "EvaluationResult",
@@ -278,6 +280,7 @@
         "OfflineRevocationUnknown",
         "OpenModesConsentGateOptions",
         "POC_ROOT",
+        "ResolveToolPathOptions",
         "ResolveTrivyCacheDirOptions",
         "RunDetailLabOptions",
         "RunDetailLabResult",
@@ -289,23 +292,36 @@
         "RunTlsResult",
         "RunToolOptions",
         "SECURI_ROOT",
+        "SpawnSyncResultLike",
         "TOOLS",
+        "TOOL_OUTPUT_MAX_BYTES",
+        "TOOL_VERSION_EXPECTATIONS",
+        "ToolResolutionError",
         "ToolRun",
+        "ToolVersionExpectation",
+        "ToolVersionExpectations",
+        "ToolVersionResult",
+        "ToolVersionRunner",
         "WAPITI_MODULES",
         "ZapFailureRecord",
         "ZapPreflightOptions",
         "createCliConsentRecordGetter",
+        "ensureTool",
         "labToolArgs",
         "loadOfflineCrlRevocation",
         "normalizeOfflineRevocationManifest",
         "offlineVerifierRunner",
         "openModesConsentGate",
+        "readToolOutputJson",
+        "readToolOutputText",
         "resolveCliConsentRecord",
+        "resolveToolPath",
         "resolveTrivyCacheDir",
         "runDetailLab",
         "runInternal",
         "runSimple",
         "runTls",
+        "verifyToolVersion",
         "zapIncludePattern",
         "zapPreflight"
       ],
@@ -349,6 +365,7 @@
         "modes-consent.test.mjs",
         "modes-offline-revocation.test.mjs",
         "modes-run-internal.test.mjs",
+        "modes-tool-resolution.test.mjs",
         "modes-zap-preflight.test.mjs",
         "r09-consent-gate.test.mjs",
         "review-fixes.test.mjs",
@@ -425,11 +442,13 @@
       "path_mts": "poc/src/normalize/common.mts",
       "path_mjs": "poc/src/normalize/common.mjs",
       "pair_status": "paired",
-      "lines": 835,
-      "responsibility": "共通の正規化部品：指摘の作成、分類、重複の統合、並び順、要約。 確度：決定的に読めた値（ヘッダの値、TLS の設定値、版の文字列）は「確認済み」。 スキャナの警告や DB の照合は「推定」。未知の確度ラベルが渡されたときは「未確認」に寄せる。 所有：A5（診断精度）。ツール別の変換は src/normalize/<tool>.mjs。 型（Finding / FindingInput など）は ../web-types.mts の共通型を使う。実行時動作は従来の common.mjs と同一に保つ。",
+      "lines": 917,
+      "responsibility": "共通の正規化部品：指摘の作成、分類、重複の統合、並び順、要約。 確度：決定的に読めた値（ヘッダの値、TLS の設定値、版の文字列）は「確認済み」。 スキャナの警告や DB の照合は「推定」。未知の確度ラベルが渡されたときと、確度が 省略されたときは「未確認」に寄せる（欠落を推定で埋めない）。 深刻度：未知・欠落・原文との矛盾は severityRaw 欄で保持し「未確認」として扱う （severity の info への寄せは閉じた型との互換のための表示上の値であり、安全の証拠ではない）。 所有：A5（診断精度）。ツール別の変換は src/normalize/<tool>.mjs。 型（Fin",
       "exports": [
         "CONFIDENCE",
         "ClassifyPartsInput",
+        "FindingInputWithSeverityRaw",
+        "FindingWithSeverityRaw",
         "PrivateKeyBlockSpan",
         "SEVERITIES",
         "SecretAssignmentMatch",
@@ -438,10 +457,12 @@
         "classifyParts",
         "classifyText",
         "compareFindings",
+        "countUnknownSeverity",
         "dedupe",
         "findPrivateKeyBlockSpans",
         "hasWholeSegmentKeyword",
         "isKnownSeverity",
+        "isSeverityPending",
         "joinTarget",
         "makeFinding",
         "markKev",
@@ -451,6 +472,7 @@
         "redact",
         "scanSecretAssignments",
         "secretKeySegments",
+        "severityRawOf",
         "short",
         "sortFindings",
         "summarize"
@@ -465,6 +487,7 @@
         "architecture-fitness.test.mjs",
         "lab-normalize-bridge.test.mjs",
         "normalize-semgrep.test.mjs",
+        "normalize-severity-raw.test.mjs",
         "web-diagnostic-convert.test.mjs",
         "web-finding-normalize.test.mjs",
         "web-lab-result.test.mjs"
@@ -705,7 +728,7 @@
       "path_mts": "poc/src/policy.mts",
       "path_mjs": "poc/src/policy.mjs",
       "pair_status": "paired",
-      "lines": 214,
+      "lines": 268,
       "responsibility": "実行範囲をコードで強制する。方針は README.md の §2 を参照。 自社（読み取りのみ）と検証環境（loopback、能動的診断可）だけを扱い、第三者は拒否する。 1 回の実行で対象は 1 つ。リストや一括の入力は受け付けない。",
       "exports": [
         "AuditModeToPolicyModeMap",
@@ -717,17 +740,20 @@
         "OwnTarget",
         "PolicyMode",
         "PolicyModeForAuditMode",
+        "REPORT_DISCLAIMER",
         "RefusedTarget",
         "TargetKind",
         "assertModeAllowed",
         "classifyTarget",
         "getOwnHosts",
         "lintProspectText",
+        "prospectTextCandidates",
         "redactUrl"
       ],
       "imports": [
         "./own-host.mjs",
-        "./web-types.mts"
+        "./web-types.mts",
+        "今回確認した範囲の設定評価であり、安全性を保証するものではありません。"
       ],
       "effects_candidates": [],
       "tests_direct": [
@@ -797,7 +823,7 @@
       "path_mts": "poc/src/render.mts",
       "path_mjs": "poc/src/render.mjs",
       "pair_status": "paired",
-      "lines": 580,
+      "lines": 579,
       "responsibility": "報告書（内部用 HTML）と見込み向けの文章を作る。通信はしない。 見込み向けの文章には、等級・点数・CVSS・KEV を含めない（生成時に禁止語と数値を検査する）。 実行時動作は従来の render.mjs と同一に保つ。 @types/node が無いため、未移行の evaluate.mjs（EVALUATION_METHOD）と 移行中の web-score.mjs（normalizeWebStatus / WEB_STATUS_LABELS）は 文字列指定子の動的読込で最小型に絞る（同期APIのため top-level await で 初期化時に読む。web-mail.mts と同じ作",
       "exports": [
         "DISCLAIMER",
@@ -812,8 +838,7 @@
         "./normalize.mjs",
         "./policy.mjs",
         "./web-score.mjs",
-        "./web-types.mjs",
-        "今回確認した範囲の設定評価であり、安全性を保証するものではありません。"
+        "./web-types.mjs"
       ],
       "effects_candidates": [],
       "tests_direct": [
@@ -852,13 +877,14 @@
       "path_mts": "poc/src/sales.mts",
       "path_mjs": "poc/src/sales.mjs",
       "pair_status": "paired",
-      "lines": 733,
+      "lines": 745,
       "responsibility": "営業向けの報告書（見込み先に説明する HTML）。通信はしない。 入力は、取得済みの値と文面の材料だけ。内部の等級・点数・CVSS・KEV を含む入力は受け付けず、出力にも含めない。 生成時に HTML 全体を検査し、禁止語・点数・CVSS・等級の記号が含まれていれば例外にする。",
       "exports": [
         "SALES_EXTRA_BANNED",
         "SALES_ID_SOURCES",
         "SALES_LAB_CATEGORIES",
         "SALES_PRIORITY",
+        "SALES_SAMPLE_LABEL",
         "SALES_SOURCES",
         "SALES_SOURCE_CHECKED",
         "SALES_TEXT",
@@ -883,7 +909,8 @@
       ],
       "imports": [
         "./policy.mjs",
-        "./render.mjs"
+        "./render.mjs",
+        "この報告書は見本専用の文面です。実顧客のサイトの診断結果には使えません。実顧客向けには、実診断の結果から別途作成します。"
       ],
       "effects_candidates": [],
       "tests_direct": [
@@ -976,7 +1003,7 @@
       "path_mts": "poc/src/web-active-findings.mts",
       "path_mjs": "poc/src/web-active-findings.mjs",
       "pair_status": "paired",
-      "lines": 204,
+      "lines": 212,
       "responsibility": "web-active-findings — Lab 能動検査の所見を web レポートの checks 形へ寄せる純粋変換。  監査 G10 の安全側スライス: 純粋なマッピングのみを提供し、本モジュールは ルート (web-audit-routes.mjs) / web-audit.mjs からは参照されない。 能動スキャナの production 実行経路は存在しないため、この変換は既定で 到達不能 (inert) であり、何かを有効化しない。将来、承認済み Lab 結果を レポート模型へ取り込む場合の受け皿として、深刻度・証拠・重複排除の 意味論だけをここで固定する。  設計方針 (fa",
       "exports": [
         "ExistingCheckInput",
@@ -993,6 +1020,7 @@
       ],
       "effects_candidates": [],
       "tests_direct": [
+        "normalize-severity-raw.test.mjs",
         "three-tier-gaps.test.mjs"
       ]
     },
@@ -1001,7 +1029,7 @@
       "path_mts": "poc/src/web-advisories.mts",
       "path_mjs": "poc/src/web-advisories.mjs",
       "pair_status": "paired",
-      "lines": 1704,
+      "lines": 1757,
       "responsibility": "Retire.js・CISA KEV の照合。Web 簡易診断の判定と、CLI の Retire.js 結果の分類で同じ規則を使う。所有：S2。 取り込むのは部品名・版の抽出パターン・影響範囲・公開識別子（CVE、GHSA）だけ。説明文と参照リンクは取り込まない。 版の根拠で分ける：同一オリジンの実ファイル（版の宣言・ハッシュ）で確かめた版は「確認済み」、 ファイル名・URL・ver からの推定版は「CVE 候補」。配布元独自の版表記（例：1.12.4-wp）はバックポートの有無を 判定できないため「未確認」に分け、データが修正版として除外した版（例：1.12.4-aem）は候補から外す。 実",
       "exports": [
         "AdvisoryCheck",
@@ -1009,6 +1037,8 @@
         "ClassifyVersionResult",
         "ContentDetection",
         "ContentResult",
+        "DATA_FRESHNESS_SKEW_MS",
+        "EXPIRY_WARNING_MS",
         "GHSA_LICENSE_URL",
         "InvalidVersion",
         "KevCheck",
@@ -1016,7 +1046,9 @@
         "PreparedKevCatalog",
         "RETIRE_FORMAT",
         "ReferenceDetection",
+        "ReferenceScanResult",
         "RetireClassification",
+        "RetireCliBasis",
         "RetireCliRow",
         "SameOriginScriptSelection",
         "ScriptEvidenceDetection",
@@ -1026,8 +1058,10 @@
         "classifyRetireResults",
         "classifyVersion",
         "collectScriptEvidence",
+        "dataExpiryWarning",
         "detectContentComponents",
         "detectReferenceComponents",
+        "detectReferenceComponentsDetailed",
         "inspectAdvisories",
         "inspectAdvisoryChecks",
         "isContentMethod",
@@ -1183,7 +1217,7 @@
       "path_mts": "poc/src/web-audit-routes.mts",
       "path_mjs": "poc/src/web-audit-routes.mjs",
       "pair_status": "paired",
-      "lines": 1871,
+      "lines": 2197,
       "responsibility": "診断ルート（入力画面・診断の受付・結果の表示）。実行時動作は従来の web-audit-routes.mjs と同一に保つ。 @types/node が無いため、node:crypto / node:dns/promises / node:buffer は文字列指定子の 動的読込で最小型に絞る（同期APIのため top-level await で初期化時に読む。web-signals.mts と同じ作法）。 未移行の web-audit.mjs は文字列指定子の動的読込で最小型に絞る （web-dynamic.mts と同じ作法）。移行済みの own-host.mjs / web-ui.mjs",
       "exports": [
         "ACTOR_ROLES",
@@ -1254,7 +1288,7 @@
       "path_mts": "poc/src/web-audit.mts",
       "path_mjs": "poc/src/web-audit.mjs",
       "pair_status": "paired",
-      "lines": 1131,
+      "lines": 1146,
       "responsibility": "診断エンジン本体 (web-audit)。トランスポートと各観測ステージを束ね、 モード投影された診断レポートを返す。実行時動作は従来の web-audit.mjs と同一に保つ。 @types/node が無いため node:buffer は文字列指定子の動的読込で最小型に絞る (同期APIのため top-level await で初期化時に読む。web-ocsp-staple.mts と同じ作法)。 型は移行済み兄弟モジュール (.mts) から取り、実行時 import は .mjs のまま使う。",
       "exports": [
         "AssetBudget",
@@ -1945,7 +1979,9 @@
         "node:dgram"
       ],
       "effects_candidates": [],
-      "tests_direct": []
+      "tests_direct": [
+        "web-dnssec-unbound.test.mjs"
+      ]
     },
     {
       "id": "poc/src/web-dynamic.mts",
@@ -2110,7 +2146,7 @@
       "path_mts": "poc/src/web-finding-normalize.mts",
       "path_mjs": "poc/src/web-finding-normalize.mjs",
       "pair_status": "paired",
-      "lines": 746,
+      "lines": 814,
       "responsibility": "既存の正規化層（normalize/common.mjs の makeFinding 形）を入力として、 Goal3 共通所見形式へ変換する純粋関数モジュール。  入力形の出典: このワークツリーには poc/src/normalize/common.mjs が無いため、 親ワークスペースの securi/poc/src/normalize/common.mjs（makeFinding の出力形）と securi/poc/out/phase2/a3-normalize-gap-audit.md の記述に倣った。その旨をここに明記する。 makeFinding の出力形は id / tool /",
       "exports": [
         "CommonFinding",
@@ -2128,6 +2164,7 @@
       ],
       "effects_candidates": [],
       "tests_direct": [
+        "normalize-severity-raw.test.mjs",
         "web-finding-normalize.test.mjs"
       ]
     },
@@ -2373,7 +2410,7 @@
       "path_mts": "poc/src/web-passive.mts",
       "path_mjs": "poc/src/web-passive.mjs",
       "pair_status": "paired",
-      "lines": 1859,
+      "lines": 1931,
       "responsibility": "公開 HTTPS ルートへのパッシブ監査（公開 IPv4 への固定・TLS 観測・ヘッダー／クッキー検査・ HTTP→HTTPS 転送確認）と、オフライン再生ブローカーへの接続口。 実行時動作は従来の web-passive.mjs と同一に保つ。 node:* は @types/node の静的 import で型を取る。evaluate.mjs（等級判定）と web-score.mjs（offlineReplayView）は従来どおり文字列指定子の動的読込で最小型に絞る （いずれも初期化時に同期APIから使うため top-level await で読む）。 移行済みの own-host.m",
       "exports": [
         "CertificateEvidence",
@@ -2427,7 +2464,10 @@
         "node:http",
         "node:https",
         "node:net",
-        "node:tls"
+        "node:stream",
+        "node:stream/promises",
+        "node:tls",
+        "node:zlib"
       ],
       "effects_candidates": [
         "clock"
@@ -2435,6 +2475,7 @@
       "tests_direct": [
         "S7-active-scope.test.mjs",
         "S7-web-security.test.mjs",
+        "e2e-boundary.test.mjs",
         "e2e-flow.test.mjs",
         "evaluate.test.mjs",
         "precision-guard.test.mjs",
@@ -2450,7 +2491,7 @@
       "path_mts": "poc/src/web-product-advisories.mts",
       "path_mjs": "poc/src/web-product-advisories.mjs",
       "pair_status": "paired",
-      "lines": 396,
+      "lines": 406,
       "responsibility": "提供元を特定した製品（CMS・プラグイン・Web サーバー）の CVE 照合データの検証と照合。 実行時動作は従来の web-product-advisories.mjs と同一に保つ。 node:crypto / node:buffer は @types/node の静的 import で受ける。 web-advisories.mjs（MAX_DATA_AGE_DAYS）も同じ型付きモジュールから静的に取り込む （web-eol.mts と同じ作法）。",
       "exports": [
         "PreparedRange",
@@ -2458,6 +2499,7 @@
         "ProductAdvisoryResult",
         "ProductAdvisorySnapshot",
         "ProductCandidate",
+        "ProductUnverifiedReason",
         "buildUnverifiedProductAdvisoryCheck",
         "inspectProductAdvisories",
         "prepareProductAdvisories"
@@ -2724,7 +2766,7 @@
       "path_mts": "poc/src/web-score.mts",
       "path_mjs": "poc/src/web-score.mjs",
       "pair_status": "paired",
-      "lines": 2085,
+      "lines": 2136,
       "responsibility": "Web 簡易診断（公開設定評価）の採点。結果画面・HTML・PDF は、この関数の結果だけを使って表示する。 配点・等級・判定不能と上限・除外の規則は WEB_SCORE_METHOD に明文化し、版を付ける。",
       "exports": [
         "AdvisoryRow",
@@ -2796,13 +2838,13 @@
       ],
       "imports": [
         "./own-host.mjs",
+        "./policy.mjs",
         "./web-assets.mjs",
         "./web-js-analysis.mjs",
         "./web-mode-policy.mjs",
         "./web-types.mjs",
         "./web-types.mts",
         "Web セキュリティ設定レポート",
-        "今回確認した範囲の設定評価であり、安全性を保証するものではありません。",
         "公開情報の点検であり、規格全体の準拠、認定、安全性を保証するものではありません。",
         "国際的な規格や公的な脆弱性情報を参考に、外部から観測できた設定を点検します。"
       ],
@@ -3070,12 +3112,13 @@
       "path_mts": "poc/src/web-ui.mts",
       "path_mjs": "poc/src/web-ui.mjs",
       "pair_status": "paired",
-      "lines": 709,
+      "lines": 724,
       "responsibility": "入力画面・進捗・結果画面。結果画面は HTML・PDF レポートと同じ表示モデルと本文の部品を使う。 実行時動作は従来の web-ui.mjs と同一に保つ。 移行済みの web-report.mjs / web-score.mjs / web-audit.mjs / own-host.mjs / web-mode-comparison.mjs / web-types.mjs は実行時 import のまま型ごと受ける。",
       "exports": [
         "renderAuditPage"
       ],
       "imports": [
+        "./policy.mjs",
         "./web-audit.mjs",
         "./web-mode-comparison.mjs",
         "./web-report.mjs",
@@ -3550,7 +3593,7 @@
       "path_mts": null,
       "path_mjs": "poc/bin/portfolio.mjs",
       "pair_status": "standalone",
-      "lines": 1053,
+      "lines": 1089,
       "responsibility": "",
       "exports": [
         "buildConsentStore",
@@ -3743,7 +3786,7 @@
       "path_mts": null,
       "path_mjs": "poc/bin/stage-engine.mjs",
       "pair_status": "standalone",
-      "lines": 276,
+      "lines": 340,
       "responsibility": "product-advisories.json (AF8 stable curated data, poc/data/) is staged beside the retire/kev/eol projections so the bytes ship inside the image, but it stays opt-in at runtime: portfolio.mjs loads it only when PORTFOLIO_AUDIT_PRODUCT_ADVISORIES (+ _SHA256) is set, and no Dockerfile sets either. The ",
       "exports": [
         "validateReleaseFeeds"
@@ -3854,8 +3897,8 @@
       "path_mts": null,
       "path_mjs": "poc/bin/verify-cloud-run.mjs",
       "pair_status": "standalone",
-      "lines": 371,
-      "responsibility": "",
+      "lines": 372,
+      "responsibility": "secretscan:allow public Cloud Run service URLs (historical services, not credentials)",
       "exports": [
         "formatText",
         "metrics",
@@ -4105,6 +4148,7 @@
         "fetch-candidate"
       ],
       "tests_direct": [
+        "e2e-boundary.test.mjs",
         "e2e-flow.test.mjs",
         "precision-guard.test.mjs"
       ],

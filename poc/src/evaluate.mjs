@@ -1,8 +1,8 @@
-// 簡易診断（simple）の評価。規則は REPORT_DESIGN.md §3〜§4 に従う（暫定規則を含む）。
+// 簡易診断（simple）の評価。規則は docs/history/REPORT_DESIGN.md §3〜§4 に従う（暫定規則を含む）。
 // この関数は通信をしない。入力（取得済みの値）から、等級と分野・総合の等級を決める。
-// 等級は規則で決め、説明文だけを AI が書く（REPORT_DESIGN.md §6）。
+// 等級は規則で決め、説明文だけを AI が書く（docs/history/REPORT_DESIGN.md §6）。
 //
-// 暫定規則（REPORT_DESIGN.md に明記がないもの。README.md §7 と DESIGN.md で人が見直す）：
+// 暫定規則（docs/history/REPORT_DESIGN.md に明記がないもの。README.md §7 と DESIGN.md で人が見直す）：
 // - SPF：+all・?all・all の指定なしは C。複数の SPF レコードと未知の機構は D（構文エラー扱い）。redirect のみは未確認。
 // - DMARC：p が不正なら D（欠落は省略時の none とする）。複数のレコードと重複タグは D。t=y・pct<100 は実効方針を1段階下げる。
 // - CSP：script 系の有効ディレクティブ（elem/attr のフォールバック順で解決）に弱い指定があれば B。S の条件外。
@@ -20,11 +20,11 @@ export const WITHHELD = '判定不能';
 const REFERENCE = '参考';
 // 総合等級を付けるために、未確認が無いことを求める分野（Web 簡易診断の必須分野と同じ考え方）。
 const REQUIRED_AREAS = Object.freeze(['通信の暗号化', '安全なブラウザ設定']);
-// 簡易診断（CLI）の評価規則。等級は規則で決め、数値の点数は使わない（REPORT_DESIGN.md §5）。
+// 簡易診断（CLI）の評価規則。等級は規則で決め、数値の点数は使わない（docs/history/REPORT_DESIGN.md §5）。
 export const EVALUATION_METHOD = Object.freeze({
     version: '簡易診断の評価規則 v2（2026-12-12）',
     rules: Object.freeze([
-        '項目等級は REPORT_DESIGN.md §3 の規則（暫定規則を含む）で決めます。',
+        '項目等級は docs/history/REPORT_DESIGN.md §3 の規則（暫定規則を含む）で決めます。',
         '分野等級は項目等級の最も低いもの、総合等級は分野等級の最も低いものに合わせます。',
         '未確認の項目は最低等級として扱わず、等級の計算から除きます。未確認がある分野と総合は A を上限とします。',
         `${REQUIRED_AREAS.join('・')}の項目に未確認があれば、総合等級は判定不能とします。`,
@@ -414,15 +414,18 @@ export function evaluateCookies(setCookies) {
     return { grade, status: 'Secure・SameSite あり' };
 }
 // ---- メール認証 ----
-// 既知の乖離（ここでの最小限チェックと web-mail の review の違い。AK163 verify より）：
+// Web 詳細（web-mail）との同一基準化（T-012）：evaluate は depcruise の leaf
+// （src/evaluate.mjs は src/bin を import できない）ため、web-mail の判定を
+// import せずこのモジュール内に再実装して同じ基準で等級を付ける。
+// - SPF: 機構の引数の妥当性・DNS 照会数 10 超・redirect/exp の重複・all の複数を
+//   web-mail analyzeSpf/reportSpf と同じ条件で数える。構文不正と照会数超過は D、
+//   all の複数は B 上限（web-mail の review に対応）。区切りは半角空白だけ。
+// - DKIM: RSA 鍵を DER から解析してビット数を見る（web-mail inspectDkimKey と同じ）。
+//   1024 ビット未満は D、1024〜2047 ビットと鍵長を確認できない鍵は B（S にしない）。
 // - DMARC: p の欠落は省略時の none として扱う（web-mail interpretDmarc と同じ）。
-//   継承（親ドメインの記録への sp の適用・np・psd の意味論）は CLI では未対応
-//   （正確な名前の記録だけを見る。web-mail の上位探索が対象）。
-// - SPF: 機構の引数の妥当性・照会数 10 超・redirect/exp の重複・all の複数を数えず、先頭の -all なら S
-//   （review はいずれも review）。機構の区切りは半角空白だけとし、タブは区切りとして認めない
-//   （web-mail analyzeSpf と同じ）。
-// - DKIM: 途中で切れた短い RSA 鍵（0x30 始まりのみ確認）・RSA 512/1024 ビットを S とする
-//   （review は鍵を解析してビット数を見て review）。
+//   継承（親ドメインへの遡上・sp の適用・np・psd の意味論）は CLI では未対応のまま
+//   （正確な名前の記録だけを見る。この関数は通信をせず入力も単一名の記録のため、
+//   上位探索はここでは再現できない。残存乖離として REPORT 等で示す）。
 // DNS レコード一覧の境界。null・undefined は空として読む。undefined は各評価関数が
 // 未確認（未照会）として先に返すため、通常はここに届かない。配列でない値は移行前の
 // TypeError（`(records ?? []).filter/map is not a function`）をそのまま再現する
@@ -510,6 +513,70 @@ export function evaluateDmarc(records) {
     return { grade, status: `p=${declared}${pPresent ? '' : '（p の省略時の扱い）'}${note}`, policy: effective };
 }
 const SPF_MECHANISMS = new Set(['all', 'include', 'a', 'mx', 'ptr', 'ip4', 'ip6', 'exists']);
+const SPF_LOOKUPS = new Set(['include', 'a', 'mx', 'ptr', 'exists']);
+const SPF_LOOKUP_LIMIT = 10;
+// web-mail validSpfMechanismArgument と同じ引数検証を、import せず再実装する
+// （evaluate は leaf で node:net も web-mail も読めないため、IP 検証も自前で持つ）。
+function isIpv4Address(value) {
+    const parts = value.split('.');
+    return parts.length === 4 && parts.every((part) => /^(0|[1-9][0-9]*)$/.test(part) && Number(part) <= 255);
+}
+function isIpv6Address(value) {
+    if (!value || !/^[0-9a-fA-F:.]+$/.test(value))
+        return false;
+    // 末尾の埋め込み IPv4 は 2 グループとして数えるため、先に取り出して置き換える。
+    let text = value;
+    let extra = 0;
+    if (value.includes('.')) {
+        const separator = value.lastIndexOf(':');
+        if (separator < 0 || !isIpv4Address(value.slice(separator + 1)))
+            return false;
+        text = `${value.slice(0, separator)}:0`;
+        extra = 1;
+    }
+    const halves = text.split('::');
+    if (halves.length > 2)
+        return false;
+    if (!halves.every((half) => half === '' || half.split(':').every((group) => /^[0-9a-fA-F]{1,4}$/.test(group))))
+        return false;
+    const groupCount = halves.reduce((sum, half) => sum + (half === '' ? 0 : half.split(':').length), 0) + extra;
+    return halves.length === 2 ? groupCount < 8 : groupCount === 8;
+}
+function validSpfNetwork(name, rest) {
+    const match = /^:([^/]+)(?:\/(0|[1-9][0-9]{0,2}))?$/.exec(rest);
+    const version = Number(name.at(-1));
+    const address = match?.[1];
+    const prefix = match?.[2];
+    return address !== undefined && !address.includes('%')
+        && (version === 4 ? isIpv4Address(address) : isIpv6Address(address))
+        && (prefix === undefined || Number(prefix) <= (version === 4 ? 32 : 128));
+}
+function validSpfDomainSpec(spec) {
+    const macro = /%\{[slodipvh][0-9]*r?[.\-+,/_=]*\}/gi;
+    const expanded = spec.replace(macro, 'spf-macro');
+    const labels = expanded.replace(/\.$/, '').split('.');
+    const dynamicEnd = /%\{[slodipvh][0-9]*r?[.\-+,/_=]*\}$/i.test(spec);
+    const lastLabel = labels.at(-1);
+    return (dynamicEnd || (labels.length > 1 && lastLabel !== undefined && /[a-z]/i.test(lastLabel)))
+        && labels.every((label) => /^[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?$/i.test(label));
+}
+function validSpfMechanismArgument(name, rest) {
+    if (name === 'ip4' || name === 'ip6')
+        return validSpfNetwork(name, rest);
+    if (name === 'all')
+        return rest === '';
+    if (name === 'ptr' && rest === '')
+        return true;
+    if (name === 'include' || name === 'exists' || name === 'ptr') {
+        return rest.startsWith(':') && validSpfDomainSpec(rest.slice(1));
+    }
+    const match = /^(?::((?:%\{[^{}]+\}|[^/%])+))?(?:\/(0|[1-9]\d?))?(?:\/\/(0|[1-9]\d{0,2}))?$/.exec(rest);
+    if (!match)
+        return false;
+    const [, domain, ipv4, ipv6] = match;
+    return (domain === undefined || validSpfDomainSpec(domain))
+        && (ipv4 === undefined || Number(ipv4) <= 32) && (ipv6 === undefined || Number(ipv6) <= 128);
+}
 export function evaluateSpf(records, { dmarcPolicy, dmarcUnconfirmed = false }) {
     if (records === null)
         return { grade: UNCONFIRMED, status: '確認できず（DNS の一時的な失敗）' };
@@ -526,83 +593,170 @@ export function evaluateSpf(records, { dmarcPolicy, dmarcUnconfirmed = false }) 
     if (spfRecord === undefined)
         return { grade: 'C', status: 'SPF レコードなし' };
     const text = spfRecord.trim();
-    // 機構の名前だけを見る（web-mail analyzeSpf の未知機構判定のうち語彙の部分）。
-    // 引数の妥当性や照会数は数えない（include:x のような値は従来どおり通す）。
-    // 空の redirect・exp は値の無い修飾子として未知に数える（web-mail と同じ）。
-    // 機構の区切りは半角空白だけとする（web-mail analyzeSpf と同じ。タブで区切られた項は1つの項として読む）。
-    let qualifier = '';
-    let hasAll = false;
-    let hasRedirect = false;
+    // web-mail analyzeSpf と同じ数え方：未知の機構・引数の不正な機構は構文エラー、
+    // all より前の照会機構だけを照会数に数え、redirect は all が無いとき 1 件加える。
+    // 機構の区切りは半角空白だけとする（タブで区切られた項は1つの項として読む）。
+    const allQualifiers = [];
+    let lookups = 0;
+    let redirects = 0;
+    let exps = 0;
     for (const term of text.split(/ +/).slice(1).filter(Boolean)) {
         const modifier = /^([A-Za-z][A-Za-z0-9_.-]*)=/.exec(term);
         if (modifier) {
             const modifierName = modifier[1];
-            if (modifierName === undefined)
-                continue;
+            if (modifierName === undefined) {
+                return { grade: 'D', status: `${text}（未知の機構があるため構文エラー扱い）` };
+            }
             const name = modifierName.toLowerCase();
-            if ((name === 'redirect' || name === 'exp') && term.length === modifier[0].length) {
+            if (!/^[!-~]*$/.test(term) || ((name === 'redirect' || name === 'exp') && term.length === modifier[0].length)) {
                 return { grade: 'D', status: `${text}（値の無い ${name} 修飾子があるため構文エラー扱い）` };
             }
             if (name === 'redirect')
-                hasRedirect = true;
+                redirects += 1;
+            else if (name === 'exp')
+                exps += 1;
             continue;
         }
-        const mechanism = /^([+\-~?]?)([A-Za-z][A-Za-z0-9]*)/.exec(term);
+        const mechanism = /^([+\-~?]?)([A-Za-z][A-Za-z0-9]*)(.*)$/.exec(term);
         const name = mechanism?.[2]?.toLowerCase() ?? '';
-        if (!SPF_MECHANISMS.has(name)) {
-            return { grade: 'D', status: `${text}（未知の機構があるため構文エラー扱い）` };
+        const rest = mechanism?.[3] ?? '';
+        if (!SPF_MECHANISMS.has(name) || !validSpfMechanismArgument(name, rest) || !/^[!-~]+$/.test(term)) {
+            return { grade: 'D', status: `${text}（未知の機構または不正な引数があるため構文エラー扱い）` };
         }
-        if (name === 'all' && !hasAll) {
-            hasAll = true;
+        if (name === 'all') {
             const qualifierRaw = mechanism?.[1];
-            qualifier = qualifierRaw === undefined || qualifierRaw === '' ? '+' : qualifierRaw;
+            allQualifiers.push(qualifierRaw === undefined || qualifierRaw === '' ? '+' : qualifierRaw);
+        }
+        else if (allQualifiers.length === 0 && SPF_LOOKUPS.has(name)) {
+            lookups += 1;
         }
     }
+    if (redirects > 1 || exps > 1) {
+        return { grade: 'D', status: `${text}（redirect または exp の重複があるため構文エラー扱い）` };
+    }
+    if (allQualifiers.length === 0 && redirects > 0)
+        lookups += 1;
+    if (lookups > SPF_LOOKUP_LIMIT) {
+        return { grade: 'D', status: `${text}（DNS 照会の上限 ${String(SPF_LOOKUP_LIMIT)} 件を超えるため構文エラー扱い）` };
+    }
+    // all が複数ある場合は先頭で評価するが等級は B を上限とする（web-mail の review に対応）。
+    const multipleAllNote = allQualifiers.length > 1 ? '（all が複数あるため上限 B）' : '';
+    const capB = (grade) => (multipleAllNote !== '' && (grade === 'S' || grade === 'A') ? 'B' : grade);
+    const qualifier = allQualifiers[0] ?? '';
     if (qualifier === '-')
-        return { grade: 'S', status: text };
+        return { grade: capB('S'), status: multipleAllNote ? `${text}${multipleAllNote}` : text };
     if (qualifier === '~') {
         // DMARC を確認できなかった場合、~all の等級（A か B）は決められない。
         if (dmarcUnconfirmed)
             return { grade: UNCONFIRMED, status: `${text}（DMARC を確認できず、判定できない）` };
         const enforced = dmarcPolicy === 'quarantine' || dmarcPolicy === 'reject';
-        return { grade: enforced ? 'A' : 'B', status: `${text}（DMARC: ${dmarcPolicy ?? 'なし'}）` };
+        const grade = capB(enforced ? 'A' : 'B');
+        return { grade, status: `${text}（DMARC: ${dmarcPolicy ?? 'なし'}）${multipleAllNote}` };
     }
     // redirect のみ（all なし）は、redirect 先を見ていないため判定しない（web-mail の未確認と同じ）。
-    if (!hasAll && hasRedirect) {
+    if (allQualifiers.length === 0 && redirects > 0) {
         return { grade: UNCONFIRMED, status: `${text}（redirect 先を確認していないため判定できない）` };
     }
-    return { grade: 'C', status: `${text}（許可の範囲を絞っていない。暫定で C）` };
+    return { grade: 'C', status: `${text}（許可の範囲を絞っていない。暫定で C）${multipleAllNote}` };
 }
-// 公開鍵（p 値）の最小限の健全性だけを見る（web-mail inspectDkimKey のうち鍵の解析をしない部分）。
-// base64 の正規形であること、ed25519 は鍵長 32 バイト、rsa は DER の SEQUENCE（0x30）で始まること。
-// 完全な鍵の検証はしない（短い試験用の値は従来どおり鍵ありとして通す）。
-function dkimKeyPlausible(data, type) {
+// DER の長さ形式（短形式と長形式だけ。無制限形式は受けない）を読み、内容の範囲を返す。
+function derContent(bytes, offset) {
+    if (offset >= bytes.length)
+        return null;
+    const first = bytes[offset] ?? 0;
+    if (first < 0x80) {
+        const end = offset + 1 + first;
+        return end <= bytes.length ? { start: offset + 1, end } : null;
+    }
+    const count = first & 0x7f;
+    if (count === 0 || count > 4 || offset + 1 + count > bytes.length)
+        return null;
+    let length = 0;
+    for (let i = 0; i < count; i += 1)
+        length = length * 256 + (bytes[offset + 1 + i] ?? 0);
+    const start = offset + 1 + count;
+    const end = start + length;
+    return end <= bytes.length && length >= 0 ? { start, end } : null;
+}
+function modulusBits(bytes, start, end) {
+    // INTEGER（tag 0x02）の内容から、先行 0x00 を除いたビット数を数える。
+    if (bytes[start] !== 0x02)
+        return null;
+    const content = derContent(bytes, start + 1);
+    if (content === null || content.end > end || content.start >= content.end)
+        return null;
+    let firstByte = content.start;
+    while (firstByte < content.end - 1 && bytes[firstByte] === 0)
+        firstByte += 1;
+    const value = bytes[firstByte] ?? 0;
+    if (value === 0)
+        return null;
+    return (content.end - 1 - firstByte) * 8 + (Math.floor(Math.log2(value)) + 1);
+}
+// RSA 公開鍵（SPKI または PKCS#1）の modulus ビット数を DER から読む。読めなければ null。
+// web-mail は node:crypto で鍵を解析するが、evaluate は leaf のため DER を自前で読む。
+function rsaModulusBits(der) {
+    if (der.length === 0 || der[0] !== 0x30)
+        return null;
+    const outer = derContent(der, 1);
+    if (outer === null)
+        return null;
+    // PKCS#1: SEQ { INTEGER modulus, INTEGER exponent }
+    if (der[outer.start] === 0x02)
+        return modulusBits(der, outer.start, outer.end);
+    // SPKI: SEQ { SEQ algorithm, BIT STRING { PKCS#1 } }（先頭バイトは未使用ビット数）
+    if (der[outer.start] !== 0x30)
+        return null;
+    const alg = derContent(der, outer.start + 1);
+    if (alg === null || der[alg.end] !== 0x03)
+        return null;
+    // アルゴリズム識別子が rsaEncryption (1.2.840.113549.1.1.1) であること。
+    // 形だけの SEQ/BIT STRING では、OID の壊れた鍵を RSA とみなして S を付けない（T-012残余）。
+    const RSA_OID = [0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+    let oidFound = false;
+    for (let i = alg.start; i + RSA_OID.length <= alg.end && !oidFound; i += 1) {
+        oidFound = RSA_OID.every((byte, offset) => der[i + offset] === byte);
+    }
+    if (!oidFound)
+        return null;
+    const bitString = derContent(der, alg.end + 1);
+    if (bitString === null || bitString.start >= bitString.end || der[bitString.start] !== 0)
+        return null;
+    const inner = bitString.start + 1;
+    if (der[inner] !== 0x30)
+        return null;
+    const innerContent = derContent(der, inner + 1);
+    return innerContent === null ? null : modulusBits(der, innerContent.start, innerContent.end);
+}
+// 公開鍵（p 値）の健全性と RSA ビット数を見る（web-mail inspectDkimKey と同じ条件）。
+// base64 の正規形（パディングの有無を含め、再符号化と一致すること）、ed25519 は鍵長 32 バイト、
+// rsa は DER として解析できること。解析できない RSA は bits=undefined で返し、呼び出し側で S にしない。
+function assessDkimKey(data, type) {
+    const no = { plausible: false, bits: undefined };
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data))
-        return false;
+        return no;
     if (typeof Buffer === 'undefined')
-        return true;
+        return { plausible: true, bits: undefined };
     let der;
     try {
         der = Buffer.from(data, 'base64');
     }
     catch {
-        return false;
+        return no;
     }
-    // = で終わる値は正規形を要求する（web-mail と同じ）。= の無い RSA 値は末尾ビットの違いを許す
-    // （従来からの短い試験値が鍵ありのまま通るようにするため）。
+    const canonical = der.toString('base64');
+    const expected = data.endsWith('=') ? canonical : canonical.replace(/=+$/, '');
+    if (data !== expected)
+        return no;
     if (type === 'ed25519') {
-        // パディングなしの値も正規形（末尾ビットが 0）を要求する（web-mail inspectDkimKey と同じ）。
-        const canonical = der.toString('base64');
-        const expected = data.endsWith('=') ? canonical : canonical.replace(/=+$/, '');
-        if (data !== expected)
-            return false;
-        return der.length === 32;
+        return der.length === 32 ? { plausible: true, bits: undefined } : no;
     }
-    if (data.endsWith('=') && data !== der.toString('base64'))
-        return false;
     if (type !== 'rsa')
-        return false;
-    return der.length > 0 && der[0] === 0x30;
+        return no;
+    if (der.length === 0 || der[0] !== 0x30)
+        return no;
+    const bits = rsaModulusBits(der);
+    return { plausible: true, bits: bits ?? undefined };
 }
 export function evaluateDkim({ selector, records }) {
     if (!isPresent(selector))
@@ -670,7 +824,8 @@ export function evaluateDkim({ selector, records }) {
         return { grade: 'C', status: `セレクタ ${selectorText} の公開鍵なし` };
     }
     const keyType = (tags.get('k') ?? 'rsa').trim().toLowerCase();
-    if (!dkimKeyPlausible(data, keyType)) {
+    const keyAssessment = assessDkimKey(data, keyType);
+    if (!keyAssessment.plausible) {
         return { grade: 'D', status: `セレクタ ${selectorText} の公開鍵を解釈できない` };
     }
     // t・h・s タグの値を見る（web-mail interpretDkimRecord の問題判定と同じ）。
@@ -680,6 +835,17 @@ export function evaluateDkim({ selector, records }) {
     const tTags = tagList('t');
     if ((hTags !== undefined && !hTags.includes('sha256')) || (sTags !== undefined && !sTags.some((value) => value === '*' || value === 'email')) || (tTags !== undefined && tTags.includes('y'))) {
         return { grade: 'D', status: `セレクタ ${selectorText} の公開鍵レコードの構文が不正（t・h・s タグの値）` };
+    }
+    // RSA のビット数は web-mail inspectDkimKey と同じ：1024 未満は受信側で検証されず、
+    // 2048 未満は推奨以下、長さを確認できない鍵は強さを確かめられないため、いずれも S としない。
+    if (keyType === 'rsa' && keyAssessment.bits !== undefined && keyAssessment.bits < 1024) {
+        return { grade: 'D', status: `セレクタ ${selectorText} の公開鍵は RSA ${String(keyAssessment.bits)} ビットで、受信側で検証されない長さです` };
+    }
+    if (keyType === 'rsa' && keyAssessment.bits !== undefined && keyAssessment.bits < 2048) {
+        return { grade: 'B', status: `セレクタ ${selectorText} の公開鍵あり（RSA ${String(keyAssessment.bits)} ビット。2048 ビット以上を推奨）` };
+    }
+    if (keyType === 'rsa' && keyAssessment.bits === undefined) {
+        return { grade: 'B', status: `セレクタ ${selectorText} の公開鍵あり（鍵長を確認できないため S としない）` };
     }
     return { grade: 'S', status: `セレクタ ${selectorText} の公開鍵あり` };
 }
@@ -731,14 +897,39 @@ export function evaluateHttpsRedirect(redirect, host) {
 }
 // 接続そのものが失敗した（証明書を取得できなかった）場合は、証明書の不備（D）ではなく未確認にする（R3-18）。
 const CONNECTION_FAILURES = ['timeout', 'ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'EHOSTUNREACH', 'ECONNRESET', 'EAI_AGAIN'];
+// 確定的な検証失敗のエラー（web-passive CERTIFICATE_FAILURES と同じコードに、
+// Node/OpenSSL の定型メッセージを加えたもの）。列挙外のエラーは一時的な可能性を
+// 排除できないため D にせず未確認へ倒す（T-012）。
+const VERIFICATION_FAILURES = new Set([
+    'CERT_HAS_EXPIRED', 'CERT_NOT_YET_VALID', 'ERR_TLS_CERT_ALTNAME_INVALID',
+    'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+    'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+    'self-signed certificate', 'self signed certificate', 'unable to verify the first certificate',
+    'unable to get local issuer certificate', 'certificate has expired',
+]);
 export function evaluateCert(cert, now) {
     const certError = cert?.error;
     if (cert !== null && cert !== undefined && !isPresent(cert.validTo) && certError !== null && certError !== undefined && CONNECTION_FAILURES.includes(certError)) {
         return { grade: UNCONFIRMED, status: `接続できず（${certError}）。証明書は確認できず` };
     }
+    if (cert === null || cert === undefined) {
+        return { grade: 'D', status: '検証に失敗: 不明' };
+    }
+    if (cert.error !== null && cert.error !== undefined && cert.error !== '') {
+        const errorText = displayText(cert.error);
+        if (VERIFICATION_FAILURES.has(errorText)) {
+            return { grade: 'D', status: `検証に失敗: ${errorText}` };
+        }
+        // 接続失敗・列挙外の一時的なエラーは、証明書の不備と断定せず未確認にする。
+        return { grade: UNCONFIRMED, status: `確認できず（${errorText}）。証明書の不備とは判定していない` };
+    }
     // 日付を解釈できない場合も、検証の失敗として扱う（R5-16）。
-    if (cert === null || cert === undefined || (cert.error !== null && cert.error !== undefined && cert.error !== '') || cert.authorized === false || !(cert.validTo instanceof Date) || Number.isNaN(cert.validTo.getTime())) {
-        return { grade: 'D', status: `検証に失敗: ${cert?.error ?? '不明'}` };
+    if (cert.authorized === false || !(cert.validTo instanceof Date) || Number.isNaN(cert.validTo.getTime())) {
+        return { grade: 'D', status: '検証に失敗: 不明' };
+    }
+    // 有効期間の開始前は web-tls-checks の詳細基準と同じく不備として扱う（渡された場合だけ見る）。
+    if (cert.validFrom instanceof Date && Number.isFinite(cert.validFrom.getTime()) && now.getTime() < cert.validFrom.getTime()) {
+        return { grade: 'D', status: 'まだ有効でない（有効期間の開始前）' };
     }
     const daysLeft = Math.floor((cert.validTo.getTime() - now.getTime()) / DAY_MS);
     if (daysLeft < 0)
@@ -758,7 +949,7 @@ export function evaluateMixed(mixedUrls) {
     return { grade: 'C', status: `http の読み込み ${String(mixedUrls.length)} 件` };
 }
 // ---- ソフトウェア（JavaScript ライブラリ）----
-// 状態の分け方（REPORT_DESIGN.md §3「検出したソフトウェア」の表に従い、理由を status に書く）：
+// 状態の分け方（docs/history/REPORT_DESIGN.md §3「検出したソフトウェア」の表に従い、理由を status に書く）：
 // - 対象外：トップページが読む同一オリジンの JS が 0 件。検査の対象がなく、radar にも出さない。
 // - 未確認：検査を完了できない（Retire.js の結果がない、エラー）、または版を取得できない。
 //   Retire.js の照合は版付きの署名で行うため、「検出なし」は「ライブラリがない」の証明ではない。
@@ -782,6 +973,20 @@ function shortText(text, limit = 160) {
     const s = scrubPaths(text);
     return s.length > limit ? `${s.slice(0, limit)}…` : s;
 }
+// Retire.js データの鮮度上限。web-advisories MAX_DATA_AGE_DAYS と同じ 45 日で、
+// engine-retire retireSnapshotFreshness（公開日時から 45 日以内だけ fresh）と同じ数え方にする。
+const RETIRE_MAX_DATA_AGE_DAYS = 45;
+const RETIRE_MAX_AGE_MS = RETIRE_MAX_DATA_AGE_DAYS * DAY_MS;
+const RETIRE_FRESHNESS_UNKNOWN_NOTE = 'Retire.js データの鮮度は未確認（生成日時が判定材料に含まれていない）';
+function parseSnapshotTime(value) {
+    if (value instanceof Date)
+        return value.getTime();
+    if (typeof value === 'number')
+        return value;
+    if (typeof value === 'string' && value.trim() !== '')
+        return Date.parse(value);
+    return Number.NaN;
+}
 // scan：{ sameOriginCount（HTML が読む同一オリジンの JS の数）, fetchedCount（取得できた数）, error（実行の失敗の文面） }。
 // 値が無い（undefined）ものは、その確認をしなかったものとして扱う。
 export function evaluateJsLibraries(retire, scan = {}) {
@@ -798,6 +1003,27 @@ export function evaluateJsLibraries(retire, scan = {}) {
         return { grade: UNCONFIRMED, status: `${reason}。版を確認できず評価していない` };
     }
     const results = (retire.data ?? []).flatMap((f) => f.results ?? []);
+    // 鮮度ゲート（T-012）：公開日時が判定材料にある場合だけ、45 日を超えたデータで照合しない。
+    // 日時が無い場合は等級を変えず「鮮度未確認」の注記を付ける（付与は等級付きの分岐のみ）。
+    let freshnessNote = '';
+    if (scan.dataPublishedAt !== undefined && scan.dataPublishedAt !== null && scan.dataPublishedAt !== '') {
+        const publishedMs = parseSnapshotTime(scan.dataPublishedAt);
+        const nowMs = (scan.now ?? new Date()).getTime();
+        const ageMs = nowMs - publishedMs;
+        const fresh = Number.isFinite(publishedMs) && Number.isFinite(nowMs) && ageMs >= 0 && ageMs <= RETIRE_MAX_AGE_MS;
+        if (!fresh) {
+            const basis = results.map((r) => `${displayText(r.component)} ${hasVersion(r) ? displayText(r.version) : UNVERSIONED}（${displayText(r.detection ?? '署名')}）`).join('、');
+            const publishedText = displayText(scan.dataPublishedAt);
+            return {
+                grade: UNCONFIRMED,
+                status: `Retire.js データが鮮度の条件（${String(RETIRE_MAX_DATA_AGE_DAYS)} 日以内）を満たさないため照合していない${publishedText ? `（公開日時: ${publishedText}）` : ''}`,
+                basis,
+            };
+        }
+    }
+    else {
+        freshnessNote = `。${RETIRE_FRESHNESS_UNKNOWN_NOTE}`;
+    }
     const errors = (retire.errors ?? []).map((e) => shortText(e));
     const missing = sameOriginCount !== undefined && sameOriginCount > 0 && fetchedCount !== undefined ? Math.max(0, sameOriginCount - fetchedCount) : 0;
     const basis = results.map((r) => `${displayText(r.component)} ${hasVersion(r) ? displayText(r.version) : UNVERSIONED}（${displayText(r.detection ?? '署名')}）`).join('、');
@@ -807,7 +1033,7 @@ export function evaluateJsLibraries(retire, scan = {}) {
     if (vulnerable.length > 0) {
         const gaps = [errors.length > 0 ? `Retire.js のエラー ${String(errors.length)} 件` : '', missing > 0 ? `未取得の JS ${String(missing)} 件` : ''].filter(Boolean);
         const partial = gaps.length > 0 ? `。照合は一部のみ（${gaps.join('、')}）` : '';
-        return { grade: 'C', status: `Retire.js の既知データと版が一致（該当の可能性）: ${names(vulnerable)}。修正の有無は未確認。KEV の照合は未実施${partial}`, basis };
+        return { grade: 'C', status: `Retire.js の既知データと版が一致（該当の可能性）: ${names(vulnerable)}。修正の有無は未確認。KEV の照合は未実施${partial}${freshnessNote}`, basis };
     }
     if (errors.length > 0 || missing > 0) {
         const parts = [];
@@ -823,14 +1049,14 @@ export function evaluateJsLibraries(retire, scan = {}) {
     if (versioned.length > 0) {
         const unversioned = results.length - versioned.length;
         const note = unversioned > 0 ? `。版を取得できなかった ${String(unversioned)} 件は評価していない` : '';
-        return { grade: 'A', status: `版を取得した ${String(versioned.length)} 件（${names(versioned)}）は既知データと一致しない（照合範囲内）${note}`, basis };
+        return { grade: 'A', status: `版を取得した ${String(versioned.length)} 件（${names(versioned)}）は既知データと一致しない（照合範囲内）${note}${freshnessNote}`, basis };
     }
     if (results.length > 0) {
         return { grade: UNCONFIRMED, status: `ライブラリの署名を ${String(results.length)} 件検出したが、版を取得できず評価していない`, basis };
     }
     return { grade: UNCONFIRMED, status: '版付きの既知の署名に一致するライブラリは検出されず、評価していない（署名に合わないライブラリの有無は判定できない）', basis: '' };
 }
-// ---- 集約（REPORT_DESIGN.md §4）----
+// ---- 集約（docs/history/REPORT_DESIGN.md §4）----
 function isGrade(grade) {
     return grade in GRADE_RANK;
 }
@@ -948,15 +1174,19 @@ export function evaluateSite(input) {
                 sameOriginCount: input.html?.sameOriginScripts?.length,
                 fetchedCount: input.jsFetched,
                 error: input.retireError,
+                dataPublishedAt: input.retireDataPublishedAt,
+                now,
             }),
             scope: 'トップページが読む同一オリジンの JS',
             notChecked: '第三者の JS、KEV・EOL の照合',
             source: 'Retire.js（DB 照合）',
         }),
     ];
-    // Cookie の分野は、Set-Cookie が無いときも「対象外」として表に出す（REPORT_DESIGN.md §4）。
+    // Cookie の分野は、Set-Cookie が無いときも「対象外」として表に出す（docs/history/REPORT_DESIGN.md §4）。
     const cookies = evaluateCookies(input.setCookies);
-    items.push(item({ id: 'cookie', area: 'Cookie', label: 'Cookie', ...cookies, scope: 'トップページの Set-Cookie', notChecked: '', source: 'HTTP 応答' }));
+    // T-056（CLI 側）：Cookie は CLI では等級付けの対象だが、Web 簡易診断では採点対象外
+    // （詳細表示のみ）である非対称を、CLI 側でも分かるように notChecked に明記する。
+    items.push(item({ id: 'cookie', area: 'Cookie', label: 'Cookie', ...cookies, scope: 'トップページの Set-Cookie', notChecked: 'Web 簡易診断では採点対象外として表示されます（CLI では等級を付けます）', source: 'HTTP 応答' }));
     const result = aggregate(items);
     return { items, ...result, references: referenceItems(input, scripts, headers, headersKnown) };
 }

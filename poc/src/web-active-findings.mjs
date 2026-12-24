@@ -15,8 +15,9 @@
 //   受動スコアには影響しない。
 // - 深刻度 (normalizeSeverity 適用後) critical/high/medium/low は
 //   ステータス 'review'、info は 'unconfirmed' へ写す。未知の深刻度は
-//   info へ寄せつつ元の文字列を rawSeverity に残し confidence: 'low' とする
-//   (黙って格下げしない)。
+//   info へ寄せつつ元の文字列を rawSeverity / severityRaw に残し
+//   confidence: 'low' とし、ステータスも明示的に 'unconfirmed' にする
+//   (黙って格下げしない)。入力に severityRaw / rawSeverity があれば severity より優先する。
 // - title・推奨文・証拠文は web-lab-result の redactSecrets で伏字化する。
 //   証拠文は 512 字に切り詰め、切り詰めた場合は末尾にマーカーを付ける。
 // - 重複排除: 既存 checks と生成 id 完全一致、または (category, title) の
@@ -104,9 +105,9 @@ export function labFindingsToChecks(findings, existingChecks = []) {
         const title = assertString(record['title'], 'title');
         const tool = readNonEmptyString(record['tool']) ?? 'lab';
         const category = readNonEmptyString(record['category']) ?? 'other';
-        const severityRaw = record['severity'];
-        const severityKnown = isKnownSeverity(severityRaw);
-        const severity = normalizeSeverity(severityRaw);
+        const severityInput = record['severityRaw'] ?? record['rawSeverity'] ?? record['severity'];
+        const severityKnown = isKnownSeverity(severityInput);
+        const severity = normalizeSeverity(severityInput);
         const safeTitle = redactSecrets(title);
         const checkId = `lab:${tool}:${id}`;
         const evidenceRaw = record['evidence'];
@@ -125,10 +126,11 @@ export function labFindingsToChecks(findings, existingChecks = []) {
             id: checkId,
             category,
             title: safeTitle,
-            status: severity === 'info' ? 'unconfirmed' : 'review',
+            status: !severityKnown || severity === 'info' ? 'unconfirmed' : 'review',
             severity,
             ...(severityKnown ? {} : {
-                rawSeverity: rawSeverityText(severityRaw),
+                rawSeverity: rawSeverityText(severityInput),
+                severityRaw: rawSeverityText(severityInput),
                 confidence: 'low',
             }),
             evidence: capEvidence(redactSecrets(`[${tool}] ${evidenceText}`).trim()),

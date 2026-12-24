@@ -54,14 +54,25 @@ test('R14-03: uppercase suffixes classify by their lowercased form and +build me
     assert.match(invalid.observedValue, /解釈できない版 1件は未照合/);
 });
 test('R14-04: every diagnostic freshness gate keeps its window through the shared module', () => {
-    // KEV keeps its one-day clock-skew tolerance; Retire/EOL/Product reject future dates. Boundaries are inclusive.
+    // T-007 unified rule for the 45-day feeds: one window, one 1-day future tolerance (DATA_FRESHNESS_SKEW_MS).
+    // EOL も同じ猶予で統一済み（再監査是正）。境界は包含する。
     assert.equal(isKevCatalogFresh('2026.12.13', NOW), true);
     assert.equal(isKevCatalogFresh('2026.12.14', NOW), false);
     assert.equal(isKevCatalogFresh('2026.10.28', NOW), true); // exactly 45 days: still fresh
     assert.equal(isKevCatalogFresh('2026.10.27', NOW), false);
     const futureRetire = prepareRetireCatalog({ source: SOURCE, digest: DIGEST, publishedAt: '2026-12-12T12:00:00.000Z',
         rules: [{ name: 'jquery', below: '2.0.0', from: null, ids: ['CVE-2020-11022'] }] });
-    assert.equal(inspectAdvisories([{ name: 'jquery', version: '1.0.0', method: 'filecontent' }], futureRetire, { now: NOW }).status, 'unverified');
+    assert.equal(inspectAdvisories([{ name: 'jquery', version: '1.0.0', method: 'filecontent' }], futureRetire, { now: NOW }).status, 'review');
+    const farFutureRetire = prepareRetireCatalog({ source: SOURCE, digest: DIGEST, publishedAt: '2026-12-14T00:00:00.000Z',
+        rules: [{ name: 'jquery', below: '2.0.0', from: null, ids: ['CVE-2020-11022'] }] });
+    assert.equal(inspectAdvisories([{ name: 'jquery', version: '1.0.0', method: 'filecontent' }], farFutureRetire, { now: NOW }).status, 'unverified');
+    // Expiry warning (T-007): present only when expiry is within 7 days.
+    const expiringRetire = prepareRetireCatalog({ source: SOURCE, digest: DIGEST,
+        publishedAt: PUBLISHED,
+        rules: [{ name: 'jquery', below: '2.0.0', from: null, ids: ['CVE-2020-11022'] }] });
+    const expiringCheck = inspectAdvisories([{ name: 'jquery', version: '1.0.0', method: 'filecontent' }], expiringRetire, { now: new Date(Date.parse(PUBLISHED) + 40 * DAY) });
+    assert.match(expiringCheck.evidence, /まで5日以内です/);
+    assert.doesNotMatch(inspectAdvisories([{ name: 'jquery', version: '1.0.0', method: 'filecontent' }], legacy, { now: NOW }).evidence, /失効まで/);
     const edgeRetire = prepareRetireCatalog({ source: SOURCE, digest: DIGEST,
         publishedAt: new Date(Date.parse(PUBLISHED) + 45 * DAY).toISOString(),
         rules: [{ name: 'jquery', below: '2.0.0', from: null, ids: ['CVE-2020-11022'] }] });
@@ -70,7 +81,8 @@ test('R14-04: every diagnostic freshness gate keeps its window through the share
             product: 'vue', generatedAt: '2026-12-12T12:00:00.000Z', digest: 'c'.repeat(64),
             releases: [{ cycle: '3', securityEnded: false, activeEnded: false, securityEndedOn: null }],
         }]);
-    assert.equal(inspectLifecycle([{ name: 'vue', version: '3.5.13', method: 'filecontent' }], lifecycle, NOW).status, 'unverified');
+    // generatedAt は NOW より12時間未来で、統一猶予（1日）内にあるため鮮度内として扱う。
+    assert.equal(inspectLifecycle([{ name: 'vue', version: '3.5.13', method: 'filecontent' }], lifecycle, NOW).status, 'observed');
 });
 test('R14-05: the entry cap is input-order independent and names the overflow', () => {
     const tail = { name: 'jquery', version: '1.0.0', method: 'filecontent' };
@@ -98,7 +110,15 @@ test('R14-06: detected-without-data, ineligible and checked-clean products are d
     const noData = inspectProductAdvisories([{ id: 'cms', detections: [{ kind: 'cms', product: 'wordpress', version: '6.8.1',
                     versionBasis: 'declared', confidence: 'high', basis: [{ code: 'generator' }] }] }], snap, { now: NOW });
     assert.equal(noData.status, 'unverified');
+    assert.equal(noData.unverifiedReason, 'no-data');
     assert.match(noData.observedValue, /データなしの検出製品 1件：WordPress/);
+    const staleProduct = inspectProductAdvisories([{ id: 'server-software', detections: [{ kind: 'server', product: 'nginx', version: '1.25.5',
+                    versionBasis: 'declared', confidence: 'high', basis: [{ code: 'serverToken' }] }] }], snap, { now: new Date(Date.parse(PUBLISHED) + 46 * DAY) });
+    assert.equal(staleProduct.unverifiedReason, 'data-stale');
+    assert.equal(staleProduct.observedValue, '未照合（データ失効）');
+    const expiringProduct = inspectProductAdvisories([{ id: 'server-software', detections: [{ kind: 'server', product: 'nginx', version: '1.25.6',
+                    versionBasis: 'declared', confidence: 'high', basis: [{ code: 'serverToken' }] }] }], snap, { now: new Date(Date.parse(PUBLISHED) + 40 * DAY) });
+    assert.match(expiringProduct.evidence, /まで5日以内です/);
     const clean = inspectProductAdvisories([{ id: 'server-software', detections: [{ kind: 'server', product: 'nginx', version: '1.25.6',
                     versionBasis: 'declared', confidence: 'high', basis: [{ code: 'serverToken' }] }] }], snap, { now: NOW });
     assert.equal(clean.status, 'unverified');

@@ -182,6 +182,11 @@ test('the CLI loader verifies the recorded SHA-256 and reports stale catalogs as
     assert.ok(staleReason !== null);
     assert.match(staleReason, /鮮度の条件（45日以内）/);
     assert.equal(kevCatalogStatus({ catalogVersion: null }, { now: NOW }).fresh, false);
+    const expiring = kevCatalogStatus(meta, { now: new Date('2027-01-20T00:00:00Z') });
+    assert.equal(expiring.fresh, true);
+    const expiryWarning: string | undefined = expiring.expiryWarning;
+    assert.ok(expiryWarning !== undefined);
+    assert.match(expiryWarning, /まで5日以内です/);
     assert.throws(() => kevCatalogStatus(meta, { now: NOW, maxAgeDays: 0 }), /正の整数/);
   } finally {
     await rm(dir, { recursive: true, force: true });

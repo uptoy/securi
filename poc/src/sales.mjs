@@ -1,8 +1,8 @@
 // 営業向けの報告書（見込み先に説明する HTML）。通信はしない。
 // 入力は、取得済みの値と文面の材料だけ。内部の等級・点数・CVSS・KEV を含む入力は受け付けず、出力にも含めない。
 // 生成時に HTML 全体を検査し、禁止語・点数・CVSS・等級の記号が含まれていれば例外にする。
-import { esc, DISCLAIMER } from './render.mjs';
-import { BANNED_PHRASES, getOwnHosts, lintProspectText } from './policy.mjs';
+import { esc } from './render.mjs';
+import { BANNED_PHRASES, getOwnHosts, lintProspectText, prospectTextCandidates, REPORT_DISCLAIMER } from './policy.mjs';
 // 一次資料の確認日（URL の応答を確かめた日。本文の内容は各資料で確かめる）。
 export const SALES_SOURCE_CHECKED = '2026-12-12';
 // 一次資料（公式の仕様・公式ドキュメントの静的な URL）。指摘と区分は、このキーで参照する。
@@ -53,6 +53,9 @@ export const SALES_EXTRA_BANNED = Object.freeze([
     '放置すると', '攻撃されやすい', '狙われ', '乗っ取', '悪用', '被害', '深刻', '重大', '致命', '緊急', '今すぐ', '至急',
     '必ず防', '完全に防', '確実に防', '効果を保証', '脆弱', '危険', '総合', '等級', '点数', 'スコア', 'KEV', 'CVSS',
 ]);
+// 営業レポートは見本専用である旨のラベル（T-047）。生成物へ必ず載せ、生成時にも警告する。
+// 実所見からの一般化はしない（想定外の状態は従来どおり例外にする）。
+export const SALES_SAMPLE_LABEL = 'この報告書は見本専用の文面です。実顧客のサイトの診断結果には使えません。実顧客向けには、実診断の結果から別途作成します。';
 // 文面の定数。lintSalesText で検査されるため、禁止語や等級の記号を含めない。
 export const SALES_TEXT = Object.freeze({
     lead: 'この報告書は、公開されている情報を読み取って確認した結果です。確認できた項目と、見直しを検討する項目を分けて示します。数値による評価や段階の表示は付けていません。',
@@ -143,11 +146,15 @@ export function assertNoInternalFields(value, path = 'input') {
     }
 }
 // 営業向けの文面を検査する。政策の禁止語、点数・CVSS、等級の記号に加えて、見本の禁止語を見る。
+// 追加語も NFKC 正規化＋空白・ゼロ幅を除いた文字列で見るため、ゼロ幅文字の挿入では
+// 回避できない（T-043。lintProspectText と同じ正規化を共有する）。
 export function lintSalesText(text) {
     const issues = lintProspectText(text);
-    for (const phrase of [...BANNED_PHRASES, ...SALES_EXTRA_BANNED]) {
-        if (text.includes(phrase))
-            issues.push(`禁止語: ${phrase}`);
+    for (const candidate of prospectTextCandidates(text)) {
+        for (const phrase of [...BANNED_PHRASES, ...SALES_EXTRA_BANNED]) {
+            if (candidate.includes(phrase.normalize('NFKC')))
+                issues.push(`禁止語: ${phrase}`);
+        }
     }
     return [...new Set(issues)];
 }
@@ -557,10 +564,13 @@ const SALES_CSS = `
   a { color: #1f4e79; overflow-wrap: anywhere; }
   .lab { border-top: 2px dashed #9aa5b1; margin-top: 18px; padding-top: 4px; }
   .disclaimer { border: 1px solid #b07a00; background: #fff7e0; padding: 8px 10px; margin: 14px 0 0; }
+  .sample-note { border: 1px solid #b07a00; background: #fff7e0; padding: 8px 10px; margin: 10px 0; font-weight: bold; }
   @media print { main { max-width: none; margin: 0; padding: 0; } }
 `;
 // 営業向けの報告書（HTML）。入力に内部項目があれば、出力の前に例外にする。
+// 見本専用の生成物であるため、生成のたびに警告を出す（T-047。本文にもラベルを載せる）。
 export function renderSalesReport({ target, date, findings, facts = [], unknowns = [], sources = [], lab = null }) {
+    console.warn('[securi] 営業レポートは見本専用の文面です。実顧客の診断結果には使えません。');
     assertNoInternalFields({ target, date, findings, facts, unknowns, sources, lab });
     assertTarget(target);
     assertDate(date);
@@ -586,6 +596,7 @@ export function renderSalesReport({ target, date, findings, facts = [], unknowns
 <h1>公開情報の読み取りによる設定の確認</h1>
 <table class="meta"><tr><th>対象</th><td>${esc(target)}</td></tr><tr><th>確認日</th><td>${esc(date)}</td></tr><tr><th>確認の方法</th><td>${esc(SALES_TEXT.scopeMethod)}</td></tr></table>
 <p class="lead">${esc(SALES_TEXT.lead)}</p>
+<p class="sample-note">${esc(SALES_SAMPLE_LABEL)}</p>
 <div class="legend"><ul>${SALES_TEXT.legend.map((l) => `<li>${esc(l)}</li>`).join('')}</ul><p>${esc(SALES_TEXT.priorityRule)}</p></div>
 </header>`;
     const parts = [
@@ -601,7 +612,7 @@ export function renderSalesReport({ target, date, findings, facts = [], unknowns
     if (lab)
         parts.push(labSection(lab));
     parts.push(bibliographySection(keys, lab ? 7 : 6));
-    parts.push(`<p class="disclaimer">${esc(DISCLAIMER)}　読み取りのみの確認です。</p>`);
+    parts.push(`<p class="disclaimer">${esc(REPORT_DISCLAIMER)}　読み取りのみの確認です。</p>`);
     const html = `<!DOCTYPE html>
 <html lang="ja">
 <head>

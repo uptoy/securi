@@ -324,6 +324,8 @@ function toAuditRoutesOptions(settings) {
         ...(settings.publicAccess !== undefined ? { publicAccess: settings.publicAccess } : {}),
         ...(settings.jobRetentionMs !== undefined ? { jobRetentionMs: settings.jobRetentionMs } : {}),
         ...(settings.visitorEventsEnabled !== undefined ? { visitorEventsEnabled: settings.visitorEventsEnabled } : {}),
+        ...(settings.diagnosticSuspended !== undefined ? { diagnosticSuspended: settings.diagnosticSuspended } : {}),
+        ...(settings.jobDeadlineMs !== undefined ? { jobDeadlineMs: settings.jobDeadlineMs } : {}),
         ...(settings.validateDnssec !== undefined ? { validateDnssec: settings.validateDnssec } : {}),
         ...(settings.allowPublicChecks !== undefined ? { allowPublicChecks: settings.allowPublicChecks } : {}),
         ...(settings.allowPublicLookup !== undefined ? { allowPublicLookup: settings.allowPublicLookup } : {}),
@@ -632,6 +634,16 @@ function parseJobRetentionMs(value) {
     }
     return hours * 3600_000;
 }
+// ジョブ全体deadline (T-023)。routes側の検証範囲 (1秒〜60分) に合わせる。
+function parseJobDeadlineMs(value) {
+    if (value === undefined)
+        return undefined;
+    const minutes = Number(value);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60) {
+        throw new Error('PORTFOLIO_JOB_DEADLINE_MINUTES must be an integer in 1..60.');
+    }
+    return minutes * 60_000;
+}
 function parseConsentTtlMs(value) {
     if (value === undefined)
         return undefined;
@@ -682,6 +694,10 @@ export async function buildConsentStore(env) {
     const denialFile = denialFileEnv !== undefined && denialFileEnv !== '' ? denialFileEnv : consentFile + '.denials.jsonl';
     const headFileEnv = env.PORTFOLIO_CONSENT_HEAD_FILE;
     const headFile = headFileEnv !== undefined && headFileEnv !== '' ? headFileEnv : consentFile + '.head.json';
+    // T-022: 診断実行履歴のsink。<同意ファイル>.audit.jsonl へ追記する。
+    // DBモードでも当面はファイルsinkを使う (DB側に監査テーブルを持つには web-db の拡張が必要)。
+    const auditFileEnv = env.PORTFOLIO_CONSENT_AUDIT_FILE;
+    const auditFile = auditFileEnv !== undefined && auditFileEnv !== '' ? auditFileEnv : consentFile + '.audit.jsonl';
     // Optional SQLite persistence (SECURI_DB_PATH). When node:sqlite is
     // unavailable the file ledger below remains in use (fallback), so the
     // consent gate never depends on the DB being present. In DB mode the
@@ -703,6 +719,7 @@ export async function buildConsentStore(env) {
         consentStore = createConsentStore({
             ledger: createDbConsentLedgerIO(database, seedText),
             denialLog: createDbConsentAppendSinkIO(database),
+            auditHistory: createFileConsentAppendSinkIO(auditFile),
         });
     }
     else {
@@ -710,6 +727,7 @@ export async function buildConsentStore(env) {
             ledger: createFileConsentLedgerIO(consentFile),
             headLedger: createFileConsentLedgerIO(headFile),
             denialLog: createFileConsentAppendSinkIO(denialFile),
+            auditHistory: createFileConsentAppendSinkIO(auditFile),
         });
     }
     // Fail loudly at startup on a corrupt or loosely permissioned ledger
@@ -793,6 +811,10 @@ export async function loadPortfolioAuditSettings(env = process.env) {
     const carpathianFile = env.PORTFOLIO_AUDIT_CARPATHIAN;
     const localPsblFile = env.PORTFOLIO_LOCAL_PSBL;
     const dkimEnv = env.PORTFOLIO_AUDIT_DKIM;
+    // T-019: ブローカー型診断リースの既定ON化。ブローカーの無い配線では開始に失敗するため、
+    // リプレイ用ブローカー配線時 (PORTFOLIO_REPLAY_SOCKET=1) のみに既定ONとし、明示指定 ('1'/'0') が優先する。
+    const diagnosticLeaseEnabled = env.PORTFOLIO_DIAGNOSTIC_LEASE === '1'
+        || (env.PORTFOLIO_DIAGNOSTIC_LEASE !== '0' && env.PORTFOLIO_REPLAY_SOCKET === '1');
     return auditHosts !== undefined && auditHosts !== '' ? {
         // 一般公開時は内部向け表示に寄せない (権限ある旧認証デプロイ時のみ内部表示可)。
         reportAudience: env.PORTFOLIO_AUTH === 'none' ? 'external' : env.PORTFOLIO_AUDIT_AUDIENCE,
@@ -802,8 +824,11 @@ export async function loadPortfolioAuditSettings(env = process.env) {
         inspectOwnScripts: env.PORTFOLIO_AUDIT_OWN_SCRIPTS === '1',
         replayOwnPage: env.PORTFOLIO_REPLAY_SOCKET === '1'
             ? (await import('../src/web-passive.mjs')).requestOfflineReplay : undefined,
-        beginDiagnosticLease: env.PORTFOLIO_DIAGNOSTIC_LEASE === '1'
+        beginDiagnosticLease: diagnosticLeaseEnabled
             ? (await import('../src/web-passive.mjs')).beginDiagnosticLease : undefined,
+        // T-021: 診断キルスイッチ。env を都度読むため、再起動なしに即時停止できる
+        // (運用者は PORTFOLIO_DIAGNOSTIC_SUSPENDED=1 を設定する。戻すときは未設定/'0'へ)。
+        diagnosticSuspended: () => env.PORTFOLIO_DIAGNOSTIC_SUSPENDED === '1',
         inspectModernTls: env.PORTFOLIO_AUDIT_TLS_MODERN === '1',
         inspectCrawl: env.PORTFOLIO_AUDIT_CRAWL === '1',
         // Crawl budget cap (see parsePortfolioAuditCrawlMaxPages). Absent env
@@ -836,6 +861,9 @@ export async function loadPortfolioAuditSettings(env = process.env) {
         // values over 30 minutes fail startup in the routes without a database.
         ...(parseJobRetentionMs(env.PORTFOLIO_JOB_RETENTION_HOURS) !== undefined
             ? { jobRetentionMs: parseJobRetentionMs(env.PORTFOLIO_JOB_RETENTION_HOURS) }
+            : {}),
+        ...(parseJobDeadlineMs(env.PORTFOLIO_JOB_DEADLINE_MINUTES) !== undefined
+            ? { jobDeadlineMs: parseJobDeadlineMs(env.PORTFOLIO_JOB_DEADLINE_MINUTES) }
             : {}),
         ...(env.SECURI_VISITOR_EVENTS === '1' ? { visitorEventsEnabled: true } : {}),
         // Actor roles (see parsePortfolioAuditRoles). Absent env omits the key.
@@ -924,6 +952,9 @@ export const portfolioEnvSchema = v.object({
     PORTFOLIO_AUDIT_OWN_SCRIPTS: v.optional(v.string()),
     PORTFOLIO_REPLAY_SOCKET: v.optional(v.string()),
     PORTFOLIO_DIAGNOSTIC_LEASE: v.optional(v.string()),
+    PORTFOLIO_DIAGNOSTIC_SUSPENDED: v.optional(v.string()),
+    PORTFOLIO_JOB_DEADLINE_MINUTES: v.optional(envInteger(1, 60)),
+    PORTFOLIO_CONSENT_AUDIT_FILE: v.optional(v.string()),
     PORTFOLIO_AUDIT_TLS_MODERN: v.optional(v.string()),
     PORTFOLIO_AUDIT_CRAWL: v.optional(v.string()),
     PORTFOLIO_AUDIT_CRAWL_MAX_PAGES: v.optional(envInteger(0, 1000000)),
@@ -967,6 +998,11 @@ export function validatePortfolioEnv(env) {
         delete input.PORTFOLIO_CONSENT_TTL_HOURS;
         delete input.PORTFOLIO_JOB_RETENTION_HOURS;
         delete input.SECURI_VISITOR_EVENTS;
+        delete input.PORTFOLIO_CONSENT_AUDIT_FILE;
+    }
+    if (!(env.PORTFOLIO_AUDIT_HOSTS !== undefined && env.PORTFOLIO_AUDIT_HOSTS !== '')) {
+        delete input.PORTFOLIO_JOB_DEADLINE_MINUTES;
+        delete input.PORTFOLIO_DIAGNOSTIC_SUSPENDED;
     }
     const result = v.safeParse(portfolioEnvSchema, input);
     if (result.success)

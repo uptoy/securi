@@ -45,7 +45,7 @@ async function tempRunDir() {
 }
 // 実行されるとマーカーへ1行追記するフェイク zap.sh。起動された形跡を数えられる。
 async function writeFakeZapScript(path, markerPath) {
-    await writeFile(path, `#!/bin/sh\nprintf 'spawned\\n' >> ${JSON.stringify(markerPath)}\n`, 'utf8');
+    await writeFile(path, `#!/bin/sh\nif [ "$1" = "-version" ]; then printf 'ZAP 2.17.1\\n'; exit 0; fi\nprintf 'spawned\\n' >> ${JSON.stringify(markerPath)}\n`, 'utf8');
     await chmod(path, 0o755);
 }
 async function spawnCount(markerPath) {

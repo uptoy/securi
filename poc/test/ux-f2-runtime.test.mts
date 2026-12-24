@@ -176,6 +176,7 @@ test('transient audit failure retries inside the same job and can succeed', asyn
   let calls = 0;
   const handler: AuditRouteHandler = createAuditRoutes({
     ...baseSettings,
+    auditIntervalMs: 0,
     audit: (target) => {
       calls += 1;
       if (calls === 1) return Promise.reject(new Error('transient boom'));
@@ -226,10 +227,11 @@ test('store-full 429 preserves the typed URL and selected mode in the form', asy
     audit: (target) => Promise.resolve(okReport(target)),
   });
   for (let i = 0; i < 20; i += 1) {
-    const res: MockResponse = await postDiagnosis(handler, { url: 'typed.example', mode: 'simple' });
+    // T-019の所有者枠（同時に4件まで）を避けるため、充填は所有者を分ける。
+    const res: MockResponse = await postDiagnosis(handler, { url: 'typed.example', mode: 'simple' }, `filler-${String(i)}`);
     assert.equal(res.status, 303, `admission ${String(i)}`);
   }
-  const refused: MockResponse = await postDiagnosis(handler, { url: 'typed.example', mode: 'simple' });
+  const refused: MockResponse = await postDiagnosis(handler, { url: 'typed.example', mode: 'simple' }, 'filler-0');
   assert.equal(refused.status, 429);
   assert.match(refused.body, /保存枠が埋まっています/);
   assert.ok(refused.body.includes('value="typed.example"'), 'typed URL survives the 429');

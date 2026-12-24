@@ -6,7 +6,7 @@
 // 文字列指定子の動的読込で最小型に絞る（同期APIのため top-level await で
 // 初期化時に読む。web-mail.mts と同じ作法）。移行済みの policy.mjs /
 // normalize.mjs は実行時 import のまま使う。
-import { lintProspectText } from './policy.mjs';
+import { lintProspectText, REPORT_DISCLAIMER } from './policy.mjs';
 import { SEVERITIES } from './normalize.mjs';
 import { compareSeverityDesc, isRecord, severityLabel } from './web-types.mjs';
 import type { Finding, FindingSeverity, WebCheck, WebCheckStatus } from './web-types.mjs';
@@ -158,7 +158,8 @@ const WEB_STATUS_LABELS: Readonly<Record<WebCheckStatus, string>> = Object.freez
   'not-applicable': requiredWebStatusLabel(webStatusLabelsValue, 'not-applicable'),
 });
 
-export const DISCLAIMER: string = '今回確認した範囲の設定評価であり、安全性を保証するものではありません。';
+// 免責文の正本は policy.mjs の REPORT_DISCLAIMER（T-045で一本化）。この名前での公開は互換のため残す。
+export const DISCLAIMER: string = REPORT_DISCLAIMER;
 const OVERALL_STATUS: Readonly<Record<string, string>> =
   Object.freeze({ final: '確定', capped: '上限あり（A まで）', withheld: '判定不能' });
 
@@ -365,7 +366,6 @@ function timingsTable(runs: readonly RunLike[]): string {
 function ossTable(): string {
   const rows: string[][] = [
     ['Retire.js', '6.1.2', 'Apache-2.0'],
-    ['HTTP Observatory（既存結果の参照）', 'httpobs 0.9.3 の依存', 'MPL-2.0'],
     ['OWASP ZAP', '2.17.1', 'Apache-2.0'],
     ['Nuclei', '3.11.1', 'MIT'],
     ['Nuclei テンプレート', 'commit b26700f', 'MIT'],
@@ -374,7 +374,6 @@ function ossTable(): string {
     ['testssl.sh', '3.3dev', 'GPL-2.0-only'],
     ['Trivy', '0.77.0', 'コードは Apache-2.0。DB はコードと別で、ソースごとに条件が異なる（per-source。例：GHSA は CC BY 4.0、Wolfi は CC BY-NC-ND 4.0）'],
     ['OWASP Juice Shop（検証対象）', '20.5.0', 'MIT'],
-    ['WhatWeb（参考のみ・reference-only）', '0.6.4（commit d279d930）', 'GPL-2.0（only／or-later の限定は未確認）'],
     ['WebAppAnalyzer／enthec webappanalyzer（参考のみ・reference-only）', '未導入', 'GPL 系とされるが、正確な SPDX ライセンスとデータ条件は未確認（unconfirmed）'],
     ['Web-Check（参考のみ・reference-only）', '2.4.7（commit d7b2ea8）', 'MIT（外部 API の条件は未確認。製品には接続しない）'],
     ['Semgrep（採用保留・held）', '―', '未確認（unconfirmed。エンジン、Registry ルール、Pro 機能の条件が未確認のため採用を保留する）'],

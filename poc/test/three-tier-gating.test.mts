@@ -78,8 +78,20 @@ function rig(settings: RigSettings = {}, auditImpl?: AuditImpl): { handler: Audi
     return Promise.resolve(okReport(target));
   });
   const { allowedHosts, ...rest } = settings;
+  // T-001: 公開アクセスでは同意ストア必須。rig は未指定時にメモリストアを補い、
+  // ファクトリの起動時例外を踏まないようにする（store の中身は各テストで観察しない）。
+  let text: string | null = null;
+  const injectedConsentsStore: ConsentStore = createConsentStore({
+    ledger: {
+      read() { return Promise.resolve(text); },
+      write(value: string) { text = value; return Promise.resolve(); },
+    },
+    denialLog: { appendLine() { return Promise.resolve(); } },
+  });
   const handler: AuditRouteHandler = createAuditRoutes({
-    origin: ORIGIN, allowedHosts: allowedHosts ?? [getOwnHost()], ...rest, audit,
+    origin: ORIGIN, allowedHosts: allowedHosts ?? [getOwnHost()],
+    ...(rest.publicAccess === true && rest.consentStore === undefined ? { consentStore: injectedConsentsStore } : {}),
+    ...rest, audit,
   });
   return { handler, calls };
 }
@@ -179,7 +191,7 @@ function onlyCall(calls: readonly AuditCallSnapshot[]): AuditCallSnapshot {
 
 // The only option keys the /run path may ever forward to the audit core.
 const FORWARD_ALLOWLIST = new Set([
-  'allowedHosts', 'auditMode', 'consentRecord', 'leaseId', 'onProgress', 'publicOnly', 'targetHosts',
+  'allowedHosts', 'auditMode', 'consentRecord', 'leaseId', 'onProgress', 'publicOnly', 'signal', 'targetHosts',
 ]);
 function assertSanitizedCapture(call: AuditCallSnapshot): void {
   assert.ok(call.auditMode === undefined || call.auditMode === 'simple' || call.auditMode === 'detailed' || call.auditMode === 'honkaku',

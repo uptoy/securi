@@ -38,7 +38,7 @@ test('DNS undefined (未照会) は設定なし(C)ではなく未確認になる
 test('未知の確度ラベルは推定ではなく未確認に寄る', () => {
   const finding = makeFinding({ title: 'probe', confidence: 'bogus-label' });
   assert.equal(finding.confidence, CONFIDENCE.unverified);
-  const known = makeFinding({ title: 'probe', confidence: CONFIDENCE.confirmed });
+  const known = makeFinding({ title: 'probe', severity: 'high', confidence: CONFIDENCE.confirmed });
   assert.equal(known.confidence, CONFIDENCE.confirmed);
 });
 

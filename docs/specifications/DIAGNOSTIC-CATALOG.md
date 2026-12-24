@@ -4,9 +4,9 @@
 
 ## 抽出方法と件数
 
-- 対象コード: `poc/src/` の実行時モジュール（`.mjs`）。`evaluate` は `.mts`（型付き正本）と `.mjs`（実行時）が同居し判定は同一である。`web-passive` と `web-score` に `.mts` は無く、実行時 `.mjs` がそのまま正本である。
+- 対象コード: `poc/src/` のモジュールは `.mts`（正本）と同階層の生成物 `.mjs`（実行時）のペアで存在する。`evaluate`、`web-passive`、`web-score` を含め、`.mts` の無い実行モジュールは前提にしない（ペアの有無は `npm run check:drift` と `docs/generated/FILE-INVENTORY.json` の `unmigrated_mjs_only` で確認する）。判定の正本は `.mts` とする。一方、静的抽出ツール `poc/tools/check-diagnostic-catalog.mjs` は生産者ファイルの `.mjs` 字面を読むため、本表の「出典」のモジュール表記は `.mjs` とし、同一モジュールの `.mts` を指すものとして読む。
 - 抽出手順: (1) CLI は `evaluate.mts` の `evaluateSite` が作る `item({ id: ... })` 全件と `referenceItems` 全件。(2) Web は `web-audit.mjs` の `createWebAudit` が組み立てる `checks[]` の全生産者をたどり、各生産関数のチェックオブジェクト字面（`id`・`title`・`category`・`scoreable`・`status` の代入）を読み取った。(3) 分野は `web-score.mjs` の `GROUPS` 全件。
-- 件数: CLI 評価項目 13件、CLI 参考項目 8件（IDなし）、Web 項目 95行（生産者ごとの行数。`cve-correlation` は二生産者で2行、`web-check-<handler>` は13ハンドラ分を13行、`dkim` と `dkim-<n>` を2形式として数える。相異なるID文字列は94種）、Web 採点分野 16件。合計の内訳は各節の表の行数と一致する。
+- 件数: 本節に件数を固定転記しない。現在の ID 集合と本表の差分は、`poc/` で `node tools/check-diagnostic-catalog.mjs` を実行し、その出力（終了コードと既知の差異の一覧。既知差異はツール内の `KNOWN_WEB_CODE_ONLY` が案内する）を正とする。各節の見出しの件数はその時点の表の行数であり、コード変更時はチェッカーで再確認する（数値の正本は実測コマンドと生成 JSON であり、本書への転記を根拠にしない）。
 - ID の重複に注意: 同じ ID 文字列でもエンジンが違えば別項目である（例: CLI の `spf` と Web の `spf`）。`cve-correlation` は `web-signals.mjs` の未照合行と `web-advisories.mjs` の照合行の二生産者であり、両方ある場合は後者が残る（`web-audit.mjs` で前者を除去）。`cms` の代替生産者 `web-cms-bridge.mjs` の `convertCmsResultToWebCheck` は現行配線に接続されていない。
 
 ## 共通の状態語彙

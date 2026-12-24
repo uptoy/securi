@@ -2,6 +2,7 @@ import { getOwnHost } from '../src/own-host.mjs';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
+import { deflateSync, gzipSync } from 'node:zlib';
 import { createPinnedScriptReader, cspDirectiveNames, cspScriptWeaknesses, observeSecondModernTls, runPassiveAudit, summarizeCookieAttributes, validatePassiveTarget } from '../src/web-passive.mjs';
 import { createWebAudit } from '../src/web-audit.mjs';
 import { evaluateCsp } from '../src/evaluate.mjs';
@@ -447,7 +448,7 @@ test('distinguishes no Set-Cookie from an unverified response and observes heade
         assert.doesNotMatch(JSON.stringify(result), /private-cookie-key|never-render-this|private-malformed-header/);
     }
 });
-test('redirect is reported without requesting or displaying its destination', async () => {
+test('redirect response headers are judged item by item without requesting or displaying its destination', async () => {
     let requests = 0;
     const result = await runPassiveAudit(target, {
         allowedHosts, observeHttpRedirect: false,
@@ -455,8 +456,38 @@ test('redirect is reported without requesting or displaying its destination', as
         httpsRequest: mockRequest({ httpStatus: 302, headers: { location: 'https://unregistered.example/secret' } }, () => { requests += 1; }),
     });
     assert.equal(requests, 1);
-    assert.equal(checkAt(result.checks, 0).status, 'unverified');
+    const hsts = checkById(result.checks, 'hsts');
+    assert.equal(hsts.status, 'missing');
+    assert.match(evidenceText(hsts), /HTTP 302 の HEAD 応答/);
+    assert.match(sourceText(hsts), /HEAD/);
+    assert.equal(result.checks.some((check) => check.id === 'head-response'), false);
     assert.doesNotMatch(JSON.stringify(result), /unregistered\.example|secret/);
+});
+test('received headers are judged item by item on non-2xx responses and the evidence names the method', async () => {
+    const headers = {
+        'strict-transport-security': 'max-age=31536000',
+        'content-security-policy': "default-src 'self'; frame-ancestors 'none'",
+        'x-content-type-options': 'nosniff',
+        'referrer-policy': 'strict-origin-when-cross-origin',
+        'x-frame-options': 'DENY',
+    };
+    const head = await runPassiveAudit(target, {
+        allowedHosts, observeHttpRedirect: false, makeResolver: dnsWith('8.8.8.8'),
+        httpsRequest: mockRequest({ httpStatus: 401, headers }),
+    });
+    for (const id of ['hsts', 'csp', 'nosniff', 'referrer', 'frame']) {
+        const check = checkById(head.checks, id);
+        assert.equal(check.status, 'observed', id);
+        assert.match(evidenceText(check), /HTTP 401 の HEAD 応答/, id);
+        assert.match(sourceText(check), /HEAD/, id);
+    }
+    assert.equal(head.checks.some((check) => check.id === 'head-response'), false);
+    const get = await runPassiveAudit(target, {
+        allowedHosts, observeHttpRedirect: false, includeHtml: true, makeResolver: dnsWith('8.8.8.8'),
+        httpsRequest: mockRequest({ httpStatus: 403, headers: { ...headers, 'content-type': 'text/html' } }),
+    });
+    assert.match(evidenceText(checkById(get.checks, 'hsts')), /HTTP 403 の GET 応答/);
+    assert.match(sourceText(checkById(get.checks, 'hsts')), /GET/);
 });
 test('DNS and transport failures surface bounded messages instead of propagating raw errors', async () => {
     await assert.rejects(runPassiveAudit(target, {
@@ -542,6 +573,7 @@ test('optional HTML observation uses one pinned GET and only returns a complete 
         beBytes[i + 1] = first;
     }
     const utf16beBom = Buffer.concat([Buffer.from([0xfe, 0xff]), beBytes]);
+    const gzipBomb = gzipSync(Buffer.alloc(600_000, 0x78));
     const htmlCases = [
         [200, { 'content-type': 'text/html; charset=utf-8' }, document, document],
         [200, { 'content-type': 'text/html; charset=shift_jis' }, document, null],
@@ -550,6 +582,10 @@ test('optional HTML observation uses one pinned GET and only returns a complete 
         [200, { 'content-type': 'text/html; charset=utf-16' }, utf16leBom, '\ufeff' + document],
         [200, { 'content-type': 'text/html' }, utf16beBom, '\ufeff' + document],
         [200, { 'content-type': 'text/html', 'content-encoding': 'gzip' }, document, null],
+        [200, { 'content-type': 'text/html; charset=utf-8', 'content-encoding': 'gzip' }, gzipSync(document), document],
+        [200, { 'content-type': 'text/html', 'content-encoding': 'deflate' }, deflateSync(document), document],
+        [200, { 'content-type': 'text/html', 'content-encoding': 'br' }, document, null],
+        [200, { 'content-type': 'text/html', 'content-encoding': 'gzip' }, gzipBomb, null],
         [200, { 'content-type': 'text/html', 'content-length': '524289' }, document, null],
         [200, { 'content-type': 'text/html' }, 'x'.repeat(524289), null],
         [302, { 'content-type': 'text/html', location: 'https://unregistered.example/' }, document, null],
@@ -567,7 +603,7 @@ test('optional HTML observation uses one pinned GET and only returns a complete 
                 requests += 1;
                 assert.equal(options.method, 'GET');
                 assert.equal(options.hostname, '8.8.8.8');
-                assert.equal(options.headers?.['accept-encoding'], 'identity');
+                assert.equal(options.headers?.['accept-encoding'], 'gzip, deflate');
                 const req = new FakeRequest();
                 req.end = () => {
                     callback({
@@ -677,13 +713,14 @@ test('error snippet callback stays silent for 302 and 200 responses', async () =
         assert.equal(errorCalls, 0, `HTTP ${String(httpStatus)}`);
     }
 });
-test('error snippet forwards application/json error bodies and stays null for gzip', async () => {
+test('error snippet forwards application/json error bodies, inflates gzip error bodies, and stays null for corrupt gzip', async () => {
     const jsonBody = '{"error":"boom","stack":"at foo (/srv/secret-app.js:12:3)"}';
     const errorBodyCases = [
-        [{ 'content-type': 'application/json; charset=utf-8' }, jsonBody],
-        [{ 'content-type': 'text/html', 'content-encoding': 'gzip' }, null],
+        [{ 'content-type': 'application/json; charset=utf-8' }, jsonBody, jsonBody],
+        [{ 'content-type': 'text/html', 'content-encoding': 'gzip' }, gzipSync(jsonBody), jsonBody],
+        [{ 'content-type': 'text/html', 'content-encoding': 'gzip' }, jsonBody, null],
     ];
-    for (const [headers, expected] of errorBodyCases) {
+    for (const [headers, body, expected] of errorBodyCases) {
         let errorArg = undefined;
         await runPassiveAudit(target, {
             allowedHosts,
@@ -697,7 +734,7 @@ test('error snippet forwards application/json error bodies and stays null for gz
                     callback({
                         statusCode: 500, complete: true, destroy() { },
                         headers,
-                        async *[Symbol.asyncIterator]() { await Promise.resolve(); yield Buffer.from(jsonBody); },
+                        async *[Symbol.asyncIterator]() { await Promise.resolve(); yield Buffer.from(body); },
                     });
                 };
                 return req;
@@ -1239,11 +1276,11 @@ test('external abort during DNS resolution labels dns-aborted, not dns-unavailab
     controller.abort();
     await assert.rejects(pending, { code: 'dns-aborted' });
 });
-test('local request timeout still labels request-timeout without an external signal', { timeout: 15_000 }, async (t) => {
+test('local request timeout returns itemized unverified partial results instead of failing the audit', { timeout: 15_000 }, async (t) => {
     // 内部の AbortSignal.timeout は unref のため、参照付きタイマーでイベントループを保つ（Node 22 で cancelled を防ぐ）。
     const keepAlive = setTimeout(() => { }, 14_000);
     t.after(() => { clearTimeout(keepAlive); });
-    await assert.rejects(runPassiveAudit(target, {
+    const result = await runPassiveAudit(target, {
         allowedHosts, observeHttpRedirect: false, makeResolver: dnsWith('8.8.8.8'),
         httpsRequest(options) {
             const req = new FakeRequest();
@@ -1254,7 +1291,15 @@ test('local request timeout still labels request-timeout without an external sig
             };
             return req;
         },
-    }), { code: 'request-timeout' });
+    });
+    assert.equal(result.httpStatus, null);
+    const head = checkById(result.checks, 'head-response');
+    assert.equal(head.status, 'unverified');
+    assert.match(evidenceText(head), /制限時間/);
+    for (const id of ['cookie-flags', 'tls-certificate', 'tls-negotiated', 'https-redirect']) {
+        assert.equal(checkById(result.checks, id).status, 'unverified', id);
+    }
+    assert.doesNotMatch(JSON.stringify(result), /timed out/);
 });
 test('pinned script reader combines the external signal into each fetch', async () => {
     const controller = new AbortController();

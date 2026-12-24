@@ -4,7 +4,7 @@
 // (同期APIのため top-level await で初期化時に読む。web-ocsp-staple.mts と同じ作法)。
 // 型は移行済み兄弟モジュール (.mts) から取り、実行時 import は .mjs のまま使う。
 import { getOwnHost, getOwnTarget } from './own-host.mjs';
-import { collectScriptEvidence, detectReferenceComponents, inspectAdvisoryChecks, isContentMethod, prepareKevCatalog, prepareRetireCatalog } from './web-advisories.mjs';
+import { collectScriptEvidence, detectReferenceComponentsDetailed, inspectAdvisoryChecks, isContentMethod, prepareKevCatalog, prepareRetireCatalog } from './web-advisories.mjs';
 import { inspectPublicDns } from './web-dns.mjs';
 import { inspectDetailedPublicResponse } from './web-detailed-response.mjs';
 import { inspectResourceLoading } from './web-dynamic.mjs';
@@ -301,10 +301,10 @@ function isolatedReplayCheck(observation) {
 }
 function referenceEvidence(references, inventory, retire, referenceConflicts) {
     if (!isRecord(inventory))
-        return [];
+        return { components: [], referenceState: 'no-data' };
     const componentsValue = inventory['components'];
     if (!Array.isArray(componentsValue))
-        return [];
+        return { components: [], referenceState: 'no-data' };
     const inventoryComponents = componentsValue;
     const components = inventoryComponents.flatMap((entry) => {
         if (!isRecord(entry))
@@ -315,12 +315,14 @@ function referenceEvidence(references, inventory, retire, referenceConflicts) {
         return id !== undefined ? [{ name: id, version }] : [];
     });
     if (references.length === 0 || retire === undefined)
-        return components;
+        return { components, referenceState: 'no-data' };
     const retireFormat = retire.format;
     if (retireFormat === undefined || retireFormat === '')
-        return components;
+        return { components, referenceState: 'no-data' };
     // Scan observed URL text locally; no script bodies or additional requests are involved.
-    return [...components, ...detectReferenceComponents(references, retire, { referenceConflicts })];
+    // 詳細版で状態を残す: timeout/error を「検出なし」に潰さない（T-008残余是正）。
+    const scan = detectReferenceComponentsDetailed(references, retire, { referenceConflicts });
+    return { components: [...components, ...scan.detections], referenceState: scan.state };
 }
 async function captureReplayScript(read, url, assets) {
     const response = await read(url);
@@ -650,7 +652,20 @@ export function createWebAudit({ allowedHosts, dkimByHost = {}, advisories, prod
             await assertConsent();
             if (abortedNow())
                 return abortedReport(collectedSoFar(...signals), result.httpStatus);
-            let components = referenceEvidence(scriptReferences, js, retire, scriptConflicts);
+            const referenceRun = referenceEvidence(scriptReferences, js, retire, scriptConflicts);
+            let components = referenceRun.components;
+            if ((referenceRun.referenceState === 'timeout' || referenceRun.referenceState === 'error') && js) {
+                const jsIndex = signals.indexOf(js);
+                if (jsIndex >= 0) {
+                    const prevObserved = js['observedValue'];
+                    const prevEvidence = js['evidence'];
+                    signals[jsIndex] = {
+                        ...js,
+                        observedValue: [typeof prevObserved === 'string' ? prevObserved : '', `参照スキャンは未確認（${referenceRun.referenceState === 'timeout' ? '時間超過' : '実行エラー'}）`].filter(Boolean).join(' ／ '),
+                        evidence: [typeof prevEvidence === 'string' ? prevEvidence : '', '参照スキャンの結果は未確認として扱います。'].filter(Boolean).join(' '),
+                    };
+                }
+            }
             let scripts;
             const replayHttpStatus = result.httpStatus;
             const replayAllowed = detailed && typeof replayOwnPage === 'function'

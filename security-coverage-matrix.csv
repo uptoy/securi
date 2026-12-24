@@ -1,0 +1,54 @@
+対応規格,診断項目,実装状況,テスト状況,実動作確認,検知精度,診断制約,残課題,再監査後の検証状況(2026-12-24)
+OWASP Top 10 (2021想定),A01 Broken Access Control,未実装（対象診断なし。CORS宣言記録のみ）,対象診断テストなし,未検証（静的確認のみ）,未測定,認証情報・セッションテストなしでは診断不能,"T-004,T-055",未実装（再監査でも未実装を確認）
+OWASP Top 10 (2021想定),A02 Cryptographic Failures,部分実装（TLS観測。失効・暗号スイートは既定で未確認が多い）,web-tls/web-ocsp関連テストあり,静的確認のみ（実ターゲット未実行）,未測定（OCSPフィクスチャ一式あり）,失効確定にはオフラインCRL/primary照会が必要,T-058,部分実装（部分是正あり・残存は残課題列参照）
+OWASP Top 10 (2021想定),A03 Injection (XSS/SQLi含む),未実装（外部向け）。Lab検証環境限定でnuclei/wapiti/zapのみ,Lab正規化テストあり。実バイナリは未実行,未検証,未測定（Juice Shop実出力フィクスチャあり）,能動送信はloopback検証環境のみ許可,"T-004,T-033",未実装（再監査でも未実装を確認）
+OWASP Top 10 (2021想定),A04 Insecure Design,未実装,なし,未検証,未測定,業務ロジックの受動診断基盤なし,"T-004,T-055",未実装（再監査でも未実装を確認）
+OWASP Top 10 (2021想定),A05 Security Misconfiguration,実装済み（HTTPヘッダー群・HTTPS転送・メール認証）,web-passive/web-score/evaluate等のテストあり,本監査で実測（loopbackベンチ: ヘッダー欠落を検出）,合成ベンチ precision/recall 1.000（n=42。実サイトは未測定）,非2xx・gzip・モードで判定範囲が変わる,"T-009,T-012",実装維持（コード再確認済み。精度はbenchmark-results参照）
+OWASP Top 10 (2021想定),A06 Vulnerable and Outdated Components,部分実装（Retire/KEV/EOL照合。すべて採点外）,evaluate/web-advisories等のテストあり,本監査で実測（アセットベンチ範囲のみ）,合成ベンチ 1.000（n=70。実サイト未測定）,版範囲のみ依存・データ45日失効・EPSSなし,"T-007,T-011",部分実装（部分是正あり・残存は残課題列参照）
+OWASP Top 10 (2021想定),A07 Identification and Authentication Failures,部分実装（Cookie属性・password-autocompleteのみ）,web-passive関連テストあり,静的確認のみ,未測定,ログイン後フローは対象外と明記,"T-005,T-056",部分実装（部分是正あり・残存は残課題列参照）
+OWASP Top 10 (2021想定),A08 Software and Data Integrity Failures,部分実装（SRIは書式/crossoriginまで。ハッシュ一致は未確認）,web-dynamic関連テストあり,本監査で実測（loopbackベンチでSRI欠落を検出）,合成ベンチ内でのみ確認,ハッシュ一致の検証なし,T-046,部分実装（部分是正あり・残存は残課題列参照）
+OWASP Top 10 (2021想定),A09 Security Logging and Monitoring Failures,未実装（対象診断なし。製品自体の監査ログも未配線）,なし（監査ログ基盤のみ）,未検証,未測定,対象のログ基盤へのアクセスなしでは診断不能,T-022,未実装（再監査でも未実装を確認）
+OWASP Top 10 (2021想定),A10 SSRF,未実装（対象診断なし。Labでもタグ除外。製品自身のSSRF防御とは別物）,対象診断テストなし,未検証,未測定,対象への能動送信なしでは診断不能,T-004,未実装（再監査でも未実装を確認）
+OWASP API Security Top 10 (2023想定),API1 Broken Object Level Authorization,未実装,なし,未検証,未測定,対象APIの発見・認可テスト基盤なし,"T-004,T-055",未実装（再監査でも未実装を確認）
+OWASP API Security Top 10 (2023想定),API2 Broken Authentication,未実装,なし,未検証,未測定,認証情報なしでは診断不能,"T-004,T-055",未実装（再監査でも未実装を確認）
+OWASP API Security Top 10 (2023想定),API3 Broken Object Property Level Authorization,未実装,なし,未検証,未測定,対象APIの応答解析基盤なし,"T-004,T-055",未実装（再監査でも未実装を確認）
+OWASP API Security Top 10 (2023想定),API4 Unrestricted Resource Consumption,未実装（対象診断なし。製品自体の受付制限は診断とは別物）,なし,未検証,未測定,負荷をかける診断は設計外,"T-004,T-055",未実装（再監査でも未実装を確認）
+OWASP API Security Top 10 (2023想定),API5 Broken Function Level Authorization,未実装,なし,未検証,未測定,役割別テストアカウントが必要,"T-004,T-055",未実装（再監査でも未実装を確認）
+OWASP API Security Top 10 (2023想定),API6 Unrestricted Access to Sensitive Business Flows,未実装,なし,未検証,未測定,業務フロー定義なしでは診断不能,"T-004,T-055",未実装（再監査でも未実装を確認）
+OWASP API Security Top 10 (2023想定),API7 Server Side Request Forgery,未実装,なし,未検証,未測定,同上（A10と同根）,"T-004,T-055",未実装（再監査でも未実装を確認）
+OWASP API Security Top 10 (2023想定),API8 Security Misconfiguration,部分実装（CORSワイルドカード候補のみ。確定しない）,web-detailed-response関連テストあり,静的確認のみ,未測定,Origin/preflightを送らないため実証なし,"T-004,T-055",部分実装（部分是正あり・残存は残課題列参照）
+OWASP API Security Top 10 (2023想定),API9 Improper Inventory Management,未実装（対象APIの棚卸し基盤なし）,なし,未検証,未測定,旧版APIの発見手段なし,"T-004,T-055",未実装（再監査でも未実装を確認）
+OWASP API Security Top 10 (2023想定),API10 Unsafe Consumption of APIs,未実装,なし,未検証,未測定,対象の外向きAPI利用は観測不能,"T-004,T-055",未実装（再監査でも未実装を確認）
+OWASP ASVS (4.x想定),V1 Architecture Design and Threat Modeling,未実装（診断対象としての実装なし）,なし,未検証,未測定,設計レビュー手段なし,T-055,未実装（再監査でも未実装を確認）
+OWASP ASVS (4.x想定),V2 Authentication,未実装（Cookie属性・autocompleteのみで認証検証なし）,部分（関連テストあり）,静的確認のみ,未測定,認証情報なしでは診断不能,T-005,未実装（再監査でも未実装を確認）
+OWASP ASVS (4.x想定),V3 Session Management,部分実装（トップページCookie属性のみ。Webでは採点外）,web-passive関連テストあり,静的確認のみ,未測定,失効・固定・タイムアウトは診断不能,"T-005,T-056",部分実装（部分是正あり・残存は残課題列参照）
+OWASP ASVS (4.x想定),V4 Access Control,未実装,なし,未検証,未測定,認可テストアカウントが必要,"T-004,T-055",未実装（再監査でも未実装を確認）
+OWASP ASVS (4.x想定),V5 Validation Sanitization and Encoding,未実装（外部向け。Labのみ）,Lab正規化テストあり,未検証,未測定,能動送信は検証環境のみ,T-004,未実装（再監査でも未実装を確認）
+OWASP ASVS (4.x想定),V6 Stored Cryptography,部分実装（TLS観測+testssl別経路。スイートは既定で未確認が多い）,web-tls関連テストあり,静的確認のみ,未測定,詳細は別モード/設定依存,T-058,部分実装（部分是正あり・残存は残課題列参照）
+OWASP ASVS (4.x想定),V7 Error Handling and Logging,部分実装（debug-error候補のみ。candidateOnly）,web-signals関連テストあり,静的確認のみ,未測定,単一フレーム漏れは条件外で取りこぼす,T-019,部分実装（部分是正あり・残存は残課題列参照）
+OWASP ASVS (4.x想定),V8 Data Protection,部分実装（秘密候補をマスクして候補区分で表示）,web-signals/web-js関連テストあり,本監査で実測（アセットベンチ範囲）,合成ベンチ 1.000（n=70。実サイト未測定）,秘密の有効性確認はしない設計,T-011,部分実装（部分是正あり・残存は残課題列参照）
+OWASP ASVS (4.x想定),V9 Communications,部分実装（HTTPS/HSTS/TLS観測）,web-passive/web-tls関連テストあり,本監査で実測（loopbackベンチ範囲）,合成ベンチ 1.000（n=42。実サイト未測定）,転送確認は同一オリジン範囲のみ,T-058,部分実装（部分是正あり・残存は残課題列参照）
+OWASP ASVS (4.x想定),V10 Malicious Code,部分実装（JS危険API候補・外部参照・SRI書式）,web-js/web-dynamic関連テストあり,本監査で実測（アセットベンチ範囲）,合成ベンチ 1.000（n=70。実サイト未測定）,実行時挙動は注入再生時のみ,T-046,部分実装（部分是正あり・残存は残課題列参照）
+OWASP ASVS (4.x想定),V11 Business Logic,未実装,なし,未検証,未測定,業務理解なしでは診断不能,"T-004,T-055",未実装（再監査でも未実装を確認）
+OWASP ASVS (4.x想定),V12 File and Uploads,部分実装（source-map・ディレクトリ一覧の候補検出のみ。パス探索なし）,web-asset-checks関連テストあり,静的確認のみ,未測定,ファイル探索モジュールは除外設計,T-004,部分実装（部分是正あり・残存は残課題列参照）
+OWASP ASVS (4.x想定),V13 API,未実装,なし,未検証,未測定,API発見基盤なし,"T-004,T-055",未実装（再監査でも未実装を確認）
+OWASP ASVS (4.x想定),V14 Configuration,実装済み（ヘッダー群・詳細11項目）,web-passive/web-detailed関連テストあり,本監査で実測（loopbackベンチ範囲）,合成ベンチ 1.000（n=42。実サイト未測定）,詳細11項目の欠落はobserved表示（T-056）,T-056,実装維持（コード再確認済み。精度はbenchmark-results参照）
+CWE Top 25 (年版未固定),CWE-79 Improper Neutralization of Input During Web Page Generation (XSS),分類のみ（classifyFromCweの9番号の1つ。外部実証なし）,Lab正規化テストあり。実バイナリ未実行,未検証,未測定,能動XSSはLab限定,"T-004,T-033,T-055",実装維持（コード再確認済み。精度はbenchmark-results参照）
+CWE Top 25 (年版未固定),CWE-89 Improper Neutralization of Special Elements used in an SQL Command,分類のみ（外部診断なし。Labのみ）,Lab正規化テストあり,未検証,未測定,同上,"T-004,T-033,T-055",実装維持（コード再確認済み。精度はbenchmark-results参照）
+CWE Top 25 (年版未固定),CWE-352 Cross-Site Request Forgery,分類のみ（外部診断なし。Wapiti Labモジュールのみ）,Lab正規化テストあり,未検証,未測定,同上,"T-004,T-055",実装維持（コード再確認済み。精度はbenchmark-results参照）
+CWE Top 25 (年版未固定),CWE-93 Improper Neutralization of CRLF Sequences,分類のみ,Lab正規化テストあり,未検証,未測定,同上,T-055,実装維持（コード再確認済み。精度はbenchmark-results参照）
+CWE Top 25 (年版未固定),CWE-113 Improper Neutralization of CRLF Sequences in HTTP Headers,分類のみ,Lab正規化テストあり,未検証,未測定,同上,T-055,実装維持（コード再確認済み。精度はbenchmark-results参照）
+CWE Top 25 (年版未固定),CWE-1004 Sensitive Cookie Without Secure Flag,分類あり（Web Cookie属性検査と接続）,web-passive関連テストあり,静的確認のみ,未測定,Webでは採点外（T-056）,T-056,実装維持（コード再確認済み。精度はbenchmark-results参照）
+CWE Top 25 (年版未固定),CWE-614 Sensitive Cookie Without Secure Flag相当（分類表の番号）,分類あり（公式定義との照合は未確認とコード自体が注記）,関連テストあり,静的確認のみ,未測定,分類表の正確性が未検証,T-055,実装維持（コード再確認済み。精度はbenchmark-results参照）
+CWE Top 25 (年版未固定),CWE-1275 Sensitive Information in Error Messages相当（分類表の番号）,分類あり（公式定義との照合は未確認）,関連テストあり,静的確認のみ,未測定,同上,T-055,実装維持（コード再確認済み。精度はbenchmark-results参照）
+CWE Top 25 (年版未固定),CWE-1021 Improper Restriction of Rendered UI Frames (Clickjacking),分類あり（frame判定と接続）,web-passive関連テストあり,本監査で実測（loopbackベンチ範囲）,合成ベンチ 1.000（n=42。実サイト未測定）,判定ロジックがCLI/Webで二重実装（T-030）,T-030,実装維持（コード再確認済み。精度はbenchmark-results参照）
+CWE Top 25 (年版未固定),その他のTop 25項目,体系的写像なし（文字列分類とLab正規化に依存）,項目別に散在,未検証,未測定,写像表自体が存在しない,T-055,実装維持（コード再確認済み。精度はbenchmark-results参照）
+横断（製品独自分類）,HTTPセキュリティヘッダー,実装済み（コア+詳細はモード依存）,web-passive/web-detailed/evaluateテストあり,本監査で実測（loopbackベンチ）,precision/recall 1.000（TP18 FP0 FN0 n=42。合成データ）,非2xxでは判定省略・静的版ではヘッダー項目がNOT_APPLICABLE,T-009,実装維持（コード再確認済み。精度はbenchmark-results参照）
+横断（製品独自分類）,TLS・SSL証明書,部分実装（受動観測+testssl詳細。失効は既定で弱い）,web-tls/web-ocsp関連テストあり,静的確認のみ（OCSPフィクスチャは未実行で検証）,未測定,phone-out既定OFF・検証器未注入時は未確認固定,"T-058,T-035",部分実装（部分是正あり・残存は残課題列参照）
+横断（製品独自分類）,DNS・ドメイン設定（SPF/DMARC/DKIM/MX/CAA）,実装済み（ただしCLI簡易判定とWeb詳細が乖離）,web-dns/web-mailテストあり（偽resolver依存）,静的確認のみ（実resolver未実行）,未測定,CLI/Webの等級が矛盾しうる,T-012,実装維持（コード再確認済み。精度はbenchmark-results参照）
+横断（製品独自分類）,機密情報・シークレット露出,部分実装（候補検出のみ。平文は出さない）,web-signals/web-js関連テストあり,本監査で実測（アセットベンチ SECRET_CANDIDATE範囲）,合成ベンチ 1.000（n=70。実サイト未測定）,秘密の有効性は確認しない設計,T-011,部分実装（部分是正あり・残存は残課題列参照）
+横断（製品独自分類）,依存ライブラリの既知脆弱性（CVE/KEV/EOL）,部分実装（検出版×カタログ照合。採点外）,evaluate/web-advisoriesテストあり,本監査で実測（アセットベンチ範囲のみ）,合成ベンチ 1.000（n=70。実サイト未測定。production静的版はprecision 0.923/recall 0.667でヘッダー項目欠落分を含む）,45日失効・版のみ・EPSSなし・CLI鮮度ゲート無し,"T-007,T-011,T-012",部分実装（部分是正あり・残存は残課題列参照）
+横断（製品独自分類）,クラウド・ストレージ設定,未実装（CDN指紋トークンの記録のみ）,指紋関連テストあり,静的確認のみ,未測定,バケット列挙・公開確認のコードなし,"T-004,T-055",未実装（再監査でも未実装を確認）
+横断（製品独自分類）,JavaScript・フロントエンドのリスク,部分〜実装済み（SRI・危険API候補・ライブラリ同定）,web-js/web-assets/web-dynamicテストあり,本監査で実測（アセットベンチ）,precision/recall 1.000（TP25 FP0 FN0 n=70。合成データ）,実行時挙動とハッシュ一致は未確認,T-046,部分実装（部分是正あり・残存は残課題列参照）
+横断（製品独自分類）,サプライチェーン（公開JS版照合・内部Trivy）,部分実装（内部Trivyはvulnスキャンのみ・オフライン固定。SBOM生成なし）,trivyフィクスチャテストあり。実バイナリ未実行,静的確認のみ,未測定,対象のlockfile/SBOM診断は要ソース扱いだが実装なし,"T-040,T-011",部分実装（部分是正あり・残存は残課題列参照）
+横断（製品独自分類）,レピュテーション/脅威情報（KEV・Feodo・Carpathian・PSBL）,部分実装（鮮度窓が極小で常時未確認化しやすい）,関連テストあり（注入fetch依存）,静的確認のみ,未測定,Carpathian2時間/PSBL48時間/Feodo15分の窓,T-013,部分実装（部分是正あり・残存は残課題列参照）

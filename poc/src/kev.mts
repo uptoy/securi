@@ -9,7 +9,7 @@
 import { createHash as nodeCreateHash, randomUUID as nodeRandomUUID } from 'node:crypto';
 import { mkdir as nodeMkdir, readFile as nodeReadFile, rename as nodeRename, rm as nodeRm, writeFile as nodeWriteFile } from 'node:fs/promises';
 import { dirname as nodeDirname } from 'node:path';
-import { MAX_DATA_AGE_DAYS, isKevCatalogFresh } from './web-advisories.mjs';
+import { EXPIRY_WARNING_MS, MAX_DATA_AGE_DAYS, isKevCatalogFresh } from './web-advisories.mjs';
 import { isRecord } from './web-types.mjs';
 
 /** バイト列（実行時は node:buffer の Buffer。toString('utf8') が utf8 として働く）。 */
@@ -133,11 +133,26 @@ export interface KevCatalogStatusOptions {
   readonly maxAgeDays?: number;
 }
 
-/** kevCatalogStatus の戻り値（凍結オブジェクト）。 */
+/** kevCatalogStatus の戻り値（凍結オブジェクト）。失効前警告は該当時のみ expiryWarning を持つ。 */
 export interface KevCatalogStatus {
   readonly fresh: boolean;
   readonly catalogVersion: string | null | undefined;
   readonly reason: string | null;
+  readonly expiryWarning?: string;
+}
+
+const KEV_VERSION_DATE = /^(\d{4})\.(\d{2})\.(\d{2})$/;
+
+/** fresh かつ失効まで EXPIRY_WARNING_MS 以内のときの失効前警告文（T-007）。基準日はカタログ版の日付。 */
+function kevExpiryWarning(catalogVersion: string | null | undefined, now: Date, maxAgeDays: number): string | undefined {
+  const match = typeof catalogVersion === 'string' ? KEV_VERSION_DATE.exec(catalogVersion) : null;
+  if (!match || !Number.isFinite(now.getTime())) return undefined;
+  const released = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  if (new Date(released).getUTCDate() !== Number(match[3])) return undefined;
+  const expires = released + maxAgeDays * 86_400_000;
+  const remaining = expires - now.getTime();
+  if (remaining < 0 || remaining > EXPIRY_WARNING_MS) return undefined;
+  return `KEV カタログの失効（カタログ版の日付から${String(maxAgeDays)}日）まで${String(Math.ceil(remaining / 86_400_000))}日以内です（失効日 ${new Date(expires).toISOString().slice(0, 10)}）。データの更新が必要です。`;
 }
 
 // 照合に使えるかを返す。fresh が false の一覧で照合した結果は「未照合」と表示する（「収載なし」と扱わない）。
@@ -151,7 +166,8 @@ export function kevCatalogStatus(meta: { readonly catalogVersion?: string | null
       reason: `KEV のカタログ版（${catalogVersion ?? '不明'}）が鮮度の条件（${String(maxAgeDays)}日以内）を満たしません。`,
     });
   }
-  return Object.freeze({ fresh: true, catalogVersion, reason: null });
+  const expiryWarning: string | undefined = kevExpiryWarning(catalogVersion, now, maxAgeDays);
+  return Object.freeze({ fresh: true, catalogVersion, reason: null, ...(expiryWarning !== undefined && { expiryWarning }) });
 }
 
 /** refreshKev のストリーミング読み取りに使う reader の最小形。 */
