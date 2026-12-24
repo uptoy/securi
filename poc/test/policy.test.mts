@@ -221,6 +221,10 @@ test('等級記号の句読点・括弧付き言い換えを検出する', () =>
   }
   // 技術用語の単独英字は従来どおり検出しない。
   assert.deepEqual(lintProspectText('DNSのAレコードを確認しました。'), []);
+  // DNSレコード名+型の末尾「A」は等級ではない（本番レポートでの誤検知是正）。
+  assert.deepEqual(lintProspectText('aigent-ace.com. A'), []);
+  // 末尾の等級記号は日本語の助詞・コロン直後なら検出する。
+  assert.ok(lintProspectText('結果はS').some((issue) => issue.includes('等級')));
 });
 
 // 再監査是正: 否定は節ごとに判定する（別節の断定が節末の否定に紛れない）。
